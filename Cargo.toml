@@ -89,7 +89,7 @@ md4 = "0.10.2"
 md-5 = "0.10.6"
 hmac = "0.12.1"
 sha1 = "0.10.6"
-aes = "0.8.4"
+aes = "0.9.4"
 subtle = "2.6.1"
 zeroize = "1.9.1"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
