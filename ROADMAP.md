@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.5.2** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.5.3** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (dependency updates, version 1.5.2)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (alsa 0.12, GitHub Actions updates, version 1.5.3)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-13 | Dependency updates (version 1.5.3): alsa 0.12.2 (audio-alsa), actions/checkout v7.0.1 and actions/upload-artifact v7.0.2 (pinned by commit). Dependabot no longer opens separate updates for the fuzz workspace; RustCrypto and egui crates are proposed as coordinated groups. |
 | 2026-12-13 | Dependency updates (version 1.5.2): rustls 0.23.49, rustls-native-certs 0.8.5, zeroize 1.9.2, regex 1.13.2, futures-lite 2.7.0, rcgen 0.14.12, landlock 0.4.8, oo7 0.7.3, zbus 6.5.0 (Dependabot's minor/patch group). rustls now marks its *ring* provider as lacking post-quantum key exchange; CommSCraft keeps *ring* on purpose (its servers negotiate classical ECDHE only; aws-lc-rs would add a large C library) and names the choice in one function per TLS crate. |
 | 2026-12-13 | Security plan, phase 2 continued (version 1.5.1): every rule of `docs/security.md` has a stable ID (SR-01 … SR-80) and its regression tests, expected outcomes, negative cases and CI job in `docs/security-tests.md`; CI checks that every rule has a row and every named test exists; uncovered and partly covered rules are listed (#412). The weekly and manual fuzz runs measure line, region and function coverage of each target's own parser crates and keep a record with revision, seed and run count (#408). No change to the program. |
 | 2026-12-13 | Security plan, phase 2 (version 1.5.0): a pull request now runs the fuzz targets of the parsers it changes (also through their path dependencies, read from `cargo metadata`; #409); Dependabot proposes Rust crate and GitHub Actions updates weekly, the actions staying pinned to commit SHAs (#406); `docs/native-boundaries.md` lists the native libraries and the two `unsafe` exceptions, and CI fails when a new one is not listed (#410); `docs/data-lifecycle.md` says which data is kept where, for how long and how it is removed (#411); each release carries a CycloneDX SBOM per program, attested like the packages (#407); the release notes record the provenance check of every attested file (#417). No change to the program. |
