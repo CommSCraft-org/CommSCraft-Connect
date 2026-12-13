@@ -31,14 +31,18 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
    version. The notes of every release get a *Checks* section with the commit, the run link,
    the date and the outcome.
 5. Create the GitHub release (a regular release, marked as the latest; pre-releases up to 0.91.0) with the
-   notes and attach the Flatpak bundle, the native packages, `components.txt` and
+   notes and attach the Flatpak bundle, the native packages, `components.txt`, the software
+   bills of materials `commscraft-‹version›-sbom.cdx.json` (desktop client) and
+   `commscraft-cli-‹version›-sbom.cdx.json` (command-line tool) – CycloneDX 1.6, every Rust
+   crate with version, package URL, licence and source SHA-256 (issue #407) – and
    `SHA256SUMS.txt`.
-6. **Provenance check:** every package is downloaded again from the release and verified with
+6. **Provenance check:** every package, `components.txt` and both SBOMs are downloaded again
+   from the release and verified with
    `gh attestation verify FILE -R NelvinBHV/CommSCraft --source-ref refs/tags/v‹version›`
-   (repository, workflow and tag of the build); a package that fails stops the procedure and
-   the release is withdrawn. The result per package (name, start of its SHA-256, verified) is
-   added to the release notes; `components.txt` and `SHA256SUMS.txt` carry no attestation of
-   their own and are listed as such.
+   (repository, workflow and tag of the build); a file that fails stops the procedure and the
+   release is withdrawn. The result per file (name, start of its SHA-256, verified) is added to
+   the release notes; `SHA256SUMS.txt`, made when publishing, carries no attestation of its own
+   and is listed as such.
 
 ## Verifying a download
 Every file built for a release carries a build provenance attestation (issue #357): the

@@ -56,12 +56,25 @@ jobs:
             echo "== Rust dependencies: Cargo.lock sha256 $(sha256sum Cargo.lock | cut -d' ' -f1)"
           } > components.txt
           cat components.txt
+      # Software bill of materials (issue #407): CycloneDX 1.6, one per program, every Rust crate
+      # from Cargo.lock with version, package URL, licence and the SHA-256 of its source. The
+      # native libraries are in components.txt (Flatpak runtime) or the distribution's.
+      - name: SBOM of the Rust dependencies (CycloneDX)
+        run: |
+          cargo install --locked cargo-cyclonedx --version 0.5.10 --root "$RUNNER_TEMP/cdx"
+          "$RUNNER_TEMP/cdx/bin/cargo-cyclonedx" cyclonedx --manifest-path apps/commscraft/Cargo.toml \
+            --format json --spec-version 1.6 --target x86_64-unknown-linux-gnu --override-filename sbom
+          cp apps/commscraft/sbom.json commscraft.cdx.json
+          cp apps/commscraft-cli/sbom.json commscraft-cli.cdx.json
+          python3 -I -c 'import json,sys; [print(f, json.load(open(f))["specVersion"], len(json.load(open(f))["components"]), "components") for f in sys.argv[1:]]' commscraft.cdx.json commscraft-cli.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: CommSCraft-x86_64.flatpak
           path: |
             CommSCraft.flatpak
             components.txt
+            commscraft.cdx.json
+            commscraft-cli.cdx.json
           if-no-files-found: error
   # Build provenance for the release (issue #357): a separate job without the build, on tags
   # only, signs the bundle's digest with GitHub's artifact attestation (Sigstore, keyless). Only
@@ -86,3 +99,5 @@ jobs:
           subject-path: |
             out/CommSCraft.flatpak
             out/components.txt
+            out/commscraft.cdx.json
+            out/commscraft-cli.cdx.json
