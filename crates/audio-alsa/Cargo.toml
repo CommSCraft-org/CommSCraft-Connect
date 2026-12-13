@@ -8,7 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-alsa = "=0.9.1"
+alsa = "=0.12.2"
 
 [lints]
 workspace = true
