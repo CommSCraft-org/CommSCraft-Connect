@@ -123,7 +123,11 @@ fn search_box(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, width: f32) {
                     app.focus_search = false;
                 }
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "search"));
-                // Typing searches people: the results are in the contacts view.
+                // Typing searches people: the results are in the contacts view. Where the search
+                // started is kept for Escape.
+                if before.is_empty() && !app.search.is_empty() {
+                    app.search_return = (app.view != View::Contacts).then_some(app.view);
+                }
                 if app.search != before && !app.search.is_empty() {
                     app.set_view(View::Contacts);
                 }

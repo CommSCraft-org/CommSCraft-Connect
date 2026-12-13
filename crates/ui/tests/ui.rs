@@ -3732,3 +3732,154 @@ fn a_signed_out_contact_still_gets_the_messages_as_missed_messages() {
         .query_by_label_contains("Nicht als verpasste Nachricht zugestellt")
         .is_some());
 }
+
+/// "title" in the modern layout made a live conversation with this session: its key.
+fn live(ui: &mut CommsUi, title: &str, session: u32) -> commscraft_ui::model::ConvKey {
+    let c = ui
+        .state
+        .conversations
+        .iter_mut()
+        .find(|c| c.title == title)
+        .expect("a demo conversation");
+    c.state = commscraft_ui::model::ConvState::Open;
+    c.session = Some(session);
+    c.key
+}
+
+/// A message from the other side of a live conversation.
+fn text_in(h: &mut Harness<'static, State>, session: u32, text: &str) {
+    h.state_mut().ui.state.apply(AppEvent::Text {
+        session,
+        sender: None,
+        text: text.into(),
+        runs: Vec::new(),
+        at: NOW,
+        urgent: false,
+    });
+    h.run();
+    h.run();
+}
+
+/// Opens a conversation from the modern layout's chat list.
+fn open_modern(h: &mut Harness<'static, State>, title: &str) {
+    button(h, "Chats").click();
+    h.run();
+    h.get_by_label_contains(&format!("{title},")).click();
+    h.run();
+    h.run();
+}
+
+#[test]
+fn in_the_modern_layout_drafts_stay_with_their_conversation() {
+    let mut h = harness(modern_quiet(), (1440.0, 900.0));
+    h.run();
+    open_modern(&mut h, "Sarah Weber");
+    let sarah = h.state().ui.selected_conversation().expect("selected");
+    let composer = h.get_by_label("composer");
+    composer.focus();
+    composer.type_text("Entwurf für Sarah");
+    h.run();
+    open_modern(&mut h, "Projekt Nord");
+    let nord = h.state().ui.selected_conversation().expect("selected");
+    assert_ne!(sarah, nord);
+    let composer = h.get_by_label("composer");
+    composer.focus();
+    composer.type_text("Notiz");
+    h.run();
+    open_modern(&mut h, "Sarah Weber");
+    assert_eq!(h.state().ui.draft(sarah), Some("Entwurf für Sarah"));
+    assert_eq!(h.state().ui.draft(nord), Some("Notiz"));
+    assert_eq!(
+        h.get_by_label("composer").accesskit_node().value(),
+        Some("Entwurf für Sarah".to_string())
+    );
+    // A lost connection keeps the drafts (in this session only) and sends nothing.
+    h.state_mut()
+        .ui
+        .state
+        .apply(AppEvent::Connection(Connection::Connecting));
+    h.run();
+    assert_eq!(h.state().ui.draft(sarah), Some("Entwurf für Sarah"));
+    assert!(!h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::SendMessage { .. })));
+}
+
+#[test]
+fn in_the_modern_layout_a_message_elsewhere_never_switches_the_conversation() {
+    let mut ui = modern_quiet();
+    let nord = live(&mut ui, "Projekt Nord", 9);
+    let mut h = harness(ui, (1440.0, 900.0));
+    h.run();
+    open_modern(&mut h, "Sarah Weber");
+    let sarah = h.state().ui.selected_conversation().expect("selected");
+    let composer = h.get_by_label("composer");
+    composer.focus();
+    composer.type_text("Moment");
+    h.run();
+    text_in(&mut h, 9, "Neue Zahlen sind da");
+    // The open conversation, its draft and the typing focus stay; the other one counts.
+    assert_eq!(h.state().ui.selected_conversation(), Some(sarah));
+    assert!(h.get_by_label("composer").is_focused());
+    assert_eq!(h.state().ui.draft(sarah), Some("Moment"));
+    let count = |h: &Harness<'static, State>, k| {
+        h.state()
+            .ui
+            .state
+            .conversation(k)
+            .map(|c| c.unread)
+            .expect("conversation")
+    };
+    assert_eq!(count(&h, nord), 1);
+    assert_eq!(h.state().ui.state.unread_total(), 1);
+    // Opening it clears its count.
+    open_modern(&mut h, "Projekt Nord");
+    assert_eq!(count(&h, nord), 0);
+    assert_eq!(h.state().ui.state.unread_total(), 0);
+}
+
+#[test]
+fn in_the_modern_layout_a_message_in_the_open_conversation_is_not_counted() {
+    let mut ui = modern_quiet();
+    let sarah = live(&mut ui, "Sarah Weber", 8);
+    let mut h = harness(ui, (1440.0, 900.0));
+    h.run();
+    open_modern(&mut h, "Sarah Weber");
+    assert_eq!(h.state().ui.selected_conversation(), Some(sarah));
+    text_in(&mut h, 8, "Bin gleich da");
+    assert!(h.query_all_by_label_contains("Bin gleich da").count() > 0);
+    assert_eq!(h.state().ui.state.unread_total(), 0);
+}
+
+#[test]
+fn in_the_modern_layout_escape_leaves_the_search_for_the_open_conversation() {
+    let mut h = harness(modern_quiet(), (1440.0, 900.0));
+    h.run();
+    open_modern(&mut h, "Sarah Weber");
+    let sarah = h.state().ui.selected_conversation().expect("selected");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run();
+    h.run();
+    assert!(h.get_by_label("search").is_focused());
+    h.get_by_label("search").type_text("ti");
+    h.run();
+    // Enter in the search sends nothing.
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.run();
+    assert_eq!(
+        field(&h, "search").accesskit_node().value(),
+        Some(String::new())
+    );
+    assert_eq!(h.state().ui.selected_conversation(), Some(sarah));
+    assert!(h.get_by_label("composer").is_focused());
+    assert!(!h
+        .state()
+        .intents
+        .iter()
+        .any(|i| matches!(i, UiIntent::SendMessage { .. })));
+}
