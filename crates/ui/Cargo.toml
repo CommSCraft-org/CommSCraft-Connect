@@ -14,7 +14,7 @@ egui = { version = "=0.37.0", default-features = false }
 [dev-dependencies]
 # Tests only: egui's own fonts so that layouts can be measured without system fonts.
 egui = { version = "=0.37.0", default-features = false, features = ["default_fonts"] }
-egui_kittest = { version = "=0.37.0" }
+egui_kittest = { version = "=0.38.0" }
 
 [lints]
 workspace = true
