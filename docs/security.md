@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-12 · **Change:** minor (messages to signed-out contacts)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (password lifecycle, offline IM at the end of a session)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -29,7 +29,7 @@ This page lists the rules every crate follows and how each is enforced. The gene
 | Transactions are bound | Responses must match Call-ID, CSeq, From tag and Via branch of the request in flight; every wait has a timeout (32 s) | `register::Registrar::belongs_to_us` |
 | No downgrade | MS-SIPAE versions below 3 are refused by default; they sign neither the To URI nor P-Asserted-Identity. NTLM: only NTLMv2 with extended session security, 128-bit keys and key exchange (OB-43); the client claims no Windows version. Never fall back to plaintext or unvalidated TLS | `sipae::Policy`, `ntlm::messages::choose_flags`; TLS rules for the next crates |
 | Constant-time comparison | Signatures and MACs are compared with `subtle` | `sipae::NtlmMic::verify_mic` |
-| Secrets wiped, never printed | Key material is zeroized on drop (`zeroize`) and `Debug` prints `<redacted>`. Passwords live only in the system keyring (Secret Service) and in memory as long as needed | `sipae::NtlmMic`; keyring adapter planned |
+| Secrets wiped, never printed | Key material is zeroized on drop (`zeroize`) and `Debug` prints `<redacted>`. Passwords are kept in memory only as long as needed (`Zeroizing`); see *Password lifecycle* below | `sipae::NtlmMic`, `register` (`Password(<redacted>)`), `commscraft::vault` |
 | Randomness from the OS | Protocol crates take random values (`crand`, ICE credentials, SRTP keys) as parameters. Only the adapter layer draws them from the OS CSPRNG, so tests stay deterministic | `sipae::SecurityAssociation::sign` |
 | No panics | `unsafe` forbidden; `unwrap`, `expect`, `panic!`, indexing and slicing are denied by workspace lints. Errors are `Result` | `Cargo.toml` `[workspace.lints]`, CI clippy |
 | Bounded XML | No DTD (so no external entities, no entity expansion), only predefined entities and character references, limits on size, depth, attributes and nodes, tree built without recursion; video control bodies with tight limits (4 KiB, 64 nodes, at most 8 commands) and never answered with an echo of their content | `xml`, `session::media_control` |
@@ -168,7 +168,11 @@ This page lists the rules every crate follows and how each is enforced. The gene
   and lists are refused. The mail goes from the user's own mailbox with `SendOnly` (no copy
   kept); messages are bounded (50 per mail, 4096 characters each, 32 contacts waiting),
   control and invisible formatting characters removed, everything escaped for HTML, RTF and
-  the nested conversation XML. A mail that is not sent is shown at each message.
+  the nested conversation XML. A mail that is not sent is shown at each message. Nothing is
+  dropped without a word: a lost connection keeps the waiting messages for the next one;
+  signing out sends them at once and waits (10 s at most) for mails already handed to the
+  Exchange thread; whatever stays unsent or unconfirmed when no new connection follows is shown
+  as not delivered (issue #404).
 - **Deleting a conversation:** only an ended conversation with no call running in it can be
   deleted, so no live session or meeting loses its window; it leaves only the client's list and
   nothing goes to the server – a history kept in Exchange stays.
@@ -185,6 +189,19 @@ This page lists the rules every crate follows and how each is enforced. The gene
   the name from the contact list or contact card, and cleans it like all display text. Nothing
   happens without the user: adding, clearing and blocking are explicit menu actions, and
   blocking also answers the request.
+- **Password lifecycle:** the command-line client reads the password without echo (or the
+  first line of a non-terminal stdin) and never stores it. The desktop client keeps it in the
+  system keyring only when the user ticks *Remember the password in the keyring*, and only after a successful
+  sign-in: one item per sign-in address (Secret Service over D-Bus, or the keyring portal in
+  the Flatpak sandbox, through `oo7`), never in a file of its own. A failed sign-in stores
+  nothing. With the field left empty the stored password is read for that address only; a
+  missing, locked or refusing keyring only means the password is asked for (a warning says
+  that the keyring gave none). Signing out keeps the item so the next sign-in can use it;
+  *Remove the stored password* (Options › Personal) removes it. In memory the password and the key
+  material derived from it are wiped when dropped and print as `<redacted>`. Tests:
+  `register` (`Password(<redacted>)`), `sipae` (`NtlmMic { keys: <redacted> }`), the
+  interface test `a_password_in_the_keyring_lets_the_field_stay_empty`; HTTP credentials:
+  next item (issue #354).
 - **Credentials in HTTP requests:** the `Authorization` value is moved, not copied, into a buffer
   wiped when dropped, and so is the request head that carries it (sized up front so it never
   moves; issue #354).

@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.4.8** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.4.9** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-12 · **Change:** minor (messages to signed-out contacts, version 1.4.8)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (security plan phase 1, version 1.4.9)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1012 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1013 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-13 | Security plan, phase 1 (version 1.4.9): messages for a signed-out contact are no longer lost when the connection ends – they wait for the next connection, signing out still sends them, and whatever cannot go is shown as not delivered (issue #404). `SECURITY.md` with private reporting, supported versions and response times (#399); the password lifecycle documented as built (#403); every release now needs a complete green `ci` run of its commit (formatting, Clippy, tests, RustSec) named in its notes, and its packages' provenance is verified after publishing (#402, #417); release tags can no longer be moved or deleted (#401). |
 | 2026-12-12 | Messages to a signed-out colleague as missed messages (version 1.4.8), as Microsoft documents offline IM for Skype for Business: when the server refuses the conversation with 480 and its policy asks for offline IM (`EvaluateOfflineIM` in the endpoint configuration) with automatic archiving on, the conversation window says that the contact will still get the messages; they are collected and, two minutes after the first one, sent as one missed-conversation mail from the user's own mailbox (EWS ResolveNames in the directory – exactly one mailbox – then CreateItem with `SendOnly`, class and properties as the Windows client sets them); each message shows whether it went. Only to contacts of the own SIP domain; waiting messages go at once on signing out. |
 | 2026-12-12 | Drawing on slides is no goal (version 1.4.7, owner): like the slides' pictures it would need PowerPoint through the Office Online Server, whose support ends on 2026-12-31; slide annotations stay counted. The visual parity work on the lists and views is complete. |
 | 2026-12-12 | Conversation history (version 1.4.6): as in the Windows client the conversations tab lists conversations and calls together, newest first – *missed* holds unread conversations and missed calls –, each row with the date (the time for today) and a red unread count; its menu finds earlier conversations, continues, deletes (only an ended conversation without a running call, only from the client's list), and for one person adds a favourite, a contact or opens the card. Chat rooms keep their view: no server at hand offers persistent chat to compare with. |

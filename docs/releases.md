@@ -1,6 +1,6 @@
 # Releases
 
-> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-07 · **Change:** minor (version sequence 1.3.1 … 1.3.9, 1.4.0)
+> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-13 · **Change:** minor (release gate and provenance check)
 
 ## Version scheme
 The version says how much of the Windows client's function set CommSCraft covers, measured from
@@ -23,9 +23,21 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
    `CommSCraft.flatpak` as an artifact.
 3. The `linux-packages` workflow (read-only, the free `ubuntu-latest` runner with the
    distributions as containers) builds the native packages as artifacts.
-4. Create the GitHub release (a regular release, marked as the latest; pre-releases up to 0.91.0) with the
+4. **Release gate:** the `ci` run of the tagged commit (its push to `main`) must be complete
+   and green – formatting, Clippy and tests (job `rust`), the RustSec advisories with
+   `cargo audit --deny warnings` (job `advisories`) and the docs check (job `docs`). A missing
+   run (for example one cancelled by a later push) is not a pass: no release is made until a
+   green run exists for that commit; a failure is fixed on `main` and released under the next
+   version. The notes of every release get a *Checks* section with the commit, the run link,
+   the date and the outcome.
+5. Create the GitHub release (a regular release, marked as the latest; pre-releases up to 0.91.0) with the
    notes and attach the Flatpak bundle, the native packages, `components.txt` and
    `SHA256SUMS.txt`.
+6. **Provenance check:** every package is downloaded again from the release and verified with
+   `gh attestation verify FILE -R NelvinBHV/CommSCraft --source-ref refs/tags/v‹version›`
+   (repository, workflow and tag of the build); a package that fails stops the procedure and
+   the release is withdrawn. `components.txt` and `SHA256SUMS.txt` carry no attestation of
+   their own.
 
 ## Verifying a download
 Every file built for a release carries a build provenance attestation (issue #357): the

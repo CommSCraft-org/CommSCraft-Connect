@@ -357,10 +357,11 @@ impl Worker {
             // after the server rejected the credentials (the account could be locked) or the
             // client.
             let mut attempt = 0u32;
+            let mut carry = OfflineIm::default();
             loop {
                 out.connected
                     .store(false, std::sync::atomic::Ordering::Relaxed);
-                let result = run(form.clone(), ca.as_deref(), &cmd_rx, &out);
+                let result = run(form.clone(), ca.as_deref(), &cmd_rx, &out, &mut carry);
                 let reached = out.connected.load(std::sync::atomic::Ordering::Relaxed);
                 let (lost, why) = match result {
                     Ok(()) => {
@@ -394,6 +395,11 @@ impl Worker {
                     break;
                 }
                 out.event(AppEvent::Connection(Connection::Connecting));
+            }
+            // No new connection follows: what still waits for a missed-conversation mail is
+            // not delivered, and the interface says so.
+            for peer in carry.give_up() {
+                out.event(AppEvent::OfflineSent { peer, ok: false });
             }
             out.event(AppEvent::Capabilities(Capabilities::offline()));
         });
@@ -787,6 +793,35 @@ fn offline_im_peer(own_aor: &str, peer: &str, status: u16) -> bool {
 #[derive(Debug, Default)]
 struct OfflineQueue(BTreeMap<String, (u64, Vec<commscraft_ews::offline_im::Message>)>);
 
+/// Offline IM state that outlives one connection: a connection lost and built anew keeps the
+/// waiting messages, so they still go once signed in again.
+#[derive(Debug, Default)]
+struct OfflineIm {
+    /// The messages waiting per contact.
+    queue: OfflineQueue,
+    /// Interface conversations whose contact is signed out.
+    keys: BTreeMap<ConvKey, String>,
+    /// Mails handed to the Exchange thread whose result has not come yet.
+    pending: BTreeSet<String>,
+}
+
+impl OfflineIm {
+    /// Everything that waits or is unconfirmed, for an end without a new connection: these
+    /// contacts' messages are shown as not delivered.
+    fn give_up(&mut self) -> Vec<String> {
+        let mut peers: Vec<String> = std::mem::take(&mut self.pending).into_iter().collect();
+        peers.extend(self.queue.due(u64::MAX).into_iter().map(|(p, _)| p));
+        self.keys.clear();
+        peers.sort();
+        peers.dedup();
+        peers
+    }
+}
+
+/// How long the end of a session waits for mails already handed to the Exchange thread
+/// (design: as long as signing out may take).
+const OFFLINE_WAIT: Duration = Duration::from_secs(10);
+
 /// At most this many signed-out contacts wait at once (design).
 const OFFLINE_PEERS: usize = 32;
 
@@ -904,10 +939,8 @@ struct Session {
     /// Offline IM: the 1:1 conversations this side opened, with the contact (a refusal with
     /// 480 turns their messages into a missed-conversation mail).
     started_with: BTreeMap<u32, String>,
-    /// Offline IM: interface conversations whose contact is signed out.
-    offline_keys: BTreeMap<ConvKey, String>,
-    /// Offline IM: the messages waiting per contact (lower-case SIP URI) and when the first came.
-    offline: OfflineQueue,
+    /// Offline IM: what waits for the missed-conversation mails; kept across a reconnection.
+    offline_im: OfflineIm,
     /// Conversations whose messages go with high priority (the composer's "!").
     urgent_keys: BTreeSet<ConvKey>,
     quiet_busy: bool,
@@ -1446,7 +1479,13 @@ fn wait_for_trust(cmds: &Receiver<ToWorker>) -> bool {
     }
 }
 
-fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) -> Result<(), Ended> {
+fn run(
+    form: SignIn,
+    ca: Option<&[u8]>,
+    cmds: &Receiver<ToWorker>,
+    out: &Out,
+    carry: &mut OfflineIm,
+) -> Result<(), Ended> {
     let fail = |s: String| Ended::Failed(s);
     let aor = form.address.clone();
     let user_domain = aor
@@ -1666,8 +1705,7 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
         history_ids: BTreeMap::new(),
         unstarted: BTreeMap::new(),
         started_with: BTreeMap::new(),
-        offline_keys: BTreeMap::new(),
-        offline: OfflineQueue::default(),
+        offline_im: std::mem::take(carry),
         urgent_keys: BTreeSet::new(),
         quiet_busy: false,
         content_tx,
@@ -1702,315 +1740,310 @@ fn run(form: SignIn, ca: Option<&[u8]>, cmds: &Receiver<ToWorker>, out: &Out) ->
     let mut outputs = s.engine.start(now());
     let mut last_tick = Instant::now();
     let mut last_path_check = Instant::now();
-    loop {
-        if let Some(done) = s.handle_outputs(std::mem::take(&mut outputs), out)? {
-            s.stop_media();
-            return done;
-        }
-        if !s.signed_in && started.elapsed() > SIGN_IN_LIMIT {
-            return Err(fail("no answer to the sign-in within 120 s".into()));
-        }
-        if s.signing_out
-            .is_some_and(|t| t.elapsed() > Duration::from_secs(10))
-        {
-            s.stop_media();
-            return Ok(());
-        }
-        let mut search = None;
-        for _ in 0..COMMANDS_PER_ROUND {
-            match cmds.try_recv() {
-                // Only the newest search of a round runs (the user is still typing).
-                Ok(ToWorker::Search { text }) => search = Some(text),
-                Ok(c) => outputs.extend(s.command(c, out)),
-                Err(TryRecvError::Empty) => break,
-                // The window closed: sign out.
-                Err(TryRecvError::Disconnected) => {
-                    if s.signing_out.is_none() {
-                        outputs.extend(s.command(ToWorker::SignOut, out));
+    // The loop runs in a closure so that every way out passes the offline IM ending below.
+    let result = (|| -> Result<(), Ended> {
+        loop {
+            if let Some(done) = s.handle_outputs(std::mem::take(&mut outputs), out)? {
+                s.stop_media();
+                return done;
+            }
+            if !s.signed_in && started.elapsed() > SIGN_IN_LIMIT {
+                return Err(fail("no answer to the sign-in within 120 s".into()));
+            }
+            if s.signing_out
+                .is_some_and(|t| t.elapsed() > Duration::from_secs(10))
+            {
+                s.stop_media();
+                return Ok(());
+            }
+            let mut search = None;
+            for _ in 0..COMMANDS_PER_ROUND {
+                match cmds.try_recv() {
+                    // Only the newest search of a round runs (the user is still typing).
+                    Ok(ToWorker::Search { text }) => search = Some(text),
+                    Ok(c) => outputs.extend(s.command(c, out)),
+                    Err(TryRecvError::Empty) => break,
+                    // The window closed: sign out.
+                    Err(TryRecvError::Disconnected) => {
+                        if s.signing_out.is_none() {
+                            outputs.extend(s.command(ToWorker::SignOut, out));
+                        }
+                        break;
                     }
-                    break;
                 }
             }
-        }
-        if let Some(text) = search {
-            s.search(&text, out);
-        }
-        // Actions chosen in desktop notifications (also while the window gets no frames).
-        let chosen = match out.notes.as_ref().map(|n| n.lock()) {
-            Some(Ok(mut n)) => n.chosen(),
-            _ => Vec::new(),
-        };
-        for c in chosen {
-            use crate::notify::Chosen;
-            let cmd = match c {
-                Chosen::AnswerCall(id) => Some(ToWorker::AnswerCall { id }),
-                Chosen::AnswerVideo(id) => Some(ToWorker::AnswerVideo { id }),
-                Chosen::ViewScreen(id) => Some(ToWorker::ViewScreen { id }),
-                Chosen::HangUp(id) => Some(ToWorker::HangUp { id }),
-                Chosen::Join(focus) => Some(ToWorker::JoinConference { focus }),
-                Chosen::Open(session) => {
-                    out.event(AppEvent::OpenSession { session });
-                    None
-                }
+            if let Some(text) = search {
+                s.search(&text, out);
+            }
+            // Actions chosen in desktop notifications (also while the window gets no frames).
+            let chosen = match out.notes.as_ref().map(|n| n.lock()) {
+                Some(Ok(mut n)) => n.chosen(),
+                _ => Vec::new(),
             };
-            if let Some(cmd) = cmd {
-                outputs.extend(s.command(cmd, out));
-            }
-        }
-        while let Ok(m) = media_rx.try_recv() {
-            outputs.extend(s.media_event(m, out));
-        }
-        while let Ok(v) = video_rx.try_recv() {
-            frame_taken(&v);
-            outputs.extend(s.video_event(v, out));
-        }
-        while let Ok(r) = rdp_rx.try_recv() {
-            outputs.extend(s.rdp_event(r, out));
-        }
-        while let Ok(r) = share_rx.try_recv() {
-            outputs.extend(s.share_event(r, out));
-        }
-        while let Ok(f) = file_rx.try_recv() {
-            outputs.extend(s.file_event(f, out));
-        }
-        while let Ok(c) = content_rx.try_recv() {
-            meeting_content::taken(&c);
-            s.content_event(c, out);
-        }
-        // The photo thread's NTLM steps, with the signed-in registrar.
-        while let Ok(a) = ntlm_rx.try_recv() {
-            match a {
-                crate::photos::NtlmAsk::Ntlm {
-                    negotiate,
-                    challenge,
-                    cert,
-                    reply,
-                } => {
-                    let r = s
-                        .engine
-                        .http_ntlm(&negotiate, &challenge, now(), cert.as_deref());
-                    let _ = reply.send(r);
-                }
-                // UW-12: the password grant's body, built where the password is kept – only
-                // for a token service the user agreed to (issue #350); else the user is asked.
-                crate::photos::NtlmAsk::PasswordGrant { host, reply } => {
-                    if s.grant_consent.allows(&host) {
-                        let _ = reply.send(s.grant_body());
-                    } else if s.grant_declined.contains(&host) || s.grant_waiting.len() >= 8 {
-                        let _ = reply.send(Err(DECLINED_GRANT.into()));
-                    } else {
-                        s.grant_waiting.push((host, reply));
-                        s.ask_trust(out);
+            for c in chosen {
+                use crate::notify::Chosen;
+                let cmd = match c {
+                    Chosen::AnswerCall(id) => Some(ToWorker::AnswerCall { id }),
+                    Chosen::AnswerVideo(id) => Some(ToWorker::AnswerVideo { id }),
+                    Chosen::ViewScreen(id) => Some(ToWorker::ViewScreen { id }),
+                    Chosen::HangUp(id) => Some(ToWorker::HangUp { id }),
+                    Chosen::Join(focus) => Some(ToWorker::JoinConference { focus }),
+                    Chosen::Open(session) => {
+                        out.event(AppEvent::OpenSession { session });
+                        None
                     }
+                };
+                if let Some(cmd) = cmd {
+                    outputs.extend(s.command(cmd, out));
                 }
             }
-        }
-        while let Ok(d) = thumb_rx.try_recv() {
-            match d {
-                crate::photos::Done::Thumb(t) => out.event(AppEvent::ContactPhoto {
-                    uri: t.uri,
-                    side: t.side,
-                    rgba: t.rgba,
-                }),
-                crate::photos::Done::Calendar(Ok((availability, oof))) => {
-                    s.calendar_failures = 0;
-                    s.calendar_ok = true;
-                    let t = now();
-                    // Function 16: the own calendar state for the others (the session sends only
-                    // what changed since the last publication).
-                    let policy = s
-                        .services
-                        .as_deref()
-                        .map(|c| c.calendar.clone())
-                        .unwrap_or_default();
-                    let aor = s.engine.aor().to_string();
-                    let own = commscraft_client::exchange::presence_calendar(
-                        &aor,
-                        availability.as_ref(),
-                        oof.as_ref(),
-                        &policy,
-                        t,
-                    );
-                    outputs.extend(s.engine.command(C::PublishCalendar(Box::new(own)), t));
-                    let hours = availability
-                        .as_ref()
-                        .is_some_and(|a| a.working_hours.is_some());
-                    out.event(AppEvent::WorkingHoursKnown(hours));
-                    let events = availability.map(|a| a.events);
-                    trace_line(&format!(
-                        "calendar: {} appointments, working hours {}, automatic replies {}",
-                        events.as_ref().map_or(0, Vec::len),
-                        if hours { "known" } else { "unknown" },
-                        if oof.as_ref().is_some_and(|o| o.active(t)) {
-                            "on"
+            while let Ok(m) = media_rx.try_recv() {
+                outputs.extend(s.media_event(m, out));
+            }
+            while let Ok(v) = video_rx.try_recv() {
+                frame_taken(&v);
+                outputs.extend(s.video_event(v, out));
+            }
+            while let Ok(r) = rdp_rx.try_recv() {
+                outputs.extend(s.rdp_event(r, out));
+            }
+            while let Ok(r) = share_rx.try_recv() {
+                outputs.extend(s.share_event(r, out));
+            }
+            while let Ok(f) = file_rx.try_recv() {
+                outputs.extend(s.file_event(f, out));
+            }
+            while let Ok(c) = content_rx.try_recv() {
+                meeting_content::taken(&c);
+                s.content_event(c, out);
+            }
+            // The photo thread's NTLM steps, with the signed-in registrar.
+            while let Ok(a) = ntlm_rx.try_recv() {
+                match a {
+                    crate::photos::NtlmAsk::Ntlm {
+                        negotiate,
+                        challenge,
+                        cert,
+                        reply,
+                    } => {
+                        let r = s
+                            .engine
+                            .http_ntlm(&negotiate, &challenge, now(), cert.as_deref());
+                        let _ = reply.send(r);
+                    }
+                    // UW-12: the password grant's body, built where the password is kept – only
+                    // for a token service the user agreed to (issue #350); else the user is asked.
+                    crate::photos::NtlmAsk::PasswordGrant { host, reply } => {
+                        if s.grant_consent.allows(&host) {
+                            let _ = reply.send(s.grant_body());
+                        } else if s.grant_declined.contains(&host) || s.grant_waiting.len() >= 8 {
+                            let _ = reply.send(Err(DECLINED_GRANT.into()));
                         } else {
-                            "off"
+                            s.grant_waiting.push((host, reply));
+                            s.ask_trust(out);
                         }
-                    ));
-                    out.event(AppEvent::Calendar {
-                        appointments: events.map(|l| l.iter().map(appointment_of).collect()),
-                        out_of_office: oof.filter(|o| o.active(t)).map(|o| o.message),
-                    })
-                }
-                crate::photos::Done::Calendar(Err(e)) => {
-                    // Asked for again soon: after one minute, then doubling up to the regular
-                    // 15 minutes (design; Exchange may be reached only once its endpoint is known).
-                    s.calendar_failures = s.calendar_failures.saturating_add(1);
-                    let wait = calendar_retry(s.calendar_failures);
-                    trace_line(&format!("calendar: {e} – again in {} s", wait.as_secs()));
-                    s.calendar_next = Some(Instant::now() + wait);
-                    if !s.calendar_ok {
-                        out.event(AppEvent::CalendarUnavailable);
                     }
                 }
-                crate::photos::Done::AddressBook(r) => match r {
-                    Ok((book, how)) => {
+            }
+            while let Ok(d) = thumb_rx.try_recv() {
+                match d {
+                    crate::photos::Done::Thumb(t) => out.event(AppEvent::ContactPhoto {
+                        uri: t.uri,
+                        side: t.side,
+                        rgba: t.rgba,
+                    }),
+                    crate::photos::Done::Calendar(Ok((availability, oof))) => {
+                        s.calendar_failures = 0;
+                        s.calendar_ok = true;
+                        let t = now();
+                        // Function 16: the own calendar state for the others (the session sends only
+                        // what changed since the last publication).
+                        let policy = s
+                            .services
+                            .as_deref()
+                            .map(|c| c.calendar.clone())
+                            .unwrap_or_default();
+                        let aor = s.engine.aor().to_string();
+                        let own = commscraft_client::exchange::presence_calendar(
+                            &aor,
+                            availability.as_ref(),
+                            oof.as_ref(),
+                            &policy,
+                            t,
+                        );
+                        outputs.extend(s.engine.command(C::PublishCalendar(Box::new(own)), t));
+                        let hours = availability
+                            .as_ref()
+                            .is_some_and(|a| a.working_hours.is_some());
+                        out.event(AppEvent::WorkingHoursKnown(hours));
+                        let events = availability.map(|a| a.events);
                         trace_line(&format!(
-                            "address book: {} entries ({how})",
-                            book.contacts.len()
+                            "calendar: {} appointments, working hours {}, automatic replies {}",
+                            events.as_ref().map_or(0, Vec::len),
+                            if hours { "known" } else { "unknown" },
+                            if oof.as_ref().is_some_and(|o| o.active(t)) {
+                                "on"
+                            } else {
+                                "off"
+                            }
                         ));
-                        s.address_book = Some(book);
+                        out.event(AppEvent::Calendar {
+                            appointments: events.map(|l| l.iter().map(appointment_of).collect()),
+                            out_of_office: oof.filter(|o| o.active(t)).map(|o| o.message),
+                        })
                     }
-                    Err(e) => trace_line(&format!("address book not loaded: {e}")),
-                },
-                crate::photos::Done::HistoryList(r) => {
-                    if let Ok(l) = &r {
-                        s.history_ids = l.iter().map(|e| (e.id.id.clone(), e.id.clone())).collect();
-                    }
-                    out.event(AppEvent::History(r.map(|l| {
-                        l.into_iter()
-                            .map(|e| commscraft_ui::model::HistoryEntry {
-                                id: e.id.id,
-                                subject: e.subject,
-                                at: e.at,
-                                with: e.display_to,
-                            })
-                            .collect()
-                    })));
-                }
-                crate::photos::Done::HistoryBody(id, text) => {
-                    out.event(AppEvent::HistoryText { id, text })
-                }
-                crate::photos::Done::OfflineIm(peer, Ok(())) => {
-                    trace_line(
-                        "messages for a signed-out contact sent as a missed-conversation mail",
-                    );
-                    out.event(AppEvent::OfflineSent { peer, ok: true })
-                }
-                crate::photos::Done::OfflineIm(peer, Err(e)) => {
-                    out.notice(
-                        NoticeKind::Warning,
-                        format!("messages for a signed-out contact not sent: {e}"),
-                    );
-                    out.event(AppEvent::OfflineSent { peer, ok: false })
-                }
-                crate::photos::Done::HistorySaved(Ok(())) => {
-                    trace_line("conversation saved in the Conversation History folder")
-                }
-                crate::photos::Done::HistorySaved(Err(e)) => out.notice(
-                    NoticeKind::Warning,
-                    format!("conversation not saved in Exchange: {e}"),
-                ),
-                crate::photos::Done::MeetingFocus(Ok(focus)) => {
-                    outputs.extend(s.engine.command(C::JoinConference { focus }, now()));
-                }
-                crate::photos::Done::MeetingFocus(Err(e)) => {
-                    out.notice(NoticeKind::Warning, format!("meeting link not usable: {e}"))
-                }
-                crate::photos::Done::Contacts(Ok((list, ids))) => {
-                    s.ucs_ids = ids;
-                    s.exchange_lists += 1;
-                    outputs.extend(s.engine.set_exchange_contacts(list, now()));
-                }
-                // Outside the company network Exchange is often not reachable, while the server
-                // hands the list over itself (ucsMode "migrated"): then there is nothing to tell.
-                crate::photos::Done::Contacts(Err(e))
-                    if s.contact_list
-                        .as_ref()
-                        .is_some_and(|l| !l.contacts.is_empty()) =>
-                {
-                    if verbose() {
-                        eprintln!("contact list from the server; Exchange itself: {e}");
-                    }
-                }
-                crate::photos::Done::Contacts(Err(e)) => out.notice(
-                    NoticeKind::Warning,
-                    format!("the contact list in Exchange: {e}"),
-                ),
-                crate::photos::Done::Expanded(email, found) => {
-                    use commscraft_dlx::ExpandStatus as X;
-                    let (members, partial) = match found {
-                        Ok(x) => match x.status {
-                            X::Success => (Ok(members_of(&x)), false),
-                            X::MemberCountLimitExceeded => (Ok(members_of(&x)), true),
-                            X::NotAuthorized => (Err("not authorized".to_string()), false),
-                            X::NotFound => (Err("no such list".to_string()), false),
-                            X::SimultaneousRequestLimitExceeded => {
-                                (Err("the server is busy".to_string()), false)
-                            }
-                            X::Invalid => {
-                                (Err("the server could not expand it".to_string()), false)
-                            }
-                        },
-                        Err(e) => (Err(e), false),
-                    };
-                    // Like the contacts: their presence and photos.
-                    if let Ok(list) = &members {
-                        let uris: Vec<String> = list.iter().map(|c| c.uri.clone()).collect();
-                        for u in &uris {
-                            s.want_photo(u);
+                    crate::photos::Done::Calendar(Err(e)) => {
+                        // Asked for again soon: after one minute, then doubling up to the regular
+                        // 15 minutes (design; Exchange may be reached only once its endpoint is known).
+                        s.calendar_failures = s.calendar_failures.saturating_add(1);
+                        let wait = calendar_retry(s.calendar_failures);
+                        trace_line(&format!("calendar: {e} – again in {} s", wait.as_secs()));
+                        s.calendar_next = Some(Instant::now() + wait);
+                        if !s.calendar_ok {
+                            out.event(AppEvent::CalendarUnavailable);
                         }
-                        outputs.extend(s.engine.command(C::WatchPresence { uris }, now()));
                     }
-                    out.event(AppEvent::DistributionMembers {
-                        email,
-                        members,
-                        partial,
+                    crate::photos::Done::AddressBook(r) => match r {
+                        Ok((book, how)) => {
+                            trace_line(&format!(
+                                "address book: {} entries ({how})",
+                                book.contacts.len()
+                            ));
+                            s.address_book = Some(book);
+                        }
+                        Err(e) => trace_line(&format!("address book not loaded: {e}")),
+                    },
+                    crate::photos::Done::HistoryList(r) => {
+                        if let Ok(l) = &r {
+                            s.history_ids =
+                                l.iter().map(|e| (e.id.id.clone(), e.id.clone())).collect();
+                        }
+                        out.event(AppEvent::History(r.map(|l| {
+                            l.into_iter()
+                                .map(|e| commscraft_ui::model::HistoryEntry {
+                                    id: e.id.id,
+                                    subject: e.subject,
+                                    at: e.at,
+                                    with: e.display_to,
+                                })
+                                .collect()
+                        })));
+                    }
+                    crate::photos::Done::HistoryBody(id, text) => {
+                        out.event(AppEvent::HistoryText { id, text })
+                    }
+                    crate::photos::Done::OfflineIm(peer, r) => s.offline_done(peer, r, out),
+                    crate::photos::Done::HistorySaved(Ok(())) => {
+                        trace_line("conversation saved in the Conversation History folder")
+                    }
+                    crate::photos::Done::HistorySaved(Err(e)) => out.notice(
+                        NoticeKind::Warning,
+                        format!("conversation not saved in Exchange: {e}"),
+                    ),
+                    crate::photos::Done::MeetingFocus(Ok(focus)) => {
+                        outputs.extend(s.engine.command(C::JoinConference { focus }, now()));
+                    }
+                    crate::photos::Done::MeetingFocus(Err(e)) => {
+                        out.notice(NoticeKind::Warning, format!("meeting link not usable: {e}"))
+                    }
+                    crate::photos::Done::Contacts(Ok((list, ids))) => {
+                        s.ucs_ids = ids;
+                        s.exchange_lists += 1;
+                        outputs.extend(s.engine.set_exchange_contacts(list, now()));
+                    }
+                    // Outside the company network Exchange is often not reachable, while the server
+                    // hands the list over itself (ucsMode "migrated"): then there is nothing to tell.
+                    crate::photos::Done::Contacts(Err(e))
+                        if s.contact_list
+                            .as_ref()
+                            .is_some_and(|l| !l.contacts.is_empty()) =>
+                    {
+                        if verbose() {
+                            eprintln!("contact list from the server; Exchange itself: {e}");
+                        }
+                    }
+                    crate::photos::Done::Contacts(Err(e)) => out.notice(
+                        NoticeKind::Warning,
+                        format!("the contact list in Exchange: {e}"),
+                    ),
+                    crate::photos::Done::Expanded(email, found) => {
+                        use commscraft_dlx::ExpandStatus as X;
+                        let (members, partial) = match found {
+                            Ok(x) => match x.status {
+                                X::Success => (Ok(members_of(&x)), false),
+                                X::MemberCountLimitExceeded => (Ok(members_of(&x)), true),
+                                X::NotAuthorized => (Err("not authorized".to_string()), false),
+                                X::NotFound => (Err("no such list".to_string()), false),
+                                X::SimultaneousRequestLimitExceeded => {
+                                    (Err("the server is busy".to_string()), false)
+                                }
+                                X::Invalid => {
+                                    (Err("the server could not expand it".to_string()), false)
+                                }
+                            },
+                            Err(e) => (Err(e), false),
+                        };
+                        // Like the contacts: their presence and photos.
+                        if let Ok(list) = &members {
+                            let uris: Vec<String> = list.iter().map(|c| c.uri.clone()).collect();
+                            for u in &uris {
+                                s.want_photo(u);
+                            }
+                            outputs.extend(s.engine.command(C::WatchPresence { uris }, now()));
+                        }
+                        out.event(AppEvent::DistributionMembers {
+                            email,
+                            members,
+                            partial,
+                        });
+                    }
+                }
+            }
+            // The appointments: once provisioning is known, then every 15 minutes (sooner after a
+            // failure, see `calendar_retry`).
+            if s.calendar_next.is_none_or(|t| Instant::now() >= t) {
+                if let (Some(p), Some(c)) = (&s.photos, s.services.as_deref()) {
+                    p.calendar(&c.calendar);
+                    s.calendar_next = Some(Instant::now() + CALENDAR_EVERY);
+                }
+            }
+            match s.conn.recv() {
+                Ok(Some(m)) => {
+                    trace("<<<", &m);
+                    outputs.extend(s.engine.on_message(&m, now()))
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    s.stop_media();
+                    let why = e.to_string();
+                    return Err(if s.signed_in {
+                        Ended::Lost(why)
+                    } else {
+                        fail(why)
                     });
                 }
             }
-        }
-        // The appointments: once provisioning is known, then every 15 minutes (sooner after a
-        // failure, see `calendar_retry`).
-        if s.calendar_next.is_none_or(|t| Instant::now() >= t) {
-            if let (Some(p), Some(c)) = (&s.photos, s.services.as_deref()) {
-                p.calendar(&c.calendar);
-                s.calendar_next = Some(Instant::now() + CALENDAR_EVERY);
+            if last_tick.elapsed() >= Duration::from_millis(250) {
+                last_tick = Instant::now();
+                outputs.extend(s.engine.on_tick(now()));
+                s.offline_tick(now(), out);
+            }
+            // As the Windows client notices a network change at once: every few seconds, does the
+            // way to the server still leave from the connection's own address? If not (a VPN went
+            // away, another network), the connection is lost now – not only when the next
+            // keep-alive fails minutes later – and the sign-in starts anew (other path).
+            if s.signed_in && last_path_check.elapsed() >= PATH_CHECK {
+                last_path_check = Instant::now();
+                if let Some(why) = path_gone(&s.conn) {
+                    s.stop_media();
+                    return Err(Ended::Lost(why));
+                }
             }
         }
-        match s.conn.recv() {
-            Ok(Some(m)) => {
-                trace("<<<", &m);
-                outputs.extend(s.engine.on_message(&m, now()))
-            }
-            Ok(None) => {}
-            Err(e) => {
-                s.stop_media();
-                let why = e.to_string();
-                return Err(if s.signed_in {
-                    Ended::Lost(why)
-                } else {
-                    fail(why)
-                });
-            }
-        }
-        if last_tick.elapsed() >= Duration::from_millis(250) {
-            last_tick = Instant::now();
-            outputs.extend(s.engine.on_tick(now()));
-            s.offline_tick(now(), out);
-        }
-        // As the Windows client notices a network change at once: every few seconds, does the
-        // way to the server still leave from the connection's own address? If not (a VPN went
-        // away, another network), the connection is lost now – not only when the next
-        // keep-alive fails minutes later – and the sign-in starts anew (other path).
-        if s.signed_in && last_path_check.elapsed() >= PATH_CHECK {
-            last_path_check = Instant::now();
-            if let Some(why) = path_gone(&s.conn) {
-                s.stop_media();
-                return Err(Ended::Lost(why));
-            }
-        }
-    }
+    })();
+    s.end_offline(result.is_ok(), &thumb_rx, out);
+    *carry = std::mem::take(&mut s.offline_im);
+    result
 }
 
 /// How often the way to the server is checked (design).
@@ -3236,16 +3269,73 @@ impl Session {
             .map(|t| t.lines)
             .unwrap_or_default();
         for l in lines {
-            self.offline.push(&peer, l.time, l.text);
+            self.offline_im.queue.push(&peer, l.time, l.text);
         }
-        self.offline_keys.insert(key, peer);
+        self.offline_im.keys.insert(key, peer);
         Some(key)
+    }
+
+    /// The result of a missed-conversation mail.
+    fn offline_done(&mut self, peer: String, r: Result<(), String>, out: &Out) {
+        self.offline_im.pending.remove(&peer);
+        match r {
+            Ok(()) => {
+                trace_line("messages for a signed-out contact sent as a missed-conversation mail");
+                out.event(AppEvent::OfflineSent { peer, ok: true })
+            }
+            Err(e) => {
+                out.notice(
+                    NoticeKind::Warning,
+                    format!("messages for a signed-out contact not sent: {e}"),
+                );
+                out.event(AppEvent::OfflineSent { peer, ok: false })
+            }
+        }
+    }
+
+    /// The session ends: on signing out everything waiting goes now; then mails already handed
+    /// to the Exchange thread are waited for (bounded), so their result is still shown. What
+    /// stays unconfirmed is shown as not delivered. After a lost connection the messages not
+    /// yet handed keep waiting for the next connection.
+    fn end_offline(&mut self, signed_out: bool, done: &Receiver<crate::photos::Done>, out: &Out) {
+        if signed_out {
+            self.offline_im.queue.hurry();
+            self.offline_tick(now(), out);
+        }
+        let until = Instant::now() + OFFLINE_WAIT;
+        while !self.offline_im.pending.is_empty() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match done.recv_timeout(left) {
+                Ok(crate::photos::Done::OfflineIm(peer, r)) => self.offline_done(peer, r, out),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        let unconfirmed: Vec<String> = std::mem::take(&mut self.offline_im.pending)
+            .into_iter()
+            .collect();
+        if !unconfirmed.is_empty() {
+            out.notice(
+                NoticeKind::Warning,
+                "messages for a signed-out contact: the mail was not confirmed before the connection ended",
+            );
+        }
+        for peer in unconfirmed {
+            out.event(AppEvent::OfflineSent { peer, ok: false });
+        }
     }
 
     /// Sends the missed-conversation mails that are due.
     fn offline_tick(&mut self, now: u64, out: &Out) {
         use commscraft_ews::offline_im::Missed;
-        for (peer, messages) in self.offline.due(now) {
+        // Not yet signed in again after a reconnection: the messages keep waiting.
+        if self.photos.is_none() {
+            return;
+        }
+        for (peer, messages) in self.offline_im.queue.due(now) {
             let from_name = if self.profile.name.is_empty() {
                 self.profile.uri.trim_start_matches("sip:").to_string()
             } else {
@@ -3260,7 +3350,9 @@ impl Session {
                 messages,
             };
             let handed = self.photos.as_ref().is_some_and(|p| p.offline_im(mail));
-            if !handed {
+            if handed {
+                self.offline_im.pending.insert(peer);
+            } else {
                 out.event(AppEvent::OfflineSent { peer, ok: false });
                 out.notice(
                     NoticeKind::Warning,
@@ -3603,9 +3695,9 @@ impl Session {
                 key,
                 session: None,
                 text,
-            } if self.offline_keys.contains_key(&key) => {
-                if let Some(peer) = self.offline_keys.get(&key).cloned() {
-                    self.offline.push(&peer, t, text);
+            } if self.offline_im.keys.contains_key(&key) => {
+                if let Some(peer) = self.offline_im.keys.get(&key).cloned() {
+                    self.offline_im.queue.push(&peer, t, text);
                     out.event(AppEvent::OfflineQueued { key });
                 }
                 Vec::new()
@@ -3716,8 +3808,8 @@ impl Session {
                 None => Vec::new(),
             },
             // Closing a conversation with a signed-out contact: its waiting messages still go.
-            ToWorker::EndConversation { key, .. } if self.offline_keys.contains_key(&key) => {
-                self.offline_keys.remove(&key);
+            ToWorker::EndConversation { key, .. } if self.offline_im.keys.contains_key(&key) => {
+                self.offline_im.keys.remove(&key);
                 Vec::new()
             }
             ToWorker::EndConversation { key, session } => match self.session_of(key, session) {
@@ -4339,7 +4431,7 @@ impl Session {
             }
             ToWorker::SignOut => {
                 // Messages for signed-out contacts go now rather than being lost.
-                self.offline.hurry();
+                self.offline_im.queue.hurry();
                 self.offline_tick(t, out);
                 self.signing_out = Some(Instant::now());
                 self.stop_media();
@@ -6458,6 +6550,34 @@ mod tests {
         // Signing out: everything goes now.
         q.hurry();
         assert_eq!(q.due(3000).len(), OFFLINE_PEERS);
+    }
+
+    #[test]
+    fn messages_for_a_signed_out_contact_are_never_dropped_without_a_word() {
+        let mut o = OfflineIm::default();
+        assert!(o
+            .queue
+            .push("sip:bob@beispiel.invalid", 10, "wartet".into()));
+        o.pending.insert("sip:carl@beispiel.invalid".into());
+        o.pending.insert("sip:bob@beispiel.invalid".into());
+        o.keys.insert(ConvKey(1), "sip:bob@beispiel.invalid".into());
+        // A lost connection keeps it all (the state is carried to the next session).
+        let carried = std::mem::take(&mut o);
+        assert_eq!(carried.queue.0.len(), 1);
+        assert_eq!(carried.pending.len(), 2);
+        // No new connection: every contact once, as not delivered; nothing stays behind.
+        let mut carried = carried;
+        assert_eq!(
+            carried.give_up(),
+            vec![
+                "sip:bob@beispiel.invalid".to_string(),
+                "sip:carl@beispiel.invalid".to_string()
+            ]
+        );
+        assert!(
+            carried.queue.0.is_empty() && carried.pending.is_empty() && carried.keys.is_empty()
+        );
+        assert!(carried.give_up().is_empty());
     }
 
     #[test]
