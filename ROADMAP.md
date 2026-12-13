@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.5.0** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.5.1** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (security plan phase 2, version 1.5.0)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (security rules mapped to tests, fuzz coverage, version 1.5.1)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-13 | Security plan, phase 2 continued (version 1.5.1): every rule of `docs/security.md` has a stable ID (SR-01 … SR-80) and its regression tests, expected outcomes, negative cases and CI job in `docs/security-tests.md`; CI checks that every rule has a row and every named test exists; uncovered and partly covered rules are listed (#412). The weekly and manual fuzz runs measure line, region and function coverage of each target's own parser crates and keep a record with revision, seed and run count (#408). No change to the program. |
 | 2026-12-13 | Security plan, phase 2 (version 1.5.0): a pull request now runs the fuzz targets of the parsers it changes (also through their path dependencies, read from `cargo metadata`; #409); Dependabot proposes Rust crate and GitHub Actions updates weekly, the actions staying pinned to commit SHAs (#406); `docs/native-boundaries.md` lists the native libraries and the two `unsafe` exceptions, and CI fails when a new one is not listed (#410); `docs/data-lifecycle.md` says which data is kept where, for how long and how it is removed (#411); each release carries a CycloneDX SBOM per program, attested like the packages (#407); the release notes record the provenance check of every attested file (#417). No change to the program. |
 | 2026-12-13 | Security plan, phase 1 (version 1.4.9): messages for a signed-out contact are no longer lost when the connection ends – they wait for the next connection, signing out still sends them, and whatever cannot go is shown as not delivered (issue #404). `SECURITY.md` with private reporting, supported versions and response times (#399); the password lifecycle documented as built (#403); every release now needs a complete green `ci` run of its commit (formatting, Clippy, tests, RustSec) named in its notes, and its packages' provenance is verified after publishing (#402, #417); release tags can no longer be moved or deleted (#401). |
 | 2026-12-12 | Messages to a signed-out colleague as missed messages (version 1.4.8), as Microsoft documents offline IM for Skype for Business: when the server refuses the conversation with 480 and its policy asks for offline IM (`EvaluateOfflineIM` in the endpoint configuration) with automatic archiving on, the conversation window says that the contact will still get the messages; they are collected and, two minutes after the first one, sent as one missed-conversation mail from the user's own mailbox (EWS ResolveNames in the directory – exactly one mailbox – then CreateItem with `SendOnly`, class and properties as the Windows client sets them); each message shows whether it went. Only to contacts of the own SIP domain; waiting messages go at once on signing out. |

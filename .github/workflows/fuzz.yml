@@ -65,7 +65,35 @@ jobs:
       - name: Fuzz ${{ matrix.target }}
         env:
           SECONDS_PER_TARGET: ${{ github.event_name == 'pull_request' && '60' || '600' }}
-        run: cargo fuzz run --fuzz-dir fuzz ${{ matrix.target }} -- -max_total_time="$SECONDS_PER_TARGET" -rss_limit_mb=2048
+        run: |
+          set -o pipefail
+          cargo fuzz run --fuzz-dir fuzz ${{ matrix.target }} -- -max_total_time="$SECONDS_PER_TARGET" \
+            -rss_limit_mb=2048 2>&1 | tee fuzz.log
+      # Coverage of the target's own parser crates over the corpus of this run (issue #408), on
+      # the weekly and manual runs; the seed and run count in the record reproduce the corpus.
+      - name: Coverage of ${{ matrix.target }}
+        if: github.event_name != 'pull_request'
+        run: |
+          rustup component add llvm-tools-preview
+          cargo fuzz coverage --fuzz-dir fuzz ${{ matrix.target }}
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          cov="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-cov"
+          # cargo-fuzz builds into the target directory of the workspace the harness belongs to.
+          bin=""
+          for d in target fuzz/target; do
+            [ -x "$d/$host/coverage/$host/release/${{ matrix.target }}" ] && bin="$d/$host/coverage/$host/release/${{ matrix.target }}" && break
+          done
+          [ -n "$bin" ] || { echo "coverage binary not found"; exit 1; }
+          "$cov" export -summary-only -instr-profile="fuzz/coverage/${{ matrix.target }}/coverage.profdata" "$bin" > export.json
+          python3 -I scripts/fuzz_coverage.py ${{ matrix.target }} export.json fuzz.log \
+            "fuzz/corpus/${{ matrix.target }}" "coverage-${{ matrix.target }}.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the coverage record
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-coverage-${{ matrix.target }}
+          path: coverage-${{ matrix.target }}.json
+          retention-days: 90
       - name: Keep the crashing input
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

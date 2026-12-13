@@ -1,8 +1,14 @@
-# Dependency update proposals (issue #406): weekly pull requests for the Rust crates (workspace
-# and fuzz harness) and the GitHub Actions. Actions stay pinned to a full commit SHA with the
-# version as a comment; Dependabot updates both together. Every proposal runs the usual checks
-# (ci: rust, advisories, docs) and is merged only when they pass. The native components bundled
-# from source are checked by the native-components workflow instead (scripts/check_native_components.py).
+# Dependency update proposals (issue #406): weekly pull requests for the Rust crates and the
+# GitHub Actions. Actions stay pinned to a full commit SHA with the version as a comment;
+# Dependabot updates both together. Every proposal runs the usual checks (ci: rust, advisories,
+# docs) and is merged only when they pass. The native components bundled from source are checked
+# by the native-components workflow instead (scripts/check_native_components.py).
+#
+# The fuzz harness (fuzz/) has no entry of its own: it builds the workspace crates and follows
+# the workspace's versions; an update proposed from fuzz/ edits the workspace manifest without
+# its lock file. Crates that only work in step are grouped, so they come as one proposal:
+# the RustCrypto hashes and ciphers (shared `digest`/`cipher` traits) and the egui stack
+# (egui, eframe, egui_kittest and the wgpu/winit versions eframe is built on).
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -12,16 +18,11 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     groups:
+      rustcrypto:
+        patterns: ["sha1", "sha2", "md4", "md-5", "hmac", "aes", "digest", "cipher", "ctr", "pbkdf2"]
+      egui:
+        patterns: ["egui", "egui_*", "eframe", "emath", "epaint", "ecolor", "wgpu", "wgpu-*", "winit"]
       cargo-minor-and-patch:
-        update-types: [minor, patch]
-  - package-ecosystem: cargo
-    directory: /fuzz
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 2
-    groups:
-      fuzz-minor-and-patch:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
