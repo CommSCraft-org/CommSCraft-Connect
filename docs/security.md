@@ -218,8 +218,9 @@ kept where and how it is removed).
   still uses zbus 5, whose `zvariant`, `zvariant_derive` and `zbus_names` are listed as
   unmaintained (RUSTSEC-2026-0370 … 0372); the screen reader bridge follows with zbus 6.
 - **Dependency updates (issue #406):** Dependabot proposes updates weekly (Mondays) as pull
-  requests – Rust crates of the workspace and of the fuzz harness (minor and patch versions
-  grouped, majors one by one) and the GitHub Actions, which stay pinned to a full commit SHA
+  requests – Rust crates (minor and patch versions grouped, majors one by one; crates that
+  only work in step come as one proposal: the RustCrypto hashes and ciphers, and the egui stack
+  with its wgpu and winit; the fuzz harness follows the workspace) and the GitHub Actions, which stay pinned to a full commit SHA
   with the version as a comment. A proposal is merged only when `ci` (tests, Clippy,
   `cargo audit`) passes, like every other change. The native components bundled from source
   (Kerberos in the Flatpak) are compared with their newest upstream release every week by the
