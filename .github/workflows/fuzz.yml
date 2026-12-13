@@ -78,7 +78,12 @@ jobs:
           cargo fuzz coverage --fuzz-dir fuzz ${{ matrix.target }}
           host=$(rustc -vV | sed -n 's/^host: //p')
           cov="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-cov"
-          bin="fuzz/target/$host/coverage/$host/release/${{ matrix.target }}"
+          # cargo-fuzz builds into the target directory of the workspace the harness belongs to.
+          bin=""
+          for d in target fuzz/target; do
+            [ -x "$d/$host/coverage/$host/release/${{ matrix.target }}" ] && bin="$d/$host/coverage/$host/release/${{ matrix.target }}" && break
+          done
+          [ -n "$bin" ] || { echo "coverage binary not found"; exit 1; }
           "$cov" export -summary-only -instr-profile="fuzz/coverage/${{ matrix.target }}/coverage.profdata" "$bin" > export.json
           python3 -I scripts/fuzz_coverage.py ${{ matrix.target }} export.json fuzz.log \
             "fuzz/corpus/${{ matrix.target }}" "coverage-${{ matrix.target }}.json" | tee -a "$GITHUB_STEP_SUMMARY"

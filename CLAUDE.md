@@ -50,6 +50,9 @@ issues (owner rule; the docs job checks the files). Write the rule or the fact i
 ## Security
 Security by design: threat model and the binding rules per crate are in
 [`docs/security.md`](docs/security.md); every new parser or protocol state machine follows them.
+Each rule has an ID (`SR-nn`) and its regression tests in
+[`docs/security-tests.md`](docs/security-tests.md): a new or changed rule gets its tests and its
+row there in the same pull request (checked in CI).
 
 - Treat all SIP, SDP, XML, HTTP, STUN/TURN, RTP and RDP input as hostile: bound memory and
   recursion, checked arithmetic, fail closed. XML parsers never resolve external entities.
