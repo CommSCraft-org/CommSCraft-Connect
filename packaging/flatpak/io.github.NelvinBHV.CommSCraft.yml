@@ -32,6 +32,9 @@ finish-args:
   - --filesystem=xdg-videos/CommSCraft:create
   - --talk-name=org.gnome.Mutter.IdleMonitor
   - --talk-name=org.freedesktop.ScreenSaver
+  # The screen reader bridge (AT-SPI): only to read whether assistive technology is on; the
+  # bridge itself connects through Flatpak's own proxy of the accessibility bus.
+  - --talk-name=org.a11y.Bus
 add-extensions:
   org.freedesktop.Platform.ffmpeg-full:
     directory: lib/ffmpeg

@@ -351,10 +351,13 @@ Every function of the window structure is reachable in both interfaces. The wind
 - No font files are shipped: `fc-match` names the system's sans, bold and monospace faces (Inter,
   Noto Sans, DejaVu Sans, …); without any usable font the program says so and stops.
 - Every interactive element has an accessible label (rows, rail buttons, call tiles, fields); the
-  tests drive the interface through that accessibility tree. The Linux screen reader bridge
-  (AccessKit over AT-SPI) is not built in yet: its adapter still uses zbus 5, whose `zvariant` and
-  `zbus_names` crates RustSec lists as unmaintained (RUSTSEC-2026-0370 … 0372), and CI denies such
-  warnings.
+  tests drive the interface through that accessibility tree. Screen readers (Orca) read it
+  through AccessKit's AT-SPI bridge, which switches itself on only while assistive technology is
+  running; in the Flatpak the sandbox may ask the accessibility bus whether that is the case
+  (`--talk-name=org.a11y.Bus`). The bridge still uses zbus 5 (see
+  [`docs/security.md`](../security.md)); it comes without winit's X11 backend
+  ([`vendor/egui-winit/PATCH.md`](../../vendor/egui-winit/PATCH.md)). The CLI in a terminal is a
+  text-only alternative.
 - Shortcuts: Ctrl+K search, Ctrl+N new conversation, Ctrl+1 … 4 tabs (Ctrl+5 the rooms, where offered), Enter sends, Shift+Enter new
   line, Esc closes a dialog or the search, Tab and arrow keys move the focus. Drafts are kept per
   conversation; each conversation keeps its scroll position and only follows new messages while it
@@ -383,9 +386,9 @@ reference designs (1440 × 900), with screenshots of the real build (above).
 | Interaction, keyboard, focus | Ctrl+K, Ctrl+N, Ctrl+1…4, Esc, Enter/Shift+Enter, Tab and arrow keys in the lists; visible focus rings on rows, rail buttons and tiles; drafts kept per conversation; scroll position kept per conversation |
 | Data states | demo marked everywhere; delivery is never shown as read; a call is connected only after the answer (test); empty lists, offline, failed sign-in, a lost connection (with "sign in again"), a missing microphone (notice, the call goes on) all have words (tests and lab) |
 | Security | no secrets in logs (the trace prints method or status and CSeq only), the password leaves the form once and is cleared, no TLS bypass, no end-to-end claim (the privacy text says TLS and SRTP are not end-to-end encryption), no chat content on disk |
-| Accessibility | labels on all interactive elements (the tests use them); contrast tested; the Linux screen reader bridge is still missing (AccessKit's adapter on zbus 5 is listed as unmaintained) |
+| Accessibility | labels on all interactive elements (the tests use them); contrast tested; screen readers through AccessKit's AT-SPI bridge |
 
-Open after phase 4 (in [`gaps.md`](./gaps.md) row 9): the screen reader bridge and drawing
+Open after phase 4 (in [`gaps.md`](./gaps.md) row 9): drawing
 slides and whiteboard ink (viewing video and screens inside meetings was added later; a screen a Windows participant shares in a meeting is shown on the stage). Added after the QA: meeting content with polls and voting, video calls and viewing screens shared 1:1, persistent chat rooms (tested offline), blind transfer and TLS-DSK sign-in (both
 ), Kerberos as an option of the sign-in (only its fallback to NTLM:
 the test host has no Kerberos configuration) and the trust dialog for a foreign server domain

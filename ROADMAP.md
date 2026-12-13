@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.5.4** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.5.5** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (modern layout: Escape returns from the search, focus and draft regression tests, version 1.5.4)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (screen readers through AccessKit, version 1.5.5)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-13 | Screen readers (version 1.5.5): the desktop client now has AccessKit's AT-SPI bridge, so Orca reads the accessibility tree the interface tests already use; it switches itself on only while assistive technology runs. The Flatpak may ask the accessibility bus whether that is the case (`--talk-name=org.a11y.Bus`). The bridge still uses zbus 5: its three RustSec "unmaintained" notices (the crates moved into zbus 6) are ignored in `.cargo/audit.toml`, any other advisory still fails the build. egui-winit is vendored with one change, so the bridge does not bring winit's X11 backend. The CLI is named as a text-only alternative. |
 | 2026-12-13 | Modern layout (version 1.5.4): Escape in the search goes back to the view the search started from, with the typing focus in the open conversation (before, the focus stayed lost). New interface tests: drafts stay with their conversation across switches and a lost connection; a message in another conversation never switches the open one and only counts there; a message in the open conversation is not counted; Enter in the search sends nothing. |
 | 2026-12-13 | Dependency updates (version 1.5.3): alsa 0.12.2 (audio-alsa), actions/checkout v7.0.1 and actions/upload-artifact v7.0.2 (pinned by commit). Dependabot no longer opens separate updates for the fuzz workspace; RustCrypto and egui crates are proposed as coordinated groups. |
 | 2026-12-13 | Dependency updates (version 1.5.2): rustls 0.23.49, rustls-native-certs 0.8.5, zeroize 1.9.2, regex 1.13.2, futures-lite 2.7.0, rcgen 0.14.12, landlock 0.4.8, oo7 0.7.3, zbus 6.5.0 (Dependabot's minor/patch group). rustls now marks its *ring* provider as lacking post-quantum key exchange; CommSCraft keeps *ring* on purpose (its servers negotiate classical ECDHE only; aws-lc-rs would add a large C library) and names the choice in one function per TLS crate. |
