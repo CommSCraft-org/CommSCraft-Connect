@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.5.3** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.5.4** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (alsa 0.12, GitHub Actions updates, version 1.5.3)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (modern layout: Escape returns from the search, focus and draft regression tests, version 1.5.4)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1013 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1017 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-13 | Modern layout (version 1.5.4): Escape in the search goes back to the view the search started from, with the typing focus in the open conversation (before, the focus stayed lost). New interface tests: drafts stay with their conversation across switches and a lost connection; a message in another conversation never switches the open one and only counts there; a message in the open conversation is not counted; Enter in the search sends nothing. |
 | 2026-12-13 | Dependency updates (version 1.5.3): alsa 0.12.2 (audio-alsa), actions/checkout v7.0.1 and actions/upload-artifact v7.0.2 (pinned by commit). Dependabot no longer opens separate updates for the fuzz workspace; RustCrypto and egui crates are proposed as coordinated groups. |
 | 2026-12-13 | Dependency updates (version 1.5.2): rustls 0.23.49, rustls-native-certs 0.8.5, zeroize 1.9.2, regex 1.13.2, futures-lite 2.7.0, rcgen 0.14.12, landlock 0.4.8, oo7 0.7.3, zbus 6.5.0 (Dependabot's minor/patch group). rustls now marks its *ring* provider as lacking post-quantum key exchange; CommSCraft keeps *ring* on purpose (its servers negotiate classical ECDHE only; aws-lc-rs would add a large C library) and names the choice in one function per TLS crate. |
 | 2026-12-13 | Security plan, phase 2 continued (version 1.5.1): every rule of `docs/security.md` has a stable ID (SR-01 … SR-80) and its regression tests, expected outcomes, negative cases and CI job in `docs/security-tests.md`; CI checks that every rule has a row and every named test exists; uncovered and partly covered rules are listed (#412). The weekly and manual fuzz runs measure line, region and function coverage of each target's own parser crates and keep a record with revision, seed and run count (#408). No change to the program. |

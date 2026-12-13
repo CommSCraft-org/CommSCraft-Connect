@@ -704,6 +704,9 @@ pub struct CommsUi {
     /// previous conversations" in the contact menu); empty for all.
     pub(crate) previous_with: String,
     pub(crate) focus_search: bool,
+    /// The view the modern layout's search was started from (typing shows the contacts view);
+    /// Escape goes back to it, with the typing focus in the open conversation.
+    pub(crate) search_return: Option<View>,
     pub(crate) drafts: BTreeMap<ConvKey, String>,
     pub(crate) focus_composer: bool,
     pub(crate) new_chat: Option<NewChat>,
@@ -858,6 +861,7 @@ impl CommsUi {
             search: String::new(),
             previous_with: String::new(),
             focus_search: false,
+            search_return: None,
             drafts: BTreeMap::new(),
             focus_composer: false,
             new_chat: None,
@@ -1711,6 +1715,10 @@ impl CommsUi {
                 self.new_chat = None;
             } else if !self.search.is_empty() {
                 self.search.clear();
+                if let Some(v) = self.search_return.take() {
+                    self.set_view(v);
+                    self.focus_composer = v == View::Chats && self.selected_conv.is_some();
+                }
             }
         }
     }

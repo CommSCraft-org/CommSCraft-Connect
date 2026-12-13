@@ -325,7 +325,8 @@ word.
 Options → General → *Interface* switches to a second interface, the **Modern layout**. The window
 structure above stays the default. The Modern layout shows everything in one window:
 
-- a top bar with the brand, the search (Ctrl+K; typing switches to the contacts) and the own
+- a top bar with the brand, the search (Ctrl+K; typing switches to the contacts, Esc goes back
+  to the view it started from, with the typing focus in the open conversation) and the own
   profile. Its menu holds the personal note, the status menu, the location and the main menu
   (*File*, *Meet now*, *Tools*, *Help*);
 - on the left a rail with *Chats*, *Contacts*, *Calls*, *Meetings*, *Rooms* (where the server
