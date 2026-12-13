@@ -6,7 +6,7 @@ Clean-room, open-source Linux client for Skype for Business Server.
 
 | | |
 |---|---|
-| Version | 1.5.4 |
+| Version | 1.5.5 |
 | Servers | Skype for Business Server 2015, 2019, Subscription Edition; Lync Server 2013 |
 | Platform | Linux, Wayland |
 | Language | Rust |
@@ -72,6 +72,7 @@ Local on the device; not counted in the parity.
 | Switch speaker and microphone during a call | call window, footer |
 | Pinned conversations | conversation list |
 | Command palette | Ctrl+Shift+P |
+| Screen readers (Orca over AT-SPI), keyboard-only use, high contrast, scaling to 200 % | desktop client; the CLI in a terminal is a text-only alternative |
 
 Local models (not bundled):
 

@@ -1,0 +1,12 @@
+# cargo audit (CI job "advisories", run with --deny warnings).
+[advisories]
+# The screen reader bridge (accesskit_unix, through eframe's `accesskit` feature) still uses
+# zbus 5. Its author merged zvariant, zvariant_derive and zbus_names into zbus 6 and therefore
+# marked the zbus 5 versions as unmaintained; these are notices, not vulnerabilities. AccessKit
+# ignores the same three. Remove these entries when accesskit_unix moves to zbus 6 (Dependabot
+# proposes the update). Any other advisory for these crates still fails the build.
+ignore = [
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0372",
+]

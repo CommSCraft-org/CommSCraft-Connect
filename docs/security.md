@@ -214,9 +214,13 @@ kept where and how it is removed).
   `Cargo.lock` against the RustSec database (`cargo audit --deny warnings`, pinned version),
   unmaintained and unsound crates included. The native FFmpeg, ALSA and Kerberos libraries are
   the build host's packages and are not covered; their patch state is the distribution's.
-  The desktop client is built without eframe's `accesskit` feature for now: its Linux adapter
-  still uses zbus 5, whose `zvariant`, `zvariant_derive` and `zbus_names` are listed as
-  unmaintained (RUSTSEC-2026-0370 … 0372); the screen reader bridge follows with zbus 6.
+  One documented exception: the screen reader bridge (eframe's `accesskit` feature, AccessKit's
+  Linux adapter) still uses zbus 5, whose `zvariant`, `zvariant_derive` and `zbus_names` are
+  listed as unmaintained (RUSTSEC-2026-0370 … 0372) because their author merged them into zbus 6.
+  These are notices, not vulnerabilities; the three IDs – and only they – are ignored in
+  `.cargo/audit.toml` until the adapter moves to zbus 6, and any other advisory for these crates
+  still fails the build. Everything else uses zbus 6. The bridge is active only while assistive
+  technology is running.
 - **Dependency updates (issue #406):** Dependabot proposes updates weekly (Mondays) as pull
   requests – Rust crates (minor and patch versions grouped, majors one by one; crates that
   only work in step come as one proposal: the RustCrypto hashes and ciphers, and the egui stack

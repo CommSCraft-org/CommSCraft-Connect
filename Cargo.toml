@@ -66,7 +66,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.5.4"
+version = "1.5.5"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/NelvinBHV/CommSCraft"
@@ -107,3 +107,6 @@ opt-level = 3
 # on Wayland) keeps drawing its child windows. See vendor/eframe/PATCH.md.
 [patch.crates-io]
 eframe = { path = "vendor/eframe" }
+# egui-winit 0.37.0 with one change: the screen reader bridge without winit's X11 backend.
+# See vendor/egui-winit/PATCH.md.
+egui-winit = { path = "vendor/egui-winit" }

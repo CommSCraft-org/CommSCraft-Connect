@@ -12,13 +12,102 @@ dependencies = [
 ]
 
 [[package]]
-name = "accesskit_consumer"
-version = "0.39.2"
+name = "accesskit_atspi_common"
+version = "0.21.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3da8f27636015191b2264ee1df681503170a632cafd832fdc1edfdd4e3a2fd3"
+checksum = "49d8189d4f4ea662799d2ecfc5274643d6c00ae0537f3b117e59cb71674ebb0a"
+dependencies = [
+ "accesskit",
+ "accesskit_consumer",
+ "atspi-common",
+ "phf",
+ "serde",
+ "zvariant",
+]
+
+[[package]]
+name = "accesskit_consumer"
+version = "0.39.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3c24cf7f7bebc256ccf27aa3a1e41a3bac8c3ceb8f6a6a61ec987f9f0fca43d"
 dependencies = [
  "accesskit",
  "hashbrown 0.17.1",
+]
+
+[[package]]
+name = "accesskit_ios"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5280724673bbfa8b30a838c013500b719392989be3b97c5a9964062c252c232"
+dependencies = [
+ "accesskit",
+ "accesskit_consumer",
+ "hashbrown 0.17.1",
+ "objc2 0.5.3",
+ "objc2-foundation 0.2.2",
+ "objc2-ui-kit 0.2.2",
+]
+
+[[package]]
+name = "accesskit_macos"
+version = "0.27.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "123828ceeec755b05255e3976cb0852993202de98a0626c97dd8d34246991f84"
+dependencies = [
+ "accesskit",
+ "accesskit_consumer",
+ "hashbrown 0.17.1",
+ "objc2 0.5.3",
+ "objc2-app-kit 0.2.2",
+ "objc2-foundation 0.2.2",
+]
+
+[[package]]
+name = "accesskit_unix"
+version = "0.24.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3306042385f495780540ed0689c8caf3b976b13a6caccda93be9b745417060e"
+dependencies = [
+ "accesskit",
+ "accesskit_atspi_common",
+ "async-channel",
+ "async-executor",
+ "async-task",
+ "atspi",
+ "futures-lite",
+ "futures-util",
+ "serde",
+ "zbus 5.19.0",
+]
+
+[[package]]
+name = "accesskit_windows"
+version = "0.35.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "498668b90da9995302a0055aaecad4756932333da2ddef6baee1c00844c430fc"
+dependencies = [
+ "accesskit",
+ "accesskit_consumer",
+ "hashbrown 0.17.1",
+ "static_assertions",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "accesskit_winit"
+version = "0.34.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cd4ab4437b520ff03088fbe48676a11e7d44a929535e64b31432c1073e48dbcc"
+dependencies = [
+ "accesskit",
+ "accesskit_ios",
+ "accesskit_macos",
+ "accesskit_unix",
+ "accesskit_windows",
+ "raw-window-handle",
+ "winit",
 ]
 
 [[package]]
@@ -179,7 +268,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -216,7 +305,7 @@ dependencies = [
  "getrandom 0.4.3",
  "serde",
  "serde_repr",
- "zbus",
+ "zbus 6.5.0",
 ]
 
 [[package]]
@@ -259,6 +348,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-broadcast"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "435a87a52755b8f27fcf321ac4f04b2802e337c8c4872923137471ec39c37532"
+dependencies = [
+ "event-listener",
+ "event-listener-strategy",
+ "futures-core",
+ "pin-project-lite",
+]
+
+[[package]]
 name = "async-channel"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -268,6 +369,20 @@ dependencies = [
  "event-listener-strategy",
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "async-executor"
+version = "1.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f426a31126c735126297bc5ea7a521263c9faff4f63ca415267ee625651c4f37"
+dependencies = [
+ "async-task",
+ "concurrent-queue",
+ "fastrand",
+ "futures-lite",
+ "pin-project-lite",
+ "slab",
 ]
 
 [[package]]
@@ -311,6 +426,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-process"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc50921ec0055cdd8a16de48773bfeec5c972598674347252c0399676be7da75"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "async-lock",
+ "async-signal",
+ "async-task",
+ "blocking",
+ "cfg-if",
+ "event-listener",
+ "futures-lite",
+ "rustix 1.1.6",
+]
+
+[[package]]
+name = "async-recursion"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f8abc12baad266b1c8cec146854c195b5864b4221d4b2ca7296a7ae82d9e451"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
+name = "async-signal"
+version = "0.2.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52b5aaafa020cf5053a01f2a60e8ff5dccf550f0f77ec54a4e47285ac2bab485"
+dependencies = [
+ "async-io",
+ "async-lock",
+ "atomic-waker",
+ "cfg-if",
+ "futures-core",
+ "futures-io",
+ "rustix 1.1.6",
+ "signal-hook-registry",
+ "slab",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "async-task"
 version = "4.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -332,6 +494,43 @@ name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
+
+[[package]]
+name = "atspi"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c77886257be21c9cd89a4ae7e64860c6f0eefca799bb79127913052bd0eefb3d"
+dependencies = [
+ "atspi-common",
+ "atspi-proxies",
+]
+
+[[package]]
+name = "atspi-common"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20c5617155740c98003016429ad13fe43ce7a77b007479350a9f8bf95a29f63d"
+dependencies = [
+ "enumflags2",
+ "serde",
+ "static_assertions",
+ "zbus 5.19.0",
+ "zbus-lockstep",
+ "zbus-lockstep-macros",
+ "zbus_names",
+ "zvariant",
+]
+
+[[package]]
+name = "atspi-proxies"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
+dependencies = [
+ "atspi-common",
+ "serde",
+ "zbus 5.19.0",
+]
 
 [[package]]
 name = "autocfg"
@@ -801,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "ashpd",
  "commscraft-abs",
@@ -839,7 +1038,7 @@ dependencies = [
  "oo7",
  "png",
  "winit",
- "zbus",
+ "zbus 6.5.0",
  "zeroize",
  "zspell",
  "zune-jpeg",
@@ -847,28 +1046,28 @@ dependencies = [
 
 [[package]]
 name = "commscraft-abs"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "commscraft-audio-alsa"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "alsa",
 ]
 
 [[package]]
 name = "commscraft-audio-devices"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "pipewire",
 ]
 
 [[package]]
 name = "commscraft-avedgea"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-xml",
  "zeroize",
@@ -876,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-call-media"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-h264uc",
  "commscraft-ice",
@@ -893,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-captions"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-gpu-infer",
  "serde_json",
@@ -904,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-cli"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -946,7 +1145,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-client"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -1002,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-conf"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-presence",
  "commscraft-sip-msg",
@@ -1011,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-discovery"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1019,36 +1218,36 @@ dependencies = [
 
 [[package]]
 name = "commscraft-dlx"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ews"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ft"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-g711"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-g722"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-gpu-infer"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-seccomp",
  "pollster",
@@ -1058,11 +1257,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-gpu-select"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-gssapi"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1072,22 +1271,22 @@ dependencies = [
 
 [[package]]
 name = "commscraft-h264uc"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-helper-ipc"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "rustix 1.1.6",
 ]
 
 [[package]]
 name = "commscraft-ice"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-ice-agent"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-ice",
  "commscraft-stun",
@@ -1095,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-im"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-sipae",
@@ -1104,7 +1303,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-media"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-g711",
  "commscraft-g722",
@@ -1116,7 +1315,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-net"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-register",
  "commscraft-sip-msg",
@@ -1131,7 +1330,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ntlm"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "hmac 0.12.1",
  "md-5 0.10.6",
@@ -1142,7 +1341,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocauthws"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-sipae",
  "commscraft-xml",
@@ -1150,7 +1349,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocer"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1158,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-presence"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1166,7 +1365,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-provisioning"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-url",
@@ -1175,18 +1374,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-qoe"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-rdp-share"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-rdp-view",
  "ironrdp-core",
@@ -1199,7 +1398,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rdp-view"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1212,7 +1411,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-register"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-identity",
@@ -1224,11 +1423,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rtp"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-screen-capture"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "ashpd",
  "futures-lite",
@@ -1237,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sdp"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -1245,7 +1444,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-seccomp"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "libc",
  "seccompiler",
@@ -1253,7 +1452,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-session"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-avedgea",
  "commscraft-conf",
@@ -1272,18 +1471,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-identity"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "sha1 0.10.7",
 ]
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-sipae"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -1293,11 +1492,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sipcomp"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-srtp"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "aes 0.8.4",
  "hmac 0.12.1",
@@ -1307,7 +1506,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-ice",
  "hmac 0.12.1",
@@ -1319,7 +1518,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tlsdsk"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1337,11 +1536,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tones"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-translate"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "serde_json",
  "tract-linalg",
@@ -1350,7 +1549,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-stun",
  "zeroize",
@@ -1358,11 +1557,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn-bwm"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-ucwa"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1371,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ui"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "egui",
  "egui_kittest",
@@ -1379,11 +1578,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-url"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "commscraft-video-effects"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "image",
  "tract-onnx",
@@ -1391,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-ffmpeg"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-h264uc",
  "ffmpeg-next",
@@ -1399,7 +1598,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-wayland"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-video-ffmpeg",
  "rustix 1.1.6",
@@ -1409,7 +1608,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-wayland-activation"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "raw-window-handle",
  "wayland-backend",
@@ -1419,14 +1618,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-xccos"
-version = "1.5.4"
+version = "1.5.5"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-xml"
-version = "1.5.4"
+version = "1.5.5"
 
 [[package]]
 name = "concurrent-queue"
@@ -1988,9 +2187,8 @@ dependencies = [
 [[package]]
 name = "egui-winit"
 version = "0.37.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4e449f4c4a2a60c7ccb4ba7fa4078417bfe1f9ddc03b5e05ce75748e33a70de"
 dependencies = [
+ "accesskit_winit",
  "arboard",
  "block2 0.6.2",
  "bytemuck",
@@ -2063,6 +2261,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
 dependencies = [
  "enumflags2_derive",
+ "serde",
 ]
 
 [[package]]
@@ -2132,7 +2331,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3916,7 +4115,7 @@ dependencies = [
  "serde_bytes",
  "sha2 0.11.1",
  "subtle",
- "zbus",
+ "zbus 6.5.0",
  "zeroize",
  "zgvariant",
 ]
@@ -3969,7 +4168,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -4054,6 +4253,49 @@ dependencies = [
  "fixedbitset",
  "hashbrown 0.15.5",
  "indexmap",
+]
+
+[[package]]
+name = "phf"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6"
+dependencies = [
+ "phf_macros",
+ "phf_shared",
+ "serde",
+]
+
+[[package]]
+name = "phf_generator"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100"
+dependencies = [
+ "fastrand",
+ "phf_shared",
+]
+
+[[package]]
+name = "phf_macros"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5fa8d0ca26d424d27630da600c6624696e7dec8bf7b3b492b383c5dc49e5e085"
+dependencies = [
+ "phf_generator",
+ "phf_shared",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "phf_shared"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
+dependencies = [
+ "siphasher",
 ]
 
 [[package]]
@@ -4671,7 +4913,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5007,6 +5249,12 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
+name = "siphasher"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
 name = "skrifa"
@@ -5351,10 +5599,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6322,7 +6570,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -6815,6 +7063,41 @@ dependencies = [
 
 [[package]]
 name = "zbus"
+version = "5.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+dependencies = [
+ "async-broadcast",
+ "async-executor",
+ "async-io",
+ "async-lock",
+ "async-process",
+ "async-recursion",
+ "async-task",
+ "async-trait",
+ "blocking",
+ "enumflags2",
+ "event-listener",
+ "futures-core",
+ "futures-lite",
+ "hex",
+ "libc",
+ "ordered-stream",
+ "rustix 1.1.6",
+ "serde",
+ "serde_repr",
+ "tracing",
+ "uds_windows",
+ "uuid",
+ "windows-sys 0.61.2",
+ "winnow",
+ "zbus_macros 5.19.0",
+ "zbus_names",
+ "zvariant",
+]
+
+[[package]]
+name = "zbus"
 version = "6.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9a7f9f5dd97fa527c1202ba1cb35d48e07f77d4de8542317c854f7aef22b0668"
@@ -6836,10 +7119,49 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow",
- "zbus_macros",
+ "zbus_macros 6.6.0",
  "zbus_utils",
  "zcheapstr",
  "zruntime",
+]
+
+[[package]]
+name = "zbus-lockstep"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6998de05217a084b7578728a9443d04ea4cd80f2a0839b8d78770b76ccd45863"
+dependencies = [
+ "zbus_xml",
+ "zvariant",
+]
+
+[[package]]
+name = "zbus-lockstep-macros"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10da05367f3a7b7553c8cdf8fa91aee6b64afebe32b51c95177957efc47ca3a0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "zbus-lockstep",
+ "zbus_xml",
+ "zvariant",
+]
+
+[[package]]
+name = "zbus_macros"
+version = "5.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+ "zbus_names",
+ "zvariant",
+ "zvariant_utils",
 ]
 
 [[package]]
@@ -6855,6 +7177,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "zbus_names"
+version = "4.3.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "812a12be4ead7a59e18ea8f047d08add0066b73bc62fc1467066a2472ae088dd"
+dependencies = [
+ "serde",
+ "winnow",
+ "zvariant",
+]
+
+[[package]]
 name = "zbus_utils"
 version = "6.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6865,6 +7198,18 @@ dependencies = [
  "serde",
  "syn 3.0.9",
  "winnow",
+]
+
+[[package]]
+name = "zbus_xml"
+version = "5.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1586c021a01ca0a9216dcd874e546382e156a5cbab5fab6cb5f10087e22682a"
+dependencies = [
+ "serde",
+ "winnow",
+ "zbus_names",
+ "zvariant",
 ]
 
 [[package]]
@@ -7003,4 +7348,45 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
+]
+
+[[package]]
+name = "zvariant"
+version = "5.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7"
+dependencies = [
+ "endi",
+ "enumflags2",
+ "serde",
+ "winnow",
+ "zcheapstr",
+ "zvariant_derive",
+ "zvariant_utils",
+]
+
+[[package]]
+name = "zvariant_derive"
+version = "5.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef2672456ba1cb54b5eaec136e63135b3c7495fb938e53b28a62e633496d486d"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+ "zvariant_utils",
+]
+
+[[package]]
+name = "zvariant_utils"
+version = "4.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 3.0.9",
+ "winnow",
 ]
