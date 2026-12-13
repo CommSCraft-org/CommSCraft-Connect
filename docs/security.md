@@ -1,11 +1,15 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (password lifecycle, offline IM at the end of a session)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (dependency updates, fuzzing on parser changes, native boundaries, data lifecycle)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
 This page lists the rules every crate follows and how each is enforced. The general rules in
 [`AGENTS.md`](../AGENTS.md) (Security, Never crash) still apply.
+
+Related pages: [`native-boundaries.md`](native-boundaries.md) (native libraries and the
+`unsafe` exceptions, checked in CI) and [`data-lifecycle.md`](data-lifecycle.md) (which data is
+kept where and how it is removed).
 
 ## Threat model (short)
 
@@ -212,7 +216,20 @@ This page lists the rules every crate follows and how each is enforced. The gene
   The desktop client is built without eframe's `accesskit` feature for now: its Linux adapter
   still uses zbus 5, whose `zvariant`, `zvariant_derive` and `zbus_names` are listed as
   unmaintained (RUSTSEC-2026-0370 … 0372); the screen reader bridge follows with zbus 6.
+- **Dependency updates (issue #406):** Dependabot proposes updates weekly (Mondays) as pull
+  requests – Rust crates of the workspace and of the fuzz harness (minor and patch versions
+  grouped, majors one by one) and the GitHub Actions, which stay pinned to a full commit SHA
+  with the version as a comment. A proposal is merged only when `ci` (tests, Clippy,
+  `cargo audit`) passes, like every other change. The native components bundled from source
+  (Kerberos in the Flatpak) are compared with their newest upstream release every week by the
+  `native-components` workflow; a newer release fails it and is updated in a pull request.
+  The FFmpeg, ALSA and Kerberos libraries of the native packages are the distribution's.
 - **Fuzzing (issue #389):** coverage-guided fuzz targets (cargo-fuzz, libFuzzer) for the parsers
   that read hostile input – SIP, SDP, XML, STUN/MS-TURN, RTP/RTCP and MS-PSOM – in `fuzz/`; the
-  workflow `fuzz` runs each for ten minutes every week and for a minute when the targets change,
-  on free runners only, and keeps a crashing input as an artifact.
+  workflow `fuzz` runs each for ten minutes every week and keeps a crashing input as an
+  artifact. A pull request runs, for a minute each, the targets whose parser crate or one of its
+  path dependencies it changes (issue #409; `scripts/fuzz_select.py` reads the mapping from
+  `cargo metadata`, so it follows the code: `sip` ← sip-msg; `sdp` ← sdp, sip-msg, sipae, ntlm;
+  `xml`; `stun` ← stun, ice; `rtp`; `psom`), and all six when the harness, the workflow or the
+  workspace manifests change. Budget: about five minutes per selected target (build and run),
+  at most 30; the jobs run in parallel on free runners only.

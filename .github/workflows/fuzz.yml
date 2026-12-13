@@ -1,7 +1,9 @@
 # Coverage-guided fuzzing of the parsers that read hostile input (issue #389), on standard
 # GitHub-hosted runners only (no runners or services that cause costs). Weekly ten minutes per
-# target; a change to the fuzz targets runs each one for a minute. A crash fails the job and
-# keeps the input as an artifact.
+# target; a pull request runs each target whose parser crates (or their path dependencies) it
+# changes for a minute – all of them when the harness, the workflow or the workspace manifests
+# change (scripts/fuzz_select.py, issue #409). A crash fails the job and keeps the input as an
+# artifact.
 name: fuzz
 
 on:
@@ -9,7 +11,6 @@ on:
     - cron: "17 3 * * 0"
   workflow_dispatch:
   pull_request:
-    paths: ["fuzz/**", ".github/workflows/fuzz.yml"]
 
 permissions:
   contents: read
@@ -19,13 +20,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which targets run: on a pull request those its changes touch, otherwise all six.
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.pick.outputs.targets }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            targets=$(git diff --name-only "$BASE" "$HEAD" | python3 -I scripts/fuzz_select.py)
+          else
+            targets='["sip","sdp","xml","stun","rtp","psom"]'
+          fi
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+          echo "fuzz targets: $targets"
+
   fuzz:
+    needs: select
+    if: needs.select.outputs.targets != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        target: [sip, sdp, xml, stun, rtp, psom]
+        target: ${{ fromJSON(needs.select.outputs.targets) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

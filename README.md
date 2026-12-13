@@ -6,7 +6,7 @@ Clean-room, open-source Linux client for Skype for Business Server.
 
 | | |
 |---|---|
-| Version | 1.4.9 |
+| Version | 1.5.0 |
 | Servers | Skype for Business Server 2015, 2019, Subscription Edition; Lync Server 2013 |
 | Platform | Linux, Wayland |
 | Language | Rust |
@@ -134,6 +134,8 @@ cargo build --release
 | [`docs/ui/README.md`](docs/ui/README.md) | desktop interface, screenshots |
 | [`docs/security.md`](docs/security.md) | threat model, rules per crate |
 | [`SECURITY.md`](SECURITY.md) | reporting a vulnerability privately, supported versions |
+| [`docs/data-lifecycle.md`](docs/data-lifecycle.md) | which data is kept where, and how it is removed |
+| [`docs/native-boundaries.md`](docs/native-boundaries.md) | native libraries and `unsafe` exceptions |
 | [`docs/architecture.md`](docs/architecture.md) | layers, crates |
 | [`docs/interop-tests.md`](docs/interop-tests.md) | owner test cases against real servers |
 | [`docs/protocol/`](docs/protocol/) | protocol analysis, evidence, sources |

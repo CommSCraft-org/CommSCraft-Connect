@@ -36,8 +36,9 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
 6. **Provenance check:** every package is downloaded again from the release and verified with
    `gh attestation verify FILE -R NelvinBHV/CommSCraft --source-ref refs/tags/v‹version›`
    (repository, workflow and tag of the build); a package that fails stops the procedure and
-   the release is withdrawn. `components.txt` and `SHA256SUMS.txt` carry no attestation of
-   their own.
+   the release is withdrawn. The result per package (name, start of its SHA-256, verified) is
+   added to the release notes; `components.txt` and `SHA256SUMS.txt` carry no attestation of
+   their own and are listed as such.
 
 ## Verifying a download
 Every file built for a release carries a build provenance attestation (issue #357): the
