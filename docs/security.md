@@ -1,11 +1,15 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (password lifecycle, offline IM at the end of a session)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (dependency updates, fuzzing on parser changes, native boundaries, data lifecycle)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
 This page lists the rules every crate follows and how each is enforced. The general rules in
 [`AGENTS.md`](../AGENTS.md) (Security, Never crash) still apply.
+
+Related pages: [`native-boundaries.md`](native-boundaries.md) (native libraries and the
+`unsafe` exceptions, checked in CI) and [`data-lifecycle.md`](data-lifecycle.md) (which data is
+kept where and how it is removed).
 
 ## Threat model (short)
 
@@ -47,7 +51,7 @@ This page lists the rules every crate follows and how each is enforced. The gene
 | UCWA tokens | The OAuth access token and the `Authorization` value built from it are wiped from memory when dropped (`zeroize`); the token type is not `Clone`; the parsed copies of the token answer are wiped too; never printed (`Debug` shows only the lifetime). | `ucwa` |
 | Notification area icon | Registered with the connection's unique bus name (no well-known name owned; the Flatpak may only talk to `org.kde.StatusNotifierWatcher`); only fixed menu IDs are acted on, other bus input is ignored; the menu and tool tip carry the own status only, no contact data; the menu's actions run in a thread of their own (a covered window draws no frames), quitting signs out. | `apps/commscraft` (`tray`) |
 | Flatpak devices | The Flatpak gets only the GPU (`--device=dri`, VA-API); the camera comes through the desktop's Camera portal as a PipeWire stream (the desktop asks the user, the sandbox sees no `/dev/video*`); frames are size-checked and taken as uncompressed YUYV into a bounded queue. Outside the Flatpak V4L2 is used, the portal when that fails. | `screen-capture`, `client::video_call`, `packaging/flatpak` |
-| Native components | Rust crates: RustSec advisories in CI. MIT Kerberos is built from a pinned, checksum-verified source whose signature is checked on update; a weekly check fails when upstream has a newer release. The Flatpak runtime (with FFmpeg, ALSA) and the FFmpeg extension come from Flathub and receive its security updates; each release lists their exact builds (`components.txt`). | `packaging/flatpak`, `scripts/check_native_components.py` |
+| Native components | Rust crates: RustSec advisories in CI. MIT Kerberos is built from a pinned, checksum-verified source whose signature is checked on update; a weekly check fails when upstream has a newer release. The Flatpak runtime (with FFmpeg, ALSA) and the FFmpeg extension come from Flathub and receive its security updates; each release lists their exact builds (`components.txt`) and carries a CycloneDX SBOM of the Rust crates per program (issue #407), both attested with the packages. | `packaging/flatpak`, `scripts/check_native_components.py` |
 | Strict HTTP | Autodiscover GET over the verified TLS client, `Connection: close`, bounded response, Content-Length and chunked parsed strictly and never both, a response ends exactly where its framing says (last chunk, trailer section and final CRLF read; surplus octets refused, so a kept-alive connection never starts mid-stream – issue #42), one size bound on every layer (256 KiB unless the caller names a larger one, e.g. 64 MiB for an address book file; head 256 KiB), a response parsed only once its framing says it is complete so the work grows linearly (issue #130), the whole exchange ends by a deadline of five times the connection timeout however slowly the peer trickles (issue #210), no cookies, no credentials; redirects decided by `discovery` | `net::http` |
 | Verified TLS | rustls (ring), TLS 1.2/1.3 only, forward-secret AEAD suites; system trust store plus an optional enterprise CA file; host name from discovery, never an IP; no option to switch verification off; timeouts on connect/read/write | `net` |
 | OS randomness, fail closed | `OsRandom` checks the OS CSPRNG at start; a later failure aborts the process instead of continuing with predictable values | `net` |
@@ -212,7 +216,20 @@ This page lists the rules every crate follows and how each is enforced. The gene
   The desktop client is built without eframe's `accesskit` feature for now: its Linux adapter
   still uses zbus 5, whose `zvariant`, `zvariant_derive` and `zbus_names` are listed as
   unmaintained (RUSTSEC-2026-0370 … 0372); the screen reader bridge follows with zbus 6.
+- **Dependency updates (issue #406):** Dependabot proposes updates weekly (Mondays) as pull
+  requests – Rust crates of the workspace and of the fuzz harness (minor and patch versions
+  grouped, majors one by one) and the GitHub Actions, which stay pinned to a full commit SHA
+  with the version as a comment. A proposal is merged only when `ci` (tests, Clippy,
+  `cargo audit`) passes, like every other change. The native components bundled from source
+  (Kerberos in the Flatpak) are compared with their newest upstream release every week by the
+  `native-components` workflow; a newer release fails it and is updated in a pull request.
+  The FFmpeg, ALSA and Kerberos libraries of the native packages are the distribution's.
 - **Fuzzing (issue #389):** coverage-guided fuzz targets (cargo-fuzz, libFuzzer) for the parsers
   that read hostile input – SIP, SDP, XML, STUN/MS-TURN, RTP/RTCP and MS-PSOM – in `fuzz/`; the
-  workflow `fuzz` runs each for ten minutes every week and for a minute when the targets change,
-  on free runners only, and keeps a crashing input as an artifact.
+  workflow `fuzz` runs each for ten minutes every week and keeps a crashing input as an
+  artifact. A pull request runs, for a minute each, the targets whose parser crate or one of its
+  path dependencies it changes (issue #409; `scripts/fuzz_select.py` reads the mapping from
+  `cargo metadata`, so it follows the code: `sip` ← sip-msg; `sdp` ← sdp, sip-msg, sipae, ntlm;
+  `xml`; `stun` ← stun, ice; `rtp`; `psom`), and all six when the harness, the workflow or the
+  workspace manifests change. Budget: about five minutes per selected target (build and run),
+  at most 30; the jobs run in parallel on free runners only.

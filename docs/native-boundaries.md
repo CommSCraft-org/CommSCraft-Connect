@@ -1,0 +1,48 @@
+# Native interfaces and `unsafe` boundaries
+
+> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-13 · **Change:** new (issue #410)
+
+The workspace forbids `unsafe` code (`unsafe_code = "forbid"` in `Cargo.toml`). This page lists
+every place where CommSCraft still reaches native code: the two reviewed exceptions with
+`unsafe` code of our own, and the native libraries linked through third-party bindings. The
+security rules for each are in [`security.md`](security.md); the review owner of every row is
+the maintainer.
+
+**Keeping it current:** the CI job `docs` runs `scripts/check_native_boundaries.py`, which fails
+when a file allows `unsafe_code`, a crate relaxes the workspace's `forbid`, or `Cargo.lock` gains
+a `-sys` crate that is not named on this page. Update this page in the same pull request – also
+when a binding, the linked library or its isolation changes.
+
+## `unsafe` code of our own
+
+| Location | Native library | What it does | Ownership and lifetime assumptions | Isolation | Tests |
+|---|---|---|---|---|---|
+| `crates/video-ffmpeg/src/hw.rs` (crate denies, module allows) | FFmpeg (`libavcodec`, `libavutil`) through `ffmpeg-sys-next`, VA-API driver | VA-API device and surface pool for H.264 encoding and decoding, DMA-BUF export of decoded surfaces | Pointers only from FFmpeg's own allocators, checked for null; reference-counted buffers released exactly once in `Drop`; return codes checked before use; no pointer leaves the module | Received video is decoded in the sandboxed helper process (Landlock, seccomp allow list, no network) | `crates/video-ffmpeg/src/tests.rs`, `crates/video-ffmpeg/tests/oversized.rs` |
+| `crates/wayland-activation/src/lib.rs` (crate denies, two items allow) | `libwayland-client` (loaded at run time, `dlopen`) through `wayland-backend` | Brings the main window to the front with an xdg-activation token | `wl_display` and `wl_surface` come from the live eframe window and are forgotten before it goes; a lock keeps them from being forgotten during the call; the token is checked before use | Runs in the desktop client (not sandboxed); input is only the token from the notification server | `crates/wayland-activation/src/lib.rs` (token checks) |
+
+## Native libraries through third-party bindings (no `unsafe` of our own)
+
+| Crate of ours | Native library | Binding | Linked | Platform | Isolation and notes |
+|---|---|---|---|---|---|
+| `video-ffmpeg` | FFmpeg (`libavcodec`, `libavformat`, `libavdevice`, `libavutil`, `libswscale`) | `ffmpeg-next` / `ffmpeg-sys-next` | dynamically, the system's | Linux | Hostile video only in the sandboxed decoder process; sizes bounded before decoding |
+| `audio-alsa` | `libasound` | `alsa` / `alsa-sys` | dynamically | Linux | Device names only from the ALSA list or checked; buffers bounded |
+| `gssapi` | `libgssapi_krb5` (MIT Kerberos or Heimdal) | `libgssapi` / `libgssapi-sys` | dynamically; the Flatpak bundles MIT Kerberos from source | Linux | Only GSSAPI calls of the MS-SIPAE sign-in; tokens bounded; the Flatpak's Kerberos is compared with upstream weekly (`native-components`) |
+| `screen-capture`, `audio-devices` | `libpipewire`, `libspa` | `pipewire` / `pipewire-sys`, `libspa-sys` | dynamically | Linux | Camera and screen frames size-checked into bounded queues |
+| `video-wayland`, `wayland-activation`, desktop client (winit) | `libwayland-client` | `wayland-backend` / `wayland-sys` | at run time (`dlopen`) | Linux | Window process of the video helper has only its compositor connection |
+| desktop client (fonts) | `libfontconfig`, `libfreetype` | `crossfont` / `yeslogic-fontconfig-sys`, `freetype-rs` / `freetype-sys` | dynamically | Linux | Only installed system fonts |
+| desktop client (keyboard) | `libxkbcommon` | `xkbcommon-dl` | at run time (`dlopen`) | Linux | – |
+| `net`, `tlsdsk`, `client` | – (C and assembly compiled into the binary) | `ring` (through rustls) | statically | all | Cryptographic primitives of TLS; covered by `cargo audit` |
+
+`-sys` crates in `Cargo.lock` that are not linked on Linux, or carry no native library:
+`clang-sys` (build time only, for the FFmpeg bindings), `linux-raw-sys` and `dirs-sys` (Rust
+system call and directory wrappers, no C library), `renderdoc-sys` (loaded by the GPU layer
+only if a RenderDoc capture tool is present), and the other platforms' `core-foundation-sys`,
+`security-framework-sys`, `objc-sys`, `windows-sys`, `jni-sys`, `jni-sys-macros`, `ndk-sys`,
+`js-sys` and `web-sys`.
+
+## Who keeps the libraries up to date
+
+The libraries linked dynamically are the distribution's packages (native packages) or the
+Flatpak runtime's; their patch state follows the distribution or runtime. The Flatpak bundles
+MIT Kerberos from source; the `native-components` workflow fails when upstream has a newer
+release. Rust bindings are updated through Dependabot and checked by `cargo audit`.

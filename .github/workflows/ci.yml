@@ -78,6 +78,8 @@ jobs:
         run: cd assets/audio && sha256sum -c --quiet SHA256SUMS.txt
       - name: Workflows cannot change the repository
         run: python3 -I scripts/check_workflows.py
+      - name: Native interfaces and unsafe exceptions are listed (docs/native-boundaries.md)
+        run: python3 -I scripts/check_native_boundaries.py
       - name: No specification documents or captures committed
         run: |
           if git ls-files | grep -i -E '\.(pdf|pcap|pcapng|etl|docx?)$'; then
