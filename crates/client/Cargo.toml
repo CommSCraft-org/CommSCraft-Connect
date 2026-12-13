@@ -54,7 +54,7 @@ commscraft-gpu-select = { path = "../gpu-select" }
 commscraft-seccomp = { path = "../seccomp" }
 commscraft-gpu-infer = { path = "../gpu-infer" }
 # The kernel's sandbox (Landlock) for the video window process.
-landlock = "=0.4.7"
+landlock = "=0.4.8"
 # Its system call filter (seccomp-BPF, pure Rust, no libseccomp) and the system call numbers.
 seccompiler = "=0.5.0"
 libc = "0.2"

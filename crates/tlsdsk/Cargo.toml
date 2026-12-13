@@ -29,4 +29,4 @@ workspace = true
 
 [dev-dependencies]
 # Tests only: a CA, the server certificate and the user certificate from our request.
-rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring", "x509-parser"] }
+rcgen = { version = "=0.14.12", default-features = false, features = ["crypto", "ring", "x509-parser"] }

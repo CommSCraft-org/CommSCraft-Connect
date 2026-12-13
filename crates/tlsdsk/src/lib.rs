@@ -345,7 +345,7 @@ impl Handshake {
         roots: Arc<RootCertStore>,
     ) -> Result<Self, String> {
         let lifetime = identity.remaining();
-        let mut provider = rustls::crypto::ring::default_provider();
+        let mut provider = crypto_provider();
         // TLS 1.2 suites with SHA-256 only (AE-27, K-AE-3).
         provider.cipher_suites.retain(|s| {
             matches!(
@@ -457,6 +457,19 @@ impl Mic for TlsDskMic {
         hmac_sha256(&self.server[..], buffer)
             .is_ok_and(|e| e.len() == token.len() && bool::from(e.ct_eq(token)))
     }
+}
+
+/// The TLS crypto provider: rustls on *ring*.
+///
+/// rustls 0.23.48 deprecates `ring::default_provider` because *ring* offers no post-quantum key
+/// exchange (X25519MLKEM768), which rustls offers only with aws-lc-rs. Kept deliberately: the
+/// servers this client talks to (Skype for Business Server, Exchange, their reverse proxies)
+/// negotiate classical ECDHE only, so a hybrid group would not be used, and aws-lc-rs would bring
+/// a large C library across the native boundary (`docs/native-boundaries.md`). Revisit when the
+/// servers offer it (`docs/security.md`, Verified TLS).
+#[allow(deprecated)]
+pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
 
 #[cfg(test)]

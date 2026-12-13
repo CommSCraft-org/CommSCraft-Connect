@@ -107,7 +107,7 @@ impl TlsClient {
         if roots.is_empty() {
             return Err(NetError::NoTrustAnchors);
         }
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(crypto_provider());
         let roots = Arc::new(roots);
         let config = ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
@@ -510,6 +510,19 @@ impl commscraft_register::Random for OsRandom {
             std::process::abort();
         }
     }
+}
+
+/// The TLS crypto provider: rustls on *ring*.
+///
+/// rustls 0.23.48 deprecates `ring::default_provider` because *ring* offers no post-quantum key
+/// exchange (X25519MLKEM768), which rustls offers only with aws-lc-rs. Kept deliberately: the
+/// servers this client talks to (Skype for Business Server, Exchange, their reverse proxies)
+/// negotiate classical ECDHE only, so a hybrid group would not be used, and aws-lc-rs would bring
+/// a large C library across the native boundary (`docs/native-boundaries.md`). Revisit when the
+/// servers offer it (`docs/security.md`, Verified TLS).
+#[allow(deprecated)]
+pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
 
 #[cfg(test)]

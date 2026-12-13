@@ -63,7 +63,7 @@ fn handshake_and_signing_keys() {
     let mut roots = RootCertStore::empty();
     roots.add(p.ca.der().clone()).unwrap();
     let roots = Arc::new(roots);
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::crypto_provider());
     let verifier = WebPkiClientVerifier::builder_with_provider(roots.clone(), provider.clone())
         .build()
         .unwrap();
@@ -126,7 +126,7 @@ fn wrong_server_name_is_refused() {
     let mut roots = RootCertStore::empty();
     roots.add(p.ca.der().clone()).unwrap();
     let roots = Arc::new(roots);
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::crypto_provider());
     let server_config = ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS12])
         .unwrap()
