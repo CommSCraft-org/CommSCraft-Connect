@@ -304,6 +304,12 @@ pub const MAX_CREATIONS: usize = 4;
 /// Size of one data group written to the upload stream (design; the document sets none).
 pub const DATA_GROUP: usize = 32 * 1024;
 
+/// Our object id for an id in the server's operations (its negation, as everywhere in this
+/// client); i64::MIN has none and is refused instead of overflowing (found by fuzzing).
+fn ours(server_id: i64) -> Result<i64, Error> {
+    server_id.checked_neg().ok_or(Error::Overflow)
+}
+
 fn call(proxy: i64, method: u8, params: Vec<u8>) -> Op {
     Op::Call {
         proxy,
@@ -718,9 +724,9 @@ impl Client {
             return Err(Error::BadFrame);
         }
         match op {
-            Op::Connect { parent, part, hash } => self.on_connect(-*parent, part, *hash),
+            Op::Connect { parent, part, hash } => self.on_connect(ours(*parent)?, part, *hash),
             Op::Close { proxy } => {
-                let id = -*proxy;
+                let id = ours(*proxy)?;
                 if let Some(o) = self.objects.remove(&id) {
                     if o.kind == Kind::Content {
                         if let Some(c) = o.content.and_then(|c| self.contents.get_mut(&c)) {
@@ -735,7 +741,7 @@ impl Client {
                 proxy,
                 method,
                 params,
-            } => self.on_call(-*proxy, *method, params, events),
+            } => self.on_call(ours(*proxy)?, *method, params, events),
         }
     }
 

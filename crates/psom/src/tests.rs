@@ -360,6 +360,30 @@ mod client_flow {
         assert_eq!(c.negotiated(Kind::ContentManager), Some(10));
     }
 
+    /// Regression (fuzzing): an object id of i64::MIN in a server operation has no negation; the
+    /// client refuses it instead of overflowing.
+    #[test]
+    fn an_object_id_without_negation_is_refused() {
+        for op in [
+            Op::Call {
+                proxy: i64::MIN,
+                method: 1,
+                params: Vec::new(),
+            },
+            Op::Close { proxy: i64::MIN },
+            Op::Connect {
+                parent: i64::MIN,
+                part: "contentManager".into(),
+                hash: 0,
+            },
+        ] {
+            let mut c = connected();
+            let mut s = hex("04 00 00 00 02");
+            s.extend(rpc(&op));
+            assert_eq!(c.on_bytes(&s, 0), Err(Error::Overflow), "{op:?}");
+        }
+    }
+
     /// §4.3 (p. 97): SetChannel 2, cSetUrlBase, Connect ContentUserManager and cMeetingReady
     /// from the example bytes; then content, its extension and a poll with a vote.
     #[test]
