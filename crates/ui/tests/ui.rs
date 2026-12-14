@@ -4076,6 +4076,14 @@ fn the_dark_theme_is_used_when_chosen_or_when_the_desktop_is_dark() {
     h.state_mut().ui.prefs.theme = commscraft_ui::theme::Choice::Light;
     h.run();
     assert!(!commscraft_ui::theme::is_dark(&h.state().ui.palette()));
+    // "As the system": the desktop's preference as the app read it from the portal.
+    h.state_mut().ui.prefs.theme = commscraft_ui::theme::Choice::System;
+    h.state_mut().ui.desktop_dark = Some(true);
+    h.run();
+    assert!(commscraft_ui::theme::is_dark(&h.state().ui.palette()));
+    h.state_mut().ui.desktop_dark = Some(false);
+    h.run();
+    assert!(!commscraft_ui::theme::is_dark(&h.state().ui.palette()));
 }
 
 #[test]

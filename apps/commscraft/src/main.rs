@@ -6,6 +6,7 @@
 //! quits (used for the documentation screenshots). `--commands FILE` follows a file of test
 //! commands (`script.rs`) that trigger the same actions as the interface.
 
+mod appearance;
 mod desktop;
 mod emoticon_images;
 mod fonts;
@@ -359,6 +360,8 @@ pub(crate) struct DesktopApp {
     screenshot_after: u64,
     /// The desktop session's idle time (status automation).
     idle: Option<idle::Idle>,
+    /// The desktop's colour scheme (asked once "as the system" is chosen).
+    appearance: Option<appearance::Appearance>,
     /// The desktop's global shortcuts while the user wants them (MCE-06).
     global_keys: Option<global_keys::GlobalKeys>,
     /// The sound devices as read again every few seconds (plugged in or out; MCE-05).
@@ -1509,6 +1512,12 @@ impl eframe::App for DesktopApp {
             self.worker_done = false;
             self.worker = None;
         }
+        if self.ui.prefs.theme == commscraft_ui::theme::Choice::System {
+            let a = self
+                .appearance
+                .get_or_insert_with(appearance::Appearance::start);
+            self.ui.desktop_dark = a.dark();
+        }
         let intents = self.ui.show(ui, now());
         for i in intents {
             self.handle(i);
@@ -1632,10 +1641,20 @@ fn main() {
     // the run takes screenshots.
     let restore = !args.size_given && args.screenshot.is_none() && !args.demo;
     let saved = restore.then(prefs::load);
-    let size = saved
-        .as_ref()
-        .and_then(|p| p.window_size)
-        .unwrap_or([args.size.0, args.size.1]);
+    // Without a kept size the modern layout starts wide enough for its columns.
+    let modern = args
+        .layout
+        .or(saved.as_ref().map(|p| p.modern_layout))
+        .unwrap_or(false);
+    let first = if modern && !args.size_given {
+        [
+            commscraft_ui::app::MODERN_SIZE.x,
+            commscraft_ui::app::MODERN_SIZE.y,
+        ]
+    } else {
+        [args.size.0, args.size.1]
+    };
+    let size = saved.as_ref().and_then(|p| p.window_size).unwrap_or(first);
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("CommSCraft")
         .with_app_id("commscraft")
@@ -1745,6 +1764,7 @@ fn main() {
             started: std::time::Instant::now(),
             screenshot_after: args.screenshot_after,
             idle: None,
+            appearance: None,
             global_keys: None,
             devices_rx: None,
             machine: commscraft_presence::MachineActivity::Active,
