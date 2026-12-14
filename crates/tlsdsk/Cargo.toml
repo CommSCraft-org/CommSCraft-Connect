@@ -16,7 +16,7 @@ ring = "=0.17.14"
 # Only to generate the RSA key pair (ring cannot); no private key operation runs in it.
 rsa = { version = "=0.10.0", default-features = false, features = ["std", "encoding", "getrandom"] }
 # The operating system's random source for the key generation.
-getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+getrandom = { version = "=0.4.4", features = ["sys_rng"] }
 hmac.workspace = true
 sha2.workspace = true
 subtle.workspace = true

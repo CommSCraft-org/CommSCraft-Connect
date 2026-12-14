@@ -419,7 +419,13 @@ pub fn round(
     let inner = rect.shrink(size * 0.28);
     if filled {
         p.circle_filled(rect.center(), r, colour);
-        draw(p, inner, icon, Color32::WHITE);
+        // White on the dark fills of the light theme, dark on the light fills of the dark one.
+        let glyph = if crate::theme::luminance(colour) > 0.4 {
+            Color32::from_rgb(0x0B, 0x14, 0x24)
+        } else {
+            Color32::WHITE
+        };
+        draw(p, inner, icon, glyph);
     } else {
         p.circle_stroke(rect.center(), r, Stroke::new(1.2, colour));
         draw(p, inner, icon, colour);

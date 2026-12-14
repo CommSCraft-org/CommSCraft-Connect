@@ -1,6 +1,6 @@
 # Desktop interface
 
-> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-06 · **Change:** minor (English screenshots)
+> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-14 · **Change:** minor (display modes, search in a conversation, diagnostics)
 
 The Linux desktop client `commscraft` (`apps/commscraft`) puts an egui interface on top of the
 session engine. The interface lives in its own crate, `commscraft-ui` (`crates/ui`): theme, view
@@ -338,6 +338,17 @@ structure above stays the default. The Modern layout shows everything in one win
 - on the right, beside a 1:1 conversation and in a wide enough window, the other person's card
   (it can be hidden).
 
+Options → General → *Appearance* sets how the Modern layout looks, kept locally:
+
+- the colour scheme: light (the default), dark, or as the desktop says (the desktop's light or
+  dark preference, followed while running). The high-contrast setting has a dark variant; every
+  palette is tested for WCAG contrast (text at least 4.5:1, status marks 3:1);
+- the rail: icons only (a narrower rail; the names stay the tooltip and the screen reader's
+  label), icons with names, or names only;
+- compact lists: the same two lines per row with smaller pictures and less space;
+- the widths of the list and the card on the right: dragged at their edge (within fixed bounds),
+  kept when the pointer is let go; *Reset column widths* goes back to the defaults.
+
 Every function of the window structure is reachable in both interfaces. The windows of their own
 (conversation, call, card, options) open in the main panel; only the About window stays separate.
 `--layout modern|windows` chooses the interface for one run (screenshots, tests).
@@ -364,15 +375,30 @@ Every function of the window structure is reachable in both interfaces. The wind
   conversations, calls, meetings, rooms) is one Tab stop: the arrow keys move along its rows, Home
   and End go to its ends, Left closes and Right opens a group, and Tab returning to the list comes
   back to the row last used. F6 (Shift+F6 backwards) moves between the regions of the main window:
-  personal note, status, tabs or rail, search, list. Drafts are kept per
+  personal note, status, tabs or rail, search, list. Ctrl+F in an open conversation searches its
+  messages on this device (case ignored): the hits are outlined, the current one stronger and
+  scrolled into view, with "n of m"; Enter and Shift+Enter or the buttons go to the next and the
+  previous hit, Esc closes. Nothing is fetched from the server for it. Drafts are kept per
   conversation; each conversation keeps its scroll position and only follows new messages while it
   is at the bottom.
+
+## Diagnostics
+
+Options → *Diagnostics* is a read-only overview: the connection and sign-in, each service the
+server offers (presence, chat, address book search, calls, video, meetings and their content,
+rooms, Exchange history, offline messages, file transfer) and the devices found (speakers,
+microphones, cameras). Each part is judged on its own: a sign-in says nothing about media or
+Exchange. The states *OK*, *Checking*, *Degraded*, *Disturbed*, *Not available* and *Not
+checked* stay apart and are shown as a word next to the mark, never by colour alone. Only what
+the client has observed is shown; where nothing was reported it says *Cause unknown*. Nothing is
+sent, fetched, changed or repaired from there, and there is no export yet.
 
 ## Local preferences
 
 `~/.config/CommSCraft/desktop.conf` (mode 0600, written atomically) keeps favourites (SIP
 addresses, group titles, chat rooms) and the settings of the options window (language, display,
-contact list, alerts, sounds, the camera device file, meetings). No chat content, presence or
+contact list, alerts, sounds, the camera device file, meetings; the colour scheme, the rail, the
+column widths and compact lists). No chat content, presence or
 password is ever written there; the file is read bounded (64 KiB, 500 favourites) and malformed
 lines are skipped. The demo and screenshot runs never read or write it.
 

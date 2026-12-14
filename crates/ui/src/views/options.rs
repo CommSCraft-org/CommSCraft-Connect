@@ -15,7 +15,7 @@ pub const VIDEO: usize = 9;
 /// Call forwarding (to contacts only).
 pub const FORWARDING: usize = 10;
 
-fn areas(t: &Texts) -> [&'static str; 14] {
+fn areas(t: &Texts) -> [&'static str; 15] {
     [
         t.opt_general,
         t.opt_personal,
@@ -31,6 +31,7 @@ fn areas(t: &Texts) -> [&'static str; 14] {
         t.opt_files,
         t.opt_recording,
         t.opt_meetings,
+        t.opt_diagnostics,
     ]
 }
 
@@ -67,6 +68,12 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     }
                     if let Some(p) = app.prefs_draft.take() {
                         let lang_changed = p.lang != app.prefs.lang;
+                        // Reset widths: new panel ids, so egui forgets the dragged ones.
+                        if (p.list_width, p.context_width)
+                            != (app.prefs.list_width, app.prefs.context_width)
+                        {
+                            app.columns_reset = app.columns_reset.wrapping_add(1);
+                        }
                         app.prefs = p;
                         if lang_changed {
                             app.t = app.prefs.lang.texts();
@@ -89,7 +96,7 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     for (i, a) in areas(t).iter().enumerate() {
                         let on = app.options_page == i;
                         let text = egui::RichText::new(*a).color(if on {
-                            egui::Color32::WHITE
+                            pal.on_primary
                         } else {
                             pal.ink
                         });
@@ -140,6 +147,9 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     preview.as_ref(),
                 );
                 app.prefs_draft = Some(p);
+                if page == 14 {
+                    crate::views::diagnostics::show(app, ui, pal);
+                }
                 if page == 8 {
                     audio_test(app, ui, pal);
                     if let Some(p) = app.prefs_draft.as_mut() {
@@ -673,6 +683,31 @@ fn page_ui(
                 ui.radio_value(&mut p.modern_layout, true, t.opt_layout_modern);
                 note(ui, pal, t.opt_layout_body);
             });
+            group(ui, pal, t.opt_theme, |ui| {
+                use crate::theme::Choice;
+                ui.radio_value(&mut p.theme, Choice::Light, t.opt_theme_light);
+                ui.radio_value(&mut p.theme, Choice::Dark, t.opt_theme_dark);
+                ui.radio_value(&mut p.theme, Choice::System, t.opt_theme_system);
+            });
+            group(ui, pal, t.opt_rail, |ui| {
+                use crate::app::RailLabels;
+                ui.radio_value(&mut p.rail_labels, RailLabels::Icons, t.opt_rail_icons);
+                ui.radio_value(
+                    &mut p.rail_labels,
+                    RailLabels::IconsText,
+                    t.opt_rail_icons_text,
+                );
+                ui.radio_value(&mut p.rail_labels, RailLabels::Text, t.opt_rail_text);
+                ui.checkbox(&mut p.dense_lists, t.opt_dense_lists);
+                let custom = p.list_width.is_some() || p.context_width.is_some();
+                if ui
+                    .add_enabled(custom, egui::Button::new(t.opt_reset_columns))
+                    .clicked()
+                {
+                    p.list_width = None;
+                    p.context_width = None;
+                }
+            });
             group(ui, pal, t.opt_language, |ui| {
                 ui.radio_value(&mut p.lang, Lang::De, "Deutsch");
                 ui.radio_value(&mut p.lang, Lang::En, "English");
@@ -894,7 +929,7 @@ fn page_ui(
         12 => group(ui, pal, t.opt_recording, |ui| {
             note(ui, pal, t.opt_recording_body)
         }),
-        _ => group(ui, pal, t.opt_meetings, |ui| {
+        13 => group(ui, pal, t.opt_meetings, |ui| {
             ui.checkbox(&mut p.meeting_participants, t.opt_meeting_participants);
             ui.add_space(4.0);
             ui.label(t.opt_meeting_audio);
@@ -911,5 +946,7 @@ fn page_ui(
                 p.meeting_audio_join = how == 1;
             }
         }),
+        // The diagnostics are drawn by `diagnostics::show`.
+        _ => {}
     }
 }

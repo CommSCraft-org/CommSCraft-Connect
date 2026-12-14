@@ -65,10 +65,95 @@ pub const HIGH_CONTRAST: Palette = Palette {
     ..LIGHT
 };
 
+/// Dark: light text on slate, the accent lightened so it stays readable as text and as a fill
+/// with dark text on it.
+pub const DARK: Palette = Palette {
+    primary: hex(0x8AB4FF),
+    primary_hover: hex(0xA9C8FF),
+    primary_soft: hex(0x1F3557),
+    message_outgoing: hex(0x1E3252),
+    message_incoming: hex(0x222B38),
+    ink: hex(0xE6EDF7),
+    muted: hex(0xAAB7C9),
+    quiet: hex(0x7D8BA1),
+    surface: hex(0x151B25),
+    surface_subtle: hex(0x1B2330),
+    navigation_bg: hex(0x11161F),
+    border: hex(0x344256),
+    success: hex(0x3CC48F),
+    success_text: hex(0x62D6A6),
+    warning: hex(0xE2A84E),
+    error: hex(0xF2848E),
+    on_primary: hex(0x0B1424),
+    oof: hex(0xE58BCB),
+};
+
+/// Dark with high contrast: text and lines brighter.
+pub const DARK_HIGH_CONTRAST: Palette = Palette {
+    ink: hex(0xF8FAFC),
+    muted: hex(0xD0DAE6),
+    quiet: hex(0xA7B4C6),
+    border: hex(0x8A9AB0),
+    ..DARK
+};
+
+/// The theme the user chose: light (the default, as the Windows client), dark, or the one the
+/// desktop reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Choice {
+    #[default]
+    Light,
+    Dark,
+    System,
+}
+
+impl Choice {
+    /// The name in the preferences file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        }
+    }
+
+    pub fn from_key(v: &str) -> Option<Self> {
+        [Self::Light, Self::Dark, Self::System]
+            .into_iter()
+            .find(|c| c.key() == v)
+    }
+
+    /// Whether the interface is dark, given what the desktop reports (`None`: unknown).
+    pub fn is_dark(self, system_dark: Option<bool>) -> bool {
+        match self {
+            Self::Light => false,
+            Self::Dark => true,
+            Self::System => system_dark.unwrap_or(false),
+        }
+    }
+}
+
+/// The palette for a theme and the contrast setting.
+pub fn palette(dark: bool, high_contrast: bool) -> Palette {
+    match (dark, high_contrast) {
+        (false, false) => LIGHT,
+        (false, true) => HIGH_CONTRAST,
+        (true, false) => DARK,
+        (true, true) => DARK_HIGH_CONTRAST,
+    }
+}
+
+/// Whether a palette is a dark one (its surface darker than mid grey).
+pub fn is_dark(p: &Palette) -> bool {
+    luminance(p.surface) < 0.2
+}
+
 /// Layout measures in points (egui scales them with the display).
 pub mod size {
     pub const TOPBAR: f32 = 66.0;
     pub const RAIL: f32 = 92.0;
+    /// The rail with icons only.
+    pub const RAIL_ICONS: f32 = 68.0;
     pub const LIST: f32 = 300.0;
     pub const CONTEXT: f32 = 290.0;
     pub const STATUSBAR: f32 = 28.0;
@@ -117,7 +202,11 @@ pub fn contrast(a: Color32, b: Color32) -> f64 {
 
 /// Applies the palette to egui's style: light theme, visible focus, 8 px spacing.
 pub fn apply(ctx: &egui::Context, p: &Palette) {
-    let mut v = Visuals::light();
+    let mut v = if is_dark(p) {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
     v.override_text_color = Some(p.ink);
     v.panel_fill = p.surface;
     v.window_fill = p.surface;
@@ -197,7 +286,7 @@ mod tests {
     /// Normal-size text needs at least 4.5:1 on the surfaces it is drawn on.
     #[test]
     fn text_contrast_is_at_least_aa() {
-        for p in [LIGHT, HIGH_CONTRAST] {
+        for p in [LIGHT, HIGH_CONTRAST, DARK, DARK_HIGH_CONTRAST] {
             for bg in [
                 p.surface,
                 p.surface_subtle,
@@ -218,13 +307,29 @@ mod tests {
     /// Status colours are used as text (labels with words, never colour alone).
     #[test]
     fn status_colours_are_readable_as_text() {
-        assert!(contrast(LIGHT.success_text, LIGHT.surface) >= 4.5);
-        assert!(contrast(LIGHT.success_text, LIGHT.primary_soft) >= 4.5);
-        assert!(contrast(LIGHT.error, LIGHT.surface) >= 4.5);
-        // Status dots (non-text graphics) need 3:1; they always come with a word.
-        for c in [LIGHT.success, LIGHT.warning, LIGHT.error] {
-            assert!(contrast(c, LIGHT.surface_subtle) >= 3.0);
+        for p in [LIGHT, DARK] {
+            assert!(contrast(p.success_text, p.surface) >= 4.5);
+            assert!(contrast(p.success_text, p.primary_soft) >= 4.5);
+            assert!(contrast(p.error, p.surface) >= 4.5);
+            // Status dots (non-text graphics) need 3:1; they always come with a word.
+            for c in [p.success, p.warning, p.error] {
+                assert!(contrast(c, p.surface_subtle) >= 3.0);
+            }
         }
+    }
+
+    #[test]
+    fn the_theme_choice_follows_the_desktop_only_when_asked() {
+        assert!(!Choice::Light.is_dark(Some(true)));
+        assert!(Choice::Dark.is_dark(Some(false)));
+        assert!(Choice::System.is_dark(Some(true)));
+        assert!(!Choice::System.is_dark(None), "unknown: light");
+        assert!(is_dark(&palette(true, false)) && is_dark(&palette(true, true)));
+        assert!(!is_dark(&palette(false, false)) && !is_dark(&palette(false, true)));
+        for c in [Choice::Light, Choice::Dark, Choice::System] {
+            assert_eq!(Choice::from_key(c.key()), Some(c));
+        }
+        assert_eq!(Choice::from_key("purple"), None);
     }
 }
 

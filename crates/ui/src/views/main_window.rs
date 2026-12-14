@@ -275,7 +275,7 @@ pub(crate) fn status_symbol(ui: &Ui, rect: egui::Rect, p: Presence, pal: &Palett
     let r = rect.width().min(rect.height()) / 2.0 - 0.5;
     let painter = ui.painter();
     painter.circle_filled(c, r, widgets::presence_colour(p, pal));
-    let white = Stroke::new(1.6, egui::Color32::WHITE);
+    let white = Stroke::new(1.6, pal.on_primary);
     match p {
         Presence::Available => {
             painter.line_segment(
@@ -2197,7 +2197,9 @@ pub(crate) fn call_row(
     let name = app.state.name_of(&r.peer);
     let row_key = format!("r:{}:{}", r.peer, r.at);
     let sense = app.nav.sense(&row_key, Sense::click());
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 50.0), sense);
+    let dense = app.prefs.dense_lists;
+    let height = if dense { 40.0 } else { 50.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), sense);
     app.nav.row(ui, &row_key, &resp);
     if resp.hovered() {
         ui.painter().rect_filled(rect, 0.0, pal.surface_subtle);
@@ -2212,7 +2214,7 @@ pub(crate) fn call_row(
         &mut child,
         Some(r.peer.as_str()),
         &name,
-        40.0,
+        if dense { 30.0 } else { 40.0 },
         presence,
         pal,
     );
@@ -2226,7 +2228,7 @@ pub(crate) fn call_row(
                 .color(pal.muted),
         );
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
-            ui.add_space(6.0);
+            ui.add_space(if dense { 1.0 } else { 6.0 });
             widgets::ellipsis(
                 ui,
                 RichText::new(&name)
@@ -2365,7 +2367,10 @@ fn conversation_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey)
     };
     let row_key = format!("v:{}", key.0);
     let sense = app.nav.sense(&row_key, Sense::click());
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), sense);
+    // Compact lists: the same two lines, a smaller picture and less space.
+    let dense = app.prefs.dense_lists;
+    let height = if dense { 38.0 } else { 46.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), sense);
     app.nav.row(ui, &row_key, &resp);
     if resp.hovered() {
         ui.painter().rect_filled(rect, 4.0, pal.surface_subtle);
@@ -2380,7 +2385,15 @@ fn conversation_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey)
         .as_ref()
         .and_then(|p| app.state.contacts.get(p))
         .map(|k| k.presence);
-    app.avatar(&mut child, c.peer.as_deref(), &c.title, 34.0, presence, pal);
+    let picture = if dense { 28.0 } else { 34.0 };
+    app.avatar(
+        &mut child,
+        c.peer.as_deref(),
+        &c.title,
+        picture,
+        presence,
+        pal,
+    );
     child.add_space(4.0);
     let pin = c.pin_id();
     let pinned = pin
@@ -2410,7 +2423,7 @@ fn conversation_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey)
             );
         }
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
-            ui.add_space(4.0);
+            ui.add_space(if dense { 0.0 } else { 4.0 });
             let title = if c.unread > 0 {
                 RichText::new(&c.title).family(theme::bold()).color(pal.ink)
             } else {

@@ -391,7 +391,7 @@ fn tab_list(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, convs: &[ConvKey], cu
                         egui::Align2::CENTER_CENTER,
                         c.unread.min(99).to_string(),
                         egui::FontId::proportional(11.0),
-                        egui::Color32::WHITE,
+                        pal.on_primary,
                     );
                 }
             });

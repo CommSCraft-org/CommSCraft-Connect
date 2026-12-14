@@ -9,7 +9,7 @@
 //! is shown in the main panel here ([`CommsUi::open_window`] routes it). Telephony stays hidden,
 //! as in the default interface; there is no alarm or escalation feature.
 
-use crate::app::{CommsUi, UiIntent, Win};
+use crate::app::{CommsUi, RailLabels, UiIntent, Win};
 use crate::model::{CallDirection, Connection, View};
 use crate::theme::{self, size, Palette};
 use crate::views::icons::{self, Icon};
@@ -199,12 +199,42 @@ fn profile(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     });
 }
 
+/// Keeps a column width the user dragged (stored once the pointer is let go, so neither the
+/// drag nor a narrow window writes the preferences each frame).
+fn keep_width(app: &mut CommsUi, ui: &Ui, width: f32, list: bool) {
+    let (stored, default, range) = if list {
+        (app.prefs.list_width, size::LIST, crate::app::LIST_WIDTH)
+    } else {
+        (
+            app.prefs.context_width,
+            size::CONTEXT,
+            crate::app::CONTEXT_WIDTH,
+        )
+    };
+    let released = ui.input(|i| i.pointer.any_released());
+    if !released || (width - stored.unwrap_or(default)).abs() < 1.0 {
+        return;
+    }
+    let width = Some(width.clamp(*range.start(), *range.end()).round());
+    if list {
+        app.prefs.list_width = width;
+    } else {
+        app.prefs.context_width = width;
+    }
+    app.emit(UiIntent::PrefsChanged);
+}
+
 /// The rail: the views, settings at the bottom. Badges count what waits (unread messages and
 /// missed calls, invitations).
 fn rail(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let t = app.t;
+    let width = if app.prefs.rail_labels == RailLabels::Icons {
+        size::RAIL_ICONS
+    } else {
+        size::RAIL
+    };
     egui::Panel::left("modern-rail")
-        .exact_size(size::RAIL)
+        .exact_size(width)
         .resizable(false)
         .frame(
             Frame::new()
@@ -264,7 +294,13 @@ fn rail_item(
     badge: usize,
 ) {
     let chosen = app.view == view;
-    let (rect, r) = ui.allocate_exact_size(Vec2::new(80.0, 62.0), Sense::click());
+    let mode = app.prefs.rail_labels;
+    let item = match mode {
+        RailLabels::Icons => Vec2::new(56.0, 50.0),
+        RailLabels::IconsText => Vec2::new(80.0, 62.0),
+        RailLabels::Text => Vec2::new(80.0, 36.0),
+    };
+    let (rect, r) = ui.allocate_exact_size(item, Sense::click());
     if chosen {
         ui.painter().rect_filled(
             rect,
@@ -276,16 +312,44 @@ fn rail_item(
             .rect_filled(rect, CornerRadius::same(theme::size::RADIUS), pal.surface);
     }
     let colour = if chosen { pal.primary } else { pal.muted };
-    let icon_rect =
-        egui::Rect::from_center_size(rect.center() - Vec2::new(0.0, 9.0), Vec2::splat(24.0));
-    icons::draw(ui.painter(), icon_rect, icon, colour);
-    ui.painter().text(
-        rect.center() + Vec2::new(0.0, 16.0),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(theme::text::SMALL),
-        if chosen { pal.primary } else { pal.ink },
-    );
+    let text_colour = if chosen { pal.primary } else { pal.ink };
+    // Icons only: the icon in the middle; with names: the icon above the name; names only: the
+    // name in the middle (a little larger).
+    let icon_rect = match mode {
+        RailLabels::Icons => egui::Rect::from_center_size(rect.center(), Vec2::splat(26.0)),
+        RailLabels::IconsText => {
+            egui::Rect::from_center_size(rect.center() - Vec2::new(0.0, 9.0), Vec2::splat(24.0))
+        }
+        // No icon; the badge goes to the item's upper right corner.
+        RailLabels::Text => egui::Rect::from_center_size(
+            rect.right_top() + Vec2::new(-14.0, 12.0),
+            Vec2::splat(12.0),
+        ),
+    };
+    if mode != RailLabels::Text {
+        icons::draw(ui.painter(), icon_rect, icon, colour);
+    }
+    match mode {
+        RailLabels::Icons => {}
+        RailLabels::IconsText => {
+            ui.painter().text(
+                rect.center() + Vec2::new(0.0, 16.0),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(theme::text::SMALL),
+                text_colour,
+            );
+        }
+        RailLabels::Text => {
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(theme::text::BODY),
+                text_colour,
+            );
+        }
+    }
     if badge > 0 {
         let at = icon_rect.right_top() + Vec2::new(2.0, 2.0);
         ui.painter().circle_filled(at, 8.0, pal.error);
@@ -319,9 +383,10 @@ fn list_panel(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         return;
     }
     let t = app.t;
-    egui::Panel::left("modern-list")
-        .exact_size(size::LIST)
-        .resizable(false)
+    let shown = egui::Panel::left(("modern-list", app.columns_reset))
+        .default_size(app.prefs.list_width.unwrap_or(size::LIST))
+        .size_range(crate::app::LIST_WIDTH)
+        .resizable(true)
         .frame(
             Frame::new()
                 .fill(pal.surface)
@@ -356,6 +421,7 @@ fn list_panel(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 View::Settings => {}
             }
         });
+    keep_width(app, ui, shown.response.rect.width(), true);
 }
 
 /// The calls of the call history, newest first (calls to contacts only: no telephony).
@@ -382,9 +448,10 @@ fn context_panel(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let Some(peer) = context_peer(app) else {
         return;
     };
-    egui::Panel::right("modern-context")
-        .exact_size(size::CONTEXT)
-        .resizable(false)
+    let shown = egui::Panel::right(("modern-context", app.columns_reset))
+        .default_size(app.prefs.context_width.unwrap_or(size::CONTEXT))
+        .size_range(crate::app::CONTEXT_WIDTH)
+        .resizable(true)
         .frame(
             Frame::new()
                 .fill(pal.surface)
@@ -411,6 +478,7 @@ fn context_panel(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
             });
             conv_window::card_of(app, ui, pal, peer);
         });
+    keep_width(app, ui, shown.response.rect.width(), false);
 }
 
 /// The main panel: the chosen conversation (with its call), the settings, or what to do next.
