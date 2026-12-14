@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.6.0** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.6.1** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-14 · **Change:** minor (wider fuzzing, a PSOM overflow fixed, version 1.6.0)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-14 · **Change:** minor (RustCrypto 0.11, version 1.6.1)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | Dependency update (version 1.6.1): RustCrypto to the new generation – md4, md-5, sha1 and sha2 0.11, hmac 0.13, aes 0.9 (NTLM, SRTP, STUN/TURN, TLS-DSK, SIP identity, downloads). Keys are made with `KeyInit`, the AES block with `BlockCipherEncrypt`; every published test vector still passes. The previous generation stays only inside the RDP library for now. |
 | 2026-12-14 | Fuzzing (version 1.6.0): the `sdp` target feeds every function that takes a peer's offer or answer, the `psom` target also the client's state machine after a full versioning; both start from seed inputs made by the crates' own encoders and tests and use a token dictionary. Line coverage over ten minutes: sdp 1.9 % → 42.5 %, psom 10.2 % → 29.9 %. The wider psom target found an overflow at once (an object id of i64::MIN from the server, negated), now refused, with a regression test. |
 | 2026-12-14 | Keyboard navigation (version 1.5.9): as in the Windows client every list (contacts, conversations, calls, meetings, rooms) is one Tab stop; the arrow keys move along its rows, Home and End to its ends, Left closes and Right opens a group, and Tab coming back lands on the row last used. F6 and Shift+F6 move between the regions of the main window (note, status, tabs or rail, search, list). Before, Tab stopped at every row (17 stops to the first contact). Also: the upstream check of the bundled native sources tries kerberos.org three times. With four tests. |
 | 2026-12-14 | Dependency update (version 1.5.8): zbus 6.6.0 (D-Bus for the keyring, portals, notifications and the notification area icon). |

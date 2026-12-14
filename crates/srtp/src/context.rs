@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
 use zeroize::Zeroize;
 
@@ -131,7 +131,7 @@ fn iv(salt: &[u8; 14], ssrc: u32, i: u64) -> u128 {
 }
 
 fn hmac(key: &[u8; 20]) -> Result<Hmac<Sha1>, SrtpError> {
-    <Hmac<Sha1> as Mac>::new_from_slice(key).map_err(|_| SrtpError::Key)
+    <Hmac<Sha1> as KeyInit>::new_from_slice(key).map_err(|_| SrtpError::Key)
 }
 
 fn tag(key: &[u8; 20], parts: &[&[u8]]) -> Result<[u8; AUTH_TAG_LEN], SrtpError> {

@@ -13,7 +13,7 @@
 //! length checked; MESSAGE-INTEGRITY is compared in constant time and must be the last
 //! attribute (FINGERPRINT may follow in RFC 5389); keys are only passed in, never stored here.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -280,7 +280,7 @@ pub fn ms_turn_sha256_key(
 }
 
 fn hmac256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
-    match <Hmac<Sha256> as Mac>::new_from_slice(key) {
+    match <Hmac<Sha256> as KeyInit>::new_from_slice(key) {
         Ok(mut m) => {
             for p in parts {
                 m.update(p);
@@ -306,7 +306,7 @@ fn mac_parts(integrity: Integrity<'_>, text: &[u8]) -> Vec<u8> {
 }
 
 fn hmac1(key: &[u8], text: &[u8]) -> Vec<u8> {
-    match <Hmac<Sha1> as Mac>::new_from_slice(key) {
+    match <Hmac<Sha1> as KeyInit>::new_from_slice(key) {
         Ok(mut m) => {
             m.update(text);
             m.finalize().into_bytes().to_vec()

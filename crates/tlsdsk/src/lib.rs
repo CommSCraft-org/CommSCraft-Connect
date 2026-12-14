@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use commscraft_register::{TlsDskHandshake, TlsDskProvider, TlsDskStart, TlsDskStep};
 use commscraft_sipae::{Error as SipaeError, Mic};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore};
 use sha2::Sha256;

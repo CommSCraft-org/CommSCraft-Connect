@@ -6,7 +6,7 @@
 //! Only the cryptographic primitives live here; message parsing and the SIP security
 //! association are separate layers.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use md4::Md4;
 use md5::{Digest, Md5};
 
@@ -40,7 +40,7 @@ fn md5(parts: &[&[u8]]) -> [u8; 16] {
 /// HMAC-MD5 over the concatenation of `parts`. HMAC accepts keys of any length, so the
 /// constructor cannot fail; the fallback keeps the function total without panicking.
 fn hmac_md5(key: &[u8], parts: &[&[u8]]) -> [u8; 16] {
-    match <Hmac<Md5> as Mac>::new_from_slice(key) {
+    match <Hmac<Md5> as KeyInit>::new_from_slice(key) {
         Ok(mut m) => {
             for p in parts {
                 m.update(p);
