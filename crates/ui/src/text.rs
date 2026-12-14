@@ -797,6 +797,51 @@ texts! {
     no_message_search: "Gesucht wird nur in dem, was schon auf diesem Gerät ist; dafür wird nichts vom Server geholt.", "Only what is already on this device is searched; nothing is fetched from the server for it.";
     display: "Darstellung", "Display";
     high_contrast: "Hoher Kontrast", "High contrast";
+    opt_theme: "Farbschema", "Colour scheme";
+    opt_diagnostics: "Diagnose", "Diagnostics";
+    diag_intro: "Jeder Teil wird für sich bewertet – nur nach dem, was CommSCraft tatsächlich beobachtet hat. Von hier wird nichts gesendet, abgerufen oder verändert.", "Each part is judged on its own – only by what CommSCraft has actually observed. Nothing is sent, fetched or changed from here.";
+    diag_ok: "In Ordnung", "OK";
+    diag_checking: "Wird geprüft", "Checking";
+    diag_degraded: "Eingeschränkt", "Degraded";
+    diag_disturbed: "Gestört", "Disturbed";
+    diag_unavailable: "Nicht verfügbar", "Not available";
+    diag_not_checked: "Nicht geprüft", "Not checked";
+    diag_cause_unknown: "Ursache unbekannt", "Cause unknown";
+    diag_signed_in: "Angemeldet", "Signed in";
+    diag_signed_out: "Nicht angemeldet – nichts geprüft", "Not signed in – nothing checked";
+    diag_connecting: "Anmeldung läuft", "Signing in";
+    diag_demo: "Demo – kein Server", "Demo – no server";
+    diag_offered: "Vom Server angeboten", "Offered by the server";
+    diag_no_device: "Kein Gerät gefunden", "No device found";
+    diag_connection: "Verbindung und Anmeldung", "Connection and sign-in";
+    diag_presence: "Anwesenheit", "Presence";
+    diag_chat: "Chat", "Chat";
+    diag_directory: "Adressbuchsuche", "Address book search";
+    diag_calls: "Anrufe", "Calls";
+    diag_video: "Video", "Video";
+    diag_meetings: "Besprechungen", "Meetings";
+    diag_meeting_content: "Besprechungsinhalte", "Meeting content";
+    diag_rooms: "Chatrooms", "Chat rooms";
+    diag_history: "Verlauf (Exchange)", "History (Exchange)";
+    diag_offline_im: "Offline-Nachrichten", "Offline messages";
+    diag_files: "Dateiübertragung", "File transfer";
+    diag_speakers: "Lautsprecher", "Speakers";
+    diag_microphones: "Mikrofone", "Microphones";
+    diag_cameras: "Kameras", "Cameras";
+    find_in_chat: "In dieser Unterhaltung suchen", "Search this conversation";
+    find_hit_previous: "Vorheriger", "Previous";
+    find_hit_next: "Nächster", "Next";
+    find_close: "Suche schließen", "Close search";
+    find_none: "Keine Treffer", "No matches";
+    opt_theme_light: "Hell", "Light";
+    opt_theme_dark: "Dunkel", "Dark";
+    opt_theme_system: "Wie das System", "As the system";
+    opt_rail: "Bereichsleiste (Modernes Layout)", "View rail (modern layout)";
+    opt_rail_icons: "Nur Symbole", "Icons only";
+    opt_rail_icons_text: "Symbole und Namen", "Icons and names";
+    opt_rail_text: "Nur Namen", "Names only";
+    opt_dense_lists: "Kompakte Listen (Unterhaltungen, Anrufe, Besprechungen)", "Compact lists (conversations, calls, meetings)";
+    opt_reset_columns: "Spaltenbreiten zurücksetzen", "Reset column widths";
     scale: "Skalierung", "Scale";
     account: "Konto", "Account";
     shortcuts: "Tastenkürzel", "Keyboard shortcuts";
@@ -1201,6 +1246,32 @@ impl Texts {
         match self.lang {
             Lang::De => format!("und {n} weitere"),
             Lang::En => format!("and {n} more"),
+        }
+    }
+
+    /// "Retry in n s" (the diagnostics' reconnecting line).
+    pub fn diag_retry_in(&self, secs: u64) -> String {
+        match self.lang {
+            Lang::De => format!("neuer Versuch in {secs} s"),
+            Lang::En => format!("next try in {secs} s"),
+        }
+    }
+
+    /// The number of devices found.
+    pub fn diag_devices(&self, n: usize) -> String {
+        match self.lang {
+            Lang::De if n == 1 => "1 Gerät gefunden".to_string(),
+            Lang::De => format!("{n} Geräte gefunden"),
+            Lang::En if n == 1 => "1 device found".to_string(),
+            Lang::En => format!("{n} devices found"),
+        }
+    }
+
+    /// The position among the hits of the search in a conversation ("2 of 5").
+    pub fn find_count(&self, n: usize, of: usize) -> String {
+        match self.lang {
+            Lang::De => format!("{n} von {of}"),
+            Lang::En => format!("{n} of {of}"),
         }
     }
 

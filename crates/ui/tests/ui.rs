@@ -4047,3 +4047,97 @@ fn f6_moves_between_the_regions_of_the_main_window() {
     h.run();
     assert_eq!(focused(&h).as_deref(), Some("Kontakte"));
 }
+
+#[test]
+fn the_rail_keeps_its_names_for_the_screen_reader_in_every_mode() {
+    for mode in [
+        commscraft_ui::app::RailLabels::Icons,
+        commscraft_ui::app::RailLabels::IconsText,
+        commscraft_ui::app::RailLabels::Text,
+    ] {
+        let mut ui = modern_quiet();
+        ui.prefs.rail_labels = mode;
+        let mut h = harness(ui, (1440.0, 900.0));
+        h.run();
+        button(&h, "Chats").click();
+        h.run();
+        assert_eq!(h.state().ui.view(), commscraft_ui::model::View::Chats);
+    }
+}
+
+#[test]
+fn the_dark_theme_is_used_when_chosen_or_when_the_desktop_is_dark() {
+    let mut ui = demo_quiet();
+    ui.prefs.theme = commscraft_ui::theme::Choice::Dark;
+    let mut h = harness(ui, BIG);
+    h.run();
+    assert!(commscraft_ui::theme::is_dark(&h.state().ui.palette()));
+    assert!(h.ctx.global_style().visuals.dark_mode);
+    h.state_mut().ui.prefs.theme = commscraft_ui::theme::Choice::Light;
+    h.run();
+    assert!(!commscraft_ui::theme::is_dark(&h.state().ui.palette()));
+}
+
+#[test]
+fn ctrl_f_searches_the_open_conversation_and_escape_closes() {
+    let mut h = harness(modern_quiet(), (1440.0, 900.0));
+    h.run();
+    open_modern(&mut h, "Sarah Weber");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run();
+    h.run();
+    assert_eq!(
+        focused(&h).as_deref(),
+        Some("In dieser Unterhaltung suchen")
+    );
+    let key = h.state().ui.selected_conversation().expect("selected");
+    let word = h
+        .state()
+        .ui
+        .state
+        .conversation(key)
+        .and_then(|c| c.messages.iter().find(|m| m.text.len() > 3))
+        .map(|m| m.text.chars().take(4).collect::<String>())
+        .expect("a demo message");
+    field(&h, "In dieser Unterhaltung suchen").type_text(&word);
+    h.run();
+    h.run();
+    assert!(h.query_by_label_contains(" von ").is_some(), "n of m shown");
+    field(&h, "In dieser Unterhaltung suchen").type_text("§§kein Treffer§§");
+    h.run();
+    assert!(h.query_by_label("Keine Treffer").is_some());
+    press(&mut h, egui::Key::Escape);
+    h.run();
+    assert!(h.query_by_label("In dieser Unterhaltung suchen").is_none());
+}
+
+#[test]
+fn the_options_show_a_diagnostics_overview() {
+    let mut h = harness(demo_quiet(), BIG);
+    h.run();
+    button(&h, "Optionen").click();
+    h.run();
+    h.run();
+    // The last area may lie below the list's visible part: chosen by keyboard.
+    h.get_by_label("Diagnose").focus();
+    h.run();
+    press(&mut h, egui::Key::Enter);
+    h.run();
+    assert!(h.query_by_label("Verbindung und Anmeldung").is_some());
+    assert!(h.query_by_label("Kameras").is_some());
+    assert!(h.query_all_by_label("Demo – kein Server").count() >= 1);
+}
+
+#[test]
+fn compact_lists_make_the_rows_lower() {
+    let height = |dense: bool| {
+        let mut ui = modern_quiet();
+        ui.prefs.dense_lists = dense;
+        let mut h = harness(ui, (1440.0, 900.0));
+        h.run();
+        button(&h, "Chats").click();
+        h.run();
+        h.get_by_label_contains("Sarah Weber,").rect().height()
+    };
+    assert!(height(true) < height(false));
+}

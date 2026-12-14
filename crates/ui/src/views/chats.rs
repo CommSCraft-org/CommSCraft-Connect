@@ -168,7 +168,25 @@ fn history(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
         return;
     };
     let t = app.t;
+    // Ctrl+F: the search in this conversation.
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::F)) {
+        let query = match &app.find {
+            Some(f) if f.key == key => f.query.clone(),
+            _ => String::new(),
+        };
+        app.find = Some(crate::app::ChatFind {
+            key,
+            query,
+            current: 0,
+            focus: true,
+            scrolled: None,
+        });
+    }
+    let hits = find_hits(app, &c.messages, key);
     egui::CentralPanel::no_frame().show(ui, |ui| {
+        if app.find.as_ref().is_some_and(|f| f.key == key) {
+            find_bar(app, ui, pal, hits.len());
+        }
         Frame::new()
             .fill(pal.surface_subtle)
             .inner_margin(Margin::symmetric(28, 12))
@@ -191,7 +209,7 @@ fn history(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
                         }
                         let mut last_day = None;
                         let mut last_sender: Option<Option<String>> = None;
-                        for m in &c.messages {
+                        for (index, m) in c.messages.iter().enumerate() {
                             let d = format::day(m.at, app.utc_offset);
                             if last_day != Some(d) {
                                 day_separator(app, ui, pal, m.at);
@@ -199,7 +217,12 @@ fn history(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
                                 last_sender = None;
                             }
                             let first = last_sender.as_ref() != Some(&m.sender);
-                            bubble(app, ui, pal, m, c.is_group(), first);
+                            let shown = ui
+                                .scope(|ui| bubble(app, ui, pal, m, c.is_group(), first))
+                                .response;
+                            if let Some(n) = hits.iter().position(|&h| h == index) {
+                                mark_hit(app, ui, pal, shown.rect, n);
+                            }
                             last_sender = Some(m.sender.clone());
                         }
                         if c.typing {
@@ -226,6 +249,132 @@ fn history(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
                     });
             });
     });
+}
+
+/// The messages that contain the search text of this conversation's search (case ignored).
+fn find_hits(
+    app: &CommsUi,
+    messages: &std::collections::VecDeque<Message>,
+    key: ConvKey,
+) -> Vec<usize> {
+    let Some(f) = app.find.as_ref().filter(|f| f.key == key) else {
+        return Vec::new();
+    };
+    let q = f.query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.text.to_lowercase().contains(&q))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The search bar above the history: the field, "n of m", previous, next, close. Enter goes
+/// to the next hit, Shift+Enter to the previous one, Escape closes (in `CommsUi::shortcuts`).
+fn find_bar(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, hits: usize) {
+    let t = app.t;
+    let Some(mut f) = app.find.take() else {
+        return;
+    };
+    let mut close = false;
+    Frame::new()
+        .fill(pal.surface)
+        .inner_margin(Margin::symmetric(12, 6))
+        .stroke(Stroke::new(1.0, pal.border))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                crate::views::icons::draw(
+                    ui.painter(),
+                    r,
+                    crate::views::icons::Icon::Search,
+                    pal.muted,
+                );
+                let before = f.query.clone();
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut f.query)
+                        .hint_text(t.find_in_chat)
+                        .desired_width(220.0),
+                );
+                field.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::TextInput, true, t.find_in_chat)
+                });
+                if f.focus {
+                    field.request_focus();
+                    f.focus = false;
+                }
+                if f.query != before {
+                    f.current = 0;
+                }
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                let back = enter && ui.input(|i| i.modifiers.shift);
+                let count = if f.query.trim().is_empty() {
+                    String::new()
+                } else if hits == 0 {
+                    t.find_none.to_string()
+                } else {
+                    t.find_count(f.current.min(hits - 1) + 1, hits)
+                };
+                ui.label(RichText::new(count).color(pal.muted));
+                let prev = ui
+                    .add_enabled(hits > 1, egui::Button::new(t.find_hit_previous))
+                    .clicked();
+                let next = ui
+                    .add_enabled(hits > 1, egui::Button::new(t.find_hit_next))
+                    .clicked();
+                if hits > 0 && (next || (enter && !back)) {
+                    f.current = (f.current + 1) % hits;
+                }
+                if hits > 0 && (prev || back) {
+                    f.current = (f.current + hits - 1) % hits;
+                }
+                if enter {
+                    // Enter keeps the field for the next Enter.
+                    f.focus = true;
+                }
+                if crate::views::icons::button(
+                    ui,
+                    crate::views::icons::Icon::Close,
+                    t.find_close,
+                    22.0,
+                    false,
+                    true,
+                    pal.muted,
+                    pal.primary,
+                )
+                .clicked()
+                {
+                    close = true;
+                }
+            });
+        });
+    if !close {
+        app.find = Some(f);
+    }
+}
+
+/// A hit of the search: outlined; the current one stronger and scrolled into view once.
+fn mark_hit(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, rect: egui::Rect, n: usize) {
+    let Some(f) = app.find.as_mut() else {
+        return;
+    };
+    let current = n == f.current;
+    let width = if current { 2.0 } else { 1.0 };
+    let colour = if current { pal.primary } else { pal.quiet };
+    ui.painter().rect_stroke(
+        rect.expand(2.0),
+        CornerRadius::same(theme::size::RADIUS),
+        Stroke::new(width, colour),
+        egui::StrokeKind::Outside,
+    );
+    let at = (f.query.clone(), f.current);
+    if current && f.scrolled.as_ref() != Some(&at) {
+        ui.scroll_to_rect(rect, Some(Align::Center));
+        f.scrolled = Some(at);
+    }
 }
 
 fn day_separator(app: &CommsUi, ui: &mut Ui, pal: &Palette, at: u64) {

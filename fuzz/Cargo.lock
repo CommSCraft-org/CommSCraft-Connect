@@ -56,11 +56,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ice"
-version = "1.6.3"
+version = "1.7.0"
 
 [[package]]
 name = "commscraft-ntlm"
-version = "1.6.3"
+version = "1.7.0"
 dependencies = [
  "hmac",
  "md-5",
@@ -71,15 +71,15 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "1.6.3"
+version = "1.7.0"
 
 [[package]]
 name = "commscraft-rtp"
-version = "1.6.3"
+version = "1.7.0"
 
 [[package]]
 name = "commscraft-sdp"
-version = "1.6.3"
+version = "1.7.0"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -87,11 +87,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "1.6.3"
+version = "1.7.0"
 
 [[package]]
 name = "commscraft-sipae"
-version = "1.6.3"
+version = "1.7.0"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "1.6.3"
+version = "1.7.0"
 dependencies = [
  "commscraft-ice",
  "hmac",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-xml"
-version = "1.6.3"
+version = "1.7.0"
 
 [[package]]
 name = "const-oid"
@@ -168,9 +168,9 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "libc",

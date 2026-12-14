@@ -195,6 +195,13 @@ pub fn parse(text: &str) -> Prefs {
             "tabbed_conversations" => p.tabbed_conversations = v != "false",
             "reopen_conversations" => p.reopen_conversations = v != "false",
             "modern_layout" => p.modern_layout = v == "true",
+            "theme" => p.theme = commscraft_ui::theme::Choice::from_key(v).unwrap_or_default(),
+            "rail_labels" => {
+                p.rail_labels = commscraft_ui::app::RailLabels::from_key(v).unwrap_or_default()
+            }
+            "list_width" => p.list_width = width(v, commscraft_ui::app::LIST_WIDTH),
+            "context_width" => p.context_width = width(v, commscraft_ui::app::CONTEXT_WIDTH),
+            "dense_lists" => p.dense_lists = v == "true",
             "reopen"
                 if commscraft_ui::normalise_address(v).as_deref() == Some(v)
                     && p.reopen.len() < commscraft_ui::app::MAX_REOPEN
@@ -257,6 +264,11 @@ pub fn parse(text: &str) -> Prefs {
     p
 }
 
+/// A column width within its bounds (points).
+fn width(v: &str, range: std::ops::RangeInclusive<f32>) -> Option<f32> {
+    v.parse::<f32>().ok().filter(|w| range.contains(w))
+}
+
 /// A main window size "WxH" within what a screen can hold (points).
 pub fn window_size(v: &str) -> Option<[f32; 2]> {
     let (w, h) = v.split_once('x')?;
@@ -272,6 +284,16 @@ pub fn format(p: &Prefs) -> String {
     out.push_str(&format!("window_maximized={}\n", p.window_maximized));
     out.push_str(&format!("high_contrast={}\n", p.high_contrast));
     out.push_str(&format!("context_open={}\n", p.context_open));
+    out.push_str(&format!("theme={}\n", p.theme.key()));
+    out.push_str(&format!("rail_labels={}\n", p.rail_labels.key()));
+    for (k, w) in [
+        ("list_width", p.list_width),
+        ("context_width", p.context_width),
+    ] {
+        if let Some(w) = w {
+            out.push_str(&format!("{k}={}\n", w.round()));
+        }
+    }
     out.push_str(&format!("scale={}\n", p.scale));
     out.push_str(&format!(
         "noise_suppression={}\n",
@@ -331,6 +353,7 @@ pub fn format(p: &Prefs) -> String {
         ("tabbed_conversations", p.tabbed_conversations),
         ("reopen_conversations", p.reopen_conversations),
         ("modern_layout", p.modern_layout),
+        ("dense_lists", p.dense_lists),
         ("always_close_all_tabs", p.always_close_all_tabs),
     ] {
         out.push_str(&format!("{k}={v}\n"));
@@ -497,6 +520,33 @@ mod tests {
         for bad in ["10x10", "99999x700", "900", "axb", "900x-1", "NaNx700"] {
             assert_eq!(window_size(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn theme_rail_columns_and_density_are_kept() {
+        use commscraft_ui::app::RailLabels;
+        use commscraft_ui::theme::Choice;
+        let d = parse("");
+        assert_eq!(d.theme, Choice::Light);
+        assert_eq!(d.rail_labels, RailLabels::Icons);
+        assert_eq!(
+            (d.list_width, d.context_width, d.dense_lists),
+            (None, None, false)
+        );
+        let p = Prefs {
+            theme: Choice::System,
+            rail_labels: RailLabels::IconsText,
+            list_width: Some(360.0),
+            context_width: Some(300.0),
+            dense_lists: true,
+            ..Prefs::default()
+        };
+        assert_eq!(parse(&format(&p)), p);
+        // Unknown values and widths out of bounds fall back to the defaults.
+        let odd = parse("theme=neon\nrail_labels=huge\nlist_width=9000\ncontext_width=-1\n");
+        assert_eq!(odd.theme, Choice::Light);
+        assert_eq!(odd.rail_labels, RailLabels::Icons);
+        assert_eq!((odd.list_width, odd.context_width), (None, None));
     }
 
     #[test]

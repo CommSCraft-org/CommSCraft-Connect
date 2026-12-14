@@ -181,7 +181,9 @@ pub fn list(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     let w = ui.available_width();
                     let row_key = format!("m:{i}");
                     let sense = app.nav.sense(&row_key, Sense::click());
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 64.0), sense);
+                    let dense = app.prefs.dense_lists;
+                    let height = if dense { 48.0 } else { 64.0 };
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, height), sense);
                     app.nav.row(ui, &row_key, &resp);
                     let p = ui.painter();
                     if selected {
@@ -191,10 +193,16 @@ pub fn list(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     }
                     let mut child = ui.new_child(
                         egui::UiBuilder::new()
-                            .max_rect(rect.shrink2(Vec2::new(10.0, 12.0)))
+                            .max_rect(rect.shrink2(Vec2::new(10.0, if dense { 6.0 } else { 12.0 })))
                             .layout(Layout::left_to_right(Align::Center)),
                     );
-                    widgets::avatar(&mut child, &m.subject, 40.0, None, pal);
+                    widgets::avatar(
+                        &mut child,
+                        &m.subject,
+                        if dense { 30.0 } else { 40.0 },
+                        None,
+                        pal,
+                    );
                     child.vertical(|ui| {
                         ui.set_width(ui.available_width());
                         widgets::ellipsis(

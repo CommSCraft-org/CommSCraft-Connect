@@ -386,6 +386,51 @@ impl std::fmt::Debug for SignIn {
     }
 }
 
+/// The labels of the modern layout's rail: icons only (the default; the name is the tooltip and
+/// what a screen reader says), icons with their names, or names only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RailLabels {
+    #[default]
+    Icons,
+    IconsText,
+    Text,
+}
+
+impl RailLabels {
+    /// The name in the preferences file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Icons => "icons",
+            Self::IconsText => "icons_text",
+            Self::Text => "text",
+        }
+    }
+
+    pub fn from_key(v: &str) -> Option<Self> {
+        [Self::Icons, Self::IconsText, Self::Text]
+            .into_iter()
+            .find(|c| c.key() == v)
+    }
+}
+
+/// The search in an open conversation (Ctrl+F): what is looked for and which hit is shown.
+/// Only the messages already on this device are searched.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ChatFind {
+    pub key: crate::model::ConvKey,
+    pub query: String,
+    /// The hit shown (index into the hits).
+    pub current: usize,
+    /// The field takes the focus when drawn next.
+    pub focus: bool,
+    /// The hit last scrolled to (scrolling happens once per change).
+    pub scrolled: Option<(String, usize)>,
+}
+
+/// Bounds of the stored column widths (points).
+pub const LIST_WIDTH: std::ops::RangeInclusive<f32> = 220.0..=520.0;
+pub const CONTEXT_WIDTH: std::ops::RangeInclusive<f32> = 220.0..=480.0;
+
 /// Local preferences: favourites (addresses or group titles), contrast and scale. No chat
 /// content is ever part of them.
 #[derive(Debug, Clone, PartialEq)]
@@ -453,6 +498,15 @@ pub struct Prefs {
     /// The modern layout (the owner's UI package v2: one window with rail, list, main and
     /// context panel) instead of the default window structure of the Windows client.
     pub modern_layout: bool,
+    /// Light, dark or as the desktop.
+    pub theme: crate::theme::Choice,
+    /// How the modern layout's rail labels its views.
+    pub rail_labels: RailLabels,
+    /// The modern layout's list and context column widths (points) when the user changed them.
+    pub list_width: Option<f32>,
+    pub context_width: Option<f32>,
+    /// Denser rows in the conversation, call and meeting lists.
+    pub dense_lists: bool,
     pub lang: Lang,
     pub always_on_top: bool,
     /// Contact photos instead of initials.
@@ -550,6 +604,11 @@ impl Default for Prefs {
             show_my_picture: true,
             reopen_conversations: false,
             modern_layout: false,
+            theme: crate::theme::Choice::Light,
+            rail_labels: RailLabels::Icons,
+            list_width: None,
+            context_width: None,
+            dense_lists: false,
             reopen: Vec::new(),
             high_contrast: false,
             scale: 1.0,
@@ -723,6 +782,13 @@ pub struct CommsUi {
     pub(crate) search_pending: (String, f64),
     pub(crate) intents: Vec<UiIntent>,
     pub(crate) window_width: f32,
+    /// Counts resets of the column widths: the panels take a new id, so egui forgets the
+    /// dragged width.
+    pub(crate) columns_reset: u32,
+    /// The search in an open conversation, if one is open.
+    pub(crate) find: Option<ChatFind>,
+    /// What the desktop reports as its theme (`None`: unknown), for "as the system".
+    pub(crate) system_dark: Option<bool>,
     /// The next group conversation that appears is selected (the user just started or joined
     /// one).
     pub(crate) select_next_group: bool,
@@ -876,6 +942,9 @@ impl CommsUi {
             search_pending: (String::new(), 0.0),
             intents: Vec::new(),
             window_width: 1440.0,
+            columns_reset: 0,
+            find: None,
+            system_dark: None,
             select_next_group: false,
             tab: MainTab::Contacts,
             contacts_view: ContactsView::Groups,
@@ -944,11 +1013,8 @@ impl CommsUi {
     }
 
     pub fn palette(&self) -> Palette {
-        if self.prefs.high_contrast {
-            theme::HIGH_CONTRAST
-        } else {
-            theme::LIGHT
-        }
+        let dark = self.prefs.theme.is_dark(self.system_dark);
+        theme::palette(dark, self.prefs.high_contrast)
     }
 
     /// Puts text into the global search (as typed by the user).
@@ -1716,6 +1782,9 @@ impl CommsUi {
         {
             if self.new_chat.is_some() {
                 self.new_chat = None;
+            } else if self.find.is_some() {
+                // The search in the open conversation.
+                self.find = None;
             } else if !self.search.is_empty() {
                 self.search.clear();
                 if let Some(v) = self.search_return.take() {
@@ -1756,6 +1825,7 @@ impl CommsUi {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         self.now = now;
+        self.system_dark = ctx.system_theme().map(|t| t == egui::Theme::Dark);
         let pal = self.palette();
         theme::apply(ctx, &pal);
         ctx.set_zoom_factor(self.prefs.scale.clamp(1.0, 2.0));
