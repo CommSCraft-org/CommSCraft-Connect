@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.5.9** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.6.0** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-14 · **Change:** minor (keyboard navigation as in the Windows client, version 1.5.9)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-14 · **Change:** minor (wider fuzzing, a PSOM overflow fixed, version 1.6.0)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1023 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1024 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | Fuzzing (version 1.6.0): the `sdp` target feeds every function that takes a peer's offer or answer, the `psom` target also the client's state machine after a full versioning; both start from seed inputs made by the crates' own encoders and tests and use a token dictionary. Line coverage over ten minutes: sdp 1.9 % → 42.5 %, psom 10.2 % → 29.9 %. The wider psom target found an overflow at once (an object id of i64::MIN from the server, negated), now refused, with a regression test. |
 | 2026-12-14 | Keyboard navigation (version 1.5.9): as in the Windows client every list (contacts, conversations, calls, meetings, rooms) is one Tab stop; the arrow keys move along its rows, Home and End to its ends, Left closes and Right opens a group, and Tab coming back lands on the row last used. F6 and Shift+F6 move between the regions of the main window (note, status, tabs or rail, search, list). Before, Tab stopped at every row (17 stops to the first contact). Also: the upstream check of the bundled native sources tries kerberos.org three times. With four tests. |
 | 2026-12-14 | Dependency update (version 1.5.8): zbus 6.6.0 (D-Bus for the keyring, portals, notifications and the notification area icon). |
 | 2026-12-14 | Keyboard focus (version 1.5.7): the focused element now always has a visible ring in the theme's primary colour, also the custom-drawn rows (contacts, group headers, conversations, calls, meetings, participants), which before showed the focus only to a screen reader. Text fields keep their cursor instead. With a test that Tab reaches a contact row and the ring lies around it. |
