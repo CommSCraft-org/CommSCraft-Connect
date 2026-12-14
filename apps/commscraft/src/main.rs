@@ -255,13 +255,13 @@ fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 
 fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {
     let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let w = u32::try_from(image.size.first().copied().unwrap_or(0)).map_err(|e| e.to_string())?;
-    let h = u32::try_from(image.size.get(1).copied().unwrap_or(0)).map_err(|e| e.to_string())?;
+    let w = u32::try_from(image.width()).map_err(|e| e.to_string())?;
+    let h = u32::try_from(image.height()).map_err(|e| e.to_string())?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     let mut writer = enc.write_header().map_err(|e| e.to_string())?;
-    let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+    let bytes: Vec<u8> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
     writer.write_image_data(&bytes).map_err(|e| e.to_string())
 }
 

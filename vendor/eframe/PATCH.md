@@ -1,6 +1,6 @@
-# eframe 0.37.0 with a CommSCraft patch
+# eframe 0.38.0 with a CommSCraft patch
 
-This directory is the published `eframe` crate, version 0.37.0, from crates.io
+This directory is the published `eframe` crate, version 0.38.0, from crates.io
 (<https://github.com/emilk/egui/tree/main/crates/eframe>), used through `[patch.crates-io]` in the
 workspace's `Cargo.toml`. eframe is dual-licensed under MIT or Apache-2.0, as CommSCraft is; the
 MIT notice is in [`LICENSE-MIT`](LICENSE-MIT), the Apache licence text is the repository's

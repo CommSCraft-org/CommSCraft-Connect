@@ -36,7 +36,9 @@ use log::warn;
 
 use super::{
     epi_integration, event_loop_context,
-    winit_integration::{EventResult, PassMode, UserEvent, WinitApp, create_egui_context},
+    winit_integration::{
+        EventResult, PassMode, UserEvent, WinitApp, create_egui_context, shows_views_below,
+    },
 };
 use crate::epaint::textures::TexturesDelta;
 use crate::{
@@ -78,6 +80,9 @@ struct GlowWinitRunning<'app> {
 
     /// Any not yet applied deltas for this app.
     pending_deltas: TexturesDelta,
+
+    /// Set once we warned that a view below egui's surface can't show through it.
+    warned_about_opaque_surface: bool,
 }
 
 impl Drop for GlowWinitRunning<'_> {
@@ -426,6 +431,7 @@ impl<'app> GlowWinitApp<'app> {
                 window: Some(Arc::clone(&window)),
                 raw_display_handle: window.display_handle().map(|h| h.as_raw()),
                 raw_window_handle: window.window_handle().map(|h| h.as_raw()),
+                embedded_views: integration.frame.embedded_views().clone(),
             };
             profiling::scope!("app_creator");
             app_creator(&cc).map_err(crate::Error::AppCreation)?
@@ -461,6 +467,7 @@ impl<'app> GlowWinitApp<'app> {
             glutin,
             painter,
             pending_deltas: Default::default(),
+            warned_about_opaque_surface: false,
         }))
     }
 }
@@ -689,16 +696,9 @@ impl GlowWinitRunning<'_> {
             let mut raw_input = egui_winit.take_egui_input(window);
             let viewport_ui_cb = viewport.viewport_ui_cb.clone();
 
-            // CommSCraft patch: a window whose frames the compositor withholds (on Wayland a
-            // minimized main window) still runs its UI, so its immediate child viewports – drawn
-            // inline in this pass, each on its own surface – keep being painted and can be opened,
-            // and the app goes on reacting (an incoming call opens its window). The window itself
-            // is then not painted (`is_visible` false below), as eframe intends for a window that
-            // shows nothing.
-            let show_ui = mode == PassMode::LogicOnly
-                || is_visible
-                || is_viewport_or_descendant_visible(&glutin.viewports, viewport_id);
-            let is_visible = is_visible && mode == PassMode::Full;
+            let show_ui = mode == PassMode::Full
+                && (is_visible
+                    || is_viewport_or_descendant_visible(&glutin.viewports, viewport_id));
 
             self.integration.pre_update();
 
@@ -828,6 +828,7 @@ impl GlowWinitRunning<'_> {
             glutin,
             painter,
             pending_deltas,
+            warned_about_opaque_surface,
             ..
         } = self;
 
@@ -856,6 +857,17 @@ impl GlowWinitRunning<'_> {
         let Some(viewport) = viewports.get_mut(&viewport_id) else {
             return Ok(EventResult::Wait);
         };
+
+        // Unlike with wgpu, the GL surface can't be made transparent after it was created.
+        if !*warned_about_opaque_surface
+            && viewport.builder.transparent != Some(true)
+            && shows_views_below(&platform_output)
+        {
+            *warned_about_opaque_surface = true;
+            log::warn!(
+                "An embedded view below egui's surface is shown, but the glow renderer can't make the surface transparent. Create the window with `ViewportBuilder::with_transparent(true)`, or use the wgpu renderer."
+            );
+        }
 
         viewport.info.events.clear(); // they should have been processed
         let window = viewport.window.clone().unwrap();

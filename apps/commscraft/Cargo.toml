@@ -46,7 +46,7 @@ zeroize.workspace = true
 # unmaintained (RUSTSEC-2026-0370 … 0372) because their author merged them into zbus 6; those
 # three are ignored in .cargo/audit.toml until the adapter moves to zbus 6 (everything else in
 # CommSCraft uses zbus 6). Wayland only (owner decision of 2026-12-03): no X11 backend.
-eframe = { version = "=0.37.0", default-features = false, features = ["accesskit", "clipboard", "glow", "wayland"] }
+eframe = { version = "=0.38.0", default-features = false, features = ["accesskit", "clipboard", "glow", "wayland"] }
 # The title bar on Wayland desktops without server-side decorations (GNOME): winit's Adwaita-style
 # client-side decorations instead of its plain fallback frame (eframe without default features
 # leaves the winit feature out). The title is drawn with the system's fonts (FreeType and
