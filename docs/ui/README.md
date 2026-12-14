@@ -353,6 +353,9 @@ Options → General → *Appearance* sets how the Modern layout looks, kept loca
 
 Switching to the Modern layout widens a smaller window to fit its columns (at most to the
 screen; a maximized window stays as it is); switching back gives the window its earlier size.
+The compositor may answer the request with the old size (GNOME does when the options window
+closes and the main window gets the focus back), so it is repeated while the main window has
+the focus, for at most 3 seconds.
 
 Every function of the window structure is reachable in both interfaces. The windows of their own
 (conversation, call, card, options) open in the main panel; only the About window stays separate.

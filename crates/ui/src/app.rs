@@ -416,6 +416,9 @@ impl RailLabels {
 /// The window size the modern layout asks for when it is switched on (rail, list, conversation
 /// and the card beside it).
 pub const MODERN_SIZE: egui::Vec2 = egui::vec2(1240.0, 800.0);
+/// Seconds a size request after a layout switch is repeated at most, and between repeats.
+const FIT_FOR: f64 = 3.0;
+const FIT_AGAIN: f64 = 0.25;
 
 /// The search in an open conversation (Ctrl+F): what is looked for and which hit is shown.
 /// Only the messages already on this device are searched.
@@ -800,6 +803,9 @@ pub struct CommsUi {
     layout_seen: Option<bool>,
     /// The window size the window structure had before the switch to the modern layout.
     windows_size: Option<egui::Vec2>,
+    /// A size asked for after a switch of the layout, until the window has it: (size, input
+    /// time of the last request, input time of the first).
+    fit_pending: Option<(egui::Vec2, f64, f64)>,
     /// The next group conversation that appears is selected (the user just started or joined
     /// one).
     pub(crate) select_next_group: bool,
@@ -959,6 +965,7 @@ impl CommsUi {
             desktop_dark: None,
             layout_seen: None,
             windows_size: None,
+            fit_pending: None,
             select_next_group: false,
             tab: MainTab::Contacts,
             contacts_view: ContactsView::Groups,
@@ -1865,7 +1872,29 @@ impl CommsUi {
         };
         if (want - current).length() >= 1.0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+            let now = ctx.input(|i| i.time);
+            self.fit_pending = Some((want, now, now));
         }
+    }
+
+    /// On Wayland the compositor may answer a size request with the old size (GNOME does when
+    /// the options window closes and the main window gets the focus back): the request is
+    /// repeated while the main window has the focus, for at most [`FIT_FOR`] seconds.
+    fn keep_fitting(&mut self, ctx: &Context) {
+        let Some((want, last, first)) = self.fit_pending else {
+            return;
+        };
+        let (now, focused) = ctx.input(|i| (i.time, i.viewport().focused.unwrap_or(true)));
+        let current = ctx.content_rect().size();
+        if (want - current).length() < 1.0 || now - first > FIT_FOR {
+            self.fit_pending = None;
+            return;
+        }
+        if focused && now - last >= FIT_AGAIN {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+            self.fit_pending = Some((want, now, first));
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(FIT_AGAIN));
     }
 
     pub fn show(&mut self, ui: &mut Ui, now: u64) -> Vec<UiIntent> {
@@ -1882,6 +1911,8 @@ impl CommsUi {
         let modern = self.prefs.modern_layout;
         if self.layout_seen.is_some_and(|before| before != modern) {
             self.fit_window(ctx, modern);
+        } else {
+            self.keep_fitting(ctx);
         }
         self.layout_seen = Some(modern);
         self.shortcuts(ctx);

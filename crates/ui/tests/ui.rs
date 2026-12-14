@@ -4149,3 +4149,42 @@ fn compact_lists_make_the_rows_lower() {
     };
     assert!(height(true) < height(false));
 }
+
+#[test]
+fn switching_to_the_modern_layout_widens_a_small_window() {
+    let mut h = harness(demo_quiet(), (420.0, 760.0));
+    h.run();
+    h.state_mut().ui.prefs.modern_layout = true;
+    h.step();
+    let asked = h
+        .output()
+        .viewport_output
+        .values()
+        .flat_map(|v| v.commands.iter())
+        .any(|c| matches!(c, egui::ViewportCommand::InnerSize(s) if s.x >= 1200.0));
+    assert!(asked, "the window is asked to grow");
+}
+
+#[test]
+fn the_options_switch_to_the_modern_layout_widens_the_window() {
+    let mut h = harness(demo_quiet(), (420.0, 760.0));
+    h.run();
+    button(&h, "Optionen").click();
+    h.run();
+    h.run();
+    h.get_by_label("Modernes Layout").click();
+    h.run();
+    button(&h, "OK").click();
+    let mut asked = false;
+    for _ in 0..4 {
+        h.step();
+        asked |= h
+            .output()
+            .viewport_output
+            .values()
+            .flat_map(|v| v.commands.iter())
+            .any(|c| matches!(c, egui::ViewportCommand::InnerSize(s) if s.x >= 1200.0));
+    }
+    assert!(h.state().ui.prefs.modern_layout);
+    assert!(asked, "the window is asked to grow");
+}
