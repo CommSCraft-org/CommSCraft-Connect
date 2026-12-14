@@ -818,7 +818,7 @@ fn composer(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
                         .desired_width(f32::INFINITY);
                     let r = ui.add_enabled(can_send, edit);
                     r.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, "composer")
+                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, t.field_composer)
                     });
                     spelling_menu(app, ui, &r, key);
                     if app.focus_composer && can_send {

@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.5.5** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.5.6** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-13 · **Change:** minor (screen readers through AccessKit, version 1.5.5)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-14 · **Change:** minor (screen readers hear field names in the interface language, version 1.5.6)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1017 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1018 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | Screen readers (version 1.5.6): the search field, the message field and the group-name field had internal English names ("search", "composer", "group name"), which a screen reader would announce; they now have names in the interface language ("Suchbegriff"/"Search term", "Nachricht verfassen"/"Compose message", "Gruppenname"/"Group name"), with a test for both languages. Checked beforehand: the AT-SPI bridge registers the client only while accessibility is switched on, and then exposes its tree (tabs, status, contact groups, contacts with their status). |
 | 2026-12-13 | Screen readers (version 1.5.5): the desktop client now has AccessKit's AT-SPI bridge, so Orca reads the accessibility tree the interface tests already use; it switches itself on only while assistive technology runs. The Flatpak may ask the accessibility bus whether that is the case (`--talk-name=org.a11y.Bus`). The bridge still uses zbus 5: its three RustSec "unmaintained" notices (the crates moved into zbus 6) are ignored in `.cargo/audit.toml`, any other advisory still fails the build. egui-winit is vendored with one change, so the bridge does not bring winit's X11 backend. The CLI is named as a text-only alternative. |
 | 2026-12-13 | Modern layout (version 1.5.4): Escape in the search goes back to the view the search started from, with the typing focus in the open conversation (before, the focus stayed lost). New interface tests: drafts stay with their conversation across switches and a lost connection; a message in another conversation never switches the open one and only counts there; a message in the open conversation is not counted; Enter in the search sends nothing. |
 | 2026-12-13 | Dependency updates (version 1.5.3): alsa 0.12.2 (audio-alsa), actions/checkout v7.0.1 and actions/upload-artifact v7.0.2 (pinned by commit). Dependabot no longer opens separate updates for the fuzz workspace; RustCrypto and egui crates are proposed as coordinated groups. |

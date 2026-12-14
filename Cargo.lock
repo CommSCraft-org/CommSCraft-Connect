@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "ashpd",
  "commscraft-abs",
@@ -1046,28 +1046,28 @@ dependencies = [
 
 [[package]]
 name = "commscraft-abs"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "commscraft-audio-alsa"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "alsa",
 ]
 
 [[package]]
 name = "commscraft-audio-devices"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "pipewire",
 ]
 
 [[package]]
 name = "commscraft-avedgea"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-xml",
  "zeroize",
@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-call-media"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-h264uc",
  "commscraft-ice",
@@ -1092,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-captions"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-gpu-infer",
  "serde_json",
@@ -1103,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-cli"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -1145,7 +1145,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-client"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -1201,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-conf"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-presence",
  "commscraft-sip-msg",
@@ -1210,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-discovery"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1218,36 +1218,36 @@ dependencies = [
 
 [[package]]
 name = "commscraft-dlx"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ews"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ft"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-g711"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-g722"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-gpu-infer"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-seccomp",
  "pollster",
@@ -1257,11 +1257,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-gpu-select"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-gssapi"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1271,22 +1271,22 @@ dependencies = [
 
 [[package]]
 name = "commscraft-h264uc"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-helper-ipc"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "rustix 1.1.6",
 ]
 
 [[package]]
 name = "commscraft-ice"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-ice-agent"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-ice",
  "commscraft-stun",
@@ -1294,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-im"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-sipae",
@@ -1303,7 +1303,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-media"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-g711",
  "commscraft-g722",
@@ -1315,7 +1315,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-net"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-register",
  "commscraft-sip-msg",
@@ -1330,7 +1330,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ntlm"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "hmac 0.12.1",
  "md-5 0.10.6",
@@ -1341,7 +1341,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocauthws"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-sipae",
  "commscraft-xml",
@@ -1349,7 +1349,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocer"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1357,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-presence"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1365,7 +1365,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-provisioning"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-url",
@@ -1374,18 +1374,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-qoe"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-rdp-share"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-rdp-view",
  "ironrdp-core",
@@ -1398,7 +1398,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rdp-view"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1411,7 +1411,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-register"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-identity",
@@ -1423,11 +1423,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rtp"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-screen-capture"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "ashpd",
  "futures-lite",
@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sdp"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -1444,7 +1444,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-seccomp"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "libc",
  "seccompiler",
@@ -1452,7 +1452,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-session"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-avedgea",
  "commscraft-conf",
@@ -1471,18 +1471,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-identity"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "sha1 0.10.7",
 ]
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-sipae"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -1492,11 +1492,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sipcomp"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-srtp"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "aes 0.8.4",
  "hmac 0.12.1",
@@ -1506,7 +1506,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-ice",
  "hmac 0.12.1",
@@ -1518,7 +1518,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tlsdsk"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1536,11 +1536,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tones"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-translate"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "serde_json",
  "tract-linalg",
@@ -1549,7 +1549,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-stun",
  "zeroize",
@@ -1557,11 +1557,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn-bwm"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-ucwa"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1570,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ui"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "egui",
  "egui_kittest",
@@ -1578,11 +1578,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-url"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "commscraft-video-effects"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "image",
  "tract-onnx",
@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-ffmpeg"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-h264uc",
  "ffmpeg-next",
@@ -1598,7 +1598,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-wayland"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-video-ffmpeg",
  "rustix 1.1.6",
@@ -1608,7 +1608,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-wayland-activation"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "raw-window-handle",
  "wayland-backend",
@@ -1618,14 +1618,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-xccos"
-version = "1.5.5"
+version = "1.5.6"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-xml"
-version = "1.5.5"
+version = "1.5.6"
 
 [[package]]
 name = "concurrent-queue"
