@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.7.1** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.7.2** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-14 · **Change:** minor (fixes: window size of the modern layout, desktop colour scheme; version 1.7.1)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-14 · **Change:** minor (fix: window size after switching the layout on GNOME; version 1.7.2)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1033 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1035 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | Fix (version 1.7.2): on GNOME (Wayland) the window did not grow when the Modern layout was chosen in the options: the compositor answered the size request with the old size once the options window closed and the main window got the focus back. The request is now repeated while the main window has the focus, for at most 3 seconds, until the window has the size. |
 | 2026-12-14 | Fixes (version 1.7.1): switching to the Modern layout widens a smaller window to fit its columns (within the screen; a maximized window stays as it is) and switching back restores the earlier size; without a kept size the Modern layout starts wide. "As the system" now follows the desktop's light or dark preference on Wayland too: it is read from the XDG desktop portal (`org.freedesktop.appearance` `color-scheme`) and followed while running. |
 | 2026-12-14 | Interface (version 1.7.0): a dark colour scheme and "as the desktop" besides light (high contrast in both; all palettes tested for WCAG contrast), the rail of the Modern layout with icons only, icons and names, or names only, compact lists, list and card widths dragged and kept (with a reset). Ctrl+F searches the open conversation on this device (hits outlined, n of m, next/previous, Esc). Options → Diagnostics: a read-only overview of the connection, each offered service and the devices, each judged on its own, no guessed causes, nothing sent. getrandom 0.4.4. |
 | 2026-12-14 | Dependency updates (version 1.6.3), together: getrandom 0.4 (the one generation in our crates; TLS-DSK used it already), sha2 0.11.3, pollster 1.0 (local avatar inference). No code changes needed. |
