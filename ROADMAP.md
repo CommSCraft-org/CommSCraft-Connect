@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.5.7** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.5.8** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-14 · **Change:** minor (the keyboard focus is visible everywhere, version 1.5.7)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-14 · **Change:** minor (zbus 6.6.0, version 1.5.8)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | Dependency update (version 1.5.8): zbus 6.6.0 (D-Bus for the keyring, portals, notifications and the notification area icon). |
 | 2026-12-14 | Keyboard focus (version 1.5.7): the focused element now always has a visible ring in the theme's primary colour, also the custom-drawn rows (contacts, group headers, conversations, calls, meetings, participants), which before showed the focus only to a screen reader. Text fields keep their cursor instead. With a test that Tab reaches a contact row and the ring lies around it. |
 | 2026-12-14 | Screen readers (version 1.5.6): the search field, the message field and the group-name field had internal English names ("search", "composer", "group name"), which a screen reader would announce; they now have names in the interface language ("Suchbegriff"/"Search term", "Nachricht verfassen"/"Compose message", "Gruppenname"/"Group name"), with a test for both languages. Checked beforehand: the AT-SPI bridge registers the client only while accessibility is switched on, and then exposes its tree (tabs, status, contact groups, contacts with their status). |
 | 2026-12-13 | Screen readers (version 1.5.5): the desktop client now has AccessKit's AT-SPI bridge, so Orca reads the accessibility tree the interface tests already use; it switches itself on only while assistive technology runs. The Flatpak may ask the accessibility bus whether that is the case (`--talk-name=org.a11y.Bus`). The bridge still uses zbus 5: its three RustSec "unmaintained" notices (the crates moved into zbus 6) are ignored in `.cargo/audit.toml`, any other advisory still fails the build. egui-winit is vendored with one change, so the bridge does not bring winit's X11 backend. The CLI is named as a text-only alternative. |
