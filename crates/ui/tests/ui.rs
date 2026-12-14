@@ -3906,3 +3906,35 @@ fn fields_without_a_caption_have_names_in_the_interface_language() {
         }
     }
 }
+
+#[test]
+fn the_keyboard_focus_is_visible_on_a_contact_row() {
+    // Tab from the search field reaches the first contact list button and then the contact rows;
+    // the focused row is outlined (a screen reader announces it, the eye needs the ring).
+    let mut h = harness(demo_quiet(), BIG);
+    h.run();
+    let f = field(&h, "Suchbegriff");
+    f.focus();
+    h.run();
+    // A text field shows its cursor, not a ring.
+    assert!(commscraft_ui::widgets::focus_ring_rect(&h.ctx).is_none());
+    let row = "Anna Weber, Beschäftigt";
+    for _ in 0..12 {
+        h.key_press(egui::Key::Tab);
+        h.run();
+        let on_row = h.query_all_by_label(row).any(|n| n.is_focused());
+        if on_row {
+            break;
+        }
+    }
+    let node = h
+        .query_all_by_label(row)
+        .find(|n| n.is_focused())
+        .expect("Tab reaches the contact row");
+    let ring = commscraft_ui::widgets::focus_ring_rect(&h.ctx).expect("a focus ring");
+    let bounds = node.rect();
+    assert!(
+        ring.contains(bounds.center()),
+        "ring {ring:?} around {bounds:?}"
+    );
+}

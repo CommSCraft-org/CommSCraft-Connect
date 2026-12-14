@@ -50,6 +50,7 @@ pub(crate) fn window(
         if let Some(f) = add.take() {
             f(ui);
         }
+        crate::widgets::focus_ring(ui);
         ui.ctx().input(|i| i.viewport().close_requested())
     })
 }
