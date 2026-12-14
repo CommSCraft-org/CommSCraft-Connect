@@ -357,7 +357,8 @@ Every function of the window structure is reachable in both interfaces. The wind
   (`--talk-name=org.a11y.Bus`). The bridge still uses zbus 5 (see
   [`docs/security.md`](../security.md)); it comes without winit's X11 backend
   ([`vendor/egui-winit/PATCH.md`](../../vendor/egui-winit/PATCH.md)). The CLI in a terminal is a
-  text-only alternative.
+  text-only alternative. Fields without a visible caption (search, message, group name) carry a
+  name in the interface language for the screen reader.
 - Shortcuts: Ctrl+K search, Ctrl+N new conversation, Ctrl+1 … 4 tabs (Ctrl+5 the rooms, where offered), Enter sends, Shift+Enter new
   line, Esc closes a dialog or the search, Tab and arrow keys move the focus. Drafts are kept per
   conversation; each conversation keeps its scroll position and only follows new messages while it

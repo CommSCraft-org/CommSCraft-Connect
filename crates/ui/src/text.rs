@@ -60,6 +60,10 @@ texts! {
     tagline: "PROFESSIONELLE KOMMUNIKATION", "PROFESSIONAL COMMUNICATION";
     search_hint: "Personen, Chats und Kontakte suchen", "Search people, chats and contacts";
     search_shortcut: "Strg K", "Ctrl K";
+    // Names screen readers announce for fields without a visible caption.
+    field_search: "Suchbegriff", "Search term";
+    field_composer: "Nachricht verfassen", "Compose message";
+    field_group_name: "Gruppenname", "Group name";
     profile_menu: "Status und Abmelden", "Status and sign-out";
     my_status: "Mein Status", "My status";
     calls_view: "Anrufe", "Calls";

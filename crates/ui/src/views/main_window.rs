@@ -687,7 +687,9 @@ fn search_field(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, hint: &str) {
                     r.request_focus();
                     app.focus_search = false;
                 }
-                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "search"));
+                r.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::TextInput, true, app.t.field_search)
+                });
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
                 icons::draw(ui.painter(), rect, Icon::Search, pal.muted);
             });
@@ -1752,7 +1754,9 @@ pub fn group_dialog(app: &mut CommsUi, ctx: &egui::Context) {
                 .char_limit(64)
                 .desired_width(260.0),
         );
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "group name"));
+        r.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::TextInput, true, t.field_group_name)
+        });
         r.request_focus();
         ui.horizontal(|ui| {
             let ok = !text.trim().is_empty() && !text.chars().any(char::is_control);
