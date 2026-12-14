@@ -1,0 +1,37 @@
+v=0
+o=- 0 1 IN IP4 192.0.2.20
+s=session
+c=IN IP4 192.0.2.20
+b=CT:99980
+t=0 0
+a=x-mediabw:applicationsharing-video send=12000;recv=12000
+m=applicationsharing 14720 TCP/RTP/AVP 127
+a=ice-ufrag:aaaa
+a=ice-pwd:bbbbbbbbbbbbbbbbbbbbbbbb
+a=candidate:1 1 TCP-PASS 2120613887 192.0.2.20 2447 typ host
+a=crypto:2 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1
+a=setup:active
+a=connection:new
+a=rtcp:14720
+a=mid:1
+a=rtpmap:127 x-data/90000
+a=x-applicationsharing-session-id:1
+a=x-applicationsharing-role:sharer
+a=x-applicationsharing-media-type:rdp
+a=x-applicationsharing-contentflow:sendonly
+m=video 6612 RTP/AVP 122 123
+a=x-ssrc-range:2980344164-2980344263
+a=rtcp-fb:* x-message app send:src,x-pli recv:src,x-pli
+a=rtcp-rsize
+a=label:applicationsharing-video
+a=ice-ufrag:cccc
+a=ice-pwd:dddddddddddddddddddddddd
+a=x-mediasettings:applicationsharing-video=required
+a=candidate:1 1 UDP 2130706431 192.0.2.20 6612 typ host
+a=candidate:1 2 UDP 2130705918 192.0.2.20 6613 typ host
+a=crypto:2 AES_CM_128_HMAC_SHA1_80 inline:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw|2^31|1:1
+a=rtcp:6613
+a=sendonly
+a=rtpmap:122 X-H264UC/90000
+a=fmtp:122 packetization-mode=1;mst-mode=NI-TC
+a=rtpmap:123 x-ulpfecuc/90000

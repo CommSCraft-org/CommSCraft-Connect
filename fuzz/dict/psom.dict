@@ -1,0 +1,13 @@
+# MS-PSOM byte patterns for libFuzzer – own list.
+# The signature
+"pw2\x00"
+# Record headers: SetChannel, an RPC record
+"\x04\x00\x00\x00"
+"\x16\x00\x00\x00"
+# Channel numbers and call headers
+"\x00\x00\x00\x02"
+"\x00\x01"
+"\x00\x02"
+"\x00\x03"
+"\x00\x04"
+"\x84\x00"
