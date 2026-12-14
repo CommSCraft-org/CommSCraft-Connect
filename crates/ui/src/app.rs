@@ -413,6 +413,10 @@ impl RailLabels {
     }
 }
 
+/// The window size the modern layout asks for when it is switched on (rail, list, conversation
+/// and the card beside it).
+pub const MODERN_SIZE: egui::Vec2 = egui::vec2(1240.0, 800.0);
+
 /// The search in an open conversation (Ctrl+F): what is looked for and which hit is shown.
 /// Only the messages already on this device are searched.
 #[derive(Debug, Clone, PartialEq)]
@@ -789,6 +793,13 @@ pub struct CommsUi {
     pub(crate) find: Option<ChatFind>,
     /// What the desktop reports as its theme (`None`: unknown), for "as the system".
     pub(crate) system_dark: Option<bool>,
+    /// The desktop's colour scheme as the app read it (the portal's `color-scheme`): `Some`
+    /// wins over what the window system says (winit reports nothing on Wayland).
+    pub desktop_dark: Option<bool>,
+    /// The layout drawn last frame, to notice a switch.
+    layout_seen: Option<bool>,
+    /// The window size the window structure had before the switch to the modern layout.
+    windows_size: Option<egui::Vec2>,
     /// The next group conversation that appears is selected (the user just started or joined
     /// one).
     pub(crate) select_next_group: bool,
@@ -945,6 +956,9 @@ impl CommsUi {
             columns_reset: 0,
             find: None,
             system_dark: None,
+            desktop_dark: None,
+            layout_seen: None,
+            windows_size: None,
             select_next_group: false,
             tab: MainTab::Contacts,
             contacts_view: ContactsView::Groups,
@@ -1821,15 +1835,55 @@ impl CommsUi {
         }
     }
 
+    /// After a switch of the layout: the modern layout needs a wide window, so a smaller one
+    /// grows to [`MODERN_SIZE`] (never beyond the screen, never a maximized or full-screen
+    /// window); back in the window structure the window gets the size it had before.
+    fn fit_window(&mut self, ctx: &Context, modern: bool) {
+        let (maximized, monitor) = ctx.input(|i| {
+            let v = i.viewport();
+            (
+                v.maximized.unwrap_or(false) || v.fullscreen.unwrap_or(false),
+                v.monitor_size,
+            )
+        });
+        if maximized {
+            return;
+        }
+        let current = ctx.content_rect().size();
+        let want = if modern {
+            self.windows_size = Some(current);
+            let mut want = current.max(MODERN_SIZE);
+            if let Some(m) = monitor {
+                want = want.min(m * 0.95);
+            }
+            want
+        } else {
+            match self.windows_size.take() {
+                Some(s) => s,
+                None => return,
+            }
+        };
+        if (want - current).length() >= 1.0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, now: u64) -> Vec<UiIntent> {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
         self.now = now;
-        self.system_dark = ctx.system_theme().map(|t| t == egui::Theme::Dark);
+        self.system_dark = self
+            .desktop_dark
+            .or_else(|| ctx.system_theme().map(|t| t == egui::Theme::Dark));
         let pal = self.palette();
         theme::apply(ctx, &pal);
         ctx.set_zoom_factor(self.prefs.scale.clamp(1.0, 2.0));
         self.window_width = ctx.content_rect().width();
+        let modern = self.prefs.modern_layout;
+        if self.layout_seen.is_some_and(|before| before != modern) {
+            self.fit_window(ctx, modern);
+        }
+        self.layout_seen = Some(modern);
         self.shortcuts(ctx);
         self.nav.begin_pass(ctx);
         self.keep_reopen_list();
