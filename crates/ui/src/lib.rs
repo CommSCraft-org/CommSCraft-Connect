@@ -10,6 +10,7 @@ pub mod demo;
 pub mod emoticons;
 pub mod format;
 pub mod model;
+mod nav;
 pub mod notes;
 pub mod order;
 pub mod remote_input;

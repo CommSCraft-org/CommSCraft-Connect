@@ -709,6 +709,8 @@ pub struct CommsUi {
     pub(crate) search_return: Option<View>,
     pub(crate) drafts: BTreeMap<ConvKey, String>,
     pub(crate) focus_composer: bool,
+    /// Keyboard navigation: lists as one Tab stop, F6 between the regions.
+    pub(crate) nav: crate::nav::Nav,
     pub(crate) new_chat: Option<NewChat>,
     /// The person the address dialog calls for ([`AddressFor::OnBehalf`]).
     pub(crate) on_behalf_of: Option<String>,
@@ -863,6 +865,7 @@ impl CommsUi {
             focus_search: false,
             search_return: None,
             drafts: BTreeMap::new(),
+            nav: crate::nav::Nav::default(),
             focus_composer: false,
             new_chat: None,
             on_behalf_of: None,
@@ -1758,6 +1761,7 @@ impl CommsUi {
         ctx.set_zoom_factor(self.prefs.scale.clamp(1.0, 2.0));
         self.window_width = ctx.content_rect().width();
         self.shortcuts(ctx);
+        self.nav.begin_pass(ctx);
         self.keep_reopen_list();
         self.dnd_while_sharing();
         let signed_out = matches!(
@@ -1788,6 +1792,7 @@ impl CommsUi {
             views::conv_window::meeting_audio_dialog(self, ctx);
             views::conv_window::show_all(self, ctx, &pal);
         }
+        self.nav.end_pass(ui.ctx());
         crate::widgets::focus_ring(ui);
         std::mem::take(&mut self.intents)
     }
