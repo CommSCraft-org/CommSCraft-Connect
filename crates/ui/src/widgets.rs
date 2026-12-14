@@ -428,3 +428,38 @@ pub fn rule(ui: &mut Ui, pal: &Palette) {
 pub fn ellipsis(ui: &mut Ui, text: RichText) -> Response {
     egui::Label::new(text).truncate().ui(ui)
 }
+
+/// Where the keyboard focus is to be shown: the focused element of this window, clipped to the
+/// part of it that is visible. `None` for a text field (its cursor shows the focus) and when no
+/// element of this window has the focus.
+pub fn focus_ring_rect(ctx: &egui::Context) -> Option<egui::Rect> {
+    let id = ctx.memory(|m| m.focused())?;
+    if egui::TextEdit::load_state(ctx, id).is_some() {
+        return None;
+    }
+    let rect = ctx.read_response(id)?.interact_rect;
+    rect.is_positive().then_some(rect)
+}
+
+/// The keyboard focus, visible: a 2 px ring in the theme's primary colour around the focused
+/// element. A screen reader announces the focus, but someone who sees the screen and uses the
+/// keyboard has to see it; custom-drawn rows (contacts, conversations, calls, meetings,
+/// participants) paint no focus of their own. Called at the end of a window's pass, so the ring
+/// lies above the element's content.
+pub fn focus_ring(ui: &Ui) {
+    let Some(rect) = focus_ring_rect(ui.ctx()) else {
+        return;
+    };
+    let colour = ui.visuals().selection.stroke.color;
+    ui.ctx()
+        .layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("focus ring"),
+        ))
+        .rect_stroke(
+            rect,
+            4.0,
+            Stroke::new(2.0, colour),
+            egui::StrokeKind::Inside,
+        );
+}

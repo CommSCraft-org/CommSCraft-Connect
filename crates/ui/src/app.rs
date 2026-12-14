@@ -1788,6 +1788,7 @@ impl CommsUi {
             views::conv_window::meeting_audio_dialog(self, ctx);
             views::conv_window::show_all(self, ctx, &pal);
         }
+        crate::widgets::focus_ring(ui);
         std::mem::take(&mut self.intents)
     }
 
