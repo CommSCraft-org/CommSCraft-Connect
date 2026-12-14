@@ -1,6 +1,6 @@
-# egui-winit 0.37.0 with a CommSCraft patch
+# egui-winit 0.38.0 with a CommSCraft patch
 
-This directory is the published `egui-winit` crate, version 0.37.0, from crates.io
+This directory is the published `egui-winit` crate, version 0.38.0, from crates.io
 (<https://github.com/emilk/egui/tree/main/crates/egui-winit>), used through `[patch.crates-io]` in
 the workspace's `Cargo.toml`. egui-winit is dual-licensed under MIT or Apache-2.0, as CommSCraft
 is; the MIT notice is in [`LICENSE-MIT`](LICENSE-MIT), the Apache licence text is the repository's

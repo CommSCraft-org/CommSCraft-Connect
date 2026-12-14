@@ -2401,7 +2401,7 @@ fn stage(
     match video_texture(app, ui, call.id) {
         Some(tex) => {
             // The picture as large as fits, aspect kept, centred.
-            let size = tex.size_vec2();
+            let size = tex.resolution_vec2();
             let scale = (rect.width() / size.x).min(rect.height() / size.y);
             let shown = egui::Rect::from_center_size(rect.center(), size * scale);
             ui.painter().image(
@@ -2463,7 +2463,7 @@ fn stage(
     }
     // The self view: our own camera picture in the lower right corner, as in the Windows client.
     if let Some(tex) = video_texture(app, ui, call.id | crate::model::SELF_VIEW) {
-        let size = tex.size_vec2();
+        let size = tex.resolution_vec2();
         let w = (rect.width() * 0.22).clamp(80.0, 240.0);
         let shown_size = egui::vec2(w, w * size.y / size.x.max(1.0));
         let shown = egui::Rect::from_min_size(

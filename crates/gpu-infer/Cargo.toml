@@ -11,7 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-wgpu = { version = "=30.0.2", default-features = false, features = ["vulkan", "wgsl", "std"] }
+wgpu = { version = "=31.0.1", default-features = false, features = ["vulkan", "wgsl", "std"] }
 pollster = "=0.4.0"
 # Reads the ONNX file's weights (the same protobuf tract parses for the CPU path).
 tract-onnx = "=0.23.10"

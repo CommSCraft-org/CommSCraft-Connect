@@ -869,7 +869,7 @@ fn page_ui(
             } else if let Some(tex) = preview {
                 // The live picture below the choice, as on the Windows client's video page.
                 ui.add_space(6.0);
-                let size = tex.size_vec2();
+                let size = tex.resolution_vec2();
                 let scale = (320.0 / size.x.max(1.0)).min(1.0);
                 ui.add(egui::Image::new((tex.id(), size * scale)))
                     .widget_info(|| {
