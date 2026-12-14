@@ -85,17 +85,17 @@ unreachable = "deny"
 indexing_slicing = "deny"
 
 [workspace.dependencies]
-md4 = "0.10.2"
-md-5 = "0.10.6"
-hmac = "0.12.1"
-sha1 = "0.10.6"
-aes = "0.8.4"
+md4 = "0.11.0"
+md-5 = "0.11.0"
+hmac = "0.13.0"
+sha1 = "0.11.0"
+aes = "0.9.4"
 subtle = "2.6.1"
 zeroize = "1.9.1"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.4"
 getrandom = "0.3.4"
-sha2 = "0.10.9"
+sha2 = "0.11.1"
 
 # RSA key generation for TLS-DSK (tests and debug builds) would take minutes unoptimized.
 [profile.dev.package.crypto-bigint]
