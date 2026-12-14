@@ -2133,7 +2133,7 @@ fn the_contact_list_keeps_collapsed_groups_and_the_users_order() {
     );
     let mut h = harness(ui, BIG);
     h.run();
-    let y = |h: &egui_kittest::Harness<'_, State>, l: &str| {
+    let y = |h: &Harness<'static, State>, l: &str| {
         h.query_all_by_label_contains(l)
             .map(|n| n.rect().top())
             .fold(f32::MAX, f32::min)
@@ -3919,22 +3919,131 @@ fn the_keyboard_focus_is_visible_on_a_contact_row() {
     // A text field shows its cursor, not a ring.
     assert!(commscraft_ui::widgets::focus_ring_rect(&h.ctx).is_none());
     let row = "Anna Weber, Beschäftigt";
-    for _ in 0..12 {
-        h.key_press(egui::Key::Tab);
-        h.run();
-        let on_row = h.query_all_by_label(row).any(|n| n.is_focused());
-        if on_row {
-            break;
-        }
-    }
+    tab_to(&mut h, "FAVORITEN");
+    press(&mut h, egui::Key::ArrowDown);
+    press(&mut h, egui::Key::ArrowDown);
     let node = h
         .query_all_by_label(row)
         .find(|n| n.is_focused())
-        .expect("Tab reaches the contact row");
+        .expect("the arrows reach the contact row");
     let ring = commscraft_ui::widgets::focus_ring_rect(&h.ctx).expect("a focus ring");
     let bounds = node.rect();
     assert!(
         ring.contains(bounds.center()),
         "ring {ring:?} around {bounds:?}"
     );
+}
+
+/// Presses a key and lets the interface settle.
+fn press(h: &mut Harness<'static, State>, key: egui::Key) {
+    h.key_press(key);
+    h.run();
+}
+
+/// The label of the focused element.
+fn focused(h: &Harness<'static, State>) -> Option<String> {
+    h.query_all_by_label_contains("")
+        .find(|n| n.is_focused())
+        .and_then(|n| n.accesskit_node().label())
+}
+
+/// Tabs from the search field until `label` has the focus (at most 10 Tabs).
+fn tab_to(h: &mut Harness<'static, State>, label: &str) {
+    field(h, "Suchbegriff").focus();
+    h.run();
+    for _ in 0..10 {
+        press(h, egui::Key::Tab);
+        if focused(h).as_deref() == Some(label) {
+            return;
+        }
+    }
+    assert_eq!(focused(h).as_deref(), Some(label), "Tab reaches it");
+}
+
+#[test]
+fn a_list_is_one_tab_stop_and_the_arrow_keys_move_inside_it() {
+    // As in the Windows client: Tab enters the contact list once, the arrows go along its rows
+    // (group headers and contacts), Home and End to its ends, the next Tab leaves the list.
+    let mut h = harness(demo_quiet(), BIG);
+    h.run();
+    tab_to(&mut h, "FAVORITEN");
+    press(&mut h, egui::Key::ArrowDown);
+    assert_eq!(focused(&h).as_deref(), Some("PROJEKTTEAM NORD"));
+    press(&mut h, egui::Key::ArrowDown);
+    assert_eq!(focused(&h).as_deref(), Some("Anna Weber, Beschäftigt"));
+    press(&mut h, egui::Key::ArrowUp);
+    assert_eq!(focused(&h).as_deref(), Some("PROJEKTTEAM NORD"));
+    // Tim Lange is the last contact of the last group.
+    press(&mut h, egui::Key::End);
+    assert_eq!(focused(&h).as_deref(), Some("Tim Lange, Im Gespräch"));
+    press(&mut h, egui::Key::Home);
+    assert_eq!(focused(&h).as_deref(), Some("FAVORITEN"));
+    // One Tab leaves the whole list.
+    press(&mut h, egui::Key::Tab);
+    let after = focused(&h).unwrap_or_default();
+    for inside in [
+        "PROJEKTTEAM NORD",
+        "SERVICE",
+        "TEAMKONTAKTE",
+        "Anna Weber, Beschäftigt",
+    ] {
+        assert_ne!(after, inside);
+    }
+    assert!(
+        !after.is_empty(),
+        "the focus left the list for the next element"
+    );
+}
+
+#[test]
+fn a_list_keeps_its_row_when_tab_leaves_and_comes_back() {
+    let mut h = harness(demo_quiet(), BIG);
+    h.run();
+    tab_to(&mut h, "FAVORITEN");
+    press(&mut h, egui::Key::ArrowDown);
+    press(&mut h, egui::Key::ArrowDown);
+    assert_eq!(focused(&h).as_deref(), Some("Anna Weber, Beschäftigt"));
+    press(&mut h, egui::Key::Tab);
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    h.run();
+    assert_eq!(focused(&h).as_deref(), Some("Anna Weber, Beschäftigt"));
+}
+
+#[test]
+fn left_closes_and_right_opens_the_focused_group() {
+    let mut h = harness(demo_quiet(), BIG);
+    h.run();
+    let closed = |h: &Harness<'static, State>| h.state().ui.prefs.collapsed.contains("Favoriten");
+    tab_to(&mut h, "FAVORITEN");
+    assert!(!closed(&h));
+    press(&mut h, egui::Key::ArrowLeft);
+    assert!(closed(&h), "Left closes the favourites");
+    assert_eq!(focused(&h).as_deref(), Some("FAVORITEN"));
+    // Left again keeps them closed; Right opens them.
+    press(&mut h, egui::Key::ArrowLeft);
+    assert!(closed(&h));
+    press(&mut h, egui::Key::ArrowRight);
+    assert!(!closed(&h), "Right opens the favourites again");
+}
+
+#[test]
+fn f6_moves_between_the_regions_of_the_main_window() {
+    // F6: search → contact list → personal note → status → tabs → search; Shift+F6 back.
+    let mut h = harness(demo_quiet(), BIG);
+    h.run();
+    field(&h, "Suchbegriff").focus();
+    h.run();
+    press(&mut h, egui::Key::F6);
+    assert_eq!(focused(&h).as_deref(), Some("FAVORITEN"));
+    press(&mut h, egui::Key::F6);
+    assert_eq!(focused(&h).as_deref(), Some("Was passiert heute?"));
+    press(&mut h, egui::Key::F6);
+    assert_eq!(focused(&h).as_deref(), Some("Verfügbar"));
+    press(&mut h, egui::Key::F6);
+    assert_eq!(focused(&h).as_deref(), Some("Kontakte"));
+    press(&mut h, egui::Key::F6);
+    assert_eq!(focused(&h).as_deref(), Some("Suchbegriff"));
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F6);
+    h.run();
+    assert_eq!(focused(&h).as_deref(), Some("Kontakte"));
 }

@@ -125,6 +125,7 @@ fn search_box(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, width: f32) {
                 r.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::TextInput, true, app.t.field_search)
                 });
+                app.nav.region(r.rect.expand(4.0), r.id);
                 // Typing searches people: the results are in the contacts view. Where the search
                 // started is kept for Escape.
                 if before.is_empty() && !app.search.is_empty() {
@@ -297,6 +298,9 @@ fn rail_item(
         );
     }
     let r = r.on_hover_text(label);
+    if chosen {
+        app.nav.region(ui.clip_rect(), r.id);
+    }
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, label));
     if r.clicked() {
         if view == View::Settings {
@@ -365,9 +369,11 @@ fn call_list(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         .id_salt("modern-calls")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            app.nav.begin_list("calls");
             for r in &records {
                 main_window::call_row(app, ui, pal, r);
             }
+            app.nav.end_list();
         });
 }
 

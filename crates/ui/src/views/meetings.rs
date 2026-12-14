@@ -79,6 +79,7 @@ pub fn list(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         .id_salt("meeting-list")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            app.nav.begin_list("meetings");
             calendar(app, ui, pal);
             if !app.state.invitations.is_empty() {
                 ui.horizontal(|ui| {
@@ -178,7 +179,10 @@ pub fn list(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     }
                     let selected = app.selected_meeting == Some(i);
                     let w = ui.available_width();
-                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 64.0), Sense::click());
+                    let row_key = format!("m:{i}");
+                    let sense = app.nav.sense(&row_key, Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 64.0), sense);
+                    app.nav.row(ui, &row_key, &resp);
                     let p = ui.painter();
                     if selected {
                         p.rect_filled(rect, CornerRadius::same(10), pal.primary_soft);
@@ -227,6 +231,7 @@ pub fn list(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     }
                 }
             });
+            app.nav.end_list();
         });
 }
 

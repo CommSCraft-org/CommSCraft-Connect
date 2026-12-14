@@ -360,7 +360,11 @@ Every function of the window structure is reachable in both interfaces. The wind
   text-only alternative. Fields without a visible caption (search, message, group name) carry a
   name in the interface language for the screen reader.
 - Shortcuts: Ctrl+K search, Ctrl+N new conversation, Ctrl+1 … 4 tabs (Ctrl+5 the rooms, where offered), Enter sends, Shift+Enter new
-  line, Esc closes a dialog or the search, Tab and arrow keys move the focus. Drafts are kept per
+  line, Esc closes a dialog or the search. As in the Windows client every list (contacts,
+  conversations, calls, meetings, rooms) is one Tab stop: the arrow keys move along its rows, Home
+  and End go to its ends, Left closes and Right opens a group, and Tab returning to the list comes
+  back to the row last used. F6 (Shift+F6 backwards) moves between the regions of the main window:
+  personal note, status, tabs or rail, search, list. Drafts are kept per
   conversation; each conversation keeps its scroll position and only follows new messages while it
   is at the bottom.
 
@@ -384,7 +388,7 @@ reference designs (1440 × 900), with screenshots of the real build (above).
 | Colours | the blue and slate tokens in `theme.rs`; deviation: secondary text `#586A80` and success text `#177A59` for 4.5:1 (tested); status always with a word |
 | Typography | Inter and the script and symbol faces of craft-fonts (embedded with `CRAFT_FONTS_DIR`; without it the system's sans face through fontconfig), Noto Emoji for emoji, monospace from the system; sizes 22/19/14.5/13.5/11.5 pt |
 | Raster and icons | 8 px spacing, radius 8–10; deviation: two-letter monograms instead of drawn icons in the rail and call tiles |
-| Interaction, keyboard, focus | Ctrl+K, Ctrl+N, Ctrl+1…4, Esc, Enter/Shift+Enter, Tab and arrow keys in the lists; a visible focus ring on every focused element (rows, headers, rail buttons, tiles; text fields show their cursor); drafts kept per conversation; scroll position kept per conversation |
+| Interaction, keyboard, focus | Ctrl+K, Ctrl+N, Ctrl+1…4, Esc, Enter/Shift+Enter; each list one Tab stop with arrow keys, Home/End and Left/Right for groups inside; F6 between the regions; a visible focus ring on every focused element (rows, headers, rail buttons, tiles; text fields show their cursor); drafts kept per conversation; scroll position kept per conversation |
 | Data states | demo marked everywhere; delivery is never shown as read; a call is connected only after the answer (test); empty lists, offline, failed sign-in, a lost connection (with "sign in again"), a missing microphone (notice, the call goes on) all have words (tests and lab) |
 | Security | no secrets in logs (the trace prints method or status and CSeq only), the password leaves the form once and is cleared, no TLS bypass, no end-to-end claim (the privacy text says TLS and SRTP are not end-to-end encryption), no chat content on disk |
 | Accessibility | labels on all interactive elements (the tests use them); contrast tested; screen readers through AccessKit's AT-SPI bridge |
