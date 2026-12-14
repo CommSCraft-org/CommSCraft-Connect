@@ -5,9 +5,9 @@
 //! (IE-09). Only AES-CM-128 with HMAC-SHA1-80 and key derivation rate 0 are supported, which is
 //! the single suite MS-SDPEXT allows (SD-10).
 
-use aes::cipher::{BlockEncrypt, KeyInit};
+use aes::cipher::BlockCipherEncrypt;
 use aes::Aes128;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
 
 /// Length of the authentication tag (HMAC-SHA1-80, SR-02).
@@ -193,7 +193,7 @@ pub fn ssrtp_protect(
     block.extend_from_slice(fixed);
     block.extend_from_slice(&roc.to_be_bytes());
 
-    let tag = match <Hmac<Sha1> as Mac>::new_from_slice(&keys.authentication) {
+    let tag = match <Hmac<Sha1> as KeyInit>::new_from_slice(&keys.authentication) {
         Ok(mut m) => {
             m.update(&block);
             to_array(&m.finalize().into_bytes())
