@@ -86,6 +86,7 @@ pub(crate) fn note_band(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         let r = ui.add_enabled(usable, edit);
         // Screen readers name the field like its hint.
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, usable, t.note_hint));
+        app.nav.region(ui.clip_rect(), r.id);
         if r.lost_focus() && app.note != app.published_note {
             app.published_note = app.note.clone();
             app.emit(UiIntent::SetNote(app.note.trim().to_string()));
@@ -126,6 +127,7 @@ fn header(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 pal.muted,
             );
             let r = r.on_hover_text(t.change_status);
+            app.nav.region(ui.clip_rect(), r.id);
             egui::Popup::menu(&r).show(|ui| status_menu(app, ui));
             // The location below the status, as in the Windows client ("Set Your Location").
             location_menu(app, ui, pal);
@@ -350,6 +352,9 @@ fn tabs(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 )
             })
             .on_hover_text(label);
+            if chosen {
+                app.nav.region(ui.clip_rect(), r.id);
+            }
             if badge > 0 {
                 let c = r.rect.right_top() + Vec2::new(-8.0, 8.0);
                 ui.painter().circle_filled(c, 8.0, pal.error);
@@ -690,6 +695,7 @@ fn search_field(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, hint: &str) {
                 r.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::TextInput, true, app.t.field_search)
                 });
+                app.nav.region(r.rect.expand(4.0), r.id);
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
                 icons::draw(ui.painter(), rect, Icon::Search, pal.muted);
             });
@@ -978,6 +984,7 @@ pub(crate) fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         .id_salt("contacts")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            app.nav.begin_list("contacts");
             if all.is_empty() && app.state.distribution.is_empty() {
                 ui.label(RichText::new(t.no_contacts).color(pal.muted));
             }
@@ -1021,6 +1028,13 @@ pub(crate) fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     name.to_uppercase()
                 };
                 let movable = grouped && !fixed.contains(&name);
+                let row_key = format!("g:{name}");
+                let base = if movable {
+                    Sense::click_and_drag()
+                } else {
+                    Sense::click()
+                };
+                let sense = app.nav.sense(&row_key, base);
                 let header = ui
                     .horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
@@ -1030,15 +1044,12 @@ pub(crate) fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                                 RichText::new(head).size(theme::text::SMALL).color(pal.ink),
                             )
                             .frame(false)
-                            .sense(if movable {
-                                Sense::click_and_drag()
-                            } else {
-                                Sense::click()
-                            }),
+                            .sense(sense),
                         )
                     })
                     .inner;
-                if header.clicked() {
+                app.nav.row(ui, &row_key, &header);
+                if header.clicked() || toggled_by_arrow(ui, &header, open) {
                     if open {
                         app.prefs.collapsed.insert(name.clone());
                     } else {
@@ -1168,6 +1179,7 @@ pub(crate) fn contacts(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                     }
                 }
             }
+            app.nav.end_list();
         });
 }
 
@@ -1257,8 +1269,10 @@ fn contact_row_with(
     let two_lines = !app.prefs.compact_contacts;
     // Rows and photos a little larger, as the Windows client's (I-26).
     let h = if two_lines { 56.0 } else { 28.0 };
-    let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
+    let row_key = format!("c:{}", c.uri);
+    let sense = app.nav.sense(&row_key, Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), sense);
+    app.nav.row(ui, &row_key, &resp);
     if resp.hovered() {
         ui.painter().rect_filled(rect, 4.0, pal.surface_subtle);
     }
@@ -1398,6 +1412,17 @@ fn drop_line(ui: &Ui, rect: egui::Rect, pal: &Palette) {
     );
 }
 
+/// As in a tree: Left closes the focused group header, Right opens it.
+fn toggled_by_arrow(ui: &Ui, header: &egui::Response, open: bool) -> bool {
+    let key = if open {
+        egui::Key::ArrowLeft
+    } else {
+        egui::Key::ArrowRight
+    };
+
+    header.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key))
+}
+
 /// The distribution groups of the contact list; a group's members are asked for from the
 /// address book the first time it is open.
 /// The marker of a distribution group among the groups of the group view (a group name never
@@ -1414,6 +1439,7 @@ fn dist_group(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, g: &crate::model::D
         ui.add_space(2.0);
         let key = format!("dg:{}", g.email);
         let open = !app.prefs.collapsed.contains(&key);
+        let sense = app.nav.sense(&key, Sense::click());
         // As in the Windows client: the name and the group mark, no count, and its own menu.
         let header = ui
             .horizontal(|ui| {
@@ -1426,7 +1452,8 @@ fn dist_group(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, g: &crate::model::D
                                 .size(theme::text::SMALL)
                                 .color(pal.ink),
                         )
-                        .frame(false),
+                        .frame(false)
+                        .sense(sense),
                     )
                     .on_hover_text(format!("{} · {}", t.distribution_group, g.email));
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
@@ -1435,7 +1462,8 @@ fn dist_group(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, g: &crate::model::D
             })
             .inner;
         header.context_menu(|ui| dist_group_menu(app, ui, g));
-        let clicked = header.clicked();
+        app.nav.row(ui, &key, &header);
+        let clicked = header.clicked() || toggled_by_arrow(ui, &header, open);
         if clicked {
             if open {
                 app.prefs.collapsed.insert(key.clone());
@@ -2009,6 +2037,7 @@ pub(crate) fn conversations(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         .id_salt("conversations")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            app.nav.begin_list("conversations");
             // As in the Windows client: conversations and calls in one list, newest first
             // (pinned conversations before them, MCE-06); "missed" holds unread conversations
             // and missed calls, "calls" the calls. The alternative layout's chat list shows
@@ -2069,6 +2098,7 @@ pub(crate) fn conversations(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
             if app.conv_filter == ConvFilter::All {
                 history_section(app, ui, pal, &needle);
             }
+            app.nav.end_list();
         });
 }
 
@@ -2165,8 +2195,10 @@ pub(crate) fn call_row(
 ) {
     let t = app.t;
     let name = app.state.name_of(&r.peer);
-    let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 50.0), Sense::click());
+    let row_key = format!("r:{}:{}", r.peer, r.at);
+    let sense = app.nav.sense(&row_key, Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 50.0), sense);
+    app.nav.row(ui, &row_key, &resp);
     if resp.hovered() {
         ui.painter().rect_filled(rect, 0.0, pal.surface_subtle);
     }
@@ -2331,8 +2363,10 @@ fn conversation_row(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey)
     let Some(c) = app.state.conversation(key).cloned() else {
         return;
     };
-    let (rect, resp) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), Sense::click());
+    let row_key = format!("v:{}", key.0);
+    let sense = app.nav.sense(&row_key, Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), sense);
+    app.nav.row(ui, &row_key, &resp);
     if resp.hovered() {
         ui.painter().rect_filled(rect, 4.0, pal.surface_subtle);
     }
@@ -2426,11 +2460,13 @@ pub(crate) fn rooms(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         .id_salt("rooms")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            app.nav.begin_list("rooms");
             if keys.is_empty() {
                 ui.label(RichText::new(t.no_rooms).color(pal.muted));
             }
             for (_, k) in keys {
                 conversation_row(app, ui, pal, k);
             }
+            app.nav.end_list();
         });
 }

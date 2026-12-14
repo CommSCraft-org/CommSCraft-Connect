@@ -11,6 +11,7 @@ Exit 0: up to date; 1: a newer release exists; 2: the manifest or upstream could
 import pathlib
 import re
 import sys
+import time
 import urllib.request
 
 MANIFEST = "packaging/flatpak/io.github.NelvinBHV.CommSCraft.yml"
@@ -19,10 +20,21 @@ KRB5_DIST = "https://kerberos.org/dist/krb5/"
 MAX_PAGE = 1 << 20
 
 
+# kerberos.org answers the hosted runners slowly at times: a few tries before giving up.
+TRIES = 3
+
+
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "native-components-check"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        data = r.read(MAX_PAGE + 1)
+    for attempt in range(1, TRIES + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = r.read(MAX_PAGE + 1)
+            break
+        except OSError:
+            if attempt == TRIES:
+                raise
+            time.sleep(10 * attempt)
     if len(data) > MAX_PAGE:
         raise ValueError(f"{url}: page too large")
     return data.decode("utf-8", "replace")
