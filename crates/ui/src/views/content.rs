@@ -316,25 +316,27 @@ fn poll_stage(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, content: i64) {
             RichText::new(t.poll_no_vote).color(ink),
         ),
     );
-    ui_p.add_space(12.0);
-    ui_p.horizontal(|ui| {
-        ui.label(
-            RichText::new(if p.open {
-                t.content_poll_open
-            } else {
-                t.content_poll_closed
-            })
-            .size(theme::text::SMALL)
-            .color(muted),
-        );
-        ui.label(
-            RichText::new(format!("| {}: {total}", t.poll_responses))
+    // The poll's state at the bottom of the stage, as in the Windows client.
+    ui_p.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(if p.open {
+                    t.content_poll_open
+                } else {
+                    t.content_poll_closed
+                })
                 .size(theme::text::SMALL)
                 .color(muted),
-        );
-        if ui.small_button(t.board_close).clicked() {
-            app.board_closed.insert(key);
-        }
+            );
+            ui.label(
+                RichText::new(format!("| {}: {total}", t.poll_responses))
+                    .size(theme::text::SMALL)
+                    .color(muted),
+            );
+            if ui.small_button(t.board_close).clicked() {
+                app.board_closed.insert(key);
+            }
+        });
     });
     ui.advance_cursor_after_rect(rect);
 }

@@ -417,6 +417,124 @@ pub fn first_conversation(state: &AppState) -> Option<ConvKey> {
     state.conversations.first().map(|c| c.key)
 }
 
+/// The first session number of the demo's meetings (far from the demo's other sessions).
+const DEMO_MEETING_SESSION: u32 = 9_000;
+
+/// What the session would report when a demo meeting is joined, so the meeting window, its
+/// stage and its participants can be seen: a group conversation with made-up participants, and
+/// its call once the audio is joined. Nothing is sent; the conversation and the call are marked
+/// as demo data by [`mark`].
+pub fn meeting_events(state: &AppState, intent: &UiIntent, now: u64, lang: Lang) -> Vec<AppEvent> {
+    let de = lang == Lang::De;
+    let person = |local: &str, name: &str, presenter: bool| Participant {
+        uri: uri(local),
+        name: name.into(),
+        presenter,
+        waiting: false,
+        muted: None,
+        in_chat: true,
+        video: false,
+        sharing: false,
+        recording: false,
+    };
+    match intent {
+        UiIntent::JoinMeeting { .. } | UiIntent::JoinMeetingLink { .. } => {
+            let (subject, focus) = match intent {
+                UiIntent::JoinMeeting { focus } => (
+                    state
+                        .meetings
+                        .iter()
+                        .find(|m| &m.focus == focus)
+                        .map(|m| m.subject.clone()),
+                    focus.clone(),
+                ),
+                _ => (
+                    None,
+                    format!("{};gruu;opaque=app:conf:focus:id:DEMO3", uri("mara.klein")),
+                ),
+            };
+            let session =
+                DEMO_MEETING_SESSION + u32::try_from(state.conversations.len()).unwrap_or(0);
+            let title =
+                subject.unwrap_or_else(|| if de { "Besprechung" } else { "Meeting" }.into());
+            vec![
+                AppEvent::GroupStarted { session, title },
+                AppEvent::ConferenceFocus { session, focus },
+                AppEvent::Participants {
+                    session,
+                    participants: vec![
+                        person("mara.klein", "Mara Klein", true),
+                        person("max.richter", "Max Richter", true),
+                        person("tim.lange", "Tim Lange", false),
+                    ],
+                },
+            ]
+        }
+        UiIntent::JoinMeetingAudio { key } | UiIntent::JoinMeetingVideo { key } => {
+            let Some(session) = state.conversation(*key).and_then(|c| c.session) else {
+                return Vec::new();
+            };
+            if state
+                .calls
+                .iter()
+                .any(|c| c.conference == Some(*key) && !matches!(c.state, CallState::Ended { .. }))
+            {
+                return Vec::new();
+            }
+            let id = state.calls.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+            // Everybody in the meeting joins its audio (unmuted).
+            let participants = state
+                .conversation(*key)
+                .map(|c| {
+                    c.participants
+                        .iter()
+                        .cloned()
+                        .map(|mut p| {
+                            p.muted = Some(false);
+                            p
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            vec![
+                AppEvent::CallStarted {
+                    id,
+                    peer: String::new(),
+                    incoming: false,
+                    at: now,
+                },
+                AppEvent::ConferenceCall { id, session },
+                AppEvent::CallConnected { id, at: now },
+                // Made-up figures, so the connection's bars show as in a real call.
+                AppEvent::CallQuality {
+                    id,
+                    quality: crate::model::CallQuality {
+                        codec: "G.722".into(),
+                        sample_rate: 16_000,
+                        encrypted: true,
+                        ..Default::default()
+                    },
+                },
+                AppEvent::Participants {
+                    session,
+                    participants,
+                },
+            ]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Marks every conversation and call as demo data (after [`meeting_events`]).
+pub fn mark(state: &mut AppState) {
+    for c in &mut state.conversations {
+        c.demo = true;
+    }
+    for c in &mut state.calls {
+        c.demo = true;
+    }
+}
+
 /// The demo's answer to an intent: changes only local state, never claims a real effect.
 pub fn handle(state: &mut AppState, intent: &UiIntent, now: u64, lang: Lang) {
     let de = lang == Lang::De;
@@ -636,6 +754,34 @@ mod tests {
         assert!(!s.capabilities.file_transfer.usable());
         assert!(!s.capabilities.read_receipts.usable());
         assert!(!s.capabilities.history_search.usable());
+    }
+
+    #[test]
+    fn a_joined_demo_meeting_has_participants_and_its_call_and_is_marked() {
+        let now = 1_779_000_000;
+        let mut s = AppState::default();
+        populate(&mut s, now, Lang::De);
+        let focus = s.meetings[0].focus.clone();
+        for e in meeting_events(&s, &UiIntent::JoinMeeting { focus }, now, Lang::De) {
+            s.apply(e);
+        }
+        let key = s
+            .conversations
+            .iter()
+            .find(|c| c.title == "Wochenabstimmung Projekt Nord")
+            .map(|c| c.key)
+            .unwrap();
+        assert_eq!(s.conversation(key).unwrap().participants.len(), 3);
+        for e in meeting_events(&s, &UiIntent::JoinMeetingAudio { key }, now, Lang::De) {
+            s.apply(e);
+        }
+        // Joined once: a second request adds no second call.
+        assert!(meeting_events(&s, &UiIntent::JoinMeetingAudio { key }, now, Lang::De).is_empty());
+        mark(&mut s);
+        let call = s.calls.iter().find(|c| c.conference == Some(key)).unwrap();
+        assert!(matches!(call.state, CallState::Connected { .. }));
+        assert!(s.conversations.iter().all(|c| c.demo));
+        assert!(s.calls.iter().all(|c| c.demo));
     }
 
     #[test]

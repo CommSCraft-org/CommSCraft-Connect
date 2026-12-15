@@ -4248,3 +4248,53 @@ fn the_contact_menu_has_the_windows_order_and_schedules_a_meeting() {
         Some("Besprechung mit Max Richter".into())
     );
 }
+
+#[test]
+fn the_meeting_more_menu_has_the_windows_order() {
+    use commscraft_ui::model::{ConvState, Participant};
+    let mut ui = demo_quiet();
+    let me = ui.state.me.uri.clone();
+    let c = ui
+        .state
+        .conversations
+        .iter_mut()
+        .find(|c| c.title == "Projekt Nord")
+        .unwrap();
+    c.state = ConvState::Open;
+    c.session = Some(8);
+    c.focus = Some("sip:mara.klein@beispiel.invalid;gruu;opaque=app:conf:focus:id:T".into());
+    c.participants = vec![Participant {
+        uri: me,
+        name: String::new(),
+        presenter: true,
+        waiting: false,
+        muted: None,
+        in_chat: true,
+        video: false,
+        sharing: false,
+        recording: false,
+    }];
+    let mut h = harness(ui, BIG);
+    h.run();
+    open_conversation(&mut h, "Projekt Nord");
+    h.get_by_label("Weitere Optionen").click();
+    h.run();
+    // As the Windows client: recordings, text size, font, high priority; then the meeting's
+    // entry info, options and ending; ours after them; help at the end.
+    let y = |l: &str| {
+        h.query_all_by_label_contains(l)
+            .map(|n| n.rect().top())
+            .next()
+            .unwrap_or(f32::MAX)
+    };
+    let order = [
+        y("Aufzeichnungen verwalten"),
+        y("hoher Priorität"),
+        y("Besprechungsinfos"),
+        y("Besprechungsoptionen"),
+        y("Besprechung beenden"),
+        y("Als Favorit merken"),
+        y("Hilfe"),
+    ];
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "order: {order:?}");
+}
