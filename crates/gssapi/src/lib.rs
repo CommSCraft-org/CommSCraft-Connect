@@ -51,6 +51,29 @@ impl std::fmt::Debug for Credentials {
     }
 }
 
+/// The user's Kerberos principal for a sign-in (inference: Active Directory names its realm after
+/// the DNS name of the domain, in capitals; MS-SIPAE leaves the client principal to the system).
+///
+/// In this order: a user name in UPN form (`name@domain`) gives its own realm; else a domain given
+/// as DNS name (it contains a dot – a NetBIOS name like `CONTOSO` is no realm) is the realm; else
+/// the SIP domain. So a SIP domain that differs from the account's domain still works when the
+/// domain field holds the account's DNS domain.
+pub fn user_principal(user: &str, domain: &str, sip_domain: &str) -> String {
+    let user = user.trim();
+    if let Some((name, realm)) = user.rsplit_once('@') {
+        if !name.is_empty() && !realm.is_empty() {
+            return format!("{name}@{}", realm.to_ascii_uppercase());
+        }
+    }
+    let domain = domain.trim().trim_end_matches('.');
+    let realm = if domain.contains('.') {
+        domain
+    } else {
+        sip_domain
+    };
+    format!("{user}@{}", realm.to_ascii_uppercase())
+}
+
 /// The registrar's Kerberos provider.
 pub struct Kerberos {
     credentials: Credentials,
@@ -180,6 +203,31 @@ impl Mic for KerberosMic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UPN first, then a DNS domain name, then the SIP domain.
+    #[test]
+    fn user_principal_realm() {
+        assert_eq!(
+            user_principal("alice@corp.contoso.com", "", "contoso.com"),
+            "alice@CORP.CONTOSO.COM"
+        );
+        assert_eq!(
+            user_principal("alice", "corp.contoso.com", "contoso.com"),
+            "alice@CORP.CONTOSO.COM"
+        );
+        assert_eq!(
+            user_principal("alice", "CONTOSO", "contoso.com"),
+            "alice@CONTOSO.COM"
+        );
+        assert_eq!(
+            user_principal("alice", "", "contoso.com"),
+            "alice@CONTOSO.COM"
+        );
+        assert_eq!(
+            user_principal(" alice ", "corp.contoso.com.", "contoso.com"),
+            "alice@CORP.CONTOSO.COM"
+        );
+    }
 
     /// Only `sip/` plus a DNS host name is used as service principal.
     #[test]

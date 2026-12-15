@@ -866,14 +866,13 @@ fn run(a: Args) -> Result<(), String> {
         policy: Policy::default(),
         ntlm_legacy: a.ntlm_legacy,
     };
-    // Function 5: the Kerberos principal is the account in the realm of the SIP domain (the
-    // usual Active Directory layout: realm = DNS domain in capitals; inference); the ticket cache
-    // is used when it holds a ticket for it, else the password.
+    // Function 5: the Kerberos principal (UPN, else the DNS domain given with --domain, else the
+    // SIP domain; see `user_principal`); the ticket cache is used when it holds a ticket for it,
+    // else the password.
     let kerberos = a.kerberos.then(|| {
-        let realm = user_domain.to_ascii_uppercase();
         Box::new(commscraft_gssapi::Kerberos::new(
             commscraft_gssapi::Credentials::Password {
-                principal: format!("{}@{realm}", a.user),
+                principal: commscraft_gssapi::user_principal(&a.user, &a.domain, &user_domain),
                 password: zeroize::Zeroizing::new(password.reveal().to_string()),
             },
         ))

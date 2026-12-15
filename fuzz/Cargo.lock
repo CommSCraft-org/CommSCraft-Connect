@@ -56,11 +56,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ice"
-version = "1.7.6"
+version = "1.7.7"
 
 [[package]]
 name = "commscraft-ntlm"
-version = "1.7.6"
+version = "1.7.7"
 dependencies = [
  "hmac",
  "md-5",
@@ -71,15 +71,15 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "1.7.6"
+version = "1.7.7"
 
 [[package]]
 name = "commscraft-rtp"
-version = "1.7.6"
+version = "1.7.7"
 
 [[package]]
 name = "commscraft-sdp"
-version = "1.7.6"
+version = "1.7.7"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -87,11 +87,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "1.7.6"
+version = "1.7.7"
 
 [[package]]
 name = "commscraft-sipae"
-version = "1.7.6"
+version = "1.7.7"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "1.7.6"
+version = "1.7.7"
 dependencies = [
  "commscraft-ice",
  "hmac",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-xml"
-version = "1.7.6"
+version = "1.7.7"
 
 [[package]]
 name = "const-oid"
@@ -242,9 +242,9 @@ dependencies = [
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "sha1"
