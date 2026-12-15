@@ -1611,17 +1611,13 @@ fn run(
         policy: commscraft_sipae::Policy::default(),
         ntlm_legacy: false,
     };
-    // Function 5: the principal is the account in the realm of the SIP domain (realm = DNS
-    // domain in capitals, the usual Active Directory layout; inference, as in the CLI); the
-    // ticket cache is used when it holds a ticket for it, else the password.
+    // Function 5: the principal (UPN, else the domain field when it is a DNS name, else the SIP
+    // domain; see `user_principal`, as in the CLI); the ticket cache is used when it holds a
+    // ticket for it, else the password.
     let kerberos = form.kerberos.then(|| {
         Box::new(commscraft_gssapi::Kerberos::new(
             commscraft_gssapi::Credentials::Password {
-                principal: match user.split_once('@') {
-                    // A UPN: the realm is its domain in capitals.
-                    Some((name, realm)) => format!("{name}@{}", realm.to_ascii_uppercase()),
-                    None => format!("{user}@{}", user_domain.to_ascii_uppercase()),
-                },
+                principal: commscraft_gssapi::user_principal(&user, &form.domain, &user_domain),
                 password: zeroize::Zeroizing::new(password.reveal().to_string()),
             },
         ))
