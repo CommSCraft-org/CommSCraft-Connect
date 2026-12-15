@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.7.5** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.7.6** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-15 · **Change:** minor (meetings look as in the Windows client; version 1.7.5)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-15 · **Change:** minor (the participant menu for everyone in a meeting; version 1.7.6)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1039 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1040 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-15 | The participant menu in meetings and conferences (version 1.7.6): a right click on a participant in the roster or on their tile in the gallery opens their menu for every participant, not only for presenters: the presenter's commands (mute, remove, role) when we present, *Pin to gallery* during the meeting call (the pinned person's tile comes first), then the IM and the contact card (our own card too). *Call using conferencing service* is not offered. |
 | 2026-12-15 | Meetings as in the Windows client (version 1.7.5): the participants' tiles are dark with the person in a circle and the name at the bottom left; a poll's state stands at the bottom of the stage; the meeting's *More* menu follows the Windows order (recordings, text size, font, high priority; entry info, meeting options, end meeting; then ours: transcript, captions, invite, favourite, recording; help). The demo joins a meeting with made-up participants and its call (nothing is sent), so the meeting window can be seen without a server. |
 | 2026-12-15 | Status menu, contact card and context menus as in the Windows client (version 1.7.4; the Linux packages build again on openSUSE Tumbleweed). Menus: the contact menu follows the Windows order and gains *Schedule a meeting* (opens the meeting dialog with "Meeting with …"); the participant menu puts mute, remove and the role first; the conversation's *More* menu gains *High priority*, with *Help* after a line; the *Present* menu puts the file after the sharing, counts the content ("Manage content (1)") and can hide the stage in a meeting call; the device menu has its heading; a group's menu offers *New group*. The Flatpak bundles MIT Kerberos 1.22.4 (signature checked). choosing a status closes the menu, and *Reset status*, *Sign out* and *Quit* line up with the status names. The card shows the function under the name and the status with its length ("Offline 1 hour") under *Contact*; *Organization* and *Membership* are always there, with a note when there is nothing, each section set off by a line. The diagnostics overview stays without an export. |
 | 2026-12-14 | Fix (version 1.7.2): on GNOME (Wayland) the window did not grow when the Modern layout was chosen in the options: the compositor answered the size request with the old size once the options window closed and the main window got the focus back. The request is now repeated while the main window has the focus, for at most 3 seconds, until the window has the size. |

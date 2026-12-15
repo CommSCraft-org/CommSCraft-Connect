@@ -1,6 +1,6 @@
 # Desktop interface
 
-> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-15 · **Change:** minor (meetings as in the Windows client; a demo meeting)
+> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-15 · **Change:** minor (the participant menu for every participant in a meeting)
 
 The Linux desktop client `commscraft` (`apps/commscraft`) puts an egui interface on top of the
 session engine. The interface lives in its own crate, `commscraft-ui` (`crates/ui`): theme, view
