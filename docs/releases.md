@@ -87,7 +87,7 @@ only through a pull request that changes the digest or version.
 
 ## Flatpak
 - The Rust crates are built offline from checksum-verified sources that
-  `scripts/generate_flatpak_cargo_sources.py` derives from `Cargo.lock`; MIT Kerberos 1.22.3 (signature checked
+  `scripts/generate_flatpak_cargo_sources.py` derives from `Cargo.lock`; MIT Kerberos 1.22.4 (signature checked
   on update; `scripts/check_native_components.py` and the weekly `native-components` workflow
   report newer upstream releases) and craft-fonts are pinned sources too.
 - Manifest: [`packaging/flatpak/io.github.NelvinBHV.CommSCraft.yml`](../packaging/flatpak/io.github.NelvinBHV.CommSCraft.yml),
