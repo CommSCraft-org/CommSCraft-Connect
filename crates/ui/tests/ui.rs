@@ -4298,3 +4298,51 @@ fn the_meeting_more_menu_has_the_windows_order() {
     ];
     assert!(order.windows(2).all(|w| w[0] < w[1]), "order: {order:?}");
 }
+
+#[test]
+fn an_attendee_has_the_participant_menu_too_and_pins_a_tile() {
+    let mut ui = demo_quiet();
+    let focus = ui.state.meetings[0].focus.clone();
+    let join = UiIntent::JoinMeeting { focus };
+    for e in demo::meeting_events(&ui.state, &join, 1_779_000_000, Lang::De) {
+        ui.apply(e);
+    }
+    let key = ui
+        .state
+        .conversations
+        .iter()
+        .find(|c| c.title == "Wochenabstimmung Projekt Nord")
+        .map(|c| c.key)
+        .unwrap();
+    let audio = UiIntent::JoinMeetingAudio { key };
+    for e in demo::meeting_events(&ui.state, &audio, 1_779_000_000, Lang::De) {
+        ui.apply(e);
+    }
+    // We take part as an attendee.
+    let me = ui.state.me.uri.clone();
+    let c = ui
+        .state
+        .conversations
+        .iter_mut()
+        .find(|c| c.key == key)
+        .unwrap();
+    for p in c.participants.iter_mut().filter(|p| p.uri == me) {
+        p.presenter = false;
+    }
+    let mut h = harness(ui, BIG);
+    h.run();
+    open_conversation(&mut h, "Wochenabstimmung Projekt Nord");
+    h.get_by_label("Teilnehmer").click();
+    h.run();
+    h.get_by_label("Tim Lange").click_secondary();
+    h.run();
+    // As the Windows client: an attendee gets the menu without the presenter's commands.
+    assert!(h.query_by_label("Aus der Besprechung entfernen").is_none());
+    assert!(h.query_by_label("Chatnachricht senden").is_some());
+    assert!(h.query_by_label("Visitenkarte").is_some());
+    h.get_by_label("In der Galerie anheften").click();
+    h.run();
+    h.get_by_label("Tim Lange").click_secondary();
+    h.run();
+    assert!(h.query_by_label("Aus der Galerie lösen").is_some());
+}

@@ -534,8 +534,9 @@ pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: C
         return;
     }
     if active.is_none() {
-        // A new call starts with its stage.
+        // A new call starts with its stage and without a pinned tile.
         app.stage_hidden.remove(&key);
+        app.gallery_pin.remove(&key);
     }
     if app.im_hidden.contains(&key) {
         if let Some(call) = app
@@ -1189,8 +1190,8 @@ fn participant_actions(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, c: &Convers
     });
 }
 
-/// One participant: a dot in the presence colour, the name (a presenter's menu when we
-/// present) and the symbols of what they take part in.
+/// One participant: a dot in the presence colour, the name (with its menu on a right click;
+/// the presenter's commands in it when we present) and the symbols of what they take part in.
 fn participant_row(
     app: &mut CommsUi,
     ui: &mut Ui,
@@ -1247,15 +1248,9 @@ fn participant_row(
                 let r = ui.add(
                     egui::Label::new(RichText::new(&name).color(pal.ink))
                         .truncate()
-                        .sense(if manage {
-                            egui::Sense::click()
-                        } else {
-                            egui::Sense::hover()
-                        }),
+                        .sense(egui::Sense::click()),
                 );
-                if manage {
-                    r.context_menu(|ui| participant_menu(app, ui, key, p));
-                }
+                r.context_menu(|ui| participant_menu(app, ui, key, p, manage));
             });
         });
     });
@@ -1721,10 +1716,13 @@ fn start_picker(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
 
 /// A participant's menu in the Windows client's order: the meeting commands (mute, remove, the
 /// role), then the IM and the contact card for anyone but ourselves.
-fn participant_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, p: &Participant) {
+/// A participant's menu, as the Windows client's: the presenter's commands (when we present),
+/// pin to the gallery (in a meeting call), then the IM and the contact card.
+fn participant_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, p: &Participant, manage: bool) {
     let t = app.t;
     let user = p.uri.clone();
-    {
+    let mine = p.uri == app.state.me.uri;
+    if manage {
         let mut cmd = |ui: &mut Ui, label: &str, command: ConfCommand| {
             if ui.button(label).clicked() {
                 app.emit(UiIntent::ConferenceCommand { key, command });
@@ -1771,22 +1769,46 @@ fn participant_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, p: &Participan
             );
         }
     }
-    if p.uri != app.state.me.uri {
+    // Pin to Gallery: only others have a large tile, and only while the meeting's call runs.
+    let in_call = app.state.conversation(key).is_some_and(|c| {
+        c.is_group()
+            && app.state.calls.iter().any(|call| {
+                call.conference.is_some() && app.state.conversation_of_call(call) == Some(key)
+            })
+    });
+    if in_call && !mine {
+        let pinned = app.gallery_pin.get(&key) == Some(&p.uri);
+        let label = if pinned {
+            t.unpin_from_gallery
+        } else {
+            t.pin_to_gallery
+        };
+        if ui.button(label).clicked() {
+            if pinned {
+                app.gallery_pin.remove(&key);
+            } else {
+                app.gallery_pin.insert(key, p.uri.clone());
+            }
+            ui.close();
+        }
+    }
+    if manage || in_call && !mine {
         ui.separator();
-        if ui
+    }
+    if !mine
+        && ui
             .add_enabled(
                 app.state.capabilities.chat.usable(),
                 egui::Button::new(t.send_im),
             )
             .clicked()
-        {
-            app.chat_with(&p.uri);
-            ui.close();
-        }
-        if ui.button(t.contact_card).clicked() {
-            app.open_card(&p.uri);
-            ui.close();
-        }
+    {
+        app.chat_with(&p.uri);
+        ui.close();
+    }
+    if ui.button(t.contact_card).clicked() {
+        app.open_card(&p.uri);
+        ui.close();
     }
 }
 
@@ -2589,16 +2611,17 @@ const GALLERY_MAX: usize = 4;
 /// square tile – the photo, or the person's outline on their colour –, the name on a dark band
 /// at the bottom and the audio state at the top left (a handset struck through when not in the
 /// audio, a microphone struck through when muted); our own tile smaller at the right, bottom
-/// aligned. False when nobody else is in the meeting (the stage then says so).
-fn meeting_gallery(app: &CommsUi, ui: &Ui, call: &Call, rect: egui::Rect) -> bool {
+/// aligned. The pinned participant comes first; a right click on a tile opens the participant's
+/// menu. False when nobody else is in the meeting (the stage then says so).
+fn meeting_gallery(app: &mut CommsUi, ui: &Ui, call: &Call, rect: egui::Rect) -> bool {
     let me = app.state.me.uri.clone();
-    let Some(c) = app
-        .state
-        .conversation_of_call(call)
-        .and_then(|k| app.state.conversation(k))
-    else {
+    let Some(key) = app.state.conversation_of_call(call) else {
         return false;
     };
+    let Some(c) = app.state.conversation(key).cloned() else {
+        return false;
+    };
+    let pinned = app.gallery_pin.get(&key).cloned();
     let name_of = |p: &Participant| {
         if p.name.is_empty() {
             app.state.name_of(&p.uri)
@@ -2615,8 +2638,9 @@ fn meeting_gallery(app: &CommsUi, ui: &Ui, call: &Call, rect: egui::Rect) -> boo
     if others.is_empty() {
         return false;
     }
-    others.sort_by_key(|(n, _)| n.to_lowercase());
+    others.sort_by_key(|(n, p)| (pinned.as_deref() != Some(p.uri.as_str()), n.to_lowercase()));
     others.truncate(GALLERY_MAX);
+    let presenter = c.participants.iter().any(|p| p.uri == me && p.presenter);
     let ours = c.participants.iter().find(|p| p.uri == me).cloned();
     let n = others.len() as f32;
     let gap = 16.0;
@@ -2633,6 +2657,7 @@ fn meeting_gallery(app: &CommsUi, ui: &Ui, call: &Call, rect: egui::Rect) -> boo
         let at = egui::pos2(left + (side + gap) * i as f32, top);
         let tile = egui::Rect::from_min_size(at, egui::vec2(side, side));
         gallery_tile(app, &painter, tile, &p.uri, name, p.muted);
+        tile_menu(app, ui, key, tile.intersect(rect), p, presenter);
     }
     let at = egui::pos2(left + (side + gap) * n, top + side - small);
     let tile = egui::Rect::from_min_size(at, egui::vec2(small, small));
@@ -2643,9 +2668,29 @@ fn meeting_gallery(app: &CommsUi, ui: &Ui, call: &Call, rect: egui::Rect) -> boo
         tile,
         &me,
         &me_name,
-        ours.and_then(|p| p.muted).or(Some(false)),
+        ours.as_ref().and_then(|p| p.muted).or(Some(false)),
     );
+    if let Some(p) = &ours {
+        tile_menu(app, ui, key, tile.intersect(rect), p, false);
+    }
     true
+}
+
+/// The participant's menu on a right click on their gallery tile, as in the roster.
+fn tile_menu(
+    app: &mut CommsUi,
+    ui: &Ui,
+    key: ConvKey,
+    tile: egui::Rect,
+    p: &Participant,
+    manage: bool,
+) {
+    if !tile.is_positive() {
+        return;
+    }
+    let id = ui.scope_id().with(("gallery-tile", p.uri.as_str()));
+    ui.interact(tile, id, egui::Sense::click())
+        .context_menu(|ui| participant_menu(app, ui, key, p, manage));
 }
 
 /// One tile of the gallery (see [`meeting_gallery`]).

@@ -871,6 +871,8 @@ texts! {
     content_show: "Inhalte anzeigen", "Show content";
     content_manage: "Inhalte verwalten", "Manage content";
     hide_stage: "Bühne ausblenden", "Hide stage";
+    pin_to_gallery: "In der Galerie anheften", "Pin to gallery";
+    unpin_from_gallery: "Aus der Galerie lösen", "Unpin from gallery";
     show_stage: "Bühne anzeigen", "Show stage";
     content_more: "Mehr …", "More …";
     content_start_what: "Was möchten Sie starten?", "What would you like to start?";

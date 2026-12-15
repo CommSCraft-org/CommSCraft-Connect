@@ -827,6 +827,8 @@ pub struct CommsUi {
     pub(crate) im_hidden: BTreeSet<ConvKey>,
     /// Calls whose stage the user hid (Present → Hide stage): only the IM is shown.
     pub(crate) stage_hidden: BTreeSet<ConvKey>,
+    /// The participant the user pinned to a meeting's gallery (Pin to Gallery): first tile.
+    pub(crate) gallery_pin: std::collections::BTreeMap<ConvKey, String>,
     /// Whiteboards the user opened per conversation.
     pub(crate) board_open: std::collections::BTreeMap<ConvKey, i64>,
     /// Conversations whose presented whiteboard the user closed.
@@ -980,6 +982,7 @@ impl CommsUi {
             meeting_link: String::new(),
             im_hidden: BTreeSet::new(),
             stage_hidden: BTreeSet::new(),
+            gallery_pin: std::collections::BTreeMap::new(),
             board_open: std::collections::BTreeMap::new(),
             board_closed: BTreeSet::new(),
             content_pane: BTreeSet::new(),
