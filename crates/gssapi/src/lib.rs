@@ -148,7 +148,28 @@ pub fn service_principal(target: &str) -> Option<&str> {
     ok.then_some(target)
 }
 
+/// `HTTP/` plus a DNS host name, the service principal of a web service ([RFC 4559] §4.1).
+pub fn http_service_principal(host: &str) -> Option<String> {
+    service_principal(&format!("sip/{host}")).map(|_| format!("HTTP/{host}"))
+}
+
 impl KerberosProvider for Kerberos {
+    /// The raw Kerberos token in the Negotiate header (inference: Windows' Negotiate package and
+    /// GSSAPI acceptors take a Kerberos token without SPNEGO wrapping; the client falls back to
+    /// NTLM when the service does not accept it). One leg only: TLS protects the exchange, the
+    /// server's mutual-authentication token is not needed.
+    fn http_token(&mut self, host: &str) -> Result<Vec<u8>, String> {
+        let spn = http_service_principal(host).ok_or("unusable web service host name")?;
+        let cred = self.credential()?;
+        let name =
+            Name::new(spn.as_bytes(), Some(GSS_NT_KRB5_PRINCIPAL)).map_err(|e| e.to_string())?;
+        let mut ctx = ClientCtx::new(Some(cred), name, CtxFlags::empty(), Some(GSS_MECH_KRB5));
+        ctx.step(None, None)
+            .map_err(|e| format!("no Kerberos ticket for {spn} ({e})"))?
+            .map(|b| b.to_vec())
+            .ok_or_else(|| "Kerberos gave no token".to_string())
+    }
+
     fn context(&mut self, target: &str) -> Result<KerberosContext, String> {
         let spn = service_principal(target).ok_or("unusable Kerberos target name")?;
         let cred = self.credential()?;
@@ -246,6 +267,13 @@ mod tests {
             "HTTP/pool.contoso.com",
         ] {
             assert_eq!(service_principal(bad), None, "{bad}");
+        }
+        assert_eq!(
+            http_service_principal("pool.contoso.com").as_deref(),
+            Some("HTTP/pool.contoso.com")
+        );
+        for bad in ["localhost", "pool.contoso.com@EVIL", "a/b.contoso.com", ""] {
+            assert_eq!(http_service_principal(bad), None, "{bad}");
         }
     }
 

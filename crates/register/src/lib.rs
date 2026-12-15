@@ -61,6 +61,13 @@ pub trait KerberosProvider: Send {
     /// A context for the service principal `target` (the challenge's `targetname`, e.g.
     /// `sip/pool.contoso.com`), with the Integrity flag. An error is a reason to use NTLM.
     fn context(&mut self, target: &str) -> Result<KerberosContext, String>;
+
+    /// The first token of HTTP Negotiate authentication ([RFC 4559] §4.2) for the web service on
+    /// `host` (service principal `HTTP/<host>`); an error is a reason to use NTLM.
+    fn http_token(&mut self, host: &str) -> Result<Vec<u8>, String> {
+        let _ = host;
+        Err("Kerberos for HTTP is not available".into())
+    }
 }
 
 /// How a TLS-DSK sign-in starts ([MS-SIPAE] §3.2.5.1 step 5, AE-26).
@@ -462,6 +469,12 @@ impl<R: Random> Registrar<R> {
     pub fn with_kerberos(mut self, provider: Box<dyn KerberosProvider>) -> Self {
         self.kerberos = Some(provider);
         self
+    }
+
+    /// A Kerberos token for HTTP Negotiate to the web service on `host`; `None` when the sign-in
+    /// does not use Kerberos.
+    pub fn http_kerberos(&mut self, host: &str) -> Option<Result<Vec<u8>, String>> {
+        self.kerberos.as_mut().map(|k| k.http_token(host))
     }
 
     /// The `+sip.instance` value derived from the EPID (RE-07).
