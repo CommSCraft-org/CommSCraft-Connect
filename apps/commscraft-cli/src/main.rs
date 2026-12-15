@@ -943,12 +943,14 @@ fn run(a: Args) -> Result<(), String> {
                 let dir = tls_dsk_dir
                     .as_deref()
                     .ok_or("no place for the certificate")?;
+                let kerberos = commscraft_client::tlsdsk::service_host(&sts_uri)
+                    .and_then(|h| reg.http_kerberos(&h));
                 let mut ntlm = |negotiate: &[u8], challenge: &[u8], cert: Option<&[u8]>| {
                     reg.http_ntlm(negotiate, challenge, now(), cert)
                         .map_err(|e| format!("{e:?}"))
                 };
                 provision_certificate(
-                    &tls, &trust, &sts_uri, &a.aor, &epid, dir, &mut ntlm, a.verbose,
+                    &tls, &trust, &sts_uri, &a.aor, &epid, dir, &mut ntlm, kerberos, a.verbose,
                 )?;
                 let m = reg.start(now());
                 s.send(&m)?;
@@ -1359,6 +1361,7 @@ fn provision_certificate(
     epid: &str,
     dir: &std::path::Path,
     ntlm: &mut NtlmAnswer<'_>,
+    kerberos: Option<Result<Vec<u8>, String>>,
     verbose: bool,
 ) -> Result<(), String> {
     let mut log = |l: &str| {
@@ -1382,6 +1385,7 @@ fn provision_certificate(
         dir,
         &user_agent(),
         ntlm,
+        kerberos,
         &mut log,
     )?;
     println!("* user certificate received (valid for {days} more days)");
@@ -1578,11 +1582,13 @@ fn interactive(
                             tls_dsk_dir(engine.aor()).ok_or("no place for the certificate")?;
                         let aor = engine.aor().to_string();
                         let epid = engine.epid().to_string();
+                        let kerberos = commscraft_client::tlsdsk::service_host(&sts_uri)
+                            .and_then(|h| engine.http_kerberos(&h));
                         let mut ntlm = |negotiate: &[u8], challenge: &[u8], cert: Option<&[u8]>| {
                             engine.http_ntlm(negotiate, challenge, now(), cert)
                         };
                         provision_certificate(
-                            tls, trust, &sts_uri, &aor, &epid, &dir, &mut ntlm, verbose,
+                            tls, trust, &sts_uri, &aor, &epid, &dir, &mut ntlm, kerberos, verbose,
                         )?;
                         deferred.extend(engine.start(now()));
                     }

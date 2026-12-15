@@ -7,7 +7,7 @@
 //! §3.2.5.1 steps 3–5 (pp. 24–25), §3.2.4.1 step 3 (HMAC, p. 22), example §4.4 (pp. 47–50);
 //! [MS-OCAUTHWS] 20250520 §3.1.4.1 (pp. 25–30).
 //!
-//! - **Keys:** RSA 2048 (like the certificates the service issues; inference). The `rsa` crate only
+//! - **Keys:** RSA 3072 (BSI TR-02102-1 asks for at least 3000 bits for RSA since 2024). The `rsa` crate only
 //!   generates the key pair; every private key operation – signing the certificate request, the
 //!   TLS certificate_verify – runs in `ring`, which works in constant time.
 //! - **Certificate request:** PKCS#10 with the subject CN = the entity (the SIP URI without `sip:`,
@@ -40,7 +40,7 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 /// RSA modulus length of the user key (bits).
-pub const KEY_BITS: usize = 2048;
+pub const KEY_BITS: usize = 3072;
 /// The exporter label of the TLS-DSK keys (AE-27).
 const KEY_LABEL: &[u8] = b"client EAP encryption";
 /// Largest token accepted from the server and size of the TLS output per step (design).

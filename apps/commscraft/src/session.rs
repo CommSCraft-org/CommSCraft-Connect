@@ -4920,6 +4920,8 @@ impl Session {
                 let aor = self.engine.aor().to_string();
                 let epid = self.engine.epid().to_string();
                 let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
+                let kerberos = commscraft_client::tlsdsk::service_host(&sts_uri)
+                    .and_then(|h| self.engine.http_kerberos(&h));
                 let engine = &mut self.engine;
                 let mut ntlm =
                     |n: &[u8], c: &[u8], cert: Option<&[u8]>| engine.http_ntlm(n, c, now(), cert);
@@ -4937,6 +4939,7 @@ impl Session {
                     &dir,
                     &ua,
                     &mut ntlm,
+                    kerberos,
                     &mut log,
                 ) {
                     Ok(days) => {

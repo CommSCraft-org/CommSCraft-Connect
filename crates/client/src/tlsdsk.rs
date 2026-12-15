@@ -2,10 +2,15 @@
 //! the certificate provisioning service ([MS-OCAUTHWS] GetAndPublishCert, AW-10 … AW-15).
 //!
 //! Security by design: only a service host in the user's SIP domain or a trusted domain gets the
-//! NTLM authentication; the issued certificate must carry the new key; key and certificate are
+//! Kerberos or NTLM authentication; the issued certificate must carry the new key; key and certificate are
 //! stored with modes 0700/0600 by `commscraft-tlsdsk`.
 
 use crate::directory::HttpNtlm;
+
+/// The host of the certificate provisioning service, for the Kerberos token (`HTTP/<host>`).
+pub fn service_host(sts_uri: &str) -> Option<String> {
+    commscraft_url::parse_https(sts_uri).map(|u| u.host)
+}
 use crate::setup::Trust;
 use commscraft_net::{OsRandom, TlsClient};
 use std::path::PathBuf;
@@ -38,7 +43,8 @@ fn hex_of(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// Gets a user certificate: a new RSA key and PKCS#10 request, sent with NTLM to the service's
+/// Gets a user certificate: a new RSA key and PKCS#10 request, sent with Kerberos (HTTP Negotiate,
+/// with the token in `kerberos`, made for `HTTP/<service_host>`) or else NTLM to the service's
 /// Windows-authentication binding at `sts_uri`; the device ID is the endpoint's `+sip.instance`
 /// (AW-14). Stores it in `dir` and returns the days it stays valid.
 #[allow(clippy::too_many_arguments)]
@@ -51,6 +57,7 @@ pub fn provision_certificate(
     dir: &std::path::Path,
     user_agent: &str,
     ntlm: &mut HttpNtlm<'_>,
+    kerberos: Option<Result<Vec<u8>, String>>,
     log: &mut dyn FnMut(&str),
 ) -> Result<u64, String> {
     use commscraft_sipae::base64;
@@ -84,16 +91,78 @@ pub fn provision_certificate(
     let body = commscraft_ocauthws::certificate_request(aor, &device, &request.csr, &request_id)
         .map_err(|e| format!("{e:?}"))?;
     log(&format!("  POST {sts_uri} (GetAndPublishCert)"));
+    let headers = [
+        ("Content-Type", commscraft_ocauthws::CONTENT_TYPE),
+        ("SOAPAction", commscraft_ocauthws::SOAP_ACTION),
+    ];
+    // A Kerberos sign-in tries HTTP Negotiate with Kerberos first (a service without NTLM, e.g.
+    // under BSI rules); any refusal falls back to NTLM, as before.
+    let mut answer = None;
+    if let Some(kerberos) = kerberos {
+        match kerberos.and_then(|token| {
+            commscraft_net::http::post_with_auth(
+                tls,
+                &url,
+                &headers,
+                body.as_bytes(),
+                user_agent,
+                Duration::from_secs(30),
+                &mut |challenge, _| match challenge {
+                    None => Ok(format!("Negotiate {}", base64::encode(&token))),
+                    // A further leg is not part of a Kerberos exchange: stop here.
+                    Some(_) => Err(commscraft_net::NetError::Io(std::io::Error::other(
+                        "Negotiate needs another leg",
+                    ))),
+                },
+            )
+            .map_err(|e| e.to_string())
+        }) {
+            Ok(r) if r.status != 401 => {
+                log("  authentication: Kerberos (HTTP Negotiate)");
+                answer = Some(r);
+            }
+            Ok(_) => log("  Kerberos not accepted (401); NTLM"),
+            Err(e) => log(&format!("  Kerberos not used ({e}); NTLM")),
+        }
+    }
+    let r = match answer {
+        Some(r) => r,
+        None => ntlm_post(tls, &url, &headers, &body, user_agent, ntlm)?,
+    };
+    log(&format!("  HTTP {} ({} bytes)", r.status, r.body.len()));
+    for (name, value) in r.headers.iter().filter(|(n, _)| n.starts_with("x-ms")) {
+        let v: String = value.chars().filter(|c| !c.is_control()).collect();
+        log(&format!("    {name}: {v}"));
+    }
+    if r.status == 401 {
+        return Err("the certificate service refused the credentials (401)".into());
+    }
+    let text = String::from_utf8_lossy(&r.body);
+    let certificate = commscraft_ocauthws::parse_certificate_answer(&text, aor)
+        .map_err(|e| format!("certificate service: {e:?} (HTTP {})", r.status))?;
+    let identity =
+        commscraft_tlsdsk::Identity::new(request, certificate).map_err(|e| format!("{e:?}"))?;
+    identity.store(dir).map_err(|e| format!("{e:?}"))?;
+    Ok(identity.remaining().unwrap_or(0) / 86_400)
+}
+
+/// The GetAndPublishCert POST with NTLM over HTTP.
+fn ntlm_post(
+    tls: &TlsClient,
+    url: &commscraft_url::HttpsUrl,
+    headers: &[(&str, &str)],
+    body: &str,
+    user_agent: &str,
+    ntlm: &mut HttpNtlm<'_>,
+) -> Result<commscraft_net::http::HttpResponse, String> {
+    use commscraft_sipae::base64;
     let negotiate =
         commscraft_ntlm::messages::negotiate_message(commscraft_ntlm::messages::HTTP_NEGOTIATE);
     let mut auth_err: Option<String> = None;
-    let r = commscraft_net::http::post_with_auth(
+    commscraft_net::http::post_with_auth(
         tls,
-        &url,
-        &[
-            ("Content-Type", commscraft_ocauthws::CONTENT_TYPE),
-            ("SOAPAction", commscraft_ocauthws::SOAP_ACTION),
-        ],
+        url,
+        headers,
         body.as_bytes(),
         user_agent,
         Duration::from_secs(30),
@@ -116,22 +185,7 @@ pub fn provision_certificate(
             }
         },
     )
-    .map_err(|e| auth_err.take().unwrap_or_else(|| e.to_string()))?;
-    log(&format!("  HTTP {} ({} bytes)", r.status, r.body.len()));
-    for (name, value) in r.headers.iter().filter(|(n, _)| n.starts_with("x-ms")) {
-        let v: String = value.chars().filter(|c| !c.is_control()).collect();
-        log(&format!("    {name}: {v}"));
-    }
-    if r.status == 401 {
-        return Err("the certificate service refused the credentials (401)".into());
-    }
-    let text = String::from_utf8_lossy(&r.body);
-    let certificate = commscraft_ocauthws::parse_certificate_answer(&text, aor)
-        .map_err(|e| format!("certificate service: {e:?} (HTTP {})", r.status))?;
-    let identity =
-        commscraft_tlsdsk::Identity::new(request, certificate).map_err(|e| format!("{e:?}"))?;
-    identity.store(dir).map_err(|e| format!("{e:?}"))?;
-    Ok(identity.remaining().unwrap_or(0) / 86_400)
+    .map_err(|e| auth_err.take().unwrap_or_else(|| e.to_string()))
 }
 
 #[cfg(test)]
