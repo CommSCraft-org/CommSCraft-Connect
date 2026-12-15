@@ -108,6 +108,8 @@ texts! {
     meeting_link_hint: "Besprechungslink (https://…)", "Meeting link (https://…)";
     new_meeting_dots: "Neue Besprechung …", "New meeting …";
     new_meeting: "Neue Besprechung", "New meeting";
+    schedule_meeting_with: "Besprechung planen", "Schedule a meeting";
+    select_primary_device: "Primäres Gerät auswählen", "Select your primary device";
     change_meeting: "Besprechung ändern", "Change meeting";
     change_dots: "Ändern …", "Change …";
     cancel_meeting: "Absagen", "Cancel meeting";
@@ -699,11 +701,13 @@ texts! {
     mic_level: "Pegel", "Level";
     audio_test_body: "Der Lautsprecher spielt einen kurzen Ton; das Mikrofon zeigt fünf Sekunden lang seinen Pegel. Es wird nichts aufgezeichnet oder gesendet.", "The speaker plays a short tone; the microphone shows its level for five seconds. Nothing is recorded or sent.";
     emoticons: "Emoticons", "Emoticons";
-    card_contact: "KONTAKT", "CONTACT";
+    card_contact: "Kontakt", "Contact";
     card_state: "Status", "Status";
     card_im: "Chat", "IM";
-    card_organisation: "ORGANISATION", "ORGANIZATION";
-    card_membership: "MITGLIEDSCHAFT", "MEMBERSHIP";
+    card_organisation: "Organisation", "Organization";
+    card_no_organisation: "Keine Angaben zur Organisation.", "No organization details.";
+    card_membership: "Mitgliedschaft", "Membership";
+    card_no_groups: "Keine Gruppen gefunden.", "No groups found.";
     card_group: "Gruppe", "Group";
     end_meeting: "Besprechung beenden", "End meeting";
     start_recording: "Aufzeichnung starten", "Start recording";
@@ -866,6 +870,8 @@ texts! {
     content_title: "Besprechungsinhalte", "Meeting content";
     content_show: "Inhalte anzeigen", "Show content";
     content_manage: "Inhalte verwalten", "Manage content";
+    hide_stage: "Bühne ausblenden", "Hide stage";
+    show_stage: "Bühne anzeigen", "Show stage";
     content_more: "Mehr …", "More …";
     content_start_what: "Was möchten Sie starten?", "What would you like to start?";
     content_start_board: "Whiteboard", "Whiteboard";
@@ -1246,6 +1252,14 @@ impl Texts {
         match self.lang {
             Lang::De => format!("und {n} weitere"),
             Lang::En => format!("and {n} more"),
+        }
+    }
+
+    /// The subject a meeting scheduled from a contact's menu starts with.
+    pub fn meeting_with(&self, name: &str) -> String {
+        match self.lang {
+            Lang::De => format!("Besprechung mit {name}"),
+            Lang::En => format!("Meeting with {name}"),
         }
     }
 

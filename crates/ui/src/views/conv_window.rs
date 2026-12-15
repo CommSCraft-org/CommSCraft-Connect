@@ -514,6 +514,29 @@ pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: C
         ui.ctx()
             .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, r.height())));
     }
+    // The stage hidden (Present → Hide stage): the IM with a strip to show the stage again.
+    if active.is_some() && app.stage_hidden.contains(&key) {
+        Frame::new()
+            .fill(STAGE)
+            .inner_margin(Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button(app.t.show_stage).clicked() {
+                        app.stage_hidden.remove(&key);
+                    }
+                });
+            });
+        conv_bar(app, ui, pal, key, &c);
+        sharing_banner(app, ui, pal, key, &c);
+        file_cards(app, ui, pal, key, &c);
+        side_panel(app, ui, pal, key, &c);
+        crate::views::chats::conversation_body(app, ui, pal, key);
+        return;
+    }
+    if active.is_none() {
+        // A new call starts with its stage.
+        app.stage_hidden.remove(&key);
+    }
     if app.im_hidden.contains(&key) {
         if let Some(call) = app
             .state
@@ -1517,15 +1540,6 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
         .is_some_and(|c| c.peer.is_some() && c.room.is_none())
         && app.state.capabilities.file_transfer.usable();
     let is_group = app.state.conversation(key).is_some_and(|c| c.is_group());
-    // In a meeting the Windows client offers no file here (its attachments are meeting content).
-    if !is_group
-        && ui
-            .add_enabled(one_peer, egui::Button::new(t.file_send))
-            .clicked()
-    {
-        app.emit(UiIntent::SendFile { key });
-        ui.close();
-    }
     for (label, windows) in [(t.share_desktop, false), (t.share_window, true)] {
         if ui
             .add_enabled(can_share, egui::Button::new(label))
@@ -1559,6 +1573,18 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             ui.close();
         }
     }
+    // A file to the other person, after the sharing as the Windows client's "Add attachments";
+    // in a meeting the Windows client offers no file here (its attachments are meeting content).
+    if !is_group {
+        ui.separator();
+        if ui
+            .add_enabled(one_peer, egui::Button::new(t.file_send))
+            .clicked()
+        {
+            app.emit(UiIntent::SendFile { key });
+            ui.close();
+        }
+    }
     // As the Windows client: "More …" asks what to start (a whiteboard or a poll), "Manage
     // content" opens the meeting's content.
     let in_meeting = app
@@ -1579,8 +1605,19 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             ui.close();
         }
         ui.separator();
+        // With the number of items, as the Windows client's "Manage content (1)".
+        let items = app
+            .state
+            .conversation(key)
+            .and_then(|c| c.content.as_ref())
+            .map_or(0, |m| m.items.len());
+        let manage = if items > 0 {
+            format!("{} ({items})", t.content_manage)
+        } else {
+            t.content_manage.to_string()
+        };
         if ui
-            .add_enabled(gate.usable(), egui::Button::new(t.content_manage))
+            .add_enabled(gate.usable(), egui::Button::new(manage))
             .on_hover_text(t.content_show_tip)
             .clicked()
         {
@@ -1592,6 +1629,26 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
                 app.emit(UiIntent::JoinContent { key });
             }
             app.content_pane.insert(key);
+            ui.close();
+        }
+    }
+    // In a meeting's call: hide the stage (only the IM stays), or show it again.
+    let in_call = is_group
+        && app.state.calls.iter().any(|cl| {
+            cl.state != CallState::Incoming && app.state.conversation_of_call(cl) == Some(key)
+        });
+    if in_call {
+        let hidden = app.stage_hidden.contains(&key);
+        if ui
+            .button(if hidden { t.show_stage } else { t.hide_stage })
+            .clicked()
+        {
+            if hidden {
+                app.stage_hidden.remove(&key);
+            } else {
+                app.stage_hidden.insert(key);
+                app.im_hidden.remove(&key);
+            }
             ui.close();
         }
     }
@@ -1662,11 +1719,60 @@ fn start_picker(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
     let _ = pal;
 }
 
-/// A presenter's commands for one participant.
+/// A participant's menu in the Windows client's order: the meeting commands (mute, remove, the
+/// role), then the IM and the contact card for anyone but ourselves.
 fn participant_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, p: &Participant) {
     let t = app.t;
-    // As the Windows client: an IM and the contact card for anyone but ourselves.
+    let user = p.uri.clone();
+    {
+        let mut cmd = |ui: &mut Ui, label: &str, command: ConfCommand| {
+            if ui.button(label).clicked() {
+                app.emit(UiIntent::ConferenceCommand { key, command });
+                ui.close();
+            }
+        };
+        match p.muted {
+            Some(true) => cmd(
+                ui,
+                t.unmute_user,
+                ConfCommand::MuteUser {
+                    user: user.clone(),
+                    mute: false,
+                },
+            ),
+            Some(false) => cmd(
+                ui,
+                t.mute_user,
+                ConfCommand::MuteUser {
+                    user: user.clone(),
+                    mute: true,
+                },
+            ),
+            None => {}
+        }
+        cmd(ui, t.remove_from_meeting, ConfCommand::Remove(user.clone()));
+        if p.presenter {
+            cmd(
+                ui,
+                t.make_attendee,
+                ConfCommand::Role {
+                    user: user.clone(),
+                    presenter: false,
+                },
+            );
+        } else {
+            cmd(
+                ui,
+                t.make_presenter,
+                ConfCommand::Role {
+                    user: user.clone(),
+                    presenter: true,
+                },
+            );
+        }
+    }
     if p.uri != app.state.me.uri {
+        ui.separator();
         if ui
             .add_enabled(
                 app.state.capabilities.chat.usable(),
@@ -1681,55 +1787,7 @@ fn participant_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, p: &Participan
             app.open_card(&p.uri);
             ui.close();
         }
-        ui.separator();
     }
-    let mut cmd = |ui: &mut Ui, label: &str, command: ConfCommand| {
-        if ui.button(label).clicked() {
-            app.emit(UiIntent::ConferenceCommand { key, command });
-            ui.close();
-        }
-    };
-    let user = p.uri.clone();
-    if p.presenter {
-        cmd(
-            ui,
-            t.make_attendee,
-            ConfCommand::Role {
-                user: user.clone(),
-                presenter: false,
-            },
-        );
-    } else {
-        cmd(
-            ui,
-            t.make_presenter,
-            ConfCommand::Role {
-                user: user.clone(),
-                presenter: true,
-            },
-        );
-    }
-    match p.muted {
-        Some(true) => cmd(
-            ui,
-            t.unmute_user,
-            ConfCommand::MuteUser {
-                user: user.clone(),
-                mute: false,
-            },
-        ),
-        Some(false) => cmd(
-            ui,
-            t.mute_user,
-            ConfCommand::MuteUser {
-                user: user.clone(),
-                mute: true,
-            },
-        ),
-        None => {}
-    }
-    ui.separator();
-    cmd(ui, t.remove_from_meeting, ConfCommand::Remove(user));
 }
 
 fn more_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
@@ -1851,7 +1909,7 @@ fn more_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             ui.close();
         }
     }
-    // As the Windows client's "more" menu: recordings, IM text size, font, help.
+    // As the Windows client's "more" menu: recordings, IM text size, font, high priority, help.
     ui.separator();
     if ui.button(t.manage_recordings).clicked() {
         app.emit(UiIntent::OpenRecordings);
@@ -1877,6 +1935,25 @@ fn more_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
         app.open_options(crate::views::options::IM);
         ui.close();
     }
+    // High priority, as the red "!" beside the message field (not in chat rooms).
+    if !c.is_room() {
+        let urgent = c.urgent;
+        let r = ui.add(egui::Button::selectable(
+            urgent,
+            egui::RichText::new(format!("!  {}", t.high_priority)),
+        ));
+        if r.clicked() {
+            if let Some(c) = app.state.conversation_mut(key) {
+                c.urgent = !urgent;
+            }
+            app.emit(UiIntent::SetUrgent {
+                key,
+                urgent: !urgent,
+            });
+            ui.close();
+        }
+    }
+    ui.separator();
     if ui.button(t.menu_help).clicked() {
         app.open_window(crate::app::Win::About);
         ui.close();
@@ -3332,15 +3409,11 @@ pub(crate) fn card_of(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, uri: String
                             .color(pal.ink),
                     );
                     if let Some(c) = &c {
-                        let since = app
-                            .state
-                            .last_active
-                            .get(&c.uri.to_ascii_lowercase())
-                            .copied();
-                        ui.label(
-                            RichText::new(t.presence_since(c.presence, since, app.now))
-                                .color(pal.muted),
-                        );
+                        // Under the name as in the Windows client: the function; the status
+                        // follows under "Contact".
+                        if !c.title.is_empty() {
+                            ui.label(RichText::new(&c.title).color(pal.muted));
+                        }
                         if let Some(l) = app.state.location_of(&c.uri) {
                             ui.label(RichText::new(l).size(theme::text::SMALL).color(pal.muted));
                         }
@@ -3402,8 +3475,11 @@ pub(crate) fn card_of(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, uri: String
                     .show(|ui| crate::views::main_window::contact_menu(app, ui, &uri));
             });
             ui.separator();
-            let section = |ui: &mut Ui, title: &str, rows: &[(&str, &str)]| {
-                if rows.iter().all(|(_, v)| v.is_empty()) {
+            // A section as in the Windows client: its heading always, its rows, or a note that
+            // there is nothing (`empty`); without a heading nothing is shown for no rows.
+            let section = |ui: &mut Ui, title: &str, rows: &[(&str, &str)], empty: &str| {
+                let none = rows.iter().all(|(_, v)| v.is_empty());
+                if none && title.is_empty() {
                     return;
                 }
                 ui.add_space(4.0);
@@ -3413,6 +3489,9 @@ pub(crate) fn card_of(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, uri: String
                             .size(theme::text::NAME + 1.0)
                             .color(pal.ink),
                     );
+                }
+                if none {
+                    ui.label(RichText::new(empty).color(pal.muted));
                 }
                 for (label, v) in rows.iter().filter(|(_, v)| !v.is_empty()) {
                     ui.horizontal(|ui| {
@@ -3431,9 +3510,17 @@ pub(crate) fn card_of(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, uri: String
                         c.group.clone(),
                     )
                 });
+            // The status with its length where the Windows client shows one ("Offline (1 hour)").
             let state = c
                 .as_ref()
-                .map(|c| t.presence(c.presence).to_string())
+                .map(|c| {
+                    let since = app
+                        .state
+                        .last_active
+                        .get(&c.uri.to_ascii_lowercase())
+                        .copied();
+                    t.presence_since(c.presence, since, app.now)
+                })
                 .unwrap_or_default();
             // As in the Windows client: "Contact" with the status (its symbol) and the e-mail
             // address as a link, then the further details.
@@ -3469,7 +3556,7 @@ pub(crate) fn card_of(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, uri: String
                     });
                 }
             }
-            section(ui, "", &[(t.phone_label, &phone)]);
+            section(ui, "", &[(t.phone_label, &phone)], "");
             ui.separator();
             section(
                 ui,
@@ -3479,7 +3566,14 @@ pub(crate) fn card_of(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, uri: String
                     (t.department, &department),
                     (t.company, &company),
                 ],
+                t.card_no_organisation,
             );
-            section(ui, t.card_membership, &[(t.card_group, &group)]);
+            ui.separator();
+            section(
+                ui,
+                t.card_membership,
+                &[(t.card_group, &group)],
+                t.card_no_groups,
+            );
         });
 }
