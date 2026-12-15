@@ -516,6 +516,39 @@ fn the_status_menu_sets_the_presence() {
         .state()
         .intents
         .contains(&UiIntent::SetPresence(commscraft_ui::model::Presence::Busy)));
+    // As in the Windows client the choice closes the menu.
+    h.run();
+    assert!(h.query_by_label("Status zurücksetzen").is_none());
+}
+
+#[test]
+fn the_contact_card_shows_the_status_length_and_empty_sections() {
+    let mut ui = demo_quiet();
+    let uri = ui
+        .state
+        .contacts
+        .values()
+        .find(|c| c.name == "Lena Vogt")
+        .map(|c| c.uri.clone())
+        .unwrap_or_default();
+    if let Some(c) = ui.state.contacts.get_mut(&uri) {
+        c.title.clear();
+        c.department.clear();
+        c.company.clear();
+        c.group.clear();
+    }
+    ui.state
+        .last_active
+        .insert(uri.to_ascii_lowercase(), NOW - 3600);
+    ui.open_card(&uri);
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.run();
+    assert!(h.query_by_label("Offline 1 Stunde").is_some());
+    assert!(h
+        .query_by_label("Keine Angaben zur Organisation.")
+        .is_some());
+    assert!(h.query_by_label("Keine Gruppen gefunden.").is_some());
 }
 
 #[test]
@@ -1896,15 +1929,11 @@ fn the_contact_card_has_the_sections_of_the_windows_client() {
     let mut h = harness(ui, BIG);
     h.run();
     h.run();
-    for label in [
-        "KONTAKT",
-        "ORGANISATION",
-        "MITGLIEDSCHAFT",
-        "Einkauf",
-        "Team",
-    ] {
+    for label in ["Kontakt", "Organisation", "Mitgliedschaft", "Team"] {
         assert!(h.query_by_label(label).is_some(), "{label}");
     }
+    // The function under the name and in the organisation section.
+    assert_eq!(h.query_all_by_label("Einkauf").count(), 2);
     button(&h, "E-Mail senden").click();
     h.run();
     assert!(h.state().intents.iter().any(
@@ -4187,4 +4216,35 @@ fn the_options_switch_to_the_modern_layout_widens_the_window() {
     }
     assert!(h.state().ui.prefs.modern_layout);
     assert!(asked, "the window is asked to grow");
+}
+
+#[test]
+fn the_contact_menu_has_the_windows_order_and_schedules_a_meeting() {
+    let mut h = harness(demo_quiet(), BIG);
+    h.run();
+    if let Some(row) = h.query_all_by_label_contains("Max Richter,").next() {
+        row.click_secondary();
+    }
+    h.run();
+    // Reaching the person first, the card last – as in the Windows client.
+    let y = |h: &Harness<'static, State>, l: &str| {
+        h.query_all_by_label(l)
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+            .map(|n| n.rect().top())
+            .unwrap_or(f32::MAX)
+    };
+    let im = y(&h, "Chatnachricht senden");
+    let email = y(&h, "E-Mail senden");
+    let meeting = y(&h, "Besprechung planen");
+    let copy = y(&h, "Kopieren");
+    let card = y(&h, "Visitenkarte");
+    assert!(im < email && email < meeting && meeting < copy && copy < card);
+    button(&h, "Besprechung planen").click();
+    h.run();
+    h.run();
+    assert_eq!(h.state().ui.view(), commscraft_ui::model::View::Meetings);
+    assert_eq!(
+        field(&h, "Betreff").accesskit_node().value(),
+        Some("Besprechung mit Max Richter".into())
+    );
 }

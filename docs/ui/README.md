@@ -1,6 +1,6 @@
 # Desktop interface
 
-> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-14 · **Change:** minor (display modes, search in a conversation, diagnostics)
+> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-15 · **Change:** minor (diagnostics without export; context menus in the Windows order)
 
 The Linux desktop client `commscraft` (`apps/commscraft`) puts an egui interface on top of the
 session engine. The interface lives in its own crate, `commscraft-ui` (`crates/ui`): theme, view
@@ -399,7 +399,7 @@ microphones, cameras). Each part is judged on its own: a sign-in says nothing ab
 Exchange. The states *OK*, *Checking*, *Degraded*, *Disturbed*, *Not available* and *Not
 checked* stay apart and are shown as a word next to the mark, never by colour alone. Only what
 the client has observed is shown; where nothing was reported it says *Cause unknown*. Nothing is
-sent, fetched, changed or repaired from there, and there is no export yet.
+sent, fetched, changed or repaired from there, and there is no export.
 
 ## Local preferences
 

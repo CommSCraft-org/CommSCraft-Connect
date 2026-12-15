@@ -249,21 +249,28 @@ pub fn status_menu(app: &mut CommsUi, ui: &mut Ui) {
             .inner;
         if clicked {
             app.emit(UiIntent::SetPresence(p));
+            // As in the Windows client a choice closes the menu.
+            ui.close();
         }
     }
+    // The entries without a symbol start where the status names do, as in the Windows client.
+    let indented = |ui: &mut Ui, enabled: bool, text: &str| {
+        ui.horizontal(|ui| {
+            ui.add_space(14.0 + ui.spacing().item_spacing.x);
+            ui.add_enabled(enabled, egui::Button::new(text)).clicked()
+        })
+        .inner
+    };
     // Back to the state the server works out from activity and calendar.
-    if ui
-        .add_enabled(usable, egui::Button::new(t.reset_status))
-        .clicked()
-    {
+    if indented(ui, usable, t.reset_status) {
         app.emit(UiIntent::ResetStatus);
         ui.close();
     }
     ui.separator();
-    if ui.button(t.sign_out).clicked() {
+    if indented(ui, true, t.sign_out) {
         app.emit(UiIntent::SignOut);
     }
-    if ui.button(t.quit).clicked() {
+    if indented(ui, true, t.quit) {
         app.emit(UiIntent::Quit);
     }
 }
@@ -559,6 +566,7 @@ pub(crate) fn footer(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 // once (for CommSCraft only), and the audio settings (I-26).
                 egui::Popup::menu(&r).show(|ui| {
                     ui.set_min_width(260.0);
+                    ui.label(RichText::new(t.select_primary_device).family(theme::bold()));
                     let devices = app.audio_devices.clone();
                     let mut changed = false;
                     for (label, capture) in [(t.opt_speaker, false), (t.opt_microphone, true)] {
@@ -1628,6 +1636,12 @@ fn find_previous(app: &mut CommsUi, name: &str) {
 fn group_menu(app: &mut CommsUi, header: &egui::Response, name: &str, empty: bool) {
     let t = app.t;
     header.context_menu(|ui| {
+        // As the Windows client: a new group, then this group's renaming and deleting.
+        if ui.button(t.new_group).clicked() {
+            app.group_dialog = Some((None, String::new()));
+            ui.close();
+        }
+        ui.separator();
         if ui.button(t.rename_group).clicked() {
             app.group_dialog = Some((Some(name.to_string()), name.to_string()));
             ui.close();
@@ -1839,9 +1853,14 @@ fn add_contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
     });
 }
 
+/// The context menu of a contact, in the Windows client's order: reaching the person (IM, call,
+/// video call, e-mail, meeting), copy, earlier conversations, favourites and groups, then status
+/// alerts, the relationship and the card.
 pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
     let t = app.t;
     let caps = app.state.capabilities.clone();
+    let name = app.state.name_of(uri);
+    let address = uri.strip_prefix("sip:").unwrap_or(uri).to_string();
     if ui
         .add_enabled(caps.chat.usable(), egui::Button::new(t.send_im))
         .clicked()
@@ -1857,16 +1876,6 @@ pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
         app.call(uri, false);
         ui.close();
     }
-    if ui
-        .add_enabled(
-            caps.video_call.usable() && idle,
-            egui::Button::new(t.video_call),
-        )
-        .clicked()
-    {
-        app.call(uri, true);
-        ui.close();
-    }
     // AE-38: someone whose calls the user manages – a call on their behalf.
     if app
         .state
@@ -1874,7 +1883,7 @@ pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
         .iter()
         .any(|d| d.uri.eq_ignore_ascii_case(uri))
     {
-        let label = format!("{} {} …", t.call_on_behalf, app.state.name_of(uri));
+        let label = format!("{} {} …", t.call_on_behalf, name);
         if ui
             .add_enabled(caps.audio_call.usable() && idle, egui::Button::new(label))
             .clicked()
@@ -1887,7 +1896,59 @@ pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
             ui.close();
         }
     }
+    if ui
+        .add_enabled(
+            caps.video_call.usable() && idle,
+            egui::Button::new(t.video_call),
+        )
+        .clicked()
+    {
+        app.call(uri, true);
+        ui.close();
+    }
+    if ui.button(t.send_email).clicked() {
+        app.emit(UiIntent::SendEmail {
+            address: address.clone(),
+        });
+        ui.close();
+    }
+    // The Windows client opens an Outlook invitation; here the new meeting form opens, named
+    // after the person (the link is then passed on with "Copy link").
+    if ui
+        .add_enabled(
+            caps.meetings.usable(),
+            egui::Button::new(t.schedule_meeting_with),
+        )
+        .clicked()
+    {
+        app.set_view(crate::model::View::Meetings);
+        app.meeting_dialog = Some(crate::app::MeetingDialog {
+            change: None,
+            subject: t.meeting_with(&name),
+            minutes: 60,
+            access: crate::model::MeetingAccess::Organisation,
+        });
+        ui.close();
+    }
     ui.separator();
+    if ui.button(t.copy).clicked() {
+        ui.ctx().copy_text(format!("{name} <{address}>"));
+        ui.close();
+    }
+    ui.separator();
+    if ui.button(t.find_previous).clicked() {
+        find_previous(app, &name);
+        ui.close();
+    }
+    ui.separator();
+    let fav = app.prefs.favorites.contains(uri);
+    if ui
+        .button(if fav { t.unfavorite } else { t.favorite })
+        .clicked()
+    {
+        app.toggle_favorite(uri.to_string());
+        ui.close();
+    }
     let can_edit = app.state.capabilities.presence.usable();
     let groups = app.state.groups.clone();
     if app.state.contacts.contains_key(uri) {
@@ -1934,23 +1995,6 @@ pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
         add_contact_menu(app, ui, uri);
     }
     ui.separator();
-    // As in the Windows client: e-mail, copy, earlier conversations, status alerts.
-    let name = app.state.name_of(uri);
-    let address = uri.strip_prefix("sip:").unwrap_or(uri).to_string();
-    if ui.button(t.send_email).clicked() {
-        app.emit(UiIntent::SendEmail {
-            address: address.clone(),
-        });
-        ui.close();
-    }
-    if ui.button(t.copy).clicked() {
-        ui.ctx().copy_text(format!("{name} <{address}>"));
-        ui.close();
-    }
-    if ui.button(t.find_previous).clicked() {
-        find_previous(app, &name);
-        ui.close();
-    }
     let tagged = app.prefs.status_alerts.contains(uri);
     if ui
         .add(egui::Button::new(t.status_alert).selected(tagged))
@@ -1989,15 +2033,6 @@ pub fn contact_menu(app: &mut CommsUi, ui: &mut Ui, uri: &str) {
             }
         });
     });
-    ui.separator();
-    let fav = app.prefs.favorites.contains(uri);
-    if ui
-        .button(if fav { t.unfavorite } else { t.favorite })
-        .clicked()
-    {
-        app.toggle_favorite(uri.to_string());
-        ui.close();
-    }
     if ui.button(t.contact_card).clicked() {
         app.open_card(uri);
         ui.close();
