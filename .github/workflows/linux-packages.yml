@@ -59,6 +59,9 @@ jobs:
               clang-devel rpm-build alsa-lib-devel ffmpeg-free-devel krb5-devel pipewire-devel \
               freetype-devel fontconfig-devel ;;
           zypper)
+            # A rolling release: the pinned image is brought to the repository's state first,
+            # so rpm and rpm-build come from the same build (e.g. one Lua version).
+            zypper --non-interactive dup
             zypper --non-interactive install ca-certificates curl git gcc gcc-c++ make tar gzip \
               pkg-config clang clang-devel rpm-build alsa-devel ffmpeg-7-libavcodec-devel \
               ffmpeg-7-libavformat-devel ffmpeg-7-libavdevice-devel ffmpeg-7-libavutil-devel \
