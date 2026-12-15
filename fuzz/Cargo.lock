@@ -56,11 +56,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ice"
-version = "1.7.4"
+version = "1.7.5"
 
 [[package]]
 name = "commscraft-ntlm"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "hmac",
  "md-5",
@@ -71,15 +71,15 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "1.7.4"
+version = "1.7.5"
 
 [[package]]
 name = "commscraft-rtp"
-version = "1.7.4"
+version = "1.7.5"
 
 [[package]]
 name = "commscraft-sdp"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -87,11 +87,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "1.7.4"
+version = "1.7.5"
 
 [[package]]
 name = "commscraft-sipae"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "1.7.4"
+version = "1.7.5"
 dependencies = [
  "commscraft-ice",
  "hmac",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-xml"
-version = "1.7.4"
+version = "1.7.5"
 
 [[package]]
 name = "const-oid"

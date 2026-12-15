@@ -720,7 +720,16 @@ impl DesktopApp {
                 UiIntent::SignOut => self.reset(),
                 // The demo never writes the user's preferences.
                 UiIntent::PrefsChanged => {}
-                i => demo::handle(&mut self.ui.state, &i, now(), self.lang),
+                i => {
+                    // A joined demo meeting comes as the session would report it (nothing is
+                    // sent), so its window, stage and participants are shown.
+                    let events = demo::meeting_events(&self.ui.state, &i, now(), self.lang);
+                    demo::handle(&mut self.ui.state, &i, now(), self.lang);
+                    for e in events {
+                        self.ui.apply(e);
+                    }
+                    demo::mark(&mut self.ui.state);
+                }
             }
             return;
         }

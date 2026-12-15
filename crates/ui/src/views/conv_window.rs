@@ -1795,6 +1795,76 @@ fn more_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
     let Some(c) = app.state.conversation(key).cloned() else {
         return;
     };
+    // As the Windows client's "more" menu: recordings, IM text size, font, high priority, help.
+    if ui.button(t.manage_recordings).clicked() {
+        app.emit(UiIntent::OpenRecordings);
+        ui.close();
+    }
+    ui.menu_button(t.im_text_size, |ui| {
+        for (label, size) in [
+            (t.size_small, 13.0),
+            (t.size_medium, 15.0),
+            (t.size_large, 18.0),
+        ] {
+            if ui
+                .radio((app.prefs.chat_text_size - size).abs() < 0.5, label)
+                .clicked()
+            {
+                app.prefs.chat_text_size = size;
+                app.emit(UiIntent::PrefsChanged);
+                ui.close();
+            }
+        }
+    });
+    if ui.button(t.change_font_dots).clicked() {
+        app.open_options(crate::views::options::IM);
+        ui.close();
+    }
+    // High priority, as the red "!" beside the message field (not in chat rooms).
+    if !c.is_room() {
+        let urgent = c.urgent;
+        let r = ui.add(egui::Button::selectable(
+            urgent,
+            egui::RichText::new(format!("!  {}", t.high_priority)),
+        ));
+        if r.clicked() {
+            if let Some(c) = app.state.conversation_mut(key) {
+                c.urgent = !urgent;
+            }
+            app.emit(UiIntent::SetUrgent {
+                key,
+                urgent: !urgent,
+            });
+            ui.close();
+        }
+    }
+    // The meeting: its entry info, and a presenter's options and ending (as the Windows client).
+    if c.is_group() && c.focus.is_some() {
+        ui.separator();
+    }
+    if c.is_group() && c.focus.is_some() && ui.button(t.meeting_entry_info).clicked() {
+        app.entry_info = Some(key);
+        ui.close();
+    }
+    // A presenter's meeting commands.
+    let me = app.state.me.uri.clone();
+    if c.is_group()
+        && c.state == ConvState::Open
+        && c.participants.iter().any(|p| p.uri == me && p.presenter)
+    {
+        if ui.button(t.meeting_options_dots).clicked() {
+            let v = c.meeting.unwrap_or_default();
+            app.meeting_options = Some((key, v));
+            ui.close();
+        }
+        if ui.button(t.end_meeting_dots).clicked() {
+            app.end_meeting = Some(key);
+            ui.close();
+        }
+    }
+    // Ours beyond the Windows client's menu: transcript, captions, invite, favourite,
+    // recording.
+    ui.separator();
     // A transcript only with everyone's consent (asked in the chat).
     let call_here = app
         .state
@@ -1871,10 +1941,6 @@ fn more_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             ui.close();
         }
     }
-    if c.is_group() && c.focus.is_some() && ui.button(t.meeting_entry_info).clicked() {
-        app.entry_info = Some(key);
-        ui.close();
-    }
     // Recording the meeting (its audio, on this computer; the others see that we record).
     if c.is_group() && c.focus.is_some() && c.state == ConvState::Open {
         let me = app.state.me.uri.clone();
@@ -1888,67 +1954,6 @@ fn more_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
             app.emit(UiIntent::ConferenceCommand {
                 key,
                 command: ConfCommand::Record(!recording),
-            });
-            ui.close();
-        }
-    }
-    // A presenter's meeting commands.
-    let me = app.state.me.uri.clone();
-    if c.is_group()
-        && c.state == ConvState::Open
-        && c.participants.iter().any(|p| p.uri == me && p.presenter)
-    {
-        ui.separator();
-        if ui.button(t.meeting_options_dots).clicked() {
-            let v = c.meeting.unwrap_or_default();
-            app.meeting_options = Some((key, v));
-            ui.close();
-        }
-        if ui.button(t.end_meeting_dots).clicked() {
-            app.end_meeting = Some(key);
-            ui.close();
-        }
-    }
-    // As the Windows client's "more" menu: recordings, IM text size, font, high priority, help.
-    ui.separator();
-    if ui.button(t.manage_recordings).clicked() {
-        app.emit(UiIntent::OpenRecordings);
-        ui.close();
-    }
-    ui.menu_button(t.im_text_size, |ui| {
-        for (label, size) in [
-            (t.size_small, 13.0),
-            (t.size_medium, 15.0),
-            (t.size_large, 18.0),
-        ] {
-            if ui
-                .radio((app.prefs.chat_text_size - size).abs() < 0.5, label)
-                .clicked()
-            {
-                app.prefs.chat_text_size = size;
-                app.emit(UiIntent::PrefsChanged);
-                ui.close();
-            }
-        }
-    });
-    if ui.button(t.change_font_dots).clicked() {
-        app.open_options(crate::views::options::IM);
-        ui.close();
-    }
-    // High priority, as the red "!" beside the message field (not in chat rooms).
-    if !c.is_room() {
-        let urgent = c.urgent;
-        let r = ui.add(egui::Button::selectable(
-            urgent,
-            egui::RichText::new(format!("!  {}", t.high_priority)),
-        ));
-        if r.clicked() {
-            if let Some(c) = app.state.conversation_mut(key) {
-                c.urgent = !urgent;
-            }
-            app.emit(UiIntent::SetUrgent {
-                key,
-                urgent: !urgent,
             });
             ui.close();
         }
@@ -2664,36 +2669,36 @@ fn gallery_tile(
             );
         }
         None => {
+            // As the Windows client: a dark tile with the person in a circle (our colours).
+            painter.rect_filled(tile, 0.0, egui::Color32::from_gray(30));
             let (bg, fg) = crate::widgets::avatar_colours(name);
-            painter.rect_filled(tile, 0.0, bg);
             let (c, d) = (tile.center(), tile.width());
-            painter.circle_filled(c - egui::vec2(0.0, d * 0.12), d * 0.17, fg);
+            let r = d * 0.25;
+            painter.circle_filled(c, r, bg);
+            painter.circle_filled(c - egui::vec2(0.0, r * 0.3), r * 0.36, fg);
             painter.add(egui::Shape::ellipse_filled(
-                c + egui::vec2(0.0, d * 0.32),
-                egui::vec2(d * 0.3, d * 0.22),
+                c + egui::vec2(0.0, r * 0.48),
+                egui::vec2(r * 0.6, r * 0.3),
                 fg,
             ));
         }
     }
-    // The name on a dark band at the bottom.
-    let band_h = (tile.height() * 0.18).clamp(16.0, 34.0);
-    let band = egui::Rect::from_min_max(
-        egui::pos2(tile.left(), tile.bottom() - band_h),
-        tile.right_bottom(),
-    );
-    painter.rect_filled(band, 0.0, egui::Color32::from_black_alpha(150));
-    let size = (band_h * 0.55).clamp(11.0, 18.0);
+    // The name at the bottom left, as the Windows client (a shadow keeps it legible on a
+    // picture).
+    let size = (tile.height() * 0.075).clamp(11.0, 18.0);
     let galley = painter.layout(
         name.to_string(),
         egui::FontId::proportional(size),
         white,
-        band.width() - 12.0,
+        tile.width() - 20.0,
     );
+    let at = egui::pos2(tile.left() + 10.0, tile.bottom() - 10.0 - galley.size().y);
     painter.galley(
-        egui::pos2(band.left() + 6.0, band.center().y - galley.size().y / 2.0),
-        galley,
-        white,
+        at + egui::vec2(1.0, 1.0),
+        galley.clone(),
+        egui::Color32::BLACK,
     );
+    painter.galley(at, galley, white);
     // The audio state at the top left.
     let mark = (tile.width() * 0.12).clamp(12.0, 24.0);
     let r = egui::Rect::from_min_size(

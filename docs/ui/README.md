@@ -1,6 +1,6 @@
 # Desktop interface
 
-> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-15 · **Change:** minor (diagnostics without export; context menus in the Windows order)
+> **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-15 · **Change:** minor (meetings as in the Windows client; a demo meeting)
 
 The Linux desktop client `commscraft` (`apps/commscraft`) puts an egui interface on top of the
 session engine. The interface lives in its own crate, `commscraft-ui` (`crates/ui`): theme, view
@@ -26,7 +26,8 @@ apps/commscraft        window (eframe, OpenGL, Wayland/X11), system fonts, brand
 
 `commscraft --demo` shows the interface with made-up people at `beispiel.invalid` and never opens a
 network connection; every demo conversation, call and meeting carries a visible demo mark, and the
-footer says "DEMO · not connected to a real server". Without `--demo` the sign-in screen
+footer says "DEMO · not connected to a real server". Joining a demo meeting opens its window with
+made-up participants and, once its audio is joined, the stage (nothing is sent). Without `--demo` the sign-in screen
 appears and the client signs in through the session engine.
 
 ## The session adapter (phase 2)
