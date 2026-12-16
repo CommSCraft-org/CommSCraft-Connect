@@ -6717,3 +6717,36 @@ fn delegation_is_told_and_seen() {
     assert_eq!(ended.expires().unwrap(), Some("0"));
     assert_eq!(ended.call_id().ok(), to_dave.call_id().ok());
 }
+
+/// O-RG-1: the registrar's signed 301 after the handshake ends this session with the home pool
+/// as the next server, not as a lost connection.
+#[test]
+fn redirect_to_the_home_pool_is_its_own_event() {
+    let mut server = Server::new();
+    let mut e = Engine::new(config(), registrar());
+    let mut out = e.start(NOW);
+    for _ in 0..2 {
+        let req = sends(&out).pop().unwrap();
+        out = e.on_message(&server.handle(&req), NOW);
+    }
+    let r3 = sends(&out).pop().unwrap();
+    // The server learns the key from the signed REGISTER, then answers with a signed 301.
+    let _ = server.handle(&r3);
+    let mut r = Message::response(301, "Moved Permanently");
+    for name in ["Via", "From", "To", "Call-ID", "CSeq"] {
+        for v in r3.header_values(name) {
+            r.push_header(name, v);
+        }
+    }
+    r.push_header("Contact", "<sip:pool2.contoso.com:5061;transport=tls>");
+    let out = e.on_message(&server.sign(r), NOW);
+    assert_eq!(
+        events(&out),
+        [Event::Redirected {
+            host: "pool2.contoso.com".into(),
+            port: 5061,
+            in_user_domain: true,
+        }]
+    );
+    assert!(!e.is_registered());
+}

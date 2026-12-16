@@ -521,6 +521,15 @@ pub enum Event {
     SignedOut,
     /// The registration ended without the user asking (deregistered by the server, lost, failed).
     RegistrationEnded(String),
+    /// The registrar sent the user to the home pool (O-RG-1: a signed 301 after the
+    /// authentication handshake, RFC 3261 §21.3.2: "SHOULD retry the request at the new
+    /// address(es)"): sign in again there. Nothing of this session stays.
+    Redirected {
+        host: String,
+        port: u16,
+        /// The host lies in the user's SIP domain (else it must be trusted to be used).
+        in_user_domain: bool,
+    },
     /// TLS-DSK needs a user certificate from the certificate provisioning service at `sts_uri`;
     /// get it and call [`Engine::start`] again.
     CertificateNeeded {
@@ -1272,7 +1281,12 @@ impl<R: Random> Engine<R> {
                     matches!(d, Deregistration::Unregistered),
                 ),
                 RegEvent::Redirected(t) => {
-                    self.ended(&format!("redirected to {}:{}", t.host, t.port), out, false)
+                    self.clear(out);
+                    out.push(Output::Event(Event::Redirected {
+                        host: t.host,
+                        port: t.port,
+                        in_user_domain: t.in_user_domain,
+                    }));
                 }
                 RegEvent::SurvivableMode => out.push(Output::Event(Event::Notice(
                     "the server works in survivable mode".into(),
@@ -1293,6 +1307,12 @@ impl<R: Random> Engine<R> {
     }
 
     fn ended(&mut self, why: &str, out: &mut Vec<Output>, _by_policy: bool) {
+        self.clear(out);
+        out.push(Output::Event(Event::RegistrationEnded(why.to_string())));
+    }
+
+    /// The registration is gone: pending requests, subscriptions and conversations end.
+    fn clear(&mut self, out: &mut Vec<Output>) {
         self.registered = false;
         self.pending.clear();
         self.subs.clear();
@@ -1300,7 +1320,6 @@ impl<R: Random> Engine<R> {
             out.push(Output::Event(Event::ConversationEnded { conversation: id }));
         }
         self.convs.clear();
-        out.push(Output::Event(Event::RegistrationEnded(why.to_string())));
     }
 
     /// OCS-UC03: after the first registration publish the endpoint and subscribe to the contact

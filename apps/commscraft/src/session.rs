@@ -358,10 +358,22 @@ impl Worker {
             // client.
             let mut attempt = 0u32;
             let mut carry = OfflineIm::default();
+            // The home pool a registrar sent us to: used for the next sign-in only (after a
+            // later loss the search starts anew, the home pool may have changed).
+            let mut home: Option<(String, u16)> = None;
+            let mut hops = 0u32;
             loop {
                 out.connected
                     .store(false, std::sync::atomic::Ordering::Relaxed);
-                let result = run(form.clone(), ca.as_deref(), &cmd_rx, &out, &mut carry);
+                let target = home.take();
+                let result = run(
+                    form.clone(),
+                    ca.as_deref(),
+                    target.as_ref(),
+                    &cmd_rx,
+                    &out,
+                    &mut carry,
+                );
                 let reached = out.connected.load(std::sync::atomic::Ordering::Relaxed);
                 let (lost, why) = match result {
                     Ok(()) => {
@@ -370,7 +382,34 @@ impl Worker {
                     }
                     Err(Ended::Failed(why)) => (false, why),
                     Err(Ended::Lost(why)) => (true, why),
+                    Err(Ended::Redirected {
+                        host,
+                        port,
+                        in_user_domain,
+                    }) => {
+                        let trusted = setup::Trust::load(&form.address, &[]).trusts(&host);
+                        if follow_redirect(in_user_domain, trusted, hops) {
+                            // At once, without counting as a failed attempt.
+                            hops += 1;
+                            if verbose() {
+                                eprintln!("following the redirect to the home pool {host}:{port}");
+                            }
+                            home = Some((host, port));
+                            continue;
+                        }
+                        (
+                            false,
+                            if hops >= MAX_REDIRECTS {
+                                "too many redirects between servers".to_string()
+                            } else {
+                                format!(
+                                    "the server sent the sign-in to {host}:{port}, outside your SIP domain and not trusted"
+                                )
+                            },
+                        )
+                    }
                 };
+                hops = 0;
                 if reached {
                     attempt = 0;
                 }
@@ -466,6 +505,22 @@ enum Ended {
     Failed(String),
     /// After it: the connection or registration was lost.
     Lost(String),
+    /// The registrar sent the sign-in to the user's home pool (a signed 301).
+    Redirected {
+        host: String,
+        port: u16,
+        in_user_domain: bool,
+    },
+}
+
+/// Redirects followed in a row at most (a loop between pools ends here).
+const MAX_REDIRECTS: u32 = 3;
+
+/// Whether a redirect to `host` is followed: inside the user's SIP domain, or to a server the
+/// user already trusts for the account (as for Autodiscover targets, CON-16); never more than
+/// [`MAX_REDIRECTS`] in a row.
+fn follow_redirect(in_user_domain: bool, trusted: bool, hops: u32) -> bool {
+    hops < MAX_REDIRECTS && (in_user_domain || trusted)
 }
 
 /// Seconds before reconnect attempt `n` (from 1): 5, 15, 30, then every minute (design).
@@ -1482,6 +1537,7 @@ fn wait_for_trust(cmds: &Receiver<ToWorker>) -> bool {
 fn run(
     form: SignIn,
     ca: Option<&[u8]>,
+    home: Option<&(String, u16)>,
     cmds: &Receiver<ToWorker>,
     out: &Out,
     carry: &mut OfflineIm,
@@ -1497,7 +1553,10 @@ fn run(
     let epid = setup::load_or_create_epid(&mut rng).map_err(fail)?;
     let tls = TlsClient::new(ca).map_err(|e| fail(e.to_string()))?;
     let mut trust = setup::Trust::load(&aor, &[]);
-    let targets = if form.server.trim().is_empty() {
+    let targets = if let Some(h) = home {
+        // The home pool named by the signed redirect of the registrar.
+        vec![h.clone()]
+    } else if form.server.trim().is_empty() {
         let mut log = |line: &str| {
             if verbose() {
                 eprintln!(
@@ -4908,6 +4967,17 @@ impl Session {
             }
             E::SignedOut => return Some(Ok(())),
             E::RegistrationEnded(why) => return Some(Err(Ended::Lost(why))),
+            E::Redirected {
+                host,
+                port,
+                in_user_domain,
+            } => {
+                return Some(Err(Ended::Redirected {
+                    host,
+                    port,
+                    in_user_domain,
+                }))
+            }
             E::CertificateNeeded { sts_uri } => {
                 // Function 6: get the user certificate once, then start the sign-in again.
                 if self.certificate_tried {
@@ -6165,6 +6235,16 @@ mod tests {
     fn calendar_retries_soon_after_a_failure() {
         let m = |f| super::calendar_retry(f).as_secs() / 60;
         assert_eq!((m(1), m(2), m(3), m(4), m(5), m(40)), (1, 2, 4, 8, 15, 15));
+    }
+
+    /// A home pool redirect is followed inside the SIP domain or to a trusted server, at
+    /// most three times in a row.
+    #[test]
+    fn redirect_policy() {
+        assert!(super::follow_redirect(true, false, 0));
+        assert!(super::follow_redirect(false, true, 2));
+        assert!(!super::follow_redirect(false, false, 0));
+        assert!(!super::follow_redirect(true, true, super::MAX_REDIRECTS));
     }
 
     /// Reconnects at growing intervals; never after the credentials or the client were refused.

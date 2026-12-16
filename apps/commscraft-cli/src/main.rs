@@ -1564,6 +1564,11 @@ fn interactive(
                         return Ok(());
                     }
                     E::RegistrationEnded(why) => return Err(format!("registration ended: {why}")),
+                    E::Redirected { host, port, .. } => {
+                        return Err(format!(
+                            "redirected to home pool {host}:{port}; run again with --server {host}:{port}"
+                        ))
+                    }
                     E::CertificateNeeded { sts_uri } => {
                         let dir =
                             tls_dsk_dir(engine.aor()).ok_or("no place for the certificate")?;
