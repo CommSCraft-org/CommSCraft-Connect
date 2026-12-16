@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.7.8** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.7.9** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-15 · **Change:** minor (Kerberos for the certificate service of TLS-DSK, RSA 3072 user keys; version 1.7.8)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-16 · **Change:** minor (Kerberos for the address book services; version 1.7.9)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-16 | Address book services with Kerberos (version 1.7.9): a sign-in with Kerberos now also authenticates the address book search and distribution group expansion (MS-DLX), the address book files (MS-ABS) and directory photos with HTTP Negotiate (a Kerberos ticket for `HTTP/<host>`), so services without NTLM answer too; a service that refuses Kerberos gets NTLM as before and is not asked with Kerberos again in that run. Command-line tool and desktop client alike. |
 | 2026-12-15 | TLS-DSK certificate with Kerberos (version 1.7.8): a sign-in with Kerberos now also authenticates to the certificate provisioning service with HTTP Negotiate (a Kerberos ticket for `HTTP/<host>`), so a service that offers no NTLM issues the certificate too; when the service does not take Kerberos, NTLM follows as before. The user key for TLS-DSK is RSA 3072 (BSI TR-02102-1 asks for at least 3000 bits since 2024). |
 | 2026-12-15 | The Kerberos principal (version 1.7.7): a user name in UPN form gives its realm; otherwise a domain given as DNS name (`--domain`, the domain field) is the realm, and only then the SIP domain. So the sign-in works when the SIP domain differs from the account's domain; a NetBIOS domain name is no realm. Desktop client and CLI use the same rule. |
 | 2026-12-15 | The participant menu in meetings and conferences (version 1.7.6): a right click on a participant in the roster or on their tile in the gallery opens their menu for every participant, not only for presenters: the presenter's commands (mute, remove, role) when we present, *Pin to gallery* during the meeting call (the pinned person's tile comes first), then the IM and the contact card (our own card too). *Call using conferencing service* is not offered. |

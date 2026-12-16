@@ -4,12 +4,12 @@
 //! Exchange (EX-06, [MS-OXWSPHOTO] §3.1.5.1.1, p. 9) through the user's Exchange web services
 //! (Autodiscover GetUserSettings, EX-08, [MS-OXWSADISC] §1.5, pp. 11–12).
 //!
-//! Security by design: only hosts in the user's SIP domain or a trusted domain get the NTLM
-//! authentication; TLS is verified; downloads are bounded by the server's photo limit (at most
+//! Security by design: only hosts in the user's SIP domain or a trusted domain get the
+//! authentication (Kerberos for directory photos when the sign-in uses it, else NTLM); TLS is verified; downloads are bounded by the server's photo limit (at most
 //! [`PHOTO_MAX`]); only JPEG and PNG files are kept; the cache lives in a directory per account
 //! and photo server with one-to-one names (issues #129, #145), directories 0700, files 0600.
 
-use crate::directory::{ntlm_post, HttpNtlm};
+use crate::directory::{ntlm_post, try_kerberos, HttpKerberos, HttpNtlm};
 use crate::setup::Trust;
 use commscraft_net::TlsClient;
 use commscraft_provisioning::{PhotoUsage, ServerConfiguration};
@@ -21,6 +21,28 @@ use std::time::Duration;
 pub const PHOTO_MAX: usize = 1024 * 1024;
 /// Most Autodiscover redirects followed (design).
 const EWS_MAX_REDIRECTS: usize = 3;
+
+/// A GET with Kerberos (HTTP Negotiate, [`try_kerberos`]) when the sign-in uses it, else NTLM
+/// ([`ntlm_get`]): address book files and directory photos ([MS-ABS]).
+#[allow(clippy::too_many_arguments)]
+pub fn auth_get(
+    tls: &TlsClient,
+    url: &commscraft_url::HttpsUrl,
+    headers: &[(&str, &str)],
+    user_agent: &str,
+    timeout: Duration,
+    limit: usize,
+    ntlm: &mut HttpNtlm<'_>,
+    kerberos: Option<&mut HttpKerberos<'_>>,
+) -> Result<commscraft_net::http::HttpResponse, String> {
+    let mut send = |auth: &mut commscraft_net::http::Authorize<'_>| {
+        commscraft_net::http::get_with_auth(tls, url, headers, user_agent, timeout, limit, auth)
+    };
+    match try_kerberos(url, kerberos, &mut send, &mut |_| {}) {
+        Some(r) => Ok(r),
+        None => ntlm_get(tls, url, headers, user_agent, timeout, limit, ntlm),
+    }
+}
 
 /// A GET with NTLM per MS-NTHT on one connection.
 pub fn ntlm_get(
@@ -405,6 +427,7 @@ pub fn fetch(
     user_agent: &str,
     settings: &mut Option<Option<commscraft_ews::UserSettings>>,
     ntlm: &mut HttpNtlm<'_>,
+    mut kerberos: Option<&mut HttpKerberos<'_>>,
     log: &mut dyn FnMut(&str),
 ) -> Result<PathBuf, String> {
     let c = services.ok_or("no provisioning yet (address book service unknown)")?;
@@ -412,7 +435,16 @@ pub fn fetch(
         return Err("the server's policy shows no photos".into());
     }
     let uri = commscraft_presence::checked_sip_uri(uri).map_err(|_| "not a SIP URI")?;
-    let found = crate::directory::search(tls, trust, services, &uri, user_agent, ntlm, log)?;
+    let found = crate::directory::search(
+        tls,
+        trust,
+        services,
+        &uri,
+        user_agent,
+        ntlm,
+        kerberos.as_deref_mut(),
+        log,
+    )?;
     let entry = found
         .into_iter()
         .find(|e| {
@@ -479,7 +511,7 @@ pub fn fetch(
             continue;
         };
         log(&format!("  GET {full}"));
-        let r = match ntlm_get(
+        let r = match auth_get(
             tls,
             &url,
             &[("Accept", "application/octet-stream")],
@@ -487,6 +519,7 @@ pub fn fetch(
             Duration::from_secs(15),
             limit,
             ntlm,
+            kerberos.as_deref_mut(),
         ) {
             Ok(r) => r,
             Err(e) => {
