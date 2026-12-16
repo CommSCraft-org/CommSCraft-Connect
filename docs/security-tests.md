@@ -1,6 +1,6 @@
 # Security rules and their regression tests
 
-> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-13 · **Change:** new (issue #412)
+> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-16 · **Change:** minor (SR-78: Kerberos for the address book services)
 
 Every rule in [`security.md`](security.md) (table *Rules and where they are enforced*) has a
 stable ID `SR-nn`; this matrix maps it to the regression tests that hold it, what they expect –
@@ -95,7 +95,7 @@ request; a removed or renamed test fails the check until the row is updated.
 | SR-75 | Hostile-input tests | `sip-msg::mutated_inputs_never_panic`<br>`ntlm::mutated_challenges_never_panic`<br>`xml::mutated_documents_never_panic`<br>`net::mutated_answers_never_panic` | Mutated input ends with an error, never a panic; plus the six fuzz targets | rust, fuzz |
 | SR-76 | Minimal, reviewed dependencies | – | Every crate in Cargo.lock is checked against RustSec; builds use --locked | advisories |
 | SR-77 | Interface shows only cleaned, bounded text | `ui::invisible_and_control_characters_are_removed`<br>`ui::messages_are_bounded` | Invisible and control characters are removed; message lists are bounded | rust |
-| SR-78 | Desktop session adapter | `commscraft::the_file_is_read_only_as_a_bounded_regular_file`<br>`commscraft::round_trip_and_hostile_lines`<br>`client::oversized_configuration_files_are_not_read` | Settings are read bounded, never through a link; hostile lines are skipped | rust |
+| SR-78 | Desktop session adapter | `commscraft::the_file_is_read_only_as_a_bounded_regular_file`<br>`commscraft::round_trip_and_hostile_lines`<br>`client::oversized_configuration_files_are_not_read`<br>`client::kerberos_goes_first_and_a_refusing_host_gets_ntlm_from_then_on`<br>`client::without_a_kerberos_sign_in_nothing_is_sent` | Settings are read bounded, never through a link; hostile lines are skipped; web services get one Kerberos leg, a refusing host only NTLM afterwards, and no token without a Kerberos sign-in | rust |
 | SR-79 | Received files | `client::offered_names_become_plain_file_names`<br>`client::existing_files_are_never_overwritten`<br>`client::oversized_files_are_refused`<br>`ft::hostile_messages_are_refused` | Names become plain file names, nothing is overwritten, oversized files are refused | rust |
 | SR-80 | No real servers in development | – | Process rule: tests use loopback or the owner's isolated lab only; no automated test | uncovered (process) |
 

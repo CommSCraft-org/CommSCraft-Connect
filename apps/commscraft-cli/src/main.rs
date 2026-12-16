@@ -1102,6 +1102,24 @@ fn im_actions(
     Ok(())
 }
 
+/// The sign-in's NTLM and Kerberos for one web service call: both take the engine in turn.
+fn with_http_auth<T>(
+    engine: &mut commscraft_session::Engine<OsRandom>,
+    f: impl FnOnce(
+        &mut commscraft_client::directory::HttpNtlm<'_>,
+        &mut commscraft_client::directory::HttpKerberos<'_>,
+    ) -> T,
+) -> T {
+    let cell = std::cell::RefCell::new(engine);
+    let mut ntlm = |n: &[u8], c: &[u8], cert: Option<&[u8]>| {
+        cell.try_borrow_mut()
+            .map_err(|_| "credentials busy".to_string())?
+            .http_ntlm(n, c, now(), cert)
+    };
+    let mut kerberos = |host: &str| cell.try_borrow_mut().ok()?.http_kerberos(host);
+    f(&mut ntlm, &mut kerberos)
+}
+
 /// Address book search (MS-DLX SearchAbEntry, OB-44).
 fn search(
     engine: &mut commscraft_session::Engine<OsRandom>,
@@ -1111,21 +1129,23 @@ fn search(
     query: &str,
     verbose: bool,
 ) -> Result<Vec<commscraft_dlx::Entry>, String> {
-    let mut ntlm = |n: &[u8], c: &[u8], cert: Option<&[u8]>| engine.http_ntlm(n, c, now(), cert);
     let mut log = |l: &str| {
         if verbose {
             println!("{l}");
         }
     };
-    commscraft_client::directory::search(
-        tls,
-        trust,
-        services,
-        query,
-        &user_agent(),
-        &mut ntlm,
-        &mut log,
-    )
+    with_http_auth(engine, |ntlm, kerberos| {
+        commscraft_client::directory::search(
+            tls,
+            trust,
+            services,
+            query,
+            &user_agent(),
+            ntlm,
+            Some(kerberos),
+            &mut log,
+        )
+    })
 }
 
 /// Distribution list expansion (MS-DLX ExpandDistributionList, DL-04).
@@ -1137,21 +1157,23 @@ fn expand(
     group: &str,
     verbose: bool,
 ) -> Result<commscraft_dlx::Expansion, String> {
-    let mut ntlm = |n: &[u8], c: &[u8], cert: Option<&[u8]>| engine.http_ntlm(n, c, now(), cert);
     let mut log = |l: &str| {
         if verbose {
             println!("{l}");
         }
     };
-    commscraft_client::directory::expand(
-        tls,
-        trust,
-        services,
-        group,
-        &user_agent(),
-        &mut ntlm,
-        &mut log,
-    )
+    with_http_auth(engine, |ntlm, kerberos| {
+        commscraft_client::directory::expand(
+            tls,
+            trust,
+            services,
+            group,
+            &user_agent(),
+            ntlm,
+            Some(kerberos),
+            &mut log,
+        )
+    })
 }
 
 use commscraft_client::address_book::{address_book_file_allowed, ADDRESS_BOOK_MAX};
@@ -1159,7 +1181,7 @@ use commscraft_client::address_book::{address_book_file_allowed, ADDRESS_BOOK_MA
 use commscraft_client::{address_book::abs_cache_names, photos::cache_name};
 
 /// The offline address book through the shared `client::address_book`, authenticated with the
-/// signed-in registrar (NTLM per MS-NTHT).
+/// signed-in registrar (Kerberos with HTTP Negotiate when the sign-in uses it, else NTLM per MS-NTHT).
 fn fetch_address_book(
     engine: &mut commscraft_session::Engine<OsRandom>,
     tls: &TlsClient,
@@ -1171,7 +1193,7 @@ fn fetch_address_book(
     let today = abs_today().ok_or("clock out of range")?;
     let account = engine.aor().to_string();
     let mut get = |url: &commscraft_url::HttpsUrl| {
-        ntlm_get(engine, tls, url, Duration::from_secs(60), ADDRESS_BOOK_MAX)
+        auth_get(engine, tls, url, Duration::from_secs(60), ADDRESS_BOOK_MAX)
     };
     let mut log = |l: &str| {
         if verbose {
@@ -1233,64 +1255,27 @@ fn print_address_book_matches(b: &commscraft_abs::book::AddressBook, text: &str)
     }
 }
 
-/// An HTTP GET with NTLM per MS-NTHT on one connection (as for the address book search).
-fn ntlm_get(
+/// A GET of an address book file with the sign-in's Kerberos (HTTP Negotiate) or else NTLM
+/// (MS-NTHT).
+fn auth_get(
     engine: &mut commscraft_session::Engine<OsRandom>,
     tls: &TlsClient,
     url: &commscraft_url::HttpsUrl,
     timeout: Duration,
     limit: usize,
 ) -> Result<commscraft_net::http::HttpResponse, String> {
-    ntlm_get_with(
-        engine,
-        tls,
-        url,
-        &[("Accept", "application/octet-stream")],
-        timeout,
-        limit,
-    )
-}
-
-/// [`ntlm_get`] with the request headers given.
-fn ntlm_get_with(
-    engine: &mut commscraft_session::Engine<OsRandom>,
-    tls: &TlsClient,
-    url: &commscraft_url::HttpsUrl,
-    headers: &[(&str, &str)],
-    timeout: Duration,
-    limit: usize,
-) -> Result<commscraft_net::http::HttpResponse, String> {
-    use commscraft_sipae::base64;
-    let negotiate =
-        commscraft_ntlm::messages::negotiate_message(commscraft_ntlm::messages::HTTP_NEGOTIATE);
-    let mut auth_err: Option<String> = None;
-    commscraft_net::http::get_with_auth(
-        tls,
-        url,
-        headers,
-        &user_agent(),
-        timeout,
-        limit,
-        &mut |challenge, cert| match challenge {
-            None => Ok(format!("NTLM {}", base64::encode(&negotiate))),
-            Some(ch) => {
-                let token = ch
-                    .strip_prefix("NTLM ")
-                    .and_then(|b| base64::decode(b.trim()).ok());
-                let answer = token
-                    .ok_or_else(|| "no NTLM challenge".to_string())
-                    .and_then(|t| engine.http_ntlm(&negotiate, &t, now(), cert));
-                match answer {
-                    Ok(a) => Ok(format!("NTLM {}", base64::encode(&a))),
-                    Err(e) => {
-                        auth_err = Some(e);
-                        Err(commscraft_net::NetError::Io(std::io::Error::other("NTLM")))
-                    }
-                }
-            }
-        },
-    )
-    .map_err(|e| auth_err.take().unwrap_or_else(|| e.to_string()))
+    with_http_auth(engine, |ntlm, kerberos| {
+        commscraft_client::photos::auth_get(
+            tls,
+            url,
+            &[("Accept", "application/octet-stream")],
+            &user_agent(),
+            timeout,
+            limit,
+            ntlm,
+            Some(kerberos),
+        )
+    })
 }
 
 /// The user's Exchange web services (EX-08), through the shared `client::photos`.
@@ -1319,24 +1304,26 @@ fn fetch_photo(
     verbose: bool,
 ) -> Result<PathBuf, String> {
     let aor = engine.aor().to_string();
-    let mut ntlm = |n: &[u8], c: &[u8], cert: Option<&[u8]>| engine.http_ntlm(n, c, now(), cert);
     let mut log = |l: &str| {
         if verbose {
             println!("{l}");
         }
     };
     let mut settings = None;
-    commscraft_client::photos::fetch(
-        tls,
-        trust,
-        &aor,
-        services,
-        uri,
-        &user_agent(),
-        &mut settings,
-        &mut ntlm,
-        &mut log,
-    )
+    with_http_auth(engine, |ntlm, kerberos| {
+        commscraft_client::photos::fetch(
+            tls,
+            trust,
+            &aor,
+            services,
+            uri,
+            &user_agent(),
+            &mut settings,
+            ntlm,
+            Some(kerberos),
+            &mut log,
+        )
+    })
 }
 
 /// The interactive mode on top of the session engine. Lines from the terminal arrive through a

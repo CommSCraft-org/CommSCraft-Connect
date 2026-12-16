@@ -1827,6 +1827,9 @@ fn run(
                             .http_ntlm(&negotiate, &challenge, now(), cert.as_deref());
                         let _ = reply.send(r);
                     }
+                    crate::photos::NtlmAsk::Kerberos { host, reply } => {
+                        let _ = reply.send(s.engine.http_kerberos(&host));
+                    }
                     // UW-12: the password grant's body, built where the password is kept – only
                     // for a token service the user agreed to (issue #350); else the user is asked.
                     crate::photos::NtlmAsk::PasswordGrant { host, reply } => {
@@ -4526,9 +4529,15 @@ impl Session {
             }
         }
         let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
-        let engine = &mut self.engine;
-        let mut ntlm =
-            |n: &[u8], c: &[u8], cert: Option<&[u8]>| engine.http_ntlm(n, c, now(), cert);
+        // NTLM and Kerberos both take the engine, in turn.
+        let engine = std::cell::RefCell::new(&mut self.engine);
+        let mut ntlm = |n: &[u8], c: &[u8], cert: Option<&[u8]>| {
+            engine
+                .try_borrow_mut()
+                .map_err(|_| "credentials busy".to_string())?
+                .http_ntlm(n, c, now(), cert)
+        };
+        let mut kerberos = |host: &str| engine.try_borrow_mut().ok()?.http_kerberos(host);
         let mut log = |l: &str| {
             if verbose() {
                 eprintln!("{l}");
@@ -4541,6 +4550,7 @@ impl Session {
             text,
             &ua,
             &mut ntlm,
+            Some(&mut kerberos),
             &mut log,
         ) {
             Ok(found) => {
