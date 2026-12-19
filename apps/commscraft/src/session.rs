@@ -973,6 +973,11 @@ struct Session {
     password_given: bool,
     /// Rooms whose history was asked for (once per room and sign-in).
     room_history: BTreeSet<String>,
+    /// The rooms were loaded on their own after the sign-in (once; as the Windows client lists
+    /// the followed rooms at once); `rooms_quiet`: without the notices of a load the user asked
+    /// for.
+    rooms_loaded: bool,
+    rooms_quiet: bool,
     v: Videos,
     files: Files,
     /// Ringing and alert sounds (the options); fewer while busy.
@@ -1748,6 +1753,8 @@ fn run(
         profile: Profile::default(),
         certificate_tried: false,
         room_history: BTreeSet::new(),
+        rooms_loaded: false,
+        rooms_quiet: false,
         password_given,
         v: Videos::new(video_tx, rdp_tx, share_tx),
         files: Files::new(file_tx),
@@ -4481,6 +4488,7 @@ impl Session {
                 Vec::new()
             }
             ToWorker::LoadRooms => {
+                self.rooms_quiet = false;
                 self.room_history.clear();
                 self.engine.command(C::ChatRooms, t)
             }
@@ -4500,6 +4508,19 @@ impl Session {
         }
     }
 
+    /// Once per sign-in, where provisioning names a persistent chat pool: the rooms are listed
+    /// and joined without being asked for, quietly (a server without persistent chat is not
+    /// asked at all).
+    fn rooms_at_sign_in(&mut self) -> Vec<Output> {
+        if self.rooms_loaded || !self.engine.has_persistent_chat() {
+            return Vec::new();
+        }
+        self.rooms_loaded = true;
+        self.rooms_quiet = true;
+        self.room_history.clear();
+        self.engine.command(C::ChatRooms, now())
+    }
+
     /// Persistent chat events: the room list is joined at once, each joined room's history is
     /// asked for once.
     fn rooms_event(&mut self, x: commscraft_xccos::Event, out: &Out) -> Vec<Output> {
@@ -4513,11 +4534,13 @@ impl Session {
                 } else {
                     name
                 };
-                out.notice(NoticeKind::Info, format!("connected to {shown}"));
+                if !self.rooms_quiet {
+                    out.notice(NoticeKind::Info, format!("connected to {shown}"));
+                }
                 Vec::new()
             }
             X::Rooms(rooms) => {
-                if rooms.is_empty() {
+                if rooms.is_empty() && !self.rooms_quiet {
                     out.notice(NoticeKind::Info, "you are a member of no chat room");
                 }
                 let uris: Vec<String> = rooms.iter().map(|r| r.uri.clone()).collect();
@@ -4945,6 +4968,9 @@ impl Session {
                         note: String::new(),
                     };
                     out.event(AppEvent::SignedIn(self.profile.clone()));
+                    // A new registration (also after a lost connection): its rooms anew.
+                    self.rooms_loaded = false;
+                    more.extend(self.rooms_at_sign_in());
                     // The own presence as the server works it out (machine state, calendar, other
                     // endpoints): the own address joins the batch subscription.
                     more.extend(self.engine.command(
@@ -5064,6 +5090,7 @@ impl Session {
                 if self.signed_in {
                     out.event(AppEvent::Capabilities(self.capabilities()));
                 }
+                more.extend(self.rooms_at_sign_in());
             }
             E::ChatRooms(x) => more.extend(self.rooms_event(x, out)),
             E::RoomNotSent { room, status } => out.event(AppEvent::RoomNotSent { room, status }),
