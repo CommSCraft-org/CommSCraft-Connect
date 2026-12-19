@@ -1124,3 +1124,25 @@ fn dual_family_udp_allocation() {
     assert_eq!(d.address, v4.ip(), "the default stays the IPv4 relay");
     mock.join().unwrap();
 }
+
+/// A media server's host sockets stay inside its port range; a full range is an error.
+#[test]
+fn host_sockets_stay_in_the_port_range() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    // A range of three free ports.
+    let base = {
+        let s = std::net::UdpSocket::bind((ip, 0)).unwrap();
+        s.local_addr().unwrap().port()
+    };
+    let range = (base, base.saturating_add(2));
+    let (a, _) = CallMedia::prepare_in(ip, None, range, now_ms()).unwrap();
+    let d = a.local_description();
+    for p in [d.rtp_port, d.rtcp_port] {
+        assert!((range.0..=range.1).contains(&p), "{p} in {range:?}");
+    }
+    assert_ne!(d.rtp_port, d.rtcp_port);
+    // One port left: the second socket finds none.
+    assert!(CallMedia::prepare_in(ip, None, range, now_ms()).is_err());
+    drop(a);
+    assert!(CallMedia::prepare_in(ip, None, range, now_ms()).is_ok());
+}

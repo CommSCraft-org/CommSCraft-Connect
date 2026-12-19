@@ -58,11 +58,20 @@ fn specification_responses() {
         vec![Relay {
             location: Some(Location::Intranet),
             host: RelayHost::Name("relay.contoso.com".into()),
-            udp_port: 3478,
-            tcp_port: 443
+            udp_port: Some(3478),
+            tcp_port: Some(443)
         }]
     );
     assert!(!format!("{c:?}").contains("35yq"), "password never printed");
+    // §2.2.4.4 (p. 17): both ports optional; a missing one stays missing (no default).
+    let only_udp = RESPONSE_41.replace("<tcpPort>443</tcpPort>", "");
+    let c = parse_response(&only_udp, 990512).unwrap();
+    assert_eq!(
+        (c.relays[0].udp_port, c.relays[0].tcp_port),
+        (Some(3478), None)
+    );
+    let bad = RESPONSE_41.replace("<tcpPort>443</tcpPort>", "<tcpPort>0</tcpPort>");
+    assert!(parse_response(&bad, 990512).is_err());
     // §4.2.2 (p. 28): direct IP addresses, IPv4 and IPv6.
     let direct = RESPONSE_41
         .replace("<location>intranet</location>\n        <hostName>relay.contoso.com</hostName>", "<location>internet</location><directIPAddress>192.0.2.254</directIPAddress>")
