@@ -446,6 +446,18 @@ impl CallMedia {
         Self::prepare_stream(local_ip, relay, turn::Stream::Video, now)
     }
 
+    /// As [`prepare_video`](Self::prepare_video) with the host sockets in the port range
+    /// `ports` (a media node behind a firewall).
+    pub fn prepare_video_in(
+        local_ip: IpAddr,
+        relay: Option<&Relay>,
+        ports: (u16, u16),
+        now: u64,
+    ) -> std::io::Result<(Self, InitialAllocates)> {
+        let host = [bind_in(local_ip, ports)?, bind_in(local_ip, ports)?];
+        Self::prepare_stream_on(local_ip, relay, turn::Stream::Video, host, now)
+    }
+
     /// The stream of application sharing (function 43): only an active TCP host candidate (RDP
     /// runs over TCP only, [MS-RTASPF] §1.7; ice-tcp-07: active candidates carry port 9).
     pub fn prepare_data(local_ip: IpAddr, now: u64) -> std::io::Result<Self> {

@@ -1145,4 +1145,11 @@ fn host_sockets_stay_in_the_port_range() {
     assert!(CallMedia::prepare_in(ip, None, range, now_ms()).is_err());
     drop(a);
     assert!(CallMedia::prepare_in(ip, None, range, now_ms()).is_ok());
+    // The video stream in the same way.
+    let (v, _) = CallMedia::prepare_video_in(ip, None, range, now_ms()).unwrap();
+    let d = v.local_description();
+    for p in [d.rtp_port, d.rtcp_port] {
+        assert!((range.0..=range.1).contains(&p), "{p} in {range:?}");
+    }
+    assert!(CallMedia::prepare_video_in(ip, None, range, now_ms()).is_err());
 }
