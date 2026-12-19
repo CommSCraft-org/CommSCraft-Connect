@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.8.0** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.8.1** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-16 · **Change:** minor (the desktop client follows the redirect to the home pool; version 1.8.0)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-19 · **Change:** minor (chat rooms show the others' messages again; version 1.8.1)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-19 | Chat rooms show the others' messages (version 1.8.1): the server puts the originatingMessageId of the sending client on every copy of a chat, also those for the other participants (MS-XCCOSIP 20240820 §3.2.6.5 step 6, pp. 69–70). The client took every message carrying it for its own coming back, so the command-line tool showed no messages of others and the desktop client counted them as the delivery of its own message. A message is now ours only when the identifier names a chat this client sent and has not seen back yet (§3.1.14.5, p. 56). |
 | 2026-12-16 | Redirect to the home pool (version 1.8.0): when the registrar sends the sign-in to the user's home pool (a signed 301 after the authentication handshake), the desktop client now signs in there at once instead of treating it as a lost connection and trying the same server again; only a host of the own SIP domain or one already trusted for the account, at most three redirects in a row, and after a later loss the search starts anew (RFC 3261 §21.3.2, O-RG-1). The command-line tool names the home pool as before. |
 | 2026-12-16 | Address book services with Kerberos (version 1.7.9): a sign-in with Kerberos now also authenticates the address book search and distribution group expansion (MS-DLX), the address book files (MS-ABS) and directory photos with HTTP Negotiate (a Kerberos ticket for `HTTP/<host>`), so services without NTLM answer too; a service that refuses Kerberos gets NTLM as before and is not asked with Kerberos again in that run. Command-line tool and desktop client alike. |
 | 2026-12-15 | TLS-DSK certificate with Kerberos (version 1.7.8): a sign-in with Kerberos now also authenticates to the certificate provisioning service with HTTP Negotiate (a Kerberos ticket for `HTTP/<host>`), so a service that offers no NTLM issues the certificate too; when the service does not take Kerberos, NTLM follows as before. The user key for TLS-DSK is RSA 3072 (BSI TR-02102-1 asks for at least 3000 bits since 2024). |
