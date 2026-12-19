@@ -69,8 +69,12 @@ pub enum RelayHost {
 pub struct Relay {
     pub location: Option<Location>,
     pub host: RelayHost,
-    pub udp_port: u16,
-    pub tcp_port: u16,
+    /// The relay's UDP and TCP ports; each is optional and a missing one means the relay does
+    /// not listen on that transport ([MS-AVEDGEA] 20250520 §2.2.3.1.3.2, p. 15; §2.2.4.4,
+    /// p. 17: "An optional tcpPort element that specifies the port the TURN server is using to
+    /// listen for TCP").
+    pub udp_port: Option<u16>,
+    pub tcp_port: Option<u16>,
 }
 
 /// The TURN credentials as received (Base64, AV-04; decoded for TURN, AV-10) and their lifetime.
@@ -117,13 +121,14 @@ fn text(e: &Element, name: &str) -> Option<String> {
     e.child(name).map(|c| c.text().trim().to_string())
 }
 
-fn port(e: &Element, name: &str, default: u16) -> Result<u16, Error> {
+fn port(e: &Element, name: &str) -> Result<Option<u16>, Error> {
     match text(e, name) {
-        None => Ok(default),
+        None => Ok(None),
         Some(v) => v
             .parse::<u16>()
             .ok()
             .filter(|p| *p != 0)
+            .map(Some)
             .ok_or(Error::BadValue("port")),
     }
 }
@@ -191,8 +196,8 @@ pub fn parse_response(xml: &str, request_id: u32) -> Result<Credentials, Error> 
             relays.push(Relay {
                 location,
                 host,
-                udp_port: port(r, "udpPort", 3478)?,
-                tcp_port: port(r, "tcpPort", 443)?,
+                udp_port: port(r, "udpPort")?,
+                tcp_port: port(r, "tcpPort")?,
             });
         }
     }

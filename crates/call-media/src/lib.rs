@@ -305,6 +305,32 @@ fn bind(ip: IpAddr) -> std::io::Result<UdpSocket> {
     Ok(s)
 }
 
+/// A host socket on a port from `ports` (inclusive): random tries, then the range in order –
+/// for a media server behind a firewall that opens only that range.
+fn bind_in(ip: IpAddr, ports: (u16, u16)) -> std::io::Result<UdpSocket> {
+    let (lo, hi) = (ports.0.min(ports.1), ports.0.max(ports.1));
+    let span = u32::from(hi - lo) + 1;
+    let start = {
+        let mut b = [0u8; 4];
+        os_random(&mut b);
+        u32::from_le_bytes(b) % span
+    };
+    for i in 0..span {
+        let port = lo.saturating_add(u16::try_from((start + i) % span).unwrap_or(0));
+        if port == 0 {
+            continue;
+        }
+        if let Ok(s) = UdpSocket::bind(SocketAddr::new(ip, port)) {
+            s.set_nonblocking(true)?;
+            return Ok(s);
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AddrInUse,
+        "no free port in the media port range",
+    ))
+}
+
 fn turn_client(r: &Relay, transport: turn::Transport, stream: turn::Stream) -> turn::Client {
     let mut c = turn::Client::new(
         turn::Credentials {
@@ -357,6 +383,18 @@ impl CallMedia {
         now: u64,
     ) -> std::io::Result<(Self, InitialAllocates)> {
         Self::prepare_stream(local_ip, relay, turn::Stream::Audio, now)
+    }
+
+    /// As [`prepare`](Self::prepare) with the host sockets on ports of `ports` (inclusive) –
+    /// for a media server whose firewall or container opens only that range.
+    pub fn prepare_in(
+        local_ip: IpAddr,
+        relay: Option<&Relay>,
+        ports: (u16, u16),
+        now: u64,
+    ) -> std::io::Result<(Self, InitialAllocates)> {
+        let host = [bind_in(local_ip, ports)?, bind_in(local_ip, ports)?];
+        Self::prepare_stream_on(local_ip, relay, turn::Stream::Audio, host, now)
     }
 
     /// The TCP-only mode of [MS-ICE2] §3.1.4.8.1.3.1 for an audio stream: one active and one
@@ -429,7 +467,19 @@ impl CallMedia {
         stream: turn::Stream,
         now: u64,
     ) -> std::io::Result<(Self, InitialAllocates)> {
-        let mut sockets = vec![Socket::Host(bind(local_ip)?), Socket::Host(bind(local_ip)?)];
+        let host = [bind(local_ip)?, bind(local_ip)?];
+        Self::prepare_stream_on(local_ip, relay, stream, host, now)
+    }
+
+    fn prepare_stream_on(
+        local_ip: IpAddr,
+        relay: Option<&Relay>,
+        stream: turn::Stream,
+        host: [UdpSocket; 2],
+        now: u64,
+    ) -> std::io::Result<(Self, InitialAllocates)> {
+        let [rtp, rtcp] = host;
+        let mut sockets = vec![Socket::Host(rtp), Socket::Host(rtcp)];
         let mut first = Vec::new();
         if let Some(r) = relay {
             for _ in 0..2 {

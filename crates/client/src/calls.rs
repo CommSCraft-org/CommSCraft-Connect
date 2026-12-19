@@ -125,15 +125,17 @@ fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<c
             .ok()?
             .find(SocketAddr::is_ipv4),
     };
+    // The media go over UDP; a relay without a UDP port is skipped, one without a TCP port gets
+    // no TCP allocation (both ports are optional, AV-04).
     let (relay, server) = relays
         .iter()
-        .find_map(|r| resolve(r, r.udp_port).map(|s| (*r, s)))?;
+        .find_map(|r| resolve(r, r.udp_port?).map(|s| (*r, s)))?;
     if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
         let all: Vec<String> = relays
             .iter()
             .map(|r| {
                 format!(
-                    "{:?} {:?} udp {} tcp {}",
+                    "{:?} {:?} udp {:?} tcp {:?}",
                     r.location, r.host, r.udp_port, r.tcp_port
                 )
             })
@@ -146,7 +148,7 @@ fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<c
     let password = zeroize::Zeroizing::new(commscraft_sipae::base64::decode(&creds.password).ok()?);
     Some(cm::Relay {
         server,
-        tcp_server: resolve(relay, relay.tcp_port),
+        tcp_server: relay.tcp_port.and_then(|p| resolve(relay, p)),
         username,
         password,
         ipv4_only: false,
@@ -758,8 +760,8 @@ mod tests {
             relays: vec![av::Relay {
                 location: Some(av::Location::Internet),
                 host: av::RelayHost::Address("192.0.2.40".parse().unwrap()),
-                udp_port: 3478,
-                tcp_port: 443,
+                udp_port: Some(3478),
+                tcp_port: Some(443),
             }],
         };
         let r = super::relay_from(&creds("AQAgAIao")).unwrap();
@@ -776,8 +778,8 @@ mod tests {
         let relay = |location, ip: &str| av::Relay {
             location: Some(location),
             host: av::RelayHost::Address(ip.parse().unwrap()),
-            udp_port: 3478,
-            tcp_port: 443,
+            udp_port: Some(3478),
+            tcp_port: Some(443),
         };
         let creds = av::Credentials {
             username: "AQAgAIao".into(),
@@ -792,6 +794,30 @@ mod tests {
         assert_eq!(inside.server, "10.0.0.40:3478".parse().unwrap());
         let outside = super::relay_for(&creds, true).unwrap();
         assert_eq!(outside.server, "192.0.2.40:3478".parse().unwrap());
+        assert_eq!(outside.tcp_server, Some("192.0.2.40:443".parse().unwrap()));
+        // AV-04: both ports are optional. Without a TCP port no TCP relay; without a UDP port
+        // the relay is not used (the media go over UDP).
+        let mut no_tcp = creds.relays.clone();
+        no_tcp.iter_mut().for_each(|r| r.tcp_port = None);
+        let c = av::Credentials {
+            relays: no_tcp,
+            password: creds.password.clone(),
+            username: creds.username.clone(),
+            duration_minutes: 480,
+        };
+        assert_eq!(super::relay_for(&c, true).unwrap().tcp_server, None);
+        let mut no_udp = creds.relays.clone();
+        no_udp[1].udp_port = None;
+        let c = av::Credentials {
+            relays: no_udp,
+            password: creds.password.clone(),
+            username: creds.username.clone(),
+            duration_minutes: 480,
+        };
+        assert_eq!(
+            super::relay_for(&c, false).unwrap().server,
+            "192.0.2.40:3478".parse().unwrap()
+        );
     }
 
     /// A loop that looks at the clock every 4 ms still gets exactly 50 frames per second – a
