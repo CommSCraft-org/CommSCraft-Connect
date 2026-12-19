@@ -183,6 +183,38 @@ fn chat_example() {
     assert!(
         matches!(&events[0], Event::Message(m) if m.ours && m.chat_id == 227 && m.text == "Hello, World!")
     );
+    // The same copy again is no longer ours (matched once, §3.1.14.5, p. 56).
+    let events = c.on_body(echo).unwrap();
+    assert!(matches!(&events[0], Event::Message(m) if !m.ours));
+    // Somebody else's chat carries the originatingMessageId of their client (§3.2.6.5 step 6,
+    // pp. 69–70): not ours, also when its numbers are those of a chat we sent.
+    let theirs = |envid: u64| {
+        format!("<xccos ver=\"1\" envid=\"9\" xmlns=\"{NS}\"><grpchat id=\"grpchat\" seqid=\"1\" chanUri=\"{ROOM1}\" author=\"sip:ann@example.com\" authdisp=\"Ann\" alert=\"false\" chatId=\"228\" ts=\"t\"><originatingMessageId seqid=\"1\" envid=\"{envid}\" /><chat>Hi</chat></grpchat></xccos>")
+    };
+    let events = c.on_body(&theirs(77)).unwrap();
+    assert!(matches!(&events[0], Event::Message(m) if !m.ours && m.text == "Hi"));
+    let mine = c.chat(ROOM1, "again", "t").unwrap();
+    let envid: u64 = mine
+        .split("envid=\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .and_then(|v| v.parse().ok())
+        .unwrap();
+    assert!(matches!(&c.on_body(&theirs(envid + 1)).unwrap()[0], Event::Message(m) if !m.ours));
+    assert!(matches!(&c.on_body(&theirs(envid)).unwrap()[0], Event::Message(m) if m.ours));
+    // Sent chats are bounded: the oldest is forgotten.
+    let first = c.chat(ROOM1, "first", "t").unwrap();
+    for _ in 0..MAX_PENDING {
+        c.chat(ROOM1, "more", "t").unwrap();
+    }
+    let first_env: u64 = first
+        .split("envid=\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .and_then(|v| v.parse().ok())
+        .unwrap();
+    assert!(matches!(&c.on_body(&theirs(first_env)).unwrap()[0], Event::Message(m) if !m.ours));
+    assert!(matches!(&c.on_body(&theirs(first_env + 1)).unwrap()[0], Event::Message(m) if m.ours));
     assert!(c.chat(ROOM1, "", "t").is_err());
     assert!(
         c.chat(ROOM1, &"x".repeat(8001), "t").is_err(),

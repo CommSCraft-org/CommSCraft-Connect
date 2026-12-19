@@ -90,7 +90,10 @@ pub struct ChatMessage {
     pub time: String,
     pub text: String,
     pub alert: bool,
-    /// Our message coming back (originatingMessageId, §3.1.13, p. 55).
+    /// Our message coming back: its originatingMessageId names a chat this client sent and
+    /// has not seen back yet (SentGroupChatReceived, §3.1.14.5, p. 56). The server puts the
+    /// element on every copy, also those for the other participants (§3.2.6.5 step 6,
+    /// pp. 69–70), so its presence alone says nothing.
     pub ours: bool,
 }
 
@@ -128,6 +131,8 @@ pub struct Client {
     client_version: String,
     next_envid: u64,
     pending: BTreeMap<(u64, u64), Pending>,
+    /// Chats sent and not seen back yet, by (envid, seqid); the oldest go beyond the bound.
+    sent: std::collections::BTreeSet<(u64, u64)>,
     users: BTreeMap<String, String>,
     message_limit: usize,
     last_chat_id: BTreeMap<String, u64>,
@@ -175,6 +180,7 @@ impl Client {
             client_version: client_version.to_string(),
             next_envid: envid_base >> 1,
             pending: BTreeMap::new(),
+            sent: std::collections::BTreeSet::new(),
             users: BTreeMap::new(),
             message_limit: DEFAULT_MESSAGE_LIMIT,
             last_chat_id: BTreeMap::new(),
@@ -254,6 +260,13 @@ impl Client {
             return Err(Error::BadValue("text"));
         }
         let envid = self.envid();
+        // Kept until the server's copy names it (§3.1.14.5, p. 56); bounded, oldest out.
+        while self.sent.len() >= MAX_PENDING {
+            if self.sent.pop_first().is_none() {
+                break;
+            }
+        }
+        self.sent.insert((envid, 1));
         Ok(format!(
             "<xccos ver=\"1\" envid=\"{envid}\" xmlns=\"{NS}\"><grpchat id=\"grpchat\" seqid=\"1\" chanUri=\"{}\" author=\"{}\" authdisp=\"\" alert=\"false\" chatId=\"0\" ts=\"{}\"><originatingMessageId seqid=\"1\" envid=\"{envid}\" /><chat>{}</chat></grpchat></xccos>",
             escape(room),
@@ -454,7 +467,13 @@ impl Client {
             time: attr(m, "ts"),
             text: m.child("chat").map(|c| c.text()).unwrap_or_default(),
             alert: m.attr("alert") == Some("true"),
-            ours: m.child("originatingMessageId").is_some(),
+            ours: m
+                .child("originatingMessageId")
+                .and_then(|o| {
+                    let n = |a: &str| o.attr(a).and_then(|v| v.trim().parse::<u64>().ok());
+                    Some((n("envid")?, n("seqid")?))
+                })
+                .is_some_and(|id| self.sent.remove(&id)),
         })
     }
 

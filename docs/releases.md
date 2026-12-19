@@ -1,6 +1,6 @@
 # Releases
 
-> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-13 · **Change:** minor (release gate and provenance check)
+> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-19 · **Change:** minor (MIT Kerberos 1.22.5 in the Flatpak)
 
 ## Version scheme
 The version says how much of the Windows client's function set CommSCraft covers, measured from
@@ -87,7 +87,7 @@ only through a pull request that changes the digest or version.
 
 ## Flatpak
 - The Rust crates are built offline from checksum-verified sources that
-  `scripts/generate_flatpak_cargo_sources.py` derives from `Cargo.lock`; MIT Kerberos 1.22.4 (signature checked
+  `scripts/generate_flatpak_cargo_sources.py` derives from `Cargo.lock`; MIT Kerberos 1.22.5 (signature checked
   on update; `scripts/check_native_components.py` and the weekly `native-components` workflow
   report newer upstream releases) and craft-fonts are pinned sources too.
 - Manifest: [`packaging/flatpak/io.github.NelvinBHV.CommSCraft.yml`](../packaging/flatpak/io.github.NelvinBHV.CommSCraft.yml),
