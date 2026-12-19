@@ -644,3 +644,47 @@ fn cameras_from_sysfs() {
     assert!(cameras_in(&root.join("missing")).is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Opus through the system's FFmpeg: a tone survives encode → decode at 48 kHz, frames are
+/// 20 ms, wrong sizes and oversized or empty payloads are refused.
+#[test]
+fn opus_round_trip() {
+    init().unwrap();
+    if !opus::available() {
+        eprintln!("no libopus in this FFmpeg");
+        return;
+    }
+    let mut enc = opus::OpusEncoder::new().unwrap();
+    let mut dec = opus::OpusDecoder::new().unwrap();
+    assert!(enc.encode(&[0; 100]).is_err());
+    let mut energy = 0.0;
+    let mut packets = 0;
+    for f in 0..50usize {
+        let pcm: Vec<i16> = (0..opus::FRAME)
+            .map(|i| {
+                let t = (f * opus::FRAME + i) as f64 / 48_000.0;
+                (8000.0 * (2.0 * std::f64::consts::PI * 440.0 * t).sin()) as i16
+            })
+            .collect();
+        let p = enc.encode(&pcm).unwrap();
+        if p.is_empty() {
+            continue;
+        }
+        packets += 1;
+        assert!(p.len() < 400, "{} octets at 32 kbit/s", p.len());
+        let out = dec.decode(&p).unwrap();
+        assert_eq!(out.len(), opus::FRAME);
+        if f > 10 {
+            energy += out.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>();
+        }
+    }
+    assert!(packets >= 48, "{packets}");
+    assert!(
+        energy / (39.0 * opus::FRAME as f64) > 1e6,
+        "the tone arrives"
+    );
+    assert!(dec.decode(&[]).is_err());
+    assert!(dec.decode(&vec![0u8; opus::MAX_PAYLOAD + 1]).is_err());
+    // Garbage is an error or a frame, never a panic.
+    let _ = dec.decode(&[0xff; 40]);
+}

@@ -860,6 +860,8 @@ impl CallMedia {
             remote_candidates: Vec::new(),
             ssrtp: false,
             music_on_hold: false,
+            // Opus when this process has a coder for it (the SfB codecs are always there).
+            opus: media::opus_available(),
         }
     }
 

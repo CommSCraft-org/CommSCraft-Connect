@@ -75,20 +75,51 @@ pub fn classify(p: &[u8]) -> Kind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
-    /// The negotiated codec is not one we implement.
+    /// The negotiated codec is not one we implement (or Opus without a registered coder).
     Codec,
     /// The video stream cannot be set up (the reason).
     Video(&'static str),
 }
 
+/// A codec implemented outside this crate (Opus through a system library): 20 ms of mono
+/// samples at the coder's rate to one payload and back. Errors are reported as `false`; the
+/// frame is then not sent, or concealed like a lost one.
+pub trait AudioCodec: Send {
+    fn encode(&mut self, pcm: &[i16], out: &mut Vec<u8>) -> bool;
+    fn decode(&mut self, payload: &[u8], out: &mut Vec<i16>) -> bool;
+}
+
+/// Who codes Opus in this process, and at which sample rate the device side runs (the client
+/// 48 kHz, a mixer 16 kHz; Opus codes and decodes at 8, 12, 16, 24 or 48 kHz).
+#[derive(Clone, Copy)]
+pub struct OpusProvider {
+    pub sample_rate: u32,
+    pub new: fn(u32) -> Result<Box<dyn AudioCodec>, String>,
+}
+
+static OPUS: std::sync::OnceLock<OpusProvider> = std::sync::OnceLock::new();
+
+/// Registers the Opus coder once per process (a second registration is ignored). Without
+/// one, offers and answers do not carry Opus.
+pub fn register_opus(p: OpusProvider) -> bool {
+    [8_000, 12_000, 16_000, 24_000, 48_000].contains(&p.sample_rate) && OPUS.set(p).is_ok()
+}
+
+/// Whether Opus can be negotiated here.
+pub fn opus_available() -> bool {
+    OPUS.get().is_some()
+}
+
 enum Encoder {
     G722(Box<g722::Encoder>),
     G711(g711::Law),
+    External(Box<dyn AudioCodec>),
 }
 
 enum Decoder {
     G722(Box<g722::Decoder>),
     G711(g711::Law),
+    External(Box<dyn AudioCodec>),
 }
 
 /// Statistics for the user interface and diagnostics.
@@ -171,9 +202,6 @@ pub struct CallQuality {
     pub stats: Stats,
 }
 
-/// RTP timestamp units per millisecond (8000 Hz clock for all our codecs, RFC 3551 §4.5.2).
-const CLOCK_PER_MS: u64 = 8;
-
 /// RTCPSendingRate ([MS-RTP] §3.2.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Rate {
@@ -198,6 +226,10 @@ pub struct PeerReports {
 /// The media of one call. Sample rate 16 kHz for G.722, 8 kHz for G.711.
 pub struct Audio {
     codec: sdp::Codec,
+    /// Device-side sample rate and RTP clock (8000 for G.711/G.722, RFC 3551 §4.5.2; 48000
+    /// for Opus, RFC 7587 §4.1).
+    device_rate: u32,
+    clock: u32,
     pt: u8,
     dtmf_pt: Option<u8>,
     /// Redundant audio ([MS-RTPRADEX], PL-20): the negotiated payload type, whether we add the
@@ -278,6 +310,7 @@ impl Audio {
         random: [u8; 10],
         cname: &str,
     ) -> Result<Self, Error> {
+        let mut device_rate = 8000;
         let (encoder, decoder) = match negotiated.codec {
             sdp::Codec::G722 => (
                 Encoder::G722(Box::new(g722::Encoder::new())),
@@ -291,7 +324,18 @@ impl Audio {
                 Encoder::G711(g711::Law::Alaw),
                 Decoder::G711(g711::Law::Alaw),
             ),
+            sdp::Codec::Opus => {
+                let p = OPUS.get().ok_or(Error::Codec)?;
+                device_rate = p.sample_rate;
+                (
+                    Encoder::External((p.new)(device_rate).map_err(|_| Error::Codec)?),
+                    Decoder::External((p.new)(device_rate).map_err(|_| Error::Codec)?),
+                )
+            }
         };
+        if negotiated.codec == sdp::Codec::G722 {
+            device_rate = 16000;
+        }
         // Both sides encrypt or neither (the SDP layer enforces the policy).
         let (tx_srtp, rx_srtp) = match (our_key, negotiated.remote_key.as_ref()) {
             (Some(o), Some(r)) => (
@@ -302,6 +346,8 @@ impl Audio {
         };
         Ok(Audio {
             codec: negotiated.codec,
+            device_rate,
+            clock: negotiated.codec.clock_rate(),
             pt: negotiated.payload_type,
             dtmf_pt: negotiated.dtmf_payload_type,
             red_pt: negotiated.red_payload_type,
@@ -354,8 +400,9 @@ impl Audio {
 
     /// The quality figures so far (function 45, QE-02).
     pub fn quality(&self) -> CallQuality {
+        let per_ms = u64::from(self.clock / 1000).max(1);
         let ms = |a: &Acc, f: fn(&Acc) -> Option<u64>| {
-            f(a).map(|v| u32::try_from(v / CLOCK_PER_MS).unwrap_or(u32::MAX))
+            f(a).map(|v| u32::try_from(v / per_ms).unwrap_or(u32::MAX))
         };
         let frac = |v: Option<u64>| {
             v.map(|x| u32::try_from(x.min(256) * 1_000_000 / 256).unwrap_or(1_000_000))
@@ -388,11 +435,7 @@ impl Audio {
                 loss_now_ppm: frac(self.q_out_loss.last()),
                 rtt_now_ms: rtt(self.q_rtt.last()),
             },
-            codec: match self.codec {
-                sdp::Codec::G722 => "G722",
-                sdp::Codec::Pcmu => "PCMU",
-                sdp::Codec::Pcma => "PCMA",
-            },
+            codec: self.codec.name(),
             sample_rate: self.sample_rate(),
             stats: self.stats,
         }
@@ -400,10 +443,7 @@ impl Audio {
 
     /// Samples per second of the device side.
     pub fn sample_rate(&self) -> u32 {
-        match self.codec {
-            sdp::Codec::G722 => 16000,
-            _ => 8000,
-        }
+        self.device_rate
     }
 
     /// Samples per 20 ms frame.
@@ -411,9 +451,15 @@ impl Audio {
         (self.sample_rate() / 1000 * FRAME_MS) as usize
     }
 
-    /// RTP timestamp units per frame: 8000 Hz clock for all three codecs (RFC 3551 §4.5.2).
+    /// RTP timestamp units per frame: 8000 Hz clock for G.711/G.722 (RFC 3551 §4.5.2), 48000
+    /// for Opus (RFC 7587 §4.1).
     fn frame_ticks(&self) -> u32 {
-        8 * FRAME_MS
+        self.clock / 1000 * FRAME_MS
+    }
+
+    /// The codec clock per 8000 Hz tick (1, or 6 for Opus).
+    fn clock_factor(&self) -> u32 {
+        (self.clock / 8000).max(1)
     }
 
     pub fn set_muted(&mut self, muted: bool) {
@@ -442,7 +488,14 @@ impl Audio {
     pub fn send_dtmf(&mut self, digit: char) -> bool {
         match (self.dtmf_pt, rtp::dtmf_event(digit)) {
             (Some(_), Some(ev)) if self.dtmf_queue.is_empty() => {
-                self.dtmf_queue = rtp::dtmf_packets(ev, DTMF_DURATION, DTMF_STEP, 10);
+                // Durations in the event clock, which is the codec's (RFC 4733 §2.1).
+                let f = u16::try_from(self.clock_factor()).unwrap_or(1);
+                self.dtmf_queue = rtp::dtmf_packets(
+                    ev,
+                    DTMF_DURATION.saturating_mul(f),
+                    DTMF_STEP.saturating_mul(f),
+                    10,
+                );
                 self.dtmf_timestamp = self.sender.timestamp();
                 true
             }
@@ -490,6 +543,12 @@ impl Audio {
         match &mut self.encoder {
             Encoder::G722(e) => e.encode(input, &mut payload),
             Encoder::G711(l) => l.encode(input, &mut payload),
+            Encoder::External(c) => {
+                if !c.encode(input, &mut payload) || payload.is_empty() {
+                    self.sender.skip(ticks);
+                    return None;
+                }
+            }
         }
         let timestamp = self.sender.timestamp();
         let previous = self.red_previous.replace((timestamp, payload.clone()));
@@ -534,8 +593,11 @@ impl Audio {
         self.red_sending
     }
 
-    /// A received RTP/SRTP packet. Returns a DTMF digit when an event ended.
+    /// A received RTP/SRTP packet; `arrival_ticks` in 8000 Hz units (scaled here to the codec
+    /// clock). Returns a DTMF digit when an event ended.
     pub fn on_rtp(&mut self, packet: &[u8], arrival_ticks: u32) -> Option<char> {
+        let arrival_8k = arrival_ticks;
+        let arrival_ticks = arrival_ticks.wrapping_mul(self.clock_factor());
         if packet.len() > rtp::MAX_PACKET {
             self.stats.dropped += 1;
             return None;
@@ -579,8 +641,8 @@ impl Audio {
             packet.len(),
             h.sequence,
             h.timestamp,
-            8000,
-            u64::from(arrival_ticks / 8),
+            self.clock,
+            u64::from(arrival_8k / 8),
         );
         if is_dtmf {
             let ev = rtp::TelephoneEvent::decode(parsed.payload)?;
@@ -687,12 +749,27 @@ impl Audio {
         match self.buffer.remove(&start) {
             Some(payload) => {
                 self.starved = 0;
-                match &mut self.decoder {
-                    Decoder::G722(d) => d.decode(&payload, &mut out),
-                    Decoder::G711(l) => l.decode(&payload, &mut out),
+                let ok = match &mut self.decoder {
+                    Decoder::G722(d) => {
+                        d.decode(&payload, &mut out);
+                        true
+                    }
+                    Decoder::G711(l) => {
+                        l.decode(&payload, &mut out);
+                        true
+                    }
+                    Decoder::External(c) => c.decode(&payload, &mut out),
+                };
+                if ok {
+                    out.resize(n, 0);
+                    self.last_frame.clone_from(&out);
+                } else {
+                    // Undecodable: concealed like a lost frame.
+                    self.stats.concealed += 1;
+                    out = self.last_frame.iter().map(|s| s / 2).collect();
+                    out.resize(n, 0);
+                    self.last_frame.clone_from(&out);
                 }
-                out.resize(n, 0);
-                self.last_frame.clone_from(&out);
             }
             None => {
                 self.stats.concealed += 1;

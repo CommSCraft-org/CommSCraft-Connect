@@ -184,6 +184,8 @@ fn run(
     events: Sender<FromMedia>,
 ) {
     let t0 = now_ms();
+    // Opus before the first description is written (offers list it when it can be coded).
+    crate::opus::enable();
     let prepared = if TCP_ONLY.load(Ordering::Relaxed) {
         CallMedia::prepare_tcp_only(local_ip, relay.as_ref(), t0)
     } else {

@@ -74,6 +74,7 @@ fn local() -> Local {
         remote_candidates: Vec::new(),
         ssrtp: false,
         music_on_hold: false,
+        opus: false,
     }
 }
 
@@ -88,7 +89,7 @@ fn parses_the_specification_offer() {
     assert_eq!(codec_of(m, 9), Some(Codec::G722));
     assert_eq!(codec_of(m, 117), None, "G.722 stereo is not offered by us");
     assert_eq!(codec_of(m, 8), Some(Codec::Pcma));
-    assert_eq!(dtmf_pt(m), Some(101));
+    assert_eq!(dtmf_pt(m, Codec::G722), Some(101));
     let ice = ice_of(m).unwrap();
     assert_eq!((ice.ufrag.as_str(), ice.candidates.len()), ("6nxO", 10));
     assert_eq!(ice.candidates[2].transport, Transport::TcpPassive);
@@ -1180,4 +1181,94 @@ fn file_sender_offer_and_answer() {
         Encryption::Required
     )
     .is_err());
+}
+
+/// Opus (RFC 7587) is offered first when we can code it; an SfB answer without it keeps the
+/// SfB codecs with redundancy and telephone-event/8000; between two CommSCraft peers Opus wins
+/// with telephone-event/48000 and without RED/8000 (SD-23).
+#[test]
+fn opus_first_and_the_sfb_codecs_unchanged() {
+    let mut l = local();
+    l.opus = true;
+    let o = offer(&l, Encryption::Required);
+    assert!(
+        o.contains("m=audio 40000 RTP/SAVP 111 9 0 8 97 101 100\r\n"),
+        "{o}"
+    );
+    assert!(o.contains("a=rtpmap:111 opus/48000/2\r\n"));
+    assert!(o.contains("a=rtpmap:100 telephone-event/48000\r\n"));
+    assert!(o.contains("a=rtpmap:101 telephone-event/8000\r\n"));
+    // Without a coder, the offer is the SfB one, byte for byte.
+    let mut plain = l.clone();
+    plain.opus = false;
+    assert!(offer(&plain, Encryption::Required).contains("RTP/SAVP 9 0 8 97 101\r\n"));
+    assert!(!offer(&plain, Encryption::Required).contains("opus"));
+    let peer_key = Key::new(1, [5; 30]);
+    // An SfB answer: G.722 with RED and telephone-event/8000.
+    let sfb = format!(
+        "v=0\r\nc=IN IP4 198.51.100.7\r\nm=audio 5000 RTP/SAVP 9 97 101\r\na=crypto:{}\r\na=rtpmap:9 G722/8000\r\na=rtpmap:97 RED/8000\r\na=rtpmap:101 telephone-event/8000\r\n",
+        peer_key.attribute()
+    );
+    let n = answer_to_offer(sfb.as_bytes(), l.key.as_ref(), Encryption::Required).unwrap();
+    assert_eq!(
+        (n.codec, n.red_payload_type, n.dtmf_payload_type),
+        (Codec::G722, Some(97), Some(101))
+    );
+    // A CommSCraft answer: Opus, its own telephone events, RED not used with Opus.
+    let ours = format!(
+        "v=0\r\nc=IN IP4 198.51.100.7\r\nm=audio 5000 RTP/SAVP 111 9 97 101 100\r\na=crypto:{}\r\na=rtpmap:111 OPUS/48000/2\r\na=rtpmap:9 G722/8000\r\na=rtpmap:97 RED/8000\r\na=rtpmap:101 telephone-event/8000\r\na=rtpmap:100 telephone-event/48000\r\n",
+        peer_key.attribute()
+    );
+    let n = answer_to_offer(ours.as_bytes(), l.key.as_ref(), Encryption::Required).unwrap();
+    assert_eq!(
+        (
+            n.codec,
+            n.payload_type,
+            n.red_payload_type,
+            n.dtmf_payload_type
+        ),
+        (Codec::Opus, 111, None, Some(100))
+    );
+    assert_eq!(Codec::Opus.clock_rate(), 48_000);
+    // Opus with another channel count or clock is not ours.
+    let mono = ours.replace("OPUS/48000/2", "opus/48000");
+    let n = answer_to_offer(mono.as_bytes(), l.key.as_ref(), Encryption::Required).unwrap();
+    assert_eq!(n.codec, Codec::G722);
+}
+
+/// Answering: Opus only if we can code it; otherwise the SfB codecs of the offer.
+#[test]
+fn answer_takes_opus_only_when_we_can() {
+    let mut caller = local();
+    caller.opus = true;
+    let o = offer(&caller, Encryption::Required);
+    let mut callee = local();
+    callee.opus = true;
+    let (sdp, n) = answer(
+        o.as_bytes(),
+        &callee,
+        Key::new(9, [0x3c; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert_eq!(
+        (n.codec, n.dtmf_payload_type, n.red_payload_type),
+        (Codec::Opus, Some(100), None)
+    );
+    assert!(sdp.contains("a=rtpmap:111 opus/48000/2\r\n"));
+    assert!(sdp.contains("a=rtpmap:100 telephone-event/48000\r\n"));
+    assert!(!sdp.contains("RED/8000"));
+    callee.opus = false;
+    let (sdp, n) = answer(
+        o.as_bytes(),
+        &callee,
+        Key::new(9, [0x3c; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert_eq!(
+        (n.codec, n.dtmf_payload_type, n.red_payload_type),
+        (Codec::G722, Some(101), Some(97))
+    );
+    assert!(!sdp.contains("opus"));
 }

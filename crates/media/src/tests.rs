@@ -587,3 +587,91 @@ fn redundant_audio_only_when_negotiated() {
         (1, 0, 1)
     );
 }
+
+/// A stand-in for Opus: every fourth sample as 16 bits (a packet stays below 1500 octets),
+/// refusing a payload that starts with 0xff 0x7f.
+struct RawCodec;
+
+impl AudioCodec for RawCodec {
+    fn encode(&mut self, pcm: &[i16], out: &mut Vec<u8>) -> bool {
+        out.extend(pcm.iter().step_by(4).flat_map(|s| s.to_le_bytes()));
+        true
+    }
+    fn decode(&mut self, payload: &[u8], out: &mut Vec<i16>) -> bool {
+        if payload.starts_with(&[0xff, 0x7f]) {
+            return false;
+        }
+        for b in payload.as_chunks::<2>().0 {
+            out.extend([i16::from_le_bytes(*b); 4]);
+        }
+        true
+    }
+}
+
+/// Opus through a registered coder: 20 ms at the coder's rate, the RTP clock at 48 kHz (RFC
+/// 7587 §4.1) for timestamps and telephone events; no coder, no Opus.
+#[test]
+fn opus_through_a_registered_coder() {
+    let n = sdp::Negotiated {
+        codec: sdp::Codec::Opus,
+        payload_type: 111,
+        dtmf_payload_type: Some(100),
+        red_payload_type: None,
+        remote_rtp: ("192.0.2.1".parse().unwrap(), 5000),
+        remote_rtcp: ("192.0.2.1".parse().unwrap(), 5001),
+        remote_key: None,
+        remote_ice: None,
+        direction: sdp::Direction::SendRecv,
+        music_on_hold: false,
+        ssrtp: false,
+    };
+    assert!(!opus_available());
+    assert_eq!(Audio::new(&n, None, [1; 10], "a").err(), Some(Error::Codec));
+    assert!(!register_opus(OpusProvider {
+        sample_rate: 44_100,
+        new: |_| Ok(Box::new(RawCodec)),
+    }));
+    assert!(register_opus(OpusProvider {
+        sample_rate: 48_000,
+        new: |_| Ok(Box::new(RawCodec)),
+    }));
+    assert!(opus_available());
+    let mut a = Audio::new(&n, None, [1; 10], "a").unwrap();
+    let mut b = Audio::new(&n, None, [2; 10], "b").unwrap();
+    assert_eq!((a.sample_rate(), a.frame_samples()), (48_000, 960));
+    assert_eq!(a.quality().codec, "opus");
+    let mut stamps = Vec::new();
+    for f in 0..6 {
+        let p = a.on_capture(&tone(960, 48_000.0, f * 960)).unwrap();
+        stamps.push(rtp::parse(&p).unwrap().header.timestamp);
+        assert_eq!(b.on_rtp(&p, f as u32 * 160), None);
+    }
+    assert!(stamps.windows(2).all(|w| w[1].wrapping_sub(w[0]) == 960));
+    let played: Vec<Vec<i16>> = (0..6).map(|_| b.playout()).collect();
+    assert!(played.iter().all(|f| f.len() == 960));
+    assert!(energy(&played[4]) > 1e6, "tone arrives");
+    // An undecodable payload is concealed, not played.
+    let mut bad = a.on_capture(&tone(960, 48_000.0, 0)).unwrap();
+    let at = bad.len() - 240 * 2;
+    bad[at] = 0xff;
+    bad[at + 1] = 0x7f;
+    b.on_rtp(&bad, 7 * 160);
+    let before = b.stats.concealed;
+    for _ in 0..4 {
+        b.playout();
+    }
+    assert!(b.stats.concealed > before);
+    // A digit at the 48 kHz event clock: 100 ms = 4800 units.
+    assert!(a.send_dtmf('7'));
+    let mut last = None;
+    let mut digit = None;
+    for f in 0..10 {
+        let p = a.on_capture(&tone(960, 48_000.0, f * 960)).unwrap();
+        let h = rtp::parse(&p).unwrap();
+        if h.header.payload_type == 100 {
+            last = rtp::TelephoneEvent::decode(h.payload).map(|e| e.duration);
+        }
+        digit = digit.or(b.on_rtp(&p, 0));
+    }
+    assert_eq!((digit, last), (Some('7'), Some(4800)));
+}

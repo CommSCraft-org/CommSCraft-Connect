@@ -1410,6 +1410,7 @@ fn media_local(port: u16, key_byte: u8) -> commscraft_sdp::Local {
         remote_candidates: Vec::new(),
         ssrtp: false,
         music_on_hold: false,
+        opus: false,
     }
 }
 

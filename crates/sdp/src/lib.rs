@@ -29,6 +29,12 @@ pub const DTMF_PT: u8 = 101;
 /// Our dynamic payload type for redundant audio (`RED/8000`, SD-23; the number of the
 /// [MS-SDPEXT] examples).
 pub const RED_PT: u8 = 97;
+/// Our dynamic payload type for Opus (RFC 7587 §7: `opus/48000/2`), offered before the SfB
+/// codecs when the local side can code it ([`Local::opus`]).
+pub const OPUS_PT: u8 = 111;
+/// Telephone events at the Opus clock (RFC 4733 §2.1: the event clock follows the audio
+/// codec), offered with Opus only.
+pub const DTMF48_PT: u8 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -160,21 +166,44 @@ pub fn parse(body: &[u8]) -> Result<Session, Error> {
 
 // ----- codecs -----------------------------------------------------------------------------------
 
-/// The audio codecs CommSCraft implements (SD-21, SD-30).
+/// The audio codecs CommSCraft implements (SD-21, SD-30), and Opus (RFC 6716, RTP payload
+/// RFC 7587) between peers that both offer it – an SfB peer does not, and picks its codecs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Codec {
     G722,
     Pcmu,
     Pcma,
+    Opus,
 }
 
 impl Codec {
-    /// Static payload type and rtpmap (RFC 3551 Table 4; G722 clock 8000 although 16 kHz).
+    /// Payload type and rtpmap (RFC 3551 Table 4; G722 clock 8000 although 16 kHz; Opus our
+    /// dynamic [`OPUS_PT`]).
     pub fn payload_type(self) -> u8 {
         match self {
             Codec::G722 => 9,
             Codec::Pcmu => 0,
             Codec::Pcma => 8,
+            Codec::Opus => OPUS_PT,
+        }
+    }
+
+    /// The RTP clock: 8000 for G.711 and G.722 (RFC 3551 §4.5.2), 48000 for Opus whatever the
+    /// coded bandwidth (RFC 7587 §4.1).
+    pub fn clock_rate(self) -> u32 {
+        match self {
+            Codec::Opus => 48_000,
+            _ => 8_000,
+        }
+    }
+
+    /// The name shown in quality figures.
+    pub fn name(self) -> &'static str {
+        match self {
+            Codec::G722 => "G722",
+            Codec::Pcmu => "PCMU",
+            Codec::Pcma => "PCMA",
+            Codec::Opus => "opus",
         }
     }
 
@@ -183,6 +212,8 @@ impl Codec {
             Codec::G722 => "G722/8000",
             Codec::Pcmu => "PCMU/8000",
             Codec::Pcma => "PCMA/8000",
+            // RFC 7587 §7: always two channels and 48000 in the rtpmap.
+            Codec::Opus => "opus/48000/2",
         }
     }
 
@@ -192,6 +223,7 @@ impl Codec {
             "G722/8000" | "G722/8000/1" => Some(Codec::G722),
             "PCMU/8000" | "PCMU/8000/1" => Some(Codec::Pcmu),
             "PCMA/8000" | "PCMA/8000/1" => Some(Codec::Pcma),
+            "OPUS/48000/2" => Some(Codec::Opus),
             _ => None,
         }
     }
@@ -212,12 +244,13 @@ fn codec_of(m: &Media, pt: u8) -> Option<Codec> {
     }
 }
 
-fn dtmf_pt(m: &Media) -> Option<u8> {
+/// The telephone-event payload type at the clock of the chosen codec (RFC 4733 §2.1).
+fn dtmf_pt(m: &Media, codec: Codec) -> Option<u8> {
+    let want = format!("telephone-event/{}", codec.clock_rate());
     m.attrs("rtpmap").find_map(|v| {
         let (p, name) = v.split_once(' ')?;
         let pt: u8 = p.trim().parse().ok()?;
-        (name.trim().eq_ignore_ascii_case("telephone-event/8000") && m.formats.contains(&pt))
-            .then_some(pt)
+        (name.trim().eq_ignore_ascii_case(&want) && m.formats.contains(&pt)).then_some(pt)
     })
 }
 
@@ -497,6 +530,8 @@ pub struct Local {
     /// We stream music on hold: with `direction` sendonly the offer carries `a=feature:MoH`
     /// (SD-07, MS-SDPEXT §3.1.5.27.2). Offers only; never in an answer.
     pub music_on_hold: bool,
+    /// We can code Opus: offers list it first, answers take it when the offer has it.
+    pub opus: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -583,7 +618,7 @@ fn write(
     proto: &str,
     codecs: &[(Codec, u8)],
     red: Option<u8>,
-    dtmf: Option<u8>,
+    dtmf: &[(u8, u32)],
 ) -> String {
     let mut s = header(local);
     s.push_str(&audio_section(local, proto, codecs, red, dtmf));
@@ -596,13 +631,13 @@ fn audio_section(
     proto: &str,
     codecs: &[(Codec, u8)],
     red: Option<u8>,
-    dtmf: Option<u8>,
+    dtmf: &[(u8, u32)],
 ) -> String {
     let mut fmts: Vec<String> = codecs.iter().map(|(_, pt)| pt.to_string()).collect();
     if let Some(r) = red {
         fmts.push(r.to_string());
     }
-    if let Some(d) = dtmf {
+    for (d, _) in dtmf {
         fmts.push(d.to_string());
     }
     let mut s = format!("m=audio {} {proto} {}\r\n", local.rtp_port, fmts.join(" "));
@@ -631,9 +666,9 @@ fn audio_section(
         // SD-23: no fmtp in the offer.
         s.push_str(&format!("a=rtpmap:{r} RED/8000\r\n"));
     }
-    if let Some(d) = dtmf {
+    for (d, clock) in dtmf {
         s.push_str(&format!(
-            "a=rtpmap:{d} telephone-event/8000\r\na=fmtp:{d} 0-16\r\n"
+            "a=rtpmap:{d} telephone-event/{clock}\r\na=fmtp:{d} 0-16\r\n"
         ));
     }
     s.push_str("a=ptime:20\r\n");
@@ -650,8 +685,20 @@ pub fn offer(local: &Local, policy: Encryption) -> String {
     if policy == Encryption::Off {
         l.key = None;
     }
-    let codecs: Vec<(Codec, u8)> = OUR_CODECS.iter().map(|c| (*c, c.payload_type())).collect();
-    let s = write(&l, proto, &codecs, Some(RED_PT), Some(DTMF_PT));
+    // Opus first when we can code it; the SfB codecs follow unchanged, so an SfB peer (which
+    // ignores what it does not know, RFC 3264 §6) answers as before.
+    let codecs: Vec<(Codec, u8)> = l
+        .opus
+        .then_some(Codec::Opus)
+        .into_iter()
+        .chain(OUR_CODECS)
+        .map(|c| (c, c.payload_type()))
+        .collect();
+    let mut dtmf = vec![(DTMF_PT, 8000)];
+    if l.opus {
+        dtmf.push((DTMF48_PT, 48_000));
+    }
+    let s = write(&l, proto, &codecs, Some(RED_PT), &dtmf);
     // SD-07: music on hold needs a=sendonly and a=feature:MoH, only on the audio line (this
     // description has only that one).
     if l.music_on_hold && l.direction == Direction::SendOnly {
@@ -798,9 +845,12 @@ pub fn answer_to_offer(
     Ok(Negotiated {
         codec,
         payload_type: pt,
-        dtmf_payload_type: dtmf_pt(m),
-        // Symmetric (§3.1): only the number we offered.
-        red_payload_type: red_pt(m).filter(|&r| r == RED_PT),
+        dtmf_payload_type: dtmf_pt(m, codec),
+        // Symmetric (§3.1): only the number we offered; RED/8000 carries 8000-clock codecs
+        // only (SD-23), so not with Opus.
+        red_payload_type: red_pt(m)
+            .filter(|&r| r == RED_PT)
+            .filter(|_| codec.clock_rate() == 8000),
         remote_rtp: rtp,
         remote_rtcp: rtcp,
         remote_key,
@@ -861,16 +911,18 @@ fn answer_audio(
         ) => ("RTP/AVP", None, None),
         _ => return Err(Error::Unencrypted),
     };
-    // Keep the offer's order and payload numbers (SD-03).
+    // Keep the offer's order and payload numbers (SD-03); Opus only if we can code it.
     let codecs: Vec<(Codec, u8)> = m
         .formats
         .iter()
         .filter_map(|&pt| codec_of(m, pt).map(|c| (c, pt)))
+        .filter(|(c, _)| *c != Codec::Opus || local.opus)
         .collect();
     let (codec, pt) = *codecs.first().ok_or(Error::NoAudio)?;
-    let dtmf = dtmf_pt(m);
-    // Answered with the offer's number: the binding is symmetric ([MS-RTPRADEX] §3.1).
-    let red = red_pt(m);
+    let dtmf = dtmf_pt(m, codec);
+    // Answered with the offer's number: the binding is symmetric ([MS-RTPRADEX] §3.1); only
+    // for 8000-clock codecs (SD-23).
+    let red = red_pt(m).filter(|_| codec.clock_rate() == 8000);
     let (rtp, rtcp) = endpoints(&s, m)?;
     let mut l = local.clone();
     l.key = ours;
@@ -884,7 +936,8 @@ fn answer_audio(
         Direction::Inactive => Direction::Inactive,
         Direction::SendRecv => local.direction,
     };
-    let sdp = write(&l, proto, &codecs, red, dtmf);
+    let dtmf_list: Vec<(u8, u32)> = dtmf.map(|d| (d, codec.clock_rate())).into_iter().collect();
+    let sdp = write(&l, proto, &codecs, red, &dtmf_list);
     Ok((
         sdp,
         Negotiated {

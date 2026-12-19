@@ -18,6 +18,7 @@ pub mod file_call;
 pub mod infer;
 pub mod meeting_content;
 pub mod models;
+pub mod opus;
 pub mod photos;
 pub mod quality;
 pub mod rdp_call;

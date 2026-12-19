@@ -17,6 +17,7 @@ use std::os::fd::OwnedFd;
 use ffmpeg_next as ff;
 
 mod hw;
+pub mod opus;
 pub use hw::set_device as set_vaapi_device;
 
 /// Largest access unit handed to the decoder (as `commscraft-h264uc`).
