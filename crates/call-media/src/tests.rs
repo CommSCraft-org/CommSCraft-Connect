@@ -1214,7 +1214,7 @@ fn loopback_dtls_srtp() {
     }
     assert!(failures.is_empty(), "{failures:?}");
     assert!(energy > 1e9, "encrypted audio arrived: {energy}");
-    assert!(a.quality().is_none_or(|q| q.encrypted));
+    assert!(a.quality().is_none_or(|q| q.encrypted && q.dtls_srtp));
     assert!(b.dtls.as_ref().is_some_and(dtls::Session::keyed));
     a.stop(now_ms());
     b.stop(now_ms());

@@ -63,6 +63,8 @@ pub struct Live {
     pub relayed: bool,
     pub tcp: bool,
     pub encrypted: bool,
+    /// Keys from DTLS-SRTP with the peer (SR-85).
+    pub dtls_srtp: bool,
     pub level: Level,
     pub hints: Vec<Hint>,
 }
@@ -87,6 +89,7 @@ pub fn live(q: &QualitySnapshot, received_before: Option<u64>) -> Live {
         relayed: q.relayed,
         tcp: q.tcp,
         encrypted: q.encrypted,
+        dtls_srtp: q.dtls_srtp,
         level: Level::Good,
         hints: Vec::new(),
     };
@@ -174,7 +177,9 @@ pub fn lines(l: &Live) -> Vec<String> {
             l.received,
             l.concealed,
             l.recovered,
-            if l.encrypted {
+            if l.dtls_srtp {
+                "encrypted (DTLS-SRTP)"
+            } else if l.encrypted {
                 "encrypted"
             } else {
                 "not encrypted"
@@ -207,6 +212,7 @@ mod tests {
             relayed: false,
             tcp: false,
             encrypted: true,
+            dtls_srtp: false,
             level: Level::Good,
             hints: Vec::new(),
         }

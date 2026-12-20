@@ -45,6 +45,8 @@ pub struct QualitySnapshot {
     pub remote: SocketAddr,
     pub tcp: bool,
     pub encrypted: bool,
+    /// The SRTP keys came from a DTLS-SRTP handshake with the peer (SR-85), not from SIP.
+    pub dtls_srtp: bool,
     /// The selected local candidate is a relay (TURN) – the media goes through the A/V Edge.
     pub relayed: bool,
 }
@@ -1825,13 +1827,14 @@ impl CallMedia {
             }
             (None, None) => return None,
         };
+        let dtls_srtp = self.dtls.as_ref().is_some_and(dtls::Session::keyed);
         Some(QualitySnapshot {
             audio,
             local,
             remote,
             tcp,
-            encrypted: self.remote_key.is_some()
-                || self.dtls.as_ref().is_some_and(dtls::Session::keyed),
+            encrypted: self.remote_key.is_some() || dtls_srtp,
+            dtls_srtp,
             relayed,
         })
     }
