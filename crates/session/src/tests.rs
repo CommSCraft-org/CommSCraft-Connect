@@ -4001,9 +4001,27 @@ fn video_declined_by_peer() {
     let ev = events(&out);
     assert!(matches!(ev.first(), Some(Event::CallAnswered { .. })));
     assert!(!ev.iter().any(|e| matches!(e, Event::CallVideo { .. })));
-    assert!(ev
-        .iter()
-        .any(|e| matches!(e, Event::Notice(n) if n.contains("no video"))));
+    assert!(ev.iter().any(
+        |e| matches!(e, Event::Notice(n) if n.contains("no video (video line rejected (port 0))"))
+    ));
+    // RFC 3264 §8: a later offer keeps the rejected line with port 0 after the audio line (an
+    // A/V MCU refuses a re-INVITE without it with 488).
+    let out = e.command(
+        Command::Hold {
+            call: 1,
+            hold: true,
+            music: false,
+        },
+        NOW,
+    );
+    let body = String::from_utf8(find(&out, "INVITE").body.clone()).unwrap();
+    let audio = body.find("m=audio ").unwrap();
+    let video = body.find("m=video 0 RTP/SAVP 122\r\n").unwrap();
+    assert!(
+        audio < video && body.ends_with("m=video 0 RTP/SAVP 122\r\n"),
+        "{body}"
+    );
+    assert_eq!(body.matches("m=").count(), 2, "{body}");
 }
 
 /// Function 28, incoming: a video offer is seen before answering; accepting with video answers

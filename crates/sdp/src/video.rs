@@ -355,6 +355,19 @@ fn video_line(s: &Session) -> Option<&Media> {
     s.media.iter().find(|m| m.kind == "video" && m.port != 0)
 }
 
+/// A later offer of a call whose video line the peer rejected: the line stays, with port 0, after
+/// the audio line (RFC 3264 §8: the number of media lines never decreases, a rejected stream is
+/// offered again with port 0 – an A/V MCU refuses a re-INVITE without it with 488).
+pub fn with_rejected_video(offer: String) -> String {
+    let proto = offer
+        .lines()
+        .find_map(|l| l.strip_prefix("m=audio "))
+        .and_then(|rest| rest.split_whitespace().nth(1))
+        .unwrap_or("RTP/AVP")
+        .to_string();
+    format!("{offer}m=video 0 {proto} {H264UC_PT}\r\n")
+}
+
 /// Why an answer gives no video (diagnosis for the user, design): the video line is missing or
 /// has port 0, or which of our conditions its formats miss. Only format names and the payload
 /// types are named – cleaned, bounded – no addresses and no keys.

@@ -1397,3 +1397,11 @@ fn why_no_video_names_the_cause() {
     );
     assert_eq!(video::why_no_video(b"\xff"), "answer not readable");
 }
+
+/// RFC 3264 §8: the rejected video line stays with port 0 and the audio line's transport.
+#[test]
+fn rejected_video_line_stays() {
+    let offer = offer(&local(), Encryption::Required);
+    let again = video::with_rejected_video(offer.clone());
+    assert_eq!(again, format!("{offer}m=video 0 RTP/SAVP 122\r\n"));
+}
