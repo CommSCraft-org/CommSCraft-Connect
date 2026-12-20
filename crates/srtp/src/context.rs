@@ -197,11 +197,17 @@ fn rtcp_nonce(k: &GcmKeys, ssrc: u32, index: u32) -> aws_lc_rs::aead::Nonce {
     )
 }
 
+/// The session keys of a context: AES-CM with HMAC-SHA1 (RFC 3711, SDES) or AES-GCM (RFC 7714,
+/// DTLS-SRTP), each for RTP and RTCP.
+enum Keys {
+    Cm { rtp: SessionKeys, rtcp: SessionKeys },
+    Gcm(Box<(GcmKeys, GcmKeys)>),
+}
+
 /// The cryptographic context of one direction (MS-SRTP §3.1.3.1: one for all send streams, one
 /// for all receive streams of a session).
 pub struct Context {
-    rtp: SessionKeys,
-    rtcp: SessionKeys,
+    keys: Keys,
     mki: Option<u8>,
     streams: HashMap<u32, Stream>,
     /// Sender: next SRTCP index. Receiver: replay window of SRTCP.
@@ -209,8 +215,6 @@ pub struct Context {
     /// Sender: the last SRTCP index (2^31 − 1) was used, the key may protect no more RTCP.
     rtcp_exhausted: bool,
     rtcp_replay: Replay,
-    /// AES-GCM session keys of RTP and RTCP (RFC 7714); `None`: AES-CM with HMAC-SHA1.
-    gcm: Option<Box<(GcmKeys, GcmKeys)>>,
     /// Number of rejected packets (MS-SRTP §3.1.5.1.2: count, do not log each).
     pub failures: u64,
 }
@@ -229,16 +233,40 @@ impl Context {
     /// `mki`: the one-byte master key identifier (SR-03: mandatory in MS-SRTP; `None` only for
     /// RFC 3711 test vectors).
     pub fn new(master_key: &[u8; 16], master_salt: &[u8; 14], mki: Option<u8>) -> Self {
+        Self::with_keys(
+            Keys::Cm {
+                rtp: SessionKeys::derive(master_key, master_salt, false),
+                rtcp: SessionKeys::derive(master_key, master_salt, true),
+            },
+            mki,
+        )
+    }
+
+    fn with_keys(keys: Keys, mki: Option<u8>) -> Self {
         Context {
-            rtp: SessionKeys::derive(master_key, master_salt, false),
-            rtcp: SessionKeys::derive(master_key, master_salt, true),
+            keys,
             mki,
             streams: HashMap::new(),
             rtcp_index: 0,
             rtcp_exhausted: false,
             rtcp_replay: Replay::default(),
-            gcm: None,
             failures: 0,
+        }
+    }
+
+    /// The AES-GCM keys (RTP, RTCP), if this is a GCM context.
+    fn gcm(&self) -> Option<&(GcmKeys, GcmKeys)> {
+        match &self.keys {
+            Keys::Gcm(g) => Some(g),
+            Keys::Cm { .. } => None,
+        }
+    }
+
+    /// The AES-CM keys (RTP, RTCP); a GCM context has none.
+    fn cm(&self) -> Result<(&SessionKeys, &SessionKeys), SrtpError> {
+        match &self.keys {
+            Keys::Cm { rtp, rtcp } => Ok((rtp, rtcp)),
+            Keys::Gcm(_) => Err(SrtpError::Key),
         }
     }
 
@@ -255,9 +283,7 @@ impl Context {
     }
 
     fn with_gcm(rtp: GcmKeys, rtcp: GcmKeys) -> Self {
-        let mut c = Context::new(&[0; 16], &[0; 14], None);
-        c.gcm = Some(Box::new((rtp, rtcp)));
-        c
+        Self::with_keys(Keys::Gcm(Box::new((rtp, rtcp))), None)
     }
 
     /// The session keys themselves (the test vectors of RFC 7714 §16–17 start there).
@@ -299,7 +325,7 @@ impl Context {
         let v = st.estimate(seq);
         st.update(v, seq);
         let i = index(v, seq);
-        if let Some(g) = self.gcm.as_deref() {
+        if let Some(g) = self.gcm() {
             let (header, payload) = packet.split_at(hlen);
             let mut data = payload.to_vec();
             g.0.seal(g.0.nonce(ssrc, v, seq), header, &mut data)?;
@@ -309,8 +335,12 @@ impl Context {
         }
         let mut out = packet.to_vec();
         let (_, payload) = out.split_at_mut(hlen);
-        aes_cm(&self.rtp.encryption, iv(&self.rtp.salt, ssrc, i), payload);
-        let t = tag(&self.rtp.authentication, &[&out, &v.to_be_bytes()])?;
+        aes_cm(
+            &self.cm()?.0.encryption,
+            iv(&self.cm()?.0.salt, ssrc, i),
+            payload,
+        );
+        let t = tag(&self.cm()?.0.authentication, &[&out, &v.to_be_bytes()])?;
         if let Some(m) = self.mki {
             out.push(m);
         }
@@ -329,7 +359,7 @@ impl Context {
     }
 
     fn unprotect_rtp_inner(&mut self, packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
-        if self.gcm.is_some() {
+        if self.gcm().is_some() {
             return self.unprotect_rtp_gcm(packet);
         }
         let body_len = packet
@@ -355,13 +385,17 @@ impl Context {
             None => (0, index(0, seq)),
         };
         verify(
-            &self.rtp.authentication,
+            &self.cm()?.0.authentication,
             &[body, &v.to_be_bytes()],
             received_tag,
         )?;
         let mut out = body.to_vec();
         let (_, payload) = out.split_at_mut(hlen);
-        aes_cm(&self.rtp.encryption, iv(&self.rtp.salt, ssrc, i), payload);
+        aes_cm(
+            &self.cm()?.0.encryption,
+            iv(&self.cm()?.0.salt, ssrc, i),
+            payload,
+        );
         let st = self.stream(ssrc, seq)?;
         st.update(v, seq);
         st.replay.add(i);
@@ -387,7 +421,7 @@ impl Context {
             None if self.streams.len() >= MAX_STREAMS => return Err(SrtpError::TooManyStreams),
             None => (0, index(0, seq)),
         };
-        let g = self.gcm.as_deref().ok_or(SrtpError::Key)?;
+        let g = self.gcm().ok_or(SrtpError::Key)?;
         let (header, sealed) = packet.split_at(hlen);
         let mut data = sealed.to_vec();
         let n = g.0.open(g.0.nonce(ssrc, v, seq), header, &mut data)?;
@@ -417,7 +451,7 @@ impl Context {
     fn unprotect_ssrtp_inner(&mut self, packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
         const ESN_LEN: usize = 6;
         // SSRTP is an AES-CM transform of an MCU's SDES keys only.
-        if self.gcm.is_some() {
+        if self.gcm().is_some() {
             return Err(SrtpError::Key);
         }
         let mki = self.mki.ok_or(SrtpError::UnknownMki)?;
@@ -460,15 +494,15 @@ impl Context {
         block.resize(block.len() + padding, 0);
         block.extend_from_slice(fixed);
         verify(
-            &self.rtp.authentication,
+            &self.cm()?.0.authentication,
             &[&block, &v.to_be_bytes()],
             received_tag,
         )?;
         let mut out = body.to_vec();
         let (_, payload) = out.split_at_mut(hlen);
         aes_cm(
-            &self.rtp.encryption,
-            ssrtp_iv(&self.rtp.salt, esn_value),
+            &self.cm()?.0.encryption,
+            ssrtp_iv(&self.cm()?.0.salt, esn_value),
             payload,
         );
         let st = self.stream(ssrc, seq)?;
@@ -496,7 +530,7 @@ impl Context {
             self.rtcp_index = i + 1;
         }
         let word = (0x8000_0000 | i).to_be_bytes();
-        if let Some(g) = self.gcm.as_deref() {
+        if let Some(g) = self.gcm() {
             // RFC 7714 §9.2, §17: first 8 octets ‖ cipher ‖ tag ‖ ESRTCP word.
             let (head, rest) = packet.split_at(8);
             let mut aad = head.to_vec();
@@ -511,12 +545,12 @@ impl Context {
         let mut out = packet.to_vec();
         let (_, rest) = out.split_at_mut(8);
         aes_cm(
-            &self.rtcp.encryption,
-            iv(&self.rtcp.salt, ssrc, u64::from(i)),
+            &self.cm()?.1.encryption,
+            iv(&self.cm()?.1.salt, ssrc, u64::from(i)),
             rest,
         );
         out.extend_from_slice(&word);
-        let t = tag(&self.rtcp.authentication, &[&out])?;
+        let t = tag(&self.cm()?.1.authentication, &[&out])?;
         if let Some(m) = self.mki {
             out.push(m);
         }
@@ -537,7 +571,7 @@ impl Context {
         let i = word & SRTCP_INDEX_MASK;
         self.rtcp_replay.check(u64::from(i))?;
         let ssrc = be32(packet, 4)?;
-        let g = self.gcm.as_deref().ok_or(SrtpError::Key)?;
+        let g = self.gcm().ok_or(SrtpError::Key)?;
         let head = packet.get(..8).ok_or(SrtpError::MalformedHeader)?;
         let mut aad = head.to_vec();
         aad.extend_from_slice(&word.to_be_bytes());
@@ -563,7 +597,7 @@ impl Context {
     }
 
     fn unprotect_rtcp_inner(&mut self, packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
-        if self.gcm.is_some() {
+        if self.gcm().is_some() {
             return self.unprotect_rtcp_gcm(packet);
         }
         let auth_len = packet
@@ -582,7 +616,7 @@ impl Context {
         let e_index = be32(authenticated, auth_len - 4)?;
         let i = e_index & SRTCP_INDEX_MASK;
         self.rtcp_replay.check(u64::from(i))?;
-        verify(&self.rtcp.authentication, &[authenticated], received_tag)?;
+        verify(&self.cm()?.1.authentication, &[authenticated], received_tag)?;
         let ssrc = be32(authenticated, 4)?;
         let mut out = authenticated
             .get(..auth_len - 4)
@@ -590,8 +624,8 @@ impl Context {
             .to_vec();
         let (_, rest) = out.split_at_mut(8);
         aes_cm(
-            &self.rtcp.encryption,
-            iv(&self.rtcp.salt, ssrc, u64::from(i)),
+            &self.cm()?.1.encryption,
+            iv(&self.cm()?.1.salt, ssrc, u64::from(i)),
             rest,
         );
         self.rtcp_replay.add(u64::from(i));

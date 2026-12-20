@@ -129,10 +129,7 @@ impl GcmKeys {
                 )
             }
         };
-        let mut salt12 = [0u8; 12];
-        for (d, v) in salt12.iter_mut().zip(salt.iter()) {
-            *d = *v;
-        }
+        let salt12: [u8; 12] = salt.as_slice().try_into().map_err(|_| SrtpError::Key)?;
         Self::new(suite, &key, salt12)
     }
 
