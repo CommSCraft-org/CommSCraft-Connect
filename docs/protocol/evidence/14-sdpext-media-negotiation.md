@@ -118,6 +118,9 @@ SD-12: towards the A/V MCU the offer carries `a=crypto` and `a=cryptoscale:<tag+
 ## Implementation (2026-11-01, video calls in the session)
 The session offers audio and video (`VideoCall`), reports the video line of the answer as `CallVideo` after `CallAnswered` (a rejected or unusable video line leaves an audio call with a notice), tells whether an incoming call offers video (`incoming_video`) and answers it with video (`AcceptVideoCall`). Every re-INVITE – ours (final offer, hold) and the peer's – keeps the video line with the same key (SD-13) and the call's direction; `SetCallVideo` takes the final video description.
 
+## Implementation (2026-12-20, IPv6 candidates)
+SD-42: our IPv6 candidates (relayed IPv6 addresses) are written as `a=x-candidate-ipv6`, never as `a=candidate`, whose address MUST be IPv4 (§3.1.5.20.5, p. 34). The section lets an agent use `a=candidate` once the peer has shown IPv6 candidates; **inference**: we keep the extension always, since a peer that handles IPv6 candidates implements the section that defines it. A received `a=x-candidate-ipv6` counts like `a=candidate` (same bound of 64 candidates), but only with an IPv6 connection address – otherwise it is syntactically wrong and ignored (§3.1.5.21.1.1, p. 35).
+
 ## Implementation (2026-11-01, x-mediabw)
 Offers and answers with video declare `a=x-mediabw:main-video send=1500;recv=1500` at session level (SD-61).
 

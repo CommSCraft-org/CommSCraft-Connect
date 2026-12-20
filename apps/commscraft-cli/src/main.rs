@@ -4418,61 +4418,69 @@ fn interactive(
                     };
                     focus.map(|focus| C::JoinConference { focus })
                 }
-                "/confaudio" | "/confvideo" => match current {
-                    Some(conversation) => {
-                        // A meeting's media: IPv4 relay only (the conferencing server refuses IPv6).
-                        let relay =
-                            engine
-                                .media_relay()
-                                .and_then(calls::relay_from)
-                                .map(|mut r| {
-                                    r.ipv4_only = true;
-                                    r
-                                });
-                        let id = next_media;
-                        next_media = next_media.wrapping_add(1).max(1);
-                        let h = calls::spawn(
-                            id,
-                            local_ip,
-                            relay,
-                            None,
-                            commscraft_audio_alsa::Config::default(),
-                            media_tx.clone(),
-                        );
-                        handles.insert(id, h);
-                        // CA-24: the language given, else the one of the environment.
-                        let language = Some(arg.trim())
-                            .filter(|l| !l.is_empty())
-                            .map(str::to_string)
-                            .or_else(language_from_env)
-                            .filter(|l| commscraft_conf::valid_language_tag(l));
-                        pending_conf.insert(id, (conversation, language));
-                        if cmd == "/confvideo" {
-                            let vid = next_media;
+                "/confaudio" | "/confvideo" => {
+                    match current {
+                        Some(conversation) => {
+                            // A meeting's media: IPv4 relay only (the conferencing server refuses IPv6).
+                            let relay =
+                                engine
+                                    .media_relay()
+                                    .and_then(calls::relay_from)
+                                    .map(|mut r| {
+                                        r.ipv4_only = true;
+                                        r
+                                    });
+                            let id = next_media;
                             next_media = next_media.wrapping_add(1).max(1);
-                            let relay = engine.media_relay().and_then(calls::relay_from);
-                            video_handles.insert(
-                                vid,
-                                video_call::spawn(
-                                    vid,
-                                    local_ip,
-                                    relay,
-                                    None,
-                                    camera.clone(),
-                                    video_tx.clone(),
-                                ),
+                            let h = calls::spawn(
+                                id,
+                                local_ip,
+                                relay,
+                                None,
+                                commscraft_audio_alsa::Config::default(),
+                                media_tx.clone(),
                             );
-                            video_for_audio.insert(id, vid);
-                            conf_video.insert(conversation, (vid, None));
+                            handles.insert(id, h);
+                            // CA-24: the language given, else the one of the environment.
+                            let language = Some(arg.trim())
+                                .filter(|l| !l.is_empty())
+                                .map(str::to_string)
+                                .or_else(language_from_env)
+                                .filter(|l| commscraft_conf::valid_language_tag(l));
+                            pending_conf.insert(id, (conversation, language));
+                            if cmd == "/confvideo" {
+                                let vid = next_media;
+                                next_media = next_media.wrapping_add(1).max(1);
+                                // The video stream goes to the conferencing server too: IPv4 relay only.
+                                let relay = engine.media_relay().and_then(calls::relay_from).map(
+                                    |mut r| {
+                                        r.ipv4_only = true;
+                                        r
+                                    },
+                                );
+                                video_handles.insert(
+                                    vid,
+                                    video_call::spawn(
+                                        vid,
+                                        local_ip,
+                                        relay,
+                                        None,
+                                        camera.clone(),
+                                        video_tx.clone(),
+                                    ),
+                                );
+                                video_for_audio.insert(id, vid);
+                                conf_video.insert(conversation, (vid, None));
+                            }
+                            println!("* preparing the meeting audio …");
+                            None
                         }
-                        println!("* preparing the meeting audio …");
-                        None
+                        None => {
+                            println!("* no meeting");
+                            None
+                        }
                     }
-                    None => {
-                        println!("* no meeting");
-                        None
-                    }
-                },
+                }
                 "/announcements" => {
                     use commscraft_session::ConferenceAction as A;
                     let a = arg.trim();

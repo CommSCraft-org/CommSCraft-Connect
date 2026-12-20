@@ -4129,7 +4129,8 @@ impl Session {
                 capture,
             } => {
                 let vid = self.next_id();
-                let relay = self.engine.media_relay().and_then(calls::relay_from);
+                // Sharing in a meeting goes to its conferencing server: IPv4 relay only.
+                let relay = self.relay(conference.is_some());
                 let h = video_call::spawn_sharing(
                     vid,
                     self.local_ip,
