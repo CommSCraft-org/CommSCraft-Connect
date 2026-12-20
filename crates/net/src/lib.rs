@@ -156,10 +156,57 @@ impl TlsClient {
         timeout: Duration,
     ) -> Result<SipConnection, NetError> {
         Ok(SipConnection {
-            tls: self.handshake(addr, server_name, timeout)?,
+            tls: Wire::Tls(Box::new(self.handshake(addr, server_name, timeout)?)),
             decoder: StreamDecoder::new(Limits::default()),
             compression: None,
         })
+    }
+
+    /// SIP over secure WebSocket ([RFC 7118] §4.1) to the CommsCraft server: resolves `host`,
+    /// connects to the first address that accepts, verifies the certificate for `host` and asks
+    /// for the `sip` subprotocol at `path`. A server that does not answer 101 with `sip` is an
+    /// error (§4.1: a transaction error).
+    ///
+    /// [RFC 7118]: https://www.rfc-editor.org/rfc/rfc7118
+    pub fn connect_ws(
+        &self,
+        host: &str,
+        port: u16,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<SipConnection, NetError> {
+        let host = commscraft_url::dns_host(host).ok_or(NetError::BadHostName)?;
+        if !path.starts_with('/') || path.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(NetError::BadHostName);
+        }
+        let addrs: Vec<SocketAddr> = (host.as_str(), port)
+            .to_socket_addrs()
+            .map_err(NetError::Resolve)?
+            .collect();
+        let mut last = None;
+        for addr in addrs {
+            match self.connect_addr_ws(addr, &host, path, timeout) {
+                Ok(c) => return Ok(c),
+                Err(e @ NetError::Connect(_)) => last = Some(e),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last.unwrap_or(NetError::Resolve(std::io::Error::other("no address"))))
+    }
+
+    /// [`Self::connect_ws`] to `addr`, verifying the certificate for `server_name`.
+    pub fn connect_addr_ws(
+        &self,
+        addr: SocketAddr,
+        server_name: &str,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<SipConnection, NetError> {
+        if !path.starts_with('/') || path.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(NetError::BadHostName);
+        }
+        let tls = self.handshake(addr, server_name, timeout)?;
+        ws_handshake(tls, server_name, addr.port(), path)
     }
 
     /// A TLS connection for raw bytes (the PSOM connection of the web conferencing MCU):
@@ -212,6 +259,78 @@ impl TlsClient {
     }
 }
 
+/// The WebSocket handshake on an established TLS connection (RFC 7118 §4.1, RFC 6455 §4).
+fn ws_handshake(tls: Tls, host: &str, port: u16, path: &str) -> Result<SipConnection, NetError> {
+    use tungstenite::client::IntoClientRequest;
+    let authority = if port == 443 {
+        host.to_string()
+    } else {
+        format!("{host}:{port}")
+    };
+    let mut req = format!("wss://{authority}{path}")
+        .into_client_request()
+        .map_err(ws_error)?;
+    req.headers_mut().insert(
+        "sec-websocket-protocol",
+        tungstenite::http::HeaderValue::from_static(WS_SUBPROTOCOL),
+    );
+    let limit = Limits::default().max_message_len;
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(limit))
+        .max_frame_size(Some(limit));
+    let (ws, resp) =
+        tungstenite::client::client_with_config(req, tls, Some(config)).map_err(|e| match e {
+            tungstenite::HandshakeError::Failure(e) => ws_error(e),
+            tungstenite::HandshakeError::Interrupted(_) => NetError::Io(std::io::Error::new(
+                ErrorKind::TimedOut,
+                "WebSocket handshake timed out",
+            )),
+        })?;
+    let sip = resp
+        .headers()
+        .get_all("sec-websocket-protocol")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|p| p.trim() == WS_SUBPROTOCOL);
+    if !sip {
+        return Err(NetError::Io(std::io::Error::other(
+            "the server did not accept the sip WebSocket subprotocol",
+        )));
+    }
+    Ok(SipConnection {
+        tls: Wire::Ws(Box::new(ws)),
+        decoder: StreamDecoder::new(Limits::default()),
+        compression: None,
+    })
+}
+
+/// The WebSocket subprotocol for SIP (RFC 7118 §4.1).
+const WS_SUBPROTOCOL: &str = "sip";
+
+fn ws_error(e: tungstenite::Error) -> NetError {
+    match e {
+        tungstenite::Error::Io(e) => NetError::Io(e),
+        tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed => {
+            NetError::Closed
+        }
+        tungstenite::Error::Http(r) => NetError::Io(std::io::Error::other(format!(
+            "WebSocket handshake refused: HTTP {}",
+            r.status().as_u16()
+        ))),
+        other => NetError::Io(std::io::Error::new(
+            ErrorKind::InvalidData,
+            format!("WebSocket: {other}"),
+        )),
+    }
+}
+
+/// Only CRLFs: the keep-alive of a byte stream (CON-35); over WebSocket a Ping takes its place
+/// (RFC 7118 §6), since a WebSocket message must be a SIP message (§5).
+fn is_keepalive(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.iter().all(|b| matches!(b, b'\r' | b'\n'))
+}
+
 /// A TLS connection carrying raw bytes (blocking).
 pub struct TlsStream {
     tls: StreamOwned<ClientConnection, TcpStream>,
@@ -249,9 +368,55 @@ impl TlsStream {
     }
 }
 
-/// A TLS connection carrying SIP (blocking).
+type Tls = StreamOwned<ClientConnection, TcpStream>;
+
+/// How SIP travels on the connection.
+enum Wire {
+    /// SIP over TLS: a byte stream (Skype for Business).
+    Tls(Box<Tls>),
+    /// SIP over secure WebSocket ([RFC 7118]): one SIP message per WebSocket message
+    /// (CommsCraft server).
+    ///
+    /// [RFC 7118]: https://www.rfc-editor.org/rfc/rfc7118
+    Ws(Box<tungstenite::WebSocket<Tls>>),
+}
+
+impl Wire {
+    fn stream(&self) -> &Tls {
+        match self {
+            Wire::Tls(t) => t,
+            Wire::Ws(w) => w.get_ref(),
+        }
+    }
+
+    fn sock(&self) -> &TcpStream {
+        &self.stream().sock
+    }
+}
+
+/// Raw bytes (the HTTP requests of `http`) go only on a TLS byte stream.
+impl Write for Wire {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Wire::Tls(t) => t.write(buf),
+            Wire::Ws(_) => Err(std::io::Error::new(
+                ErrorKind::Unsupported,
+                "raw bytes on a WebSocket connection",
+            )),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Wire::Tls(t) => t.flush(),
+            Wire::Ws(_) => Ok(()),
+        }
+    }
+}
+
+/// A connection carrying SIP (blocking): TLS, or secure WebSocket to the CommsCraft server.
 pub struct SipConnection {
-    tls: StreamOwned<ClientConnection, TcpStream>,
+    tls: Wire,
     decoder: StreamDecoder,
     /// SIP compression, once negotiated ([MS-SIPCOMP], function 3).
     compression: Option<Compression>,
@@ -307,14 +472,21 @@ impl SipConnection {
                 "the response took longer than allowed",
             ));
         }
-        let per_read = self.tls.sock.read_timeout()?.unwrap_or(left).min(left);
-        self.tls.sock.set_read_timeout(Some(per_read))?;
-        self.tls.read(buf)
+        let Wire::Tls(tls) = &mut self.tls else {
+            return Err(std::io::Error::new(
+                ErrorKind::Unsupported,
+                "raw reads on a WebSocket connection",
+            ));
+        };
+        let per_read = tls.sock.read_timeout()?.unwrap_or(left).min(left);
+        tls.sock.set_read_timeout(Some(per_read))?;
+        tls.read(buf)
     }
 
     /// The server's end-entity certificate (DER) as sent in the TLS handshake.
     pub fn server_certificate(&self) -> Option<Vec<u8>> {
         self.tls
+            .stream()
             .conn
             .peer_certificates()?
             .first()
@@ -331,17 +503,21 @@ impl std::fmt::Debug for SipConnection {
 impl SipConnection {
     /// Negotiated TLS version, for diagnostics.
     pub fn protocol_version(&self) -> Option<String> {
-        self.tls.conn.protocol_version().map(|v| format!("{v:?}"))
+        self.tls
+            .stream()
+            .conn
+            .protocol_version()
+            .map(|v| format!("{v:?}"))
     }
 
     /// Local address of the TCP connection (for Via and Contact).
     pub fn local_addr(&self) -> Result<SocketAddr, NetError> {
-        self.tls.sock.local_addr().map_err(NetError::Io)
+        self.tls.sock().local_addr().map_err(NetError::Io)
     }
 
     /// The server's address of the TCP connection.
     pub fn peer_addr(&self) -> Result<SocketAddr, NetError> {
-        self.tls.sock.peer_addr().map_err(NetError::Io)
+        self.tls.sock().peer_addr().map_err(NetError::Io)
     }
 
     pub fn send(&mut self, msg: &Message) -> Result<(), NetError> {
@@ -350,17 +526,32 @@ impl SipConnection {
     }
 
     pub fn send_raw(&mut self, bytes: &[u8]) -> Result<(), NetError> {
+        if let Wire::Ws(ws) = &mut self.tls {
+            let m = if is_keepalive(bytes) {
+                tungstenite::Message::Ping(Vec::new().into())
+            } else {
+                match String::from_utf8(bytes.to_vec()) {
+                    // RFC 7118 §4.2: text when UTF-8, binary otherwise.
+                    Ok(t) => tungstenite::Message::Text(t.into()),
+                    Err(e) => tungstenite::Message::Binary(e.into_bytes().into()),
+                }
+            };
+            return ws.send(m).map_err(ws_error);
+        }
+        let Wire::Tls(tls) = &mut self.tls else {
+            return Err(NetError::Closed);
+        };
         if let Some(c) = &mut self.compression {
             // CP-04: compressed only after the server's first compressed packet.
             let framed = c
                 .outbound
                 .frame(bytes, c.inbound.peer_compressed)
                 .map_err(compression_error)?;
-            self.tls.write_all(&framed).map_err(NetError::Io)?;
+            tls.write_all(&framed).map_err(NetError::Io)?;
         } else {
-            self.tls.write_all(bytes).map_err(NetError::Io)?;
+            tls.write_all(bytes).map_err(NetError::Io)?;
         }
-        self.tls.flush().map_err(NetError::Io)
+        tls.flush().map_err(NetError::Io)
     }
 
     /// Asks the server for SIP compression ([MS-SIPCOMP] 20250520 §3.1.4.1, p. 11): a NEGOTIATE
@@ -369,6 +560,10 @@ impl SipConnection {
     /// answer in time – the connection goes on uncompressed (CP-03). A 200 without `LZ77-8K` is
     /// an error, the caller closes the connection (CP-03). Call it right after connecting.
     pub fn negotiate_compression(&mut self, from: &str, tag: &str) -> Result<bool, NetError> {
+        // MS-SIPCOMP is a Skype for Business extension of SIP over TLS.
+        if matches!(self.tls, Wire::Ws(_)) {
+            return Ok(false);
+        }
         // Injection-safe: both go into header lines unquoted.
         if from
             .chars()
@@ -381,7 +576,7 @@ impl SipConnection {
             )));
         }
         let local = self.local_addr()?;
-        let peer = self.tls.sock.peer_addr().map_err(NetError::Io)?;
+        let peer = self.tls.sock().peer_addr().map_err(NetError::Io)?;
         let mut id = [0u8; 16];
         getrandom::fill(&mut id).map_err(|e| NetError::Io(std::io::Error::other(e.to_string())))?;
         let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
@@ -392,9 +587,9 @@ impl SipConnection {
              Call-ID: {call_id}\r\nCSeq: 1 NEGOTIATE\r\nCompression: LZ77-8K\r\n\
              Content-Length: 0\r\n\r\n"
         );
-        let before = self.tls.sock.read_timeout().map_err(NetError::Io)?;
+        let before = self.tls.sock().read_timeout().map_err(NetError::Io)?;
         self.tls
-            .sock
+            .sock()
             .set_read_timeout(Some(NEGOTIATE_TIMEOUT))
             .map_err(NetError::Io)?;
         self.send_raw(request.as_bytes())?;
@@ -417,7 +612,7 @@ impl SipConnection {
             }
         }
         self.tls
-            .sock
+            .sock()
             .set_read_timeout(before)
             .map_err(NetError::Io)?;
         let Some(m) = answer.filter(|m| m.status_code() == Some(200)) else {
@@ -448,12 +643,39 @@ impl SipConnection {
 
     /// Waits up to the socket timeout for the next complete message; `Ok(None)` on timeout.
     pub fn recv(&mut self) -> Result<Option<Message>, NetError> {
+        if let Wire::Ws(ws) = &mut self.tls {
+            loop {
+                let m = match ws.read() {
+                    Ok(m) => m,
+                    Err(tungstenite::Error::Io(e))
+                        if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+                    {
+                        return Ok(None)
+                    }
+                    Err(e) => return Err(ws_error(e)),
+                };
+                let data: &[u8] = match &m {
+                    tungstenite::Message::Text(t) => t.as_bytes(),
+                    tungstenite::Message::Binary(b) => b,
+                    tungstenite::Message::Close(_) => return Err(NetError::Closed),
+                    // Pings are answered by the WebSocket layer.
+                    _ => continue,
+                };
+                // One SIP message per WebSocket message (RFC 7118 §5).
+                let msg =
+                    commscraft_sip_msg::parse(data, &Limits::default()).map_err(NetError::Sip)?;
+                return Ok(Some(msg));
+            }
+        }
+        let Wire::Tls(tls) = &mut self.tls else {
+            return Err(NetError::Closed);
+        };
         loop {
             if let Some(m) = self.decoder.next_message().map_err(NetError::Sip)? {
                 return Ok(Some(m));
             }
             let mut buf = [0u8; 16 * 1024];
-            match self.tls.read(&mut buf) {
+            match tls.read(&mut buf) {
                 Ok(0) => return Err(NetError::Closed),
                 Ok(n) => {
                     let data = buf.get(..n).unwrap_or_default();
@@ -475,9 +697,14 @@ impl SipConnection {
 
     pub fn set_timeout(&mut self, timeout: Duration) -> Result<(), NetError> {
         self.tls
-            .sock
+            .sock()
             .set_read_timeout(Some(timeout))
             .map_err(NetError::Io)
+    }
+
+    /// Whether SIP travels over secure WebSocket (to the CommsCraft server).
+    pub fn is_websocket(&self) -> bool {
+        matches!(self.tls, Wire::Ws(_))
     }
 }
 

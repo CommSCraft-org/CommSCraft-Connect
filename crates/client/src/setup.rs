@@ -343,6 +343,47 @@ pub fn autodiscover(
     outcome
 }
 
+/// A CommsCraft server for the SIP domain: its SIP-over-WebSocket endpoint from
+/// `https://<domain>/.well-known/commscraft` (`discovery::wellknown`). `None` for anything else,
+/// above all a Skype for Business deployment, which then goes the Autodiscover way unchanged.
+pub fn discover_websocket(
+    tls: &TlsClient,
+    user_domain: &str,
+    log: &mut dyn FnMut(&str),
+) -> Option<d::wellknown::WebSocketTarget> {
+    let url = commscraft_url::parse_https(&d::wellknown::url(user_domain)?)?;
+    let resp = match commscraft_net::http::get(
+        tls,
+        &url,
+        d::wellknown::ACCEPT,
+        &format!("CommSCraft/{}", env!("CARGO_PKG_VERSION")),
+        Duration::from_secs(3),
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            log(&format!("well-known: {}: {e}", url.url));
+            return None;
+        }
+    };
+    if resp.status != 200 {
+        log(&format!("well-known: {}: HTTP {}", url.url, resp.status));
+        return None;
+    }
+    match d::wellknown::parse(&resp.body, user_domain) {
+        Ok(t) => {
+            log(&format!(
+                "well-known: CommsCraft server, SIP over WebSocket wss://{}:{}{}",
+                t.host, t.port, t.path
+            ));
+            Some(t)
+        }
+        Err(e) => {
+            log(&format!("well-known: unusable document: {e:?}"));
+            None
+        }
+    }
+}
+
 /// The SIP access points in order: Autodiscover (HTTPS only), then DNS SRV (CON-11, TLS only).
 pub fn discover(
     tls: &TlsClient,

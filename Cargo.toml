@@ -67,7 +67,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.8.5"
+version = "1.8.6"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/NelvinBHV/CommSCraft"
@@ -94,6 +94,9 @@ aes = "0.9.4"
 subtle = "2.6.1"
 zeroize = "1.9.1"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+# SIP over secure WebSocket (RFC 7118) to the CommsCraft server: framing and handshake only;
+# TLS comes from rustls.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 rustls-native-certs = "0.8.4"
 getrandom = "0.4.4"
 sha2 = "0.11.3"

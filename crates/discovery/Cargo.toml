@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 commscraft-url = { path = "../url" }
 commscraft-xml = { path = "../xml" }
+serde_json = "1.0.157"
 
 [lints]
 workspace = true

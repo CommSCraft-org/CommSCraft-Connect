@@ -1,0 +1,202 @@
+//! Discovery of a CommsCraft server: `https://<SIP domain>/.well-known/commscraft`.
+//!
+//! The well-known URI follows [RFC 8615] §3 (a path below `/.well-known/` on the origin of the
+//! user's SIP domain). The document is JSON ([RFC 8259]) and our own format (**inference**: no
+//! standard names SIP-over-WebSocket endpoints):
+//!
+//! ```json
+//! { "version": 1, "sip": { "websocket": "wss://pool.contoso.test:8445/sip" } }
+//! ```
+//!
+//! Unknown members are ignored, so later versions can add endpoints (sign-in, media).
+//! A Skype for Business deployment has no such document: any failure (no answer, an HTTP error,
+//! an unusable document) means "no CommsCraft server", and the caller goes on with Autodiscover
+//! unchanged.
+//!
+//! Security by design (`docs/security.md`, rule "Discovery"): fetched over verified HTTPS only;
+//! the answer is bounded in size and depth; only `wss://` with a DNS host name inside the user's
+//! SIP domain is accepted, as for DNS SRV targets (CON-16), so a document cannot send the client
+//! to a foreign host.
+//!
+//! [RFC 8615]: https://www.rfc-editor.org/rfc/rfc8615
+//! [RFC 8259]: https://www.rfc-editor.org/rfc/rfc8259
+
+use commscraft_url::{dns_host, in_domain};
+
+/// The `Accept` header for the document.
+pub const ACCEPT: &str = "application/json";
+/// Upper bound for the document (inference: the format needs well below 1 KiB).
+pub const MAX_BODY: usize = 16 * 1024;
+/// The document version this client understands.
+pub const VERSION: u64 = 1;
+
+/// The well-known URL for `domain` (RFC 8615 §3), `None` for a domain that is no DNS host name.
+pub fn url(domain: &str) -> Option<String> {
+    Some(format!(
+        "https://{}/.well-known/commscraft",
+        dns_host(domain)?
+    ))
+}
+
+/// A SIP-over-WebSocket endpoint ([RFC 7118]).
+///
+/// [RFC 7118]: https://www.rfc-editor.org/rfc/rfc7118
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebSocketTarget {
+    pub host: String,
+    pub port: u16,
+    /// The handshake path, starting with `/`.
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    TooLarge,
+    /// Not JSON, or not the expected shape.
+    Malformed,
+    /// A version this client does not know.
+    Version(u64),
+    /// No usable SIP-over-WebSocket endpoint.
+    NoEndpoint,
+    /// The endpoint lies outside the user's SIP domain.
+    OutsideDomain(String),
+}
+
+/// Reads the document for the SIP domain `domain`.
+pub fn parse(body: &[u8], domain: &str) -> Result<WebSocketTarget, Error> {
+    if body.len() > MAX_BODY {
+        return Err(Error::TooLarge);
+    }
+    // serde_json limits nesting to 128 levels; the size bound above keeps the rest small.
+    let doc: serde_json::Value = serde_json::from_slice(body).map_err(|_| Error::Malformed)?;
+    let version = doc
+        .get("version")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or(Error::Malformed)?;
+    if version != VERSION {
+        return Err(Error::Version(version));
+    }
+    let ws = doc
+        .get("sip")
+        .and_then(|s| s.get("websocket"))
+        .and_then(serde_json::Value::as_str)
+        .ok_or(Error::NoEndpoint)?;
+    let target = parse_wss(ws).ok_or(Error::NoEndpoint)?;
+    if !in_domain(&target.host, domain) {
+        return Err(Error::OutsideDomain(target.host));
+    }
+    Ok(target)
+}
+
+/// `wss://host[:port]/path` ([RFC 6455] §3): DNS host name only (no IP literal, no user info),
+/// a path without query, fragment, spaces or control characters.
+///
+/// [RFC 6455]: https://www.rfc-editor.org/rfc/rfc6455
+pub fn parse_wss(value: &str) -> Option<WebSocketTarget> {
+    if value.len() > 2048 {
+        return None;
+    }
+    let (scheme, rest) = value.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("wss") {
+        return None;
+    }
+    let slash = rest.find('/').unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(slash);
+    if authority.contains(['@', '[', ']']) {
+        return None;
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => {
+            if p.is_empty() || p.starts_with('0') || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (h, p.parse::<u16>().ok()?)
+        }
+        None => (authority, 443),
+    };
+    let path = if path.is_empty() { "/" } else { path };
+    if path
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || "?#\"<>\\^`{|}".contains(c))
+    {
+        return None;
+    }
+    Some(WebSocketTarget {
+        host: dns_host(host)?,
+        port,
+        path: path.to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_websocket_endpoint() {
+        let doc =
+            br#"{"version":1,"sip":{"websocket":"wss://Pool.Contoso.test:8445/sip"},"later":{}}"#;
+        assert_eq!(
+            parse(doc, "contoso.test"),
+            Ok(WebSocketTarget {
+                host: "pool.contoso.test".into(),
+                port: 8445,
+                path: "/sip".into()
+            })
+        );
+        let doc = br#"{"version":1,"sip":{"websocket":"wss://contoso.test"}}"#;
+        assert_eq!(
+            parse(doc, "contoso.test").map(|t| (t.port, t.path)),
+            Ok((443, "/".into()))
+        );
+    }
+
+    #[test]
+    fn refuses_what_it_cannot_trust() {
+        let p = |s: &str| parse(s.as_bytes(), "contoso.test");
+        assert_eq!(p("<html/>"), Err(Error::Malformed));
+        assert_eq!(p(r#"{"sip":{}}"#), Err(Error::Malformed));
+        assert_eq!(p(r#"{"version":2}"#), Err(Error::Version(2)));
+        assert_eq!(p(r#"{"version":1}"#), Err(Error::NoEndpoint));
+        assert_eq!(
+            p(r#"{"version":1,"sip":{"websocket":"wss://evil.example.test/sip"}}"#),
+            Err(Error::OutsideDomain("evil.example.test".into()))
+        );
+        assert_eq!(
+            p(r#"{"version":1,"sip":{"websocket":"wss://notcontoso.test/sip"}}"#),
+            Err(Error::OutsideDomain("notcontoso.test".into()))
+        );
+        for bad in [
+            "ws://pool.contoso.test/sip",
+            "https://pool.contoso.test/sip",
+            "wss://192.0.2.1/sip",
+            "wss://[2001:db8::1]/sip",
+            "wss://user@pool.contoso.test/sip",
+            "wss://pool.contoso.test:0/sip",
+            "wss://pool.contoso.test:70000/sip",
+            "wss://pool.contoso.test/sip?x=1",
+            "wss://pool.contoso.test/s ip",
+            "wss://pool.contoso.test/sip\r\nX: y",
+        ] {
+            let doc = format!(
+                r#"{{"version":1,"sip":{{"websocket":{}}}}}"#,
+                serde_json::Value::from(bad)
+            );
+            assert_eq!(p(&doc), Err(Error::NoEndpoint), "{bad}");
+        }
+        let big = vec![b' '; MAX_BODY + 1];
+        assert_eq!(parse(&big, "contoso.test"), Err(Error::TooLarge));
+        let deep = "[".repeat(10_000);
+        assert_eq!(p(&deep), Err(Error::Malformed));
+    }
+
+    #[test]
+    fn the_url_lies_on_the_sip_domain() {
+        assert_eq!(
+            url("Contoso.test").as_deref(),
+            Some("https://contoso.test/.well-known/commscraft")
+        );
+        assert_eq!(url("192.0.2.1"), None);
+        assert_eq!(url("contoso.test/x"), None);
+    }
+}

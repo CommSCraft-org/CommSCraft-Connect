@@ -18,6 +18,8 @@
 //!   the domain are dropped (CON-16);
 //! - TLS only: plain TCP SRV records and DHCP results are not used (MS-CONMGMT allows them).
 
+pub mod wellknown;
+
 use commscraft_url::{dns_host, in_domain, parse_https, HttpsUrl};
 use commscraft_xml::{Element, Limits};
 

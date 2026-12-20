@@ -1170,7 +1170,8 @@ impl<R: Random> Engine<R> {
 
     fn via(&mut self) -> String {
         let branch = self.hex(8);
-        format!("SIP/2.0/TLS {};branch=z9hG4bK{branch}", self.cfg.via_host)
+        let t = self.reg.transport().via();
+        format!("SIP/2.0/{t} {};branch=z9hG4bK{branch}", self.cfg.via_host)
     }
 
     /// A new out-of-dialog request of this endpoint (RE-03, RE-09).
