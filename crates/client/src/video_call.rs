@@ -575,6 +575,9 @@ fn run(
             ..d
         },
         ssrc_range: range,
+        // AV1/VP9 only for the camera, when this FFmpeg codes them; screen sharing over video
+        // stays H.264 UC.
+        codecs: if sharing { Vec::new() } else { video_codecs() },
     };
     let _ = events.send(FromVideo::Ready(
         id,
@@ -607,12 +610,20 @@ fn run(
             "forward error correction agreed".into(),
         ));
     }
+    let codec = vf_codec(negotiated.codec);
+    if codec != vf::VideoCodec::H264 {
+        let _ = events.send(FromVideo::Notice(
+            id,
+            format!("video codec {}", negotiated.codec.name()),
+        ));
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let idr = Arc::new(AtomicBool::new(true));
     // RT-25: what the peer's video source request allows (VGA at 30 fps until one arrives),
     // one target per simulcast stream.
     let targets = Arc::new(Mutex::new(vec![START]));
-    let simulcast_ok = Arc::new(AtomicBool::new(true));
+    // Simulcast is H.264 UC's (MS-H264PF); VP9/AV1 send one stream.
+    let simulcast_ok = Arc::new(AtomicBool::new(codec == vf::VideoCodec::H264));
     let (au_tx, au_rx) = mpsc::sync_channel::<(u8, Vec<u8>, u32)>(8);
     let (dec_tx, dec_rx) = mpsc::sync_channel::<Vec<u8>>(8);
     if let Some(capture) = share {
@@ -624,6 +635,7 @@ fn run(
             targets.clone(),
             events.clone(),
             id,
+            codec,
         );
     }
     if camera_works {
@@ -636,9 +648,10 @@ fn run(
             simulcast_ok.clone(),
             events.clone(),
             id,
+            codec,
         );
     }
-    crate::video_window::spawn(dec_rx, stop.clone(), events.clone(), id);
+    crate::video_window::spawn_codec(dec_rx, stop.clone(), events.clone(), id, codec);
     let mut final_sent = false;
     let mut requested = false;
     let mut watched_by_peer: Option<bool> = None;
@@ -652,7 +665,8 @@ fn run(
     let mut path_bps: Option<u32> = None;
     // Until the first sequence parameter set arrives the decoder cannot start (a stream joined
     // after its key frame, e.g. a shared screen): ask for a key frame now and then.
-    let mut parameter_sets_seen = false;
+    // VP9/AV1: the depacketizer hands on nothing before a key frame (it asks for one itself).
+    let mut parameter_sets_seen = codec != vf::VideoCodec::H264;
     let mut last_key_request = 0u64;
     let mut layers = max_layers(&simulcast_ok);
     let mut saver_was = data_saver();
@@ -1117,6 +1131,7 @@ fn spawn_camera(
     simulcast_ok: Arc<AtomicBool>,
     events: Sender<FromVideo>,
     id: u32,
+    codec: vf::VideoCodec,
 ) {
     std::thread::spawn(move || {
         let wanted_now = || {
@@ -1144,7 +1159,8 @@ fn spawn_camera(
             };
             // What is asked for already (a request may come before the camera is open).
             let first = wanted_now().first().copied().unwrap_or(START);
-            let enc = encoder_for(first, hardware_allowed()).map_err(|e| format!("{e:?}"))?;
+            let enc =
+                encoder_for(codec, first, hardware_allowed()).map_err(|e| format!("{e:?}"))?;
             Ok((cam, enc, first))
         });
         let (mut cam, enc, first) = match setup {
@@ -1161,7 +1177,7 @@ fn spawn_camera(
                 cam.kind(),
                 match enc.backend() {
                     vf::Backend::Vaapi => "GPU (VA-API)",
-                    vf::Backend::Software => "CPU (libx264)",
+                    vf::Backend::Software => "CPU",
                 }
             ),
         ));
@@ -1184,20 +1200,20 @@ fn spawn_camera(
                 // The old encoder (and its GPU session) goes before the new one is opened.
                 layers.truncate(i);
                 let built = if i == 0 {
-                    encoder_for(*w, hardware).or_else(|e| {
+                    encoder_for(codec, *w, hardware).or_else(|e| {
                         if hardware {
                             hardware = false;
                             let _ = events.send(FromVideo::Notice(
                                 id,
                                 format!("GPU encoder failed ({e:?}), encoding on the CPU"),
                             ));
-                            encoder_for(*w, false)
+                            encoder_for(codec, *w, false)
                         } else {
                             Err(e)
                         }
                     })
                 } else {
-                    encoder_for(*w, false)
+                    encoder_for(codec, *w, false)
                 };
                 match built {
                     Ok(e) => layers.push(LayerEncoder::new(*w, e)),
@@ -1341,6 +1357,7 @@ fn screen_size(src: (u32, u32), allowed: (u32, u32)) -> (u32, u32) {
 /// Screen frames to the encoder (function 43): one stream (no simulcast), at most 15 frames a
 /// second (design: a desktop changes little), sized by [`screen_size`]; the encoder is rebuilt
 /// when the source or the request changes.
+#[allow(clippy::too_many_arguments)]
 fn spawn_screen(
     capture: commscraft_screen_capture::Capture,
     out: SyncSender<(u8, Vec<u8>, u32)>,
@@ -1349,6 +1366,7 @@ fn spawn_screen(
     targets: Arc<Mutex<Vec<Target>>>,
     events: Sender<FromVideo>,
     id: u32,
+    codec: vf::VideoCodec,
 ) {
     std::thread::spawn(move || {
         if vf::init().is_err() {
@@ -1399,9 +1417,9 @@ fn spawn_screen(
                     fps,
                     bitrate: t.bitrate.max(1_500_000),
                 };
-                let enc = encoder_for(target, hardware).or_else(|_| {
+                let enc = encoder_for(codec, target, hardware).or_else(|_| {
                     hardware = false;
-                    encoder_for(target, false)
+                    encoder_for(codec, target, false)
                 });
                 match (vf::RgbConverter::new(size), enc) {
                     (Ok(c), Ok(e)) => {
@@ -1462,16 +1480,58 @@ fn spawn_screen(
 /// late joiner's picture within a second, at little cost).
 const REPEAT_MS: u64 = 1000;
 
+/// The video codecs we offer besides H.264 UC, in our order (AV1 before VP9: the smaller
+/// stream for the same picture), as far as the system's FFmpeg codes them. Diagnosis:
+/// `COMMSCRAFT_VIDEO_CODECS=h264` (or a list like `vp9,h264`) limits the offer.
+pub fn video_codecs() -> Vec<sdp::video::VideoCodec> {
+    static CODECS: std::sync::OnceLock<Vec<sdp::video::VideoCodec>> = std::sync::OnceLock::new();
+    CODECS
+        .get_or_init(|| {
+            let allowed = std::env::var("COMMSCRAFT_VIDEO_CODECS").ok();
+            let wanted = |name: &str| {
+                allowed
+                    .as_deref()
+                    .is_none_or(|a| a.split(',').any(|x| x.trim() == name))
+            };
+            if vf::init().is_err() {
+                return Vec::new();
+            }
+            [
+                (sdp::video::VideoCodec::Av1, vf::VideoCodec::Av1),
+                (sdp::video::VideoCodec::Vp9, vf::VideoCodec::Vp9),
+            ]
+            .into_iter()
+            .filter(|(s, v)| {
+                wanted(&s.name().to_ascii_lowercase()) && vf::video_codec_available(*v)
+            })
+            .map(|(s, _)| s)
+            .collect()
+        })
+        .clone()
+}
+
+/// The adapter's codec for a negotiated one.
+fn vf_codec(c: sdp::video::VideoCodec) -> vf::VideoCodec {
+    match c {
+        sdp::video::VideoCodec::H264Uc => vf::VideoCodec::H264,
+        sdp::video::VideoCodec::Vp9 => vf::VideoCodec::Vp9,
+        sdp::video::VideoCodec::Av1 => vf::VideoCodec::Av1,
+    }
+}
+
 /// An encoder for a target (GPU first).
-fn encoder_for(t: Target, hardware: bool) -> Result<vf::Encoder, vf::Error> {
-    vf::Encoder::new(vf::EncoderConfig {
-        width: t.width,
-        height: t.height,
-        fps: t.fps.max(5),
-        bitrate: t.bitrate,
-        idr_interval: 300,
-        hardware,
-    })
+fn encoder_for(codec: vf::VideoCodec, t: Target, hardware: bool) -> Result<vf::Encoder, vf::Error> {
+    vf::Encoder::for_codec(
+        codec,
+        vf::EncoderConfig {
+            width: t.width,
+            height: t.height,
+            fps: t.fps.max(5),
+            bitrate: t.bitrate,
+            idr_interval: 300,
+            hardware,
+        },
+    )
 }
 
 /// Failed camera reads in a row after which the camera counts as gone (design value: about a
@@ -1529,6 +1589,7 @@ mod tests {
     #[test]
     fn source_named_before_the_start() {
         let negotiated = || sdp::video::NegotiatedVideo {
+            codec: sdp::video::VideoCodec::H264Uc,
             payload_type: 122,
             remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
             remote_rtcp: ("192.0.2.1".parse().unwrap(), 2),

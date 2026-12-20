@@ -139,6 +139,8 @@ pub(crate) struct Call {
     /// Our video stream, if the call carries video (function 28); its key stays for the whole
     /// call like the audio key (SD-13).
     pub video: Option<sdp::video::VideoLocal>,
+    /// The peer rejected our video line: later offers keep it with port 0 (RFC 3264 §8).
+    pub video_rejected: bool,
 }
 
 /// The caller of an incoming call as far as the signalling tells (PS-02, PS-04, PS-07).
@@ -430,6 +432,7 @@ impl<R: Random> Engine<R> {
                 transfer_out: None,
                 transfer_in: None,
                 transferred_from: None,
+                video_rejected: false,
                 replaces: None,
                 video: extras.video.cloned(),
             },
@@ -742,7 +745,8 @@ impl<R: Random> Engine<R> {
                         continues_early,
                     },
                 );
-                self.report_video(id, video, out);
+                let why = answer.as_deref().map(sdp::video::why_no_video);
+                self.report_video(id, video, why, out);
                 if transferred {
                     self.transferred_call_result(id, 200, now, out);
                 }
@@ -927,6 +931,7 @@ impl<R: Random> Engine<R> {
         &mut self,
         id: CallId,
         video: Option<Result<Option<sdp::video::NegotiatedVideo>, sdp::Error>>,
+        why: Option<String>,
         out: &mut Vec<Output>,
     ) {
         match video {
@@ -940,14 +945,17 @@ impl<R: Random> Engine<R> {
             Some(Ok(None)) => {
                 if let Some(c) = self.calls.get_mut(&id) {
                     c.video = None;
+                    c.video_rejected = true;
                 }
-                out.push(Output::Event(Event::Notice(format!(
-                    "call {id}: the other side takes no video"
-                ))));
+                out.push(Output::Event(Event::Notice(match why {
+                    Some(w) => format!("call {id}: the other side takes no video ({w})"),
+                    None => format!("call {id}: the other side takes no video"),
+                })));
             }
             Some(Err(e)) => {
                 if let Some(c) = self.calls.get_mut(&id) {
                     c.video = None;
+                    c.video_rejected = true;
                 }
                 out.push(Output::Event(Event::Notice(format!(
                     "call {id}: unusable video answer ({e:?}), audio only"
@@ -1032,6 +1040,8 @@ impl<R: Random> Engine<R> {
                     return;
                 }
                 c.video = Some(video);
+                // The rejected line takes the new stream (RFC 3264 §8.4: a port-0 slot may be reused).
+                c.video_rejected = false;
             }
             _ => return,
         }
@@ -1249,6 +1259,9 @@ impl<R: Random> Engine<R> {
                 sdp::video::offer_with_video(&local, &v, c.policy)
                     .unwrap_or_else(|_| sdp::offer(&local, c.policy))
             }
+            None if c.video_rejected => {
+                sdp::video::with_rejected_video(sdp::offer(&local, c.policy))
+            }
             None => sdp::offer(&local, c.policy),
         };
         c.local = Some(local);
@@ -1316,6 +1329,7 @@ impl<R: Random> Engine<R> {
             (true, _, None) => Some(Err(sdp::Error::NoAudio)),
             _ => None,
         };
+        let why = answer.as_deref().map(sdp::video::why_no_video);
         match answer
             .ok_or(sdp::Error::NoAudio)
             .and_then(|s| sdp::answer_to_offer(&s, key.as_ref(), policy))
@@ -1328,7 +1342,7 @@ impl<R: Random> Engine<R> {
                         media: Box::new(n),
                     },
                 );
-                self.report_video(id, video, out);
+                self.report_video(id, video, why, out);
             }
             Err(e) => out.push(Output::Event(Event::Notice(format!(
                 "call {id}: unusable re-INVITE answer ({e:?})"
@@ -1471,6 +1485,7 @@ impl<R: Random> Engine<R> {
                 transfer_out: None,
                 transfer_in: None,
                 transferred_from: None,
+                video_rejected: false,
                 replaces,
                 video: None,
             },

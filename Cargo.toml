@@ -37,6 +37,7 @@ members = [
     "crates/conf",
     "crates/qoe",
     "crates/h264uc",
+    "crates/video-payload",
     "crates/g711",
     "crates/g722",
     "crates/tones",
@@ -66,7 +67,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.8.3"
+version = "1.8.4"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/NelvinBHV/CommSCraft"

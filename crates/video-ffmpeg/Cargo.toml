@@ -12,6 +12,7 @@ ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["codec
 
 [dev-dependencies]
 commscraft-h264uc = { path = "../h264uc" }
+commscraft-video-payload = { path = "../video-payload" }
 
 # The workspace forbids unsafe code; this crate denies it instead, so that exactly one
 # module (`hw`, VA-API through FFmpeg's hardware context) can allow it. The other lints are

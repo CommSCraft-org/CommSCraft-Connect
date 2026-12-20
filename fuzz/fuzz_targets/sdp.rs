@@ -13,6 +13,8 @@ fn local() -> Local {
     let address = std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 5));
     Local {
         address,
+        // Opus too, so the answer paths with it are fed.
+        opus: true,
         rtp_port: 40000,
         rtcp_port: 40001,
         key: Some(Key::new(1, [7; 30])),
@@ -56,6 +58,7 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let our_key = (mode & 4 != 0).then_some(&ours);
     let local = local();
     let video_local = video::VideoLocal {
+        codecs: vec![video::VideoCodec::Av1, video::VideoCodec::Vp9],
         media: local.clone(),
         ssrc_range: (1000, 1099),
     };
@@ -63,6 +66,8 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
 
     // A peer's offer.
     let _ = commscraft_sdp::offer_ice(body);
+    let _ = video::offered_video_codecs(body);
+    let _ = video::why_no_video(body);
     let _ = commscraft_sdp::answer(body, &local, fresh(), policy);
     let _ = video::offered_video(body);
     let _ = video::offer_video_ice(body);

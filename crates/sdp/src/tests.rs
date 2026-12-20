@@ -74,6 +74,7 @@ fn local() -> Local {
         remote_candidates: Vec::new(),
         ssrtp: false,
         music_on_hold: false,
+        opus: false,
     }
 }
 
@@ -88,7 +89,7 @@ fn parses_the_specification_offer() {
     assert_eq!(codec_of(m, 9), Some(Codec::G722));
     assert_eq!(codec_of(m, 117), None, "G.722 stereo is not offered by us");
     assert_eq!(codec_of(m, 8), Some(Codec::Pcma));
-    assert_eq!(dtmf_pt(m), Some(101));
+    assert_eq!(dtmf_pt(m, Codec::G722), Some(101));
     let ice = ice_of(m).unwrap();
     assert_eq!((ice.ufrag.as_str(), ice.candidates.len()), ("6nxO", 10));
     assert_eq!(ice.candidates[2].transport, Transport::TcpPassive);
@@ -437,6 +438,7 @@ fn video_local() -> video::VideoLocal {
     media.rtcp_port = 40003;
     media.key = Some(Key::new(1, [9; 30]));
     video::VideoLocal {
+        codecs: Vec::new(),
         media,
         ssrc_range: (1001, 1100),
     }
@@ -1180,4 +1182,226 @@ fn file_sender_offer_and_answer() {
         Encryption::Required
     )
     .is_err());
+}
+
+/// Opus (RFC 7587) is offered first when we can code it; an SfB answer without it keeps the
+/// SfB codecs with redundancy and telephone-event/8000; between two CommSCraft peers Opus wins
+/// with telephone-event/48000 and without RED/8000 (SD-23).
+#[test]
+fn opus_first_and_the_sfb_codecs_unchanged() {
+    let mut l = local();
+    l.opus = true;
+    let o = offer(&l, Encryption::Required);
+    assert!(
+        o.contains("m=audio 40000 RTP/SAVP 111 9 0 8 97 101 100\r\n"),
+        "{o}"
+    );
+    assert!(o.contains("a=rtpmap:111 opus/48000/2\r\n"));
+    assert!(o.contains("a=rtpmap:100 telephone-event/48000\r\n"));
+    assert!(o.contains("a=rtpmap:101 telephone-event/8000\r\n"));
+    // Without a coder, the offer is the SfB one, byte for byte.
+    let mut plain = l.clone();
+    plain.opus = false;
+    assert!(offer(&plain, Encryption::Required).contains("RTP/SAVP 9 0 8 97 101\r\n"));
+    assert!(!offer(&plain, Encryption::Required).contains("opus"));
+    let peer_key = Key::new(1, [5; 30]);
+    // An SfB answer: G.722 with RED and telephone-event/8000.
+    let sfb = format!(
+        "v=0\r\nc=IN IP4 198.51.100.7\r\nm=audio 5000 RTP/SAVP 9 97 101\r\na=crypto:{}\r\na=rtpmap:9 G722/8000\r\na=rtpmap:97 RED/8000\r\na=rtpmap:101 telephone-event/8000\r\n",
+        peer_key.attribute()
+    );
+    let n = answer_to_offer(sfb.as_bytes(), l.key.as_ref(), Encryption::Required).unwrap();
+    assert_eq!(
+        (n.codec, n.red_payload_type, n.dtmf_payload_type),
+        (Codec::G722, Some(97), Some(101))
+    );
+    // A CommSCraft answer: Opus, its own telephone events, RED not used with Opus.
+    let ours = format!(
+        "v=0\r\nc=IN IP4 198.51.100.7\r\nm=audio 5000 RTP/SAVP 111 9 97 101 100\r\na=crypto:{}\r\na=rtpmap:111 OPUS/48000/2\r\na=rtpmap:9 G722/8000\r\na=rtpmap:97 RED/8000\r\na=rtpmap:101 telephone-event/8000\r\na=rtpmap:100 telephone-event/48000\r\n",
+        peer_key.attribute()
+    );
+    let n = answer_to_offer(ours.as_bytes(), l.key.as_ref(), Encryption::Required).unwrap();
+    assert_eq!(
+        (
+            n.codec,
+            n.payload_type,
+            n.red_payload_type,
+            n.dtmf_payload_type
+        ),
+        (Codec::Opus, 111, None, Some(100))
+    );
+    assert_eq!(Codec::Opus.clock_rate(), 48_000);
+    // Opus with another channel count or clock is not ours.
+    let mono = ours.replace("OPUS/48000/2", "opus/48000");
+    let n = answer_to_offer(mono.as_bytes(), l.key.as_ref(), Encryption::Required).unwrap();
+    assert_eq!(n.codec, Codec::G722);
+}
+
+/// Answering: Opus only if we can code it; otherwise the SfB codecs of the offer.
+#[test]
+fn answer_takes_opus_only_when_we_can() {
+    let mut caller = local();
+    caller.opus = true;
+    let o = offer(&caller, Encryption::Required);
+    let mut callee = local();
+    callee.opus = true;
+    let (sdp, n) = answer(
+        o.as_bytes(),
+        &callee,
+        Key::new(9, [0x3c; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert_eq!(
+        (n.codec, n.dtmf_payload_type, n.red_payload_type),
+        (Codec::Opus, Some(100), None)
+    );
+    assert!(sdp.contains("a=rtpmap:111 opus/48000/2\r\n"));
+    assert!(sdp.contains("a=rtpmap:100 telephone-event/48000\r\n"));
+    assert!(!sdp.contains("RED/8000"));
+    callee.opus = false;
+    let (sdp, n) = answer(
+        o.as_bytes(),
+        &callee,
+        Key::new(9, [0x3c; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert_eq!(
+        (n.codec, n.dtmf_payload_type, n.red_payload_type),
+        (Codec::G722, Some(101), Some(97))
+    );
+    assert!(!sdp.contains("opus"));
+}
+
+/// AV1 and VP9 (AV1 RTP v1.0.0 §7.2, RFC 9628 §6.1) before H.264 UC when we take them; an SfB
+/// answer (H.264 UC only) gives H.264 UC with its FEC; a CommSCraft answer AV1 without FEC.
+#[test]
+fn av1_and_vp9_before_h264uc() {
+    let policy = Encryption::Required;
+    let mut v = video_local();
+    v.codecs = vec![video::VideoCodec::Av1, video::VideoCodec::Vp9];
+    let offer = video::offer_with_video(&local(), &v, policy).unwrap();
+    assert!(
+        offer.contains("m=video 40002 RTP/SAVP 99 98 122 123\r\n"),
+        "{offer}"
+    );
+    assert!(offer.contains("a=rtpmap:99 AV1/90000\r\n"));
+    assert!(offer.contains("a=rtpmap:98 VP9/90000\r\n"));
+    assert!(offer.contains("a=fmtp:122 packetization-mode=1;mst-mode=NI-TC\r\n"));
+    assert!(!offer.contains("a=fmtp:99") && !offer.contains("a=fmtp:98"));
+    // Without them, the offer of before.
+    assert!(video::offer_with_video(&local(), &video_local(), policy)
+        .unwrap()
+        .contains("RTP/SAVP 122 123\r\n"));
+    assert_eq!(
+        video::offered_video_codecs(offer.as_bytes()),
+        vec![
+            video::VideoCodec::Av1,
+            video::VideoCodec::Vp9,
+            video::VideoCodec::H264Uc
+        ]
+    );
+    // The SfB answer: H.264 UC with FEC.
+    let ours = Key::new(2, [9; 30]);
+    let sfb = format!("{SPEC_OFFER}{SPEC_VIDEO}");
+    let n = video::video_answer_to_offer(sfb.as_bytes(), Some(&ours), policy)
+        .unwrap()
+        .unwrap();
+    assert_eq!((n.codec, n.payload_type), (video::VideoCodec::H264Uc, 122));
+    assert_eq!(n.fec_payload_type, Some(123));
+    // A CommSCraft peer answers our offer: it takes the first format both sides have.
+    let mut peer = video_local();
+    peer.codecs = vec![video::VideoCodec::Vp9, video::VideoCodec::Av1];
+    peer.media.key = Some(Key::new(1, [0x44; 30]));
+    // SD-64: a range of its own.
+    peer.ssrc_range = (2001, 2100);
+    let (answer, _, nv) = video::answer_with_video(
+        offer.as_bytes(),
+        &local(),
+        Key::new(1, [0x55; 30]),
+        Some((&peer, Key::new(1, [0x66; 30]))),
+        policy,
+    )
+    .unwrap();
+    let nv = nv.unwrap();
+    assert_eq!(
+        (nv.codec, nv.payload_type, nv.fec_payload_type),
+        (video::VideoCodec::Av1, 99, None)
+    );
+    assert!(answer.contains("m=video 40002 RTP/SAVP 99\r\n"), "{answer}");
+    assert!(!answer.contains("X-H264UC"));
+    // Our side reads that answer as AV1.
+    let back = video::video_answer_to_offer(answer.as_bytes(), v.media.key.as_ref(), policy)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (back.codec, back.fec_payload_type),
+        (video::VideoCodec::Av1, None)
+    );
+    // A peer without AV1/VP9 answers H.264 UC with FEC.
+    peer.codecs.clear();
+    let (answer, _, nv) = video::answer_with_video(
+        offer.as_bytes(),
+        &local(),
+        Key::new(1, [0x55; 30]),
+        Some((&peer, Key::new(1, [0x66; 30]))),
+        policy,
+    )
+    .unwrap();
+    assert_eq!(nv.unwrap().codec, video::VideoCodec::H264Uc);
+    assert!(answer.contains("RTP/SAVP 122 123\r\n"));
+    // VP9 only on one side: VP9.
+    peer.codecs = vec![video::VideoCodec::Vp9];
+    let (_, _, nv) = video::answer_with_video(
+        offer.as_bytes(),
+        &local(),
+        Key::new(1, [0x55; 30]),
+        Some((&peer, Key::new(1, [0x66; 30]))),
+        policy,
+    )
+    .unwrap();
+    assert_eq!(nv.unwrap().codec, video::VideoCodec::Vp9);
+    // Without an SSRC range nothing is taken (SD-64).
+    let bare = offer.replace("a=x-ssrc-range:1001-1100\r\n", "");
+    assert!(video::offered_video_codecs(bare.as_bytes()).is_empty());
+}
+
+/// The reason for no video names the missing condition, never an address or a key.
+#[test]
+fn why_no_video_names_the_cause() {
+    let full = format!("{SPEC_OFFER}{SPEC_VIDEO}");
+    let ok = video::why_no_video(full.as_bytes());
+    assert!(
+        ok.starts_with("video line with formats [122 X-H264UC/90000"),
+        "{ok}"
+    );
+    assert!(!ok.contains(':') || !ok.contains("no x-ssrc"), "{ok}");
+    assert!(!ok.contains("172.") && !ok.contains("inline"), "{ok}");
+    let no_range = full.replace("a=x-ssrc-range:101-200\r\n", "");
+    assert!(video::why_no_video(no_range.as_bytes()).ends_with(": no x-ssrc-range"));
+    let fmtp = full.replace("mst-mode=NI-TC", "mst-mode=NI-T");
+    assert!(video::why_no_video(fmtp.as_bytes())
+        .contains("H.264 UC fmtp packetization-mode=1;mst-mode=NI-T"));
+    assert_eq!(
+        video::why_no_video(SPEC_OFFER.as_bytes()),
+        "no video line in the answer"
+    );
+    let i = full.find("m=video ").unwrap();
+    let j = full[i..].find(' ').unwrap() + i + 1;
+    let k = full[j..].find(' ').unwrap() + j;
+    let zero = format!("{}0{}", &full[..j], &full[k..]);
+    assert_eq!(
+        video::why_no_video(zero.as_bytes()),
+        "video line rejected (port 0)"
+    );
+    assert_eq!(video::why_no_video(b"\xff"), "answer not readable");
+}
+
+/// RFC 3264 §8: the rejected video line stays with port 0 and the audio line's transport.
+#[test]
+fn rejected_video_line_stays() {
+    let offer = offer(&local(), Encryption::Required);
+    let again = video::with_rejected_video(offer.clone());
+    assert_eq!(again, format!("{offer}m=video 0 RTP/SAVP 122\r\n"));
 }

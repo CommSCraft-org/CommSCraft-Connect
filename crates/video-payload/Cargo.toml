@@ -1,0 +1,13 @@
+[package]
+name = "commscraft-video-payload"
+description = "VP9 (RFC 9628) and AV1 (AOM RTP payload v1.0.0) RTP payloads: packetization and bounded depacketization"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

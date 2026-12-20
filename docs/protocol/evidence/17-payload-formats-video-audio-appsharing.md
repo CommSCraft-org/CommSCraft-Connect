@@ -77,6 +77,47 @@ The base codec set of M3 (K-RT-1: G.711/G.722 are the safe base) was not in the 
 - G.711: the generated decision values and quantized values match every segment end point of Tables 1a/1b/2a/2b; all 88 rows of Table 3 and 98 rows of Table 4 are reproduced by "nearest quantized value on a logarithmic scale" with the physical scaling 4096 ↔ +3.14 dBm0, 8159 ↔ +3.17 dBm0, except exactly the two deviations of the Notes (inference about how the tables were built, recomputed); the sequences of Tables 5/6 decode to 0 dBm0 ± 0.1 dB.
 - G.722: the ADPCM implementation (`crates/g722`, Method 2) reproduces **all 14 comparison files** of Appendix II bit-exactly (T2R1, T2R2 from T1C1/T1C2; T3L1–3.RC1–3 and T3H1–3.RC0 from T2R1/T2R2/T1D3). The test sequences are not redistributed; CI runs a pinned regression value recorded from this implementation.
 
+## Opus (IETF, obtained 2026-12-19)
+
+Opus is not part of the Microsoft set; CommSCraft offers it in addition to G.722/G.711, so two
+peers that both offer it use it and an SfB peer or server, which does not, keeps its codecs
+([RFC3264] §6: unknown formats in an offer are left out of the answer).
+
+| ID | Requirement | Source |
+|---|---|---|
+| OP-01 | RTP timestamp clock 48000 Hz whatever the coded bandwidth; one or more frames per packet, 20 ms frames | RFC 7587 §4.1, p. 7; §4.2, p. 7 |
+| OP-02 | SDP: `a=rtpmap:<pt> opus/48000/2` – clock 48000 and two channels in every case; `stereo`, `useinbandfec`, `usedtx` optional (defaults 0) | RFC 7587 §7, p. 12; §6.1, pp. 9–11 |
+| OP-03 | Full-band speech at 20 ms: 28–40 kbit/s (we send 32 kbit/s) | RFC 7587 §3.1.1, p. 4 |
+| OP-04 | A frame is at most 1275 octets | RFC 6716 §3.4 [R2], p. 22 |
+| OP-05 | Telephone events use the timestamp base of the audio stream; their clock is the one given in the rtpmap (8000 by default) – with Opus `telephone-event/48000` | RFC 4733 §2.1, p. 8; §2.4.1, p. 10 |
+
+Inference: the redundant audio of [MS-RTPRADEX] is `RED/8000` (SD-23) and carries 8000-clock
+codecs; it is not used with Opus.
+
+## VP9 and AV1 (IETF / AOMedia, obtained 2026-12-19)
+
+Neither is part of the Microsoft set; CommSCraft offers them before H.264 UC, so two CommSCraft
+peers take AV1 (or VP9) and an SfB peer or server, which offers and answers only H.264 UC, keeps it
+([RFC3264] §6). Sources: RFC 9628 (text edition without page numbers: sections only) and
+"RTP Payload Format For AV1", AOMedia, v1.0.0 (15 December 2024; web edition, sections only).
+
+| ID | Requirement | Source |
+|---|---|---|
+| VA-01 | VP9: RTP clock 90000; the marker bit on the last packet of a picture; one picture per timestamp | RFC 9628 §4.1 |
+| VA-02 | VP9 payload descriptor: I (picture ID present), B/E (start/end of a frame), V (scalability structure); a 15-bit picture ID wraps; non-flexible mode without layers needs no layer indices | RFC 9628 §4.2, §4.2.1 |
+| VA-03 | A frame is split over packets in order, B on the first and E on the last | RFC 9628 §4.3 |
+| VA-04 | SDP `a=rtpmap:<pt> VP9/90000`; `max-fr`/`max-fs`/`profile-id` optional (profile 0 if absent) | RFC 9628 §6.1, §6.1.1, §6.1.2 |
+| VA-05 | AV1: RTP clock 90000; marker bit on the last packet of a temporal unit | AV1 RTP §4.1, §4.2 |
+| VA-06 | Aggregation header Z, Y, W (2 bits), N; OBU elements with leb128 lengths, the last without when W ≠ 0 | AV1 RTP §4.4, §4.5 |
+| VA-07 | Temporal delimiter and tile list OBUs are not sent; OBU size fields are removed; N = 1 on the first packet of a coded video sequence | AV1 RTP §5 |
+| VA-08 | SDP `a=rtpmap:<pt> AV1/90000`; `profile`, `level-idx`, `tier` optional (defaults 0) | AV1 RTP §7.2.1, §7.2.3 |
+| VA-09 | Full intra request / PLI as for other formats | RFC 9628 §5; AV1 RTP §8 |
+
+Inference (design): the receiver rebuilds the low-overhead bitstream (a temporal delimiter first,
+every OBU with its size field) for the decoder; a gap in the sequence numbers loses the frame and
+asks for a key frame; nothing reaches the decoder before a key frame. No FEC ([MS-H264PF] §2.2.8 is
+H.264 UC only) and no simulcast with VP9/AV1.
+
 ## Conflicts / gaps (codecs)
 - K-G2-1: Table 14 prints QQ4 and WL on addresses 2 … 9, while INVQAL/LOGSCL address them with IL4 = 0 … 7 (Table 17). Resolved: address = IL4; confirmed by the test sequences.
 - K-G2-2: INFA (Appendix II) writes `XL = S# >> 1`; X# is meant (editorial).

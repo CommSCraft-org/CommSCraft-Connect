@@ -6,7 +6,7 @@ Clean-room, open-source Linux client for Skype for Business Server.
 
 | | |
 |---|---|
-| Version | 1.8.3 |
+| Version | 1.8.4 |
 | Servers | Skype for Business Server 2015, 2019, Subscription Edition; Lync Server 2013 |
 | Platform | Linux, Wayland |
 | Language | Rust |
@@ -45,9 +45,9 @@ More: [`docs/ui/README.md`](docs/ui/README.md#screenshots-of-the-build).
 | Sign-in | Autodiscover (HTTPS only), DNS SRV, TLS 1.2/1.3, NTLM, Kerberos, TLS-DSK with user certificate, MS-SIPAE signing, registration with GRUU, home-pool redirect, keep-alive, in-band provisioning, sign-out |
 | Presence, contacts | own state, contacts' presence, contact list (server or Exchange), privacy relationships, blocking, address book search, distribution lists, offline address book, photos (directory, Exchange), managed people and delegates, "Mobile", "Video capable" |
 | Instant messaging | 1:1 with typing indicator, group conversations, invitations, delivery reports, messages to signed-out colleagues as missed messages (Exchange), persistent chat rooms, file transfer 1:1 |
-| Audio calls | G.722, G.711, SRTP, ICE, MS-TURN relay (UDP IPv4/IPv6, TCP 443), DTMF, mute, hold, music on hold, early media, call admission control, ALSA/PipeWire |
+| Audio calls | G.722, G.711 (Skype for Business), Opus between CommSCraft clients, SRTP, ICE, MS-TURN relay (UDP IPv4/IPv6, TCP 443), DTMF, mute, hold, music on hold, early media, call admission control, ALSA/PipeWire |
 | Call features | call back, anonymous callers, gateway callers, transfer (blind, consultation), forwarding, simultaneous ring, team and delegate calls |
-| Video, screen sharing | H.264 UC calls and meeting video, viewing shared screens and RDP windows (1:1, meetings), sharing own screen or window (1:1, meetings), controlling a window shared with us and letting others control our screen or a window shared over RDP (1:1 and meetings, CLI and desktop client) |
+| Video, screen sharing | H.264 UC calls and meeting video (Skype for Business), AV1 or VP9 between CommSCraft clients, viewing shared screens and RDP windows (1:1, meetings), sharing own screen or window (1:1, meetings), controlling a window shared with us and letting others control our screen or a window shared over RDP (1:1 and meetings, CLI and desktop client) |
 | Meetings | schedule, join by address or link, lobby, roster, A/V MCU (SRTP/SSRTP), whiteboards, polls, slide count and position, presenter controls |
 | Exchange | photos, unified contact store, calendar state, out-of-office note, conversation history |
 | Desktop client | window structure of the Windows client (default) or Modern layout (one window), notification area icon, command palette; the meeting stage as a gallery of tiles (photos, names, audio state, our own tile) |
