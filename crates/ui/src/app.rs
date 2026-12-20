@@ -364,8 +364,12 @@ pub struct SignIn {
     pub kerberos: bool,
     /// Sign in with TLS-DSK (a user certificate, got once with the password).
     pub tls_dsk: bool,
-    /// Keep the password in the system's keyring after a successful sign-in.
+    /// Keep the password in the system's keyring after a successful sign-in (with `browser`:
+    /// the identity provider's refresh token and the device key).
     pub remember: bool,
+    /// Sign in in the system browser at the identity provider the server names (OpenID Connect,
+    /// SR-84): no password in this program.
+    pub browser: bool,
     /// Ask the server for SIP compression ([MS-SIPCOMP]; for slow links).
     pub compression: bool,
 }
@@ -382,6 +386,7 @@ impl std::fmt::Debug for SignIn {
             .field("tls_dsk", &self.tls_dsk)
             .field("compression", &self.compression)
             .field("remember", &self.remember)
+            .field("browser", &self.browser)
             .finish()
     }
 }
@@ -1241,6 +1246,15 @@ impl CommsUi {
     /// Ticks "keep the password" (the keyring already holds it).
     pub fn set_sign_in_remember(&mut self, on: bool) {
         self.sign_in.remember = on;
+    }
+
+    /// Sign in in the browser (a stored identity provider sign-in).
+    pub fn set_sign_in_browser(&mut self, on: bool) {
+        self.sign_in.browser = on;
+    }
+
+    pub fn sign_in_browser(&self) -> bool {
+        self.sign_in.browser
     }
 
     /// The viewport of a window of its own (screenshots).

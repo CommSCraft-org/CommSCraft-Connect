@@ -407,6 +407,9 @@ pub struct Registrar<R: Random> {
     tls_dsk: Option<Box<dyn TlsDskProvider>>,
     /// The TLS-DSK handshake in progress.
     tls_handshake: Option<Box<dyn TlsDskHandshake>>,
+    /// The connection was signed in by an access token in its WebSocket handshake (SR-84):
+    /// nothing to sign, the registrar's answers are protected by the TLS of this connection.
+    transport_bound: bool,
     /// TLS-DSK failed in this sign-in: the next challenge is answered with Kerberos or NTLM.
     tls_dsk_failed: Option<String>,
 }
@@ -492,7 +495,20 @@ impl<R: Random> Registrar<R> {
             tls_dsk: None,
             tls_handshake: None,
             tls_dsk_failed: None,
+            transport_bound: false,
         })
+    }
+
+    /// The connection is signed in by its transport: the WebSocket handshake to a CommsCraft
+    /// server carried an access token the server accepted (SR-84). The REGISTER goes without
+    /// MS-SIPAE, a `200 OK` without a signature is taken, requests are not signed – TLS with the
+    /// verified server certificate protects the connection. A challenge (401/407) means the
+    /// binding is gone: the sign-in fails instead of falling back to NTLM or Kerberos.
+    ///
+    /// Only for such a connection: set nowhere else, an unsigned answer would be trusted.
+    pub fn with_transport_binding(mut self) -> Self {
+        self.transport_bound = true;
+        self
     }
 
     /// Signs in with TLS-DSK and the user certificate when the server offers it ([MS-SIPAE]
@@ -683,6 +699,9 @@ impl<R: Random> Registrar<R> {
     }
 
     fn sign(&mut self, m: &mut Message) -> Result<(), Failure> {
+        if self.transport_bound {
+            return Ok(());
+        }
         let mut r = [0u8; 4];
         self.rng.fill(&mut r);
         let sa = self
@@ -1079,6 +1098,14 @@ impl<R: Random> Registrar<R> {
     }
 
     fn on_first_response(&mut self, msg: &Message, code: u16, now: u64) -> Vec<Event> {
+        if self.transport_bound {
+            return match code {
+                200..=299 => self.registered(msg, now),
+                301 | 302 => self.on_redirect(msg),
+                401 | 407 | 403 => self.fail(Failure::AuthenticationRejected),
+                _ => self.fail(Failure::Status(code)),
+            };
+        }
         match code {
             401 | 407 => {
                 let challenges = self.challenges(msg, code);
@@ -1261,6 +1288,9 @@ impl<R: Random> Registrar<R> {
 
     /// Verifies a 2xx with the SA (AE-32). `Ok(None)`: drop the message.
     fn verified(&mut self, msg: &Message) -> Option<()> {
+        if self.transport_bound {
+            return Some(());
+        }
         self.sa.as_mut()?.verify(msg).ok().map(|_| ())
     }
 
@@ -1414,6 +1444,8 @@ impl<R: Random> Registrar<R> {
                 self.registered(msg, now)
             }
             301 | 302 => self.on_redirect(msg),
+            // A transport-bound connection challenged: the binding is gone (token expired).
+            401 | 407 if self.transport_bound => self.fail(Failure::AuthenticationRejected),
             // AE-23: a signed request challenged again ⇒ discard the SA and authenticate anew.
             401 | 407 => vec![Event::Send(self.start(now))],
             _ => self.fail(Failure::Status(code)),

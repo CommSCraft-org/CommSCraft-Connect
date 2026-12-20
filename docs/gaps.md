@@ -1,6 +1,6 @@
 # Where CommSCraft falls short of the Skype for Business client
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (CommsCraft server: SIP over secure WebSocket done, next steps listed)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (CommsCraft server: sign-in at the identity provider done)
 
 The work list, ranked by how much each item blocks the alpha gate in
 [`roadmap.md`](roadmap.md#alpha-gate-core-workflows) (**A** = blocks alpha). Each entry says what is
@@ -79,8 +79,11 @@ Windows-client behaviour that only a capture can show. These are the owner test 
 
 ## CommsCraft server (beyond parity)
 
-Done: discovery through `/.well-known/commscraft` and sign-in over SIP over secure WebSocket.
-Missing: sign-in through an external OpenID Connect provider with bound tokens; media with
+Done: discovery through `/.well-known/commscraft`, sign-in over SIP over secure WebSocket, and
+sign-in at the server's OpenID Connect provider with DPoP-bound tokens (browser and device grant,
+refresh tokens in the keyring on request, renewal before the token ends).
+Missing: keeping a running call through the token renewal (today the connection is renewed
+between calls, during a call shortly before the token ends); media with
 DTLS-SRTP and standard ICE/TURN; conferences through a selective forwarding unit with optional
 end-to-end encryption (SFrame, MLS); the Windows and macOS ports.
 

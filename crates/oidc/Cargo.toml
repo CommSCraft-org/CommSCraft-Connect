@@ -1,0 +1,16 @@
+[package]
+name = "commscraft-oidc"
+description = "Sign-in with an OpenID Connect provider (sans-I/O): metadata, PKCE, loopback redirect, device grant, tokens and DPoP proofs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs = "1.20.0"
+serde_json = "1.0.157"
+zeroize = { workspace = true }
+
+[lints]
+workspace = true

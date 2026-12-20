@@ -117,6 +117,11 @@ im        signs in, opens a 1:1 conversation with --to, sends --text, shows answ
               for networks that block UDP.
 --websocket PATH  SIP over secure WebSocket (RFC 7118) with this handshake path, e.g. /sip
               (CommsCraft server; with --server HOST:PORT).
+              A CommsCraft server that names an identity provider (OpenID Connect) is signed in
+              to with the device grant: open the address shown, enter the code, sign in there.
+              No password, --user and --domain are not needed then; the tokens stay in memory.
+--browser-sign-in  sign in at that identity provider in a browser instead: the address to open
+              is printed, the answer comes back to 127.0.0.1 on this computer (RFC 8252).
 --compression ask the server for SIP compression (MS-SIPCOMP) right after the TLS handshake; the
               connection stays uncompressed when the server declines. /sipcomp shows the counts.
 --verbose     also prints the non-secret NTLM facts (offered/chosen flags, domain names).
@@ -137,6 +142,7 @@ struct Args {
     ntlm_legacy: bool,
     /// Function 3: negotiate SIP compression after connecting.
     compression: bool,
+    browser_sign_in: bool,
     /// SIP over secure WebSocket (RFC 7118) to the CommsCraft server: the handshake path.
     websocket: Option<String>,
     /// Function 5: sign in with Kerberos when the server offers it (else NTLM).
@@ -204,6 +210,7 @@ fn parse_args() -> Result<Args, String> {
         trust_domains: Vec::new(),
         ntlm_legacy: false,
         compression: false,
+        browser_sign_in: false,
         websocket: None,
         kerberos: false,
         tls_dsk: false,
@@ -241,6 +248,7 @@ fn parse_args() -> Result<Args, String> {
             "--discover-only" => a.discover_only = true,
             "--ntlm-legacy" => a.ntlm_legacy = true,
             "--compression" => a.compression = true,
+            "--browser-sign-in" => a.browser_sign_in = true,
             "--websocket" => a.websocket = Some(value()?),
             "--tcp-only" => calls::TCP_ONLY.store(true, std::sync::atomic::Ordering::Relaxed),
             "--kerberos" => a.kerberos = true,
@@ -277,7 +285,7 @@ fn parse_args() -> Result<Args, String> {
             other => return Err(format!("unknown argument {other}\n\n{USAGE}")),
         }
     }
-    if a.aor.is_empty() || (!a.discover_only && (a.user.is_empty() || a.domain.is_empty())) {
+    if a.aor.is_empty() {
         return Err(USAGE.into());
     }
     Ok(a)
@@ -300,6 +308,53 @@ impl Drop for EchoOff {
     fn drop(&mut self) {
         let _ = std::process::Command::new("stty").arg("echo").status();
     }
+}
+
+type Signed = (
+    commscraft_client::signin::Provider,
+    commscraft_oidc::token::Tokens,
+);
+
+/// The device grant (RFC 8628), or with `browser` the authorization code flow with a loopback
+/// redirect (RFC 8252), with a new device key kept in memory only.
+fn oidc_sign_in(
+    tls: &TlsClient,
+    idp: commscraft_discovery::wellknown::IdentityProvider,
+    browser: bool,
+) -> Result<Signed, String> {
+    let key = commscraft_oidc::dpop::DeviceKey::generate().map_err(|e| e.to_string())?;
+    let provider = commscraft_client::signin::Provider::discover(tls, idp, key)?;
+    let tokens = if browser {
+        provider.browser(
+            tls,
+            &mut |url| {
+                eprintln!("open this address in a browser on this computer and sign in:");
+                eprintln!("  {url}");
+                Ok(())
+            },
+            &|| false,
+        )?
+    } else {
+        provider.device(
+            tls,
+            &mut |d| {
+                eprintln!("sign in at {}", d.verification_uri);
+                eprintln!("  and enter the code {}", d.user_code);
+                if let Some(u) = &d.verification_uri_complete {
+                    eprintln!("  (or open {u})");
+                }
+            },
+            &|| false,
+        )?
+    };
+    eprintln!(
+        "signed in at the identity provider, token valid for {} s ({} bytes)",
+        tokens
+            .expires_at
+            .saturating_sub(commscraft_client::signin::now()),
+        tokens.access.len()
+    );
+    Ok((provider, tokens))
 }
 
 /// Reads the password without echo (via `stty`), or the first line of a non-terminal stdin.
@@ -819,6 +874,7 @@ fn run(a: Args) -> Result<(), String> {
     let tls = TlsClient::new(ca.as_deref()).map_err(|e| e.to_string())?;
     let mut trust = Trust::load(&a.aor, &a.trust_domains);
     let mut websocket = a.websocket.clone();
+    let mut commscraft = None;
     let targets: Vec<(String, u16)> = match &a.server {
         Some(s) => vec![s.clone()],
         None => {
@@ -826,8 +882,10 @@ fn run(a: Args) -> Result<(), String> {
             let mut log = |l: &str| eprintln!("{l}");
             match commscraft_client::setup::discover_websocket(&tls, &user_domain, &mut log) {
                 Some(t) => {
-                    websocket = Some(t.path);
-                    vec![(t.host, t.port)]
+                    websocket = Some(t.target.path.clone());
+                    let target = vec![(t.target.host.clone(), t.target.port)];
+                    commscraft = Some(t);
+                    target
                 }
                 None => discover(&tls, &a.aor, &user_domain, a.verbose, &mut trust)?,
             }
@@ -840,16 +898,39 @@ fn run(a: Args) -> Result<(), String> {
         }
         return Ok(());
     }
-    let password = read_password()?;
+    // SR-84: a CommsCraft server with an identity provider – tokens instead of a password.
+    let signed_in = match commscraft.as_ref().and_then(|c| Some((c, c.idp.clone()?))) {
+        Some((server, idp)) => Some((oidc_sign_in(&tls, idp, a.browser_sign_in)?, server.url())),
+        None => None,
+    };
+    if signed_in.is_none() && (a.user.is_empty() || a.domain.is_empty()) {
+        return Err(USAGE.into());
+    }
+    let password = match signed_in {
+        Some(_) => Password::new(String::new()),
+        None => read_password()?,
+    };
+    let headers = |p: &commscraft_client::signin::Provider,
+                   t: &commscraft_oidc::token::Tokens,
+                   url: &str| {
+        commscraft_oidc::handshake_headers(&p.key, &t.access, url, commscraft_client::signin::now())
+            .map(Vec::from)
+            .map_err(|e| e.to_string())
+    };
     let timeout = Duration::from_secs(10);
     let mut conn = None;
     for (host, port) in &targets {
-        let attempt = match &websocket {
-            Some(path) => {
+        let attempt = match (&websocket, &signed_in) {
+            (Some(path), Some(((p, t), url))) => {
+                eprintln!("connecting to {host}:{port} (secure WebSocket {path}, signed in) ...");
+                let make = || headers(p, t, url);
+                tls.connect_ws_with(host, *port, path, timeout, Some(&make))
+            }
+            (Some(path), None) => {
                 eprintln!("connecting to {host}:{port} (secure WebSocket {path}) ...");
                 tls.connect_ws(host, *port, path, timeout)
             }
-            None => {
+            (None, _) => {
                 eprintln!("connecting to {host}:{port} (TLS) ...");
                 tls.connect(host, *port, timeout)
             }
@@ -914,12 +995,15 @@ fn run(a: Args) -> Result<(), String> {
     });
     let mut reg =
         Registrar::new(cfg, password, rng).map_err(|e| format!("configuration: {e:?}"))?;
-    if let Some(k) = kerberos {
+    if signed_in.is_some() {
+        // The handshake carried the token the server accepted: no MS-SIPAE on this connection.
+        reg = reg.with_transport_binding();
+    } else if let Some(k) = kerberos {
         reg = reg.with_kerberos(k);
     }
     // Function 6: the user certificate of this account and the trust anchors of the connection.
     let tls_dsk_dir = tls_dsk_dir(&a.aor);
-    if a.tls_dsk {
+    if a.tls_dsk && signed_in.is_none() {
         match &tls_dsk_dir {
             Some(dir) => {
                 reg = reg.with_tls_dsk(Box::new(commscraft_tlsdsk::TlsDsk::new(

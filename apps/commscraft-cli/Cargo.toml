@@ -12,6 +12,7 @@ commscraft-client = { path = "../../crates/client" }
 commscraft-video-effects = { path = "../../crates/video-effects" }
 commscraft-screen-capture = { path = "../../crates/screen-capture" }
 commscraft-net = { path = "../../crates/net" }
+commscraft-oidc = { path = "../../crates/oidc" }
 commscraft-register = { path = "../../crates/register" }
 commscraft-gssapi = { path = "../../crates/gssapi" }
 commscraft-tlsdsk = { path = "../../crates/tlsdsk" }

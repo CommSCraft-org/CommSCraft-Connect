@@ -43,7 +43,15 @@ pub enum NetError {
     Io(std::io::Error),
     Sip(commscraft_sip_msg::Error),
     Closed,
+    /// The WebSocket handshake was refused with 401: the `error` of `WWW-Authenticate: DPoP`
+    /// (RFC 9449 §7.1), if any – the token or proof was not accepted.
+    Unauthorized(Option<String>),
 }
+
+/// Headers for one WebSocket handshake (`Authorization`, `DPoP`), made fresh for every attempt
+/// since a DPoP proof is good for one request only (RFC 9449 §11.1).
+pub type HandshakeHeaders<'a> =
+    &'a dyn Fn() -> Result<Vec<(&'static str, zeroize::Zeroizing<String>)>, String>;
 
 impl std::fmt::Display for NetError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -57,6 +65,8 @@ impl std::fmt::Display for NetError {
             NetError::Io(e) => write!(f, "I/O: {e}"),
             NetError::Sip(e) => write!(f, "SIP framing: {e:?}"),
             NetError::Closed => f.write_str("connection closed by peer"),
+            NetError::Unauthorized(Some(e)) => write!(f, "sign-in token refused ({e})"),
+            NetError::Unauthorized(None) => f.write_str("sign-in token required"),
         }
     }
 }
@@ -175,6 +185,19 @@ impl TlsClient {
         path: &str,
         timeout: Duration,
     ) -> Result<SipConnection, NetError> {
+        self.connect_ws_with(host, port, path, timeout, None)
+    }
+
+    /// [`Self::connect_ws`] with sign-in headers for the handshake (an access token and its DPoP
+    /// proof, SR-84).
+    pub fn connect_ws_with(
+        &self,
+        host: &str,
+        port: u16,
+        path: &str,
+        timeout: Duration,
+        headers: Option<HandshakeHeaders<'_>>,
+    ) -> Result<SipConnection, NetError> {
         let host = commscraft_url::dns_host(host).ok_or(NetError::BadHostName)?;
         if !path.starts_with('/') || path.chars().any(|c| c.is_control() || c.is_whitespace()) {
             return Err(NetError::BadHostName);
@@ -185,7 +208,7 @@ impl TlsClient {
             .collect();
         let mut last = None;
         for addr in addrs {
-            match self.connect_addr_ws(addr, &host, path, timeout) {
+            match self.connect_addr_ws_with(addr, &host, path, timeout, headers) {
                 Ok(c) => return Ok(c),
                 Err(e @ NetError::Connect(_)) => last = Some(e),
                 Err(e) => return Err(e),
@@ -202,11 +225,28 @@ impl TlsClient {
         path: &str,
         timeout: Duration,
     ) -> Result<SipConnection, NetError> {
+        self.connect_addr_ws_with(addr, server_name, path, timeout, None)
+    }
+
+    /// [`Self::connect_addr_ws`] with sign-in headers.
+    pub fn connect_addr_ws_with(
+        &self,
+        addr: SocketAddr,
+        server_name: &str,
+        path: &str,
+        timeout: Duration,
+        headers: Option<HandshakeHeaders<'_>>,
+    ) -> Result<SipConnection, NetError> {
         if !path.starts_with('/') || path.chars().any(|c| c.is_control() || c.is_whitespace()) {
             return Err(NetError::BadHostName);
         }
         let tls = self.handshake(addr, server_name, timeout)?;
-        ws_handshake(tls, server_name, addr.port(), path)
+        // The proof is made after TLS is up, so it is as fresh as it can be.
+        let extra = match headers {
+            Some(h) => h().map_err(|e| NetError::Io(std::io::Error::other(e)))?,
+            None => Vec::new(),
+        };
+        ws_handshake(tls, server_name, addr.port(), path, &extra)
     }
 
     /// A TLS connection for raw bytes (the PSOM connection of the web conferencing MCU):
@@ -260,7 +300,13 @@ impl TlsClient {
 }
 
 /// The WebSocket handshake on an established TLS connection (RFC 7118 §4.1, RFC 6455 §4).
-fn ws_handshake(tls: Tls, host: &str, port: u16, path: &str) -> Result<SipConnection, NetError> {
+fn ws_handshake(
+    tls: Tls,
+    host: &str,
+    port: u16,
+    path: &str,
+    extra: &[(&'static str, zeroize::Zeroizing<String>)],
+) -> Result<SipConnection, NetError> {
     use tungstenite::client::IntoClientRequest;
     let authority = if port == 443 {
         host.to_string()
@@ -274,6 +320,13 @@ fn ws_handshake(tls: Tls, host: &str, port: u16, path: &str) -> Result<SipConnec
         "sec-websocket-protocol",
         tungstenite::http::HeaderValue::from_static(WS_SUBPROTOCOL),
     );
+    for (name, value) in extra {
+        let mut v = tungstenite::http::HeaderValue::from_str(value)
+            .map_err(|_| NetError::Io(std::io::Error::other("sign-in header not representable")))?;
+        // Never shown in debug output of the request.
+        v.set_sensitive(true);
+        req.headers_mut().append(*name, v);
+    }
     let limit = Limits::default().max_message_len;
     let config = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(limit))
@@ -305,6 +358,21 @@ fn ws_handshake(tls: Tls, host: &str, port: u16, path: &str) -> Result<SipConnec
     })
 }
 
+/// The `error` of a `WWW-Authenticate: DPoP …` value (RFC 9449 §7.1): printable, bounded.
+fn dpop_error(v: &str) -> Option<String> {
+    let rest = v.trim().strip_prefix("DPoP")?;
+    let i = rest.find("error=\"")?;
+    let tail = rest.get(i + 7..)?;
+    let end = tail.find('"')?;
+    Some(
+        tail.get(..end)?
+            .chars()
+            .filter(char::is_ascii_graphic)
+            .take(64)
+            .collect(),
+    )
+}
+
 /// The WebSocket subprotocol for SIP (RFC 7118 §4.1).
 const WS_SUBPROTOCOL: &str = "sip";
 
@@ -313,6 +381,15 @@ fn ws_error(e: tungstenite::Error) -> NetError {
         tungstenite::Error::Io(e) => NetError::Io(e),
         tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed => {
             NetError::Closed
+        }
+        tungstenite::Error::Http(r) if r.status().as_u16() == 401 => {
+            let error = r
+                .headers()
+                .get_all("www-authenticate")
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .find_map(dpop_error);
+            NetError::Unauthorized(error)
         }
         tungstenite::Error::Http(r) => NetError::Io(std::io::Error::other(format!(
             "WebSocket handshake refused: HTTP {}",

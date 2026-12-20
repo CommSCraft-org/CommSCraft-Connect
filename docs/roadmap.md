@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (SIP over secure WebSocket to the CommsCraft server)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (sign-in at the CommsCraft server's identity provider)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](./ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -43,8 +43,10 @@ complete.
 **CommsCraft server:** besides Skype for Business Server the client works with its own server
 (a separate repository), which uses current standards where they are more secure or faster.
 The client finds it through `https://<SIP domain>/.well-known/commscraft` and signs in over SIP
-over secure WebSocket (RFC 7118); a Skype for Business deployment is reached exactly as before.
-Next on this way: sign-in through an external OpenID Connect provider, media with DTLS-SRTP and
+over secure WebSocket (RFC 7118); when the server names an OpenID Connect provider, the user signs
+in there in the system browser (command line: device grant) with DPoP-bound tokens. A Skype for
+Business deployment is reached exactly as before. Next on this way: calls kept through the token
+renewal, media with DTLS-SRTP and
 standard ICE/TURN, conferences through a selective forwarding unit with end-to-end encryption.
 The ports for Windows and macOS follow.
 

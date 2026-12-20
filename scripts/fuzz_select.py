@@ -22,6 +22,7 @@ TARGETS = {
     "rtp": "commscraft-rtp",
     "psom": "commscraft-psom",
     "video_payload": "commscraft-video-payload",
+    "oidc": "commscraft-oidc",
 }
 SHARED = ("fuzz/", ".github/workflows/fuzz.yml", "scripts/fuzz_select.py",
           "Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml")

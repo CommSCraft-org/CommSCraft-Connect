@@ -114,6 +114,8 @@ pub(crate) fn fields(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, busy: bool) 
                 t.sign_in_server_hint,
                 busy,
             );
+            ui.checkbox(&mut f.browser, t.sign_in_browser)
+                .on_hover_text(t.sign_in_browser_tip);
             ui.checkbox(&mut f.kerberos, t.sign_in_kerberos)
                 .on_hover_text(t.sign_in_kerberos_tip);
             ui.checkbox(&mut f.tls_dsk, t.sign_in_tls_dsk)
@@ -134,9 +136,10 @@ pub(crate) fn button(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, busy: bool, 
     let address_ok = normalise_address(&app.sign_in.address).is_some();
     let ok = !busy
         && address_ok
-        // A password, or a way without one: the stored certificate (TLS-DSK) or the system's
-        // Kerberos ticket.
+        // A password, or a way without one: the browser (identity provider), the stored
+        // certificate (TLS-DSK) or the system's Kerberos ticket.
         && (!app.sign_in.password.is_empty()
+            || app.sign_in.browser
             || app.sign_in.tls_dsk
             || app.sign_in.kerberos
             || app.stored_password_for.as_deref()
@@ -156,6 +159,7 @@ pub(crate) fn button(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, busy: bool, 
             kerberos: form.kerberos,
             tls_dsk: form.tls_dsk,
             remember: form.remember,
+            browser: form.browser,
             compression: form.compression,
         };
         egui::text_edit::TextEditState::default().store(ui.ctx(), pw_id);

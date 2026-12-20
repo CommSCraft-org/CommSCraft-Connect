@@ -362,6 +362,8 @@ impl Worker {
             // later loss the search starts anew, the home pool may have changed).
             let mut home: Option<(String, u16)> = None;
             let mut hops = 0u32;
+            // The identity provider sign-in (SR-84), kept across the connections of this run.
+            let mut oidc: Option<crate::oidc_signin::OidcState> = None;
             loop {
                 out.connected
                     .store(false, std::sync::atomic::Ordering::Relaxed);
@@ -373,6 +375,7 @@ impl Worker {
                     &cmd_rx,
                     &out,
                     &mut carry,
+                    &mut oidc,
                 );
                 let reached = out.connected.load(std::sync::atomic::Ordering::Relaxed);
                 let (lost, why) = match result {
@@ -382,6 +385,14 @@ impl Worker {
                     }
                     Err(Ended::Failed(why)) => (false, why),
                     Err(Ended::Lost(why)) => (true, why),
+                    Err(Ended::Renew) => {
+                        if verbose() {
+                            eprintln!("renewing the connection before the sign-in token ends");
+                        }
+                        attempt = 0;
+                        hops = 0;
+                        continue;
+                    }
                     Err(Ended::Redirected {
                         host,
                         port,
@@ -511,7 +522,13 @@ enum Ended {
         port: u16,
         in_user_domain: bool,
     },
+    /// The identity provider's token runs out soon: a new connection with fresh tokens
+    /// (SR-84), at once and without a notice.
+    Renew,
 }
+
+/// During a call the renewal waits until this many seconds before the token ends.
+const RENEW_LAST: u64 = 20;
 
 /// Redirects followed in a row at most (a loop between pools ends here).
 const MAX_REDIRECTS: u32 = 3;
@@ -589,7 +606,7 @@ fn same_organisation(contact: &str, own_domain: &str) -> bool {
     })
 }
 
-fn verbose() -> bool {
+pub(crate) fn verbose() -> bool {
     std::env::var_os("COMMSCRAFT_VERBOSE").is_some()
 }
 
@@ -1546,6 +1563,7 @@ fn run(
     cmds: &Receiver<ToWorker>,
     out: &Out,
     carry: &mut OfflineIm,
+    oidc: &mut Option<crate::oidc_signin::OidcState>,
 ) -> Result<(), Ended> {
     let fail = |s: String| Ended::Failed(s);
     let aor = form.address.clone();
@@ -1560,6 +1578,7 @@ fn run(
     let mut trust = setup::Trust::load(&aor, &[]);
     // A CommsCraft server named by the SIP domain's well-known document: SIP over WebSocket.
     let mut websocket = None;
+    let mut commscraft = None;
     let targets = if let Some(h) = home {
         // The home pool named by the signed redirect of the registrar.
         vec![h.clone()]
@@ -1576,8 +1595,10 @@ fn run(
         })
         .flatten()
     {
-        websocket = Some(t.path);
-        vec![(t.host, t.port)]
+        websocket = Some(t.target.path.clone());
+        let target = vec![(t.target.host.clone(), t.target.port)];
+        commscraft = Some(t);
+        target
     } else if form.server.trim().is_empty() {
         let mut log = |line: &str| {
             if verbose() {
@@ -1632,17 +1653,66 @@ fn run(
     if targets.is_empty() {
         return Err(fail("no SIP access point found for the domain".into()));
     }
+    // SR-84: the browser sign-in at the server's identity provider – tokens instead of a password.
+    let signed_url = if form.browser {
+        let no_idp =
+            || fail("the server names no identity provider for a sign-in in the browser".into());
+        let server = commscraft.as_ref().ok_or_else(no_idp)?;
+        let idp = server.idp.as_ref().ok_or_else(no_idp)?;
+        let signed_out = std::cell::Cell::new(false);
+        let cancelled = || {
+            while let Ok(c) = cmds.try_recv() {
+                if matches!(c, ToWorker::SignOut) {
+                    signed_out.set(true);
+                }
+            }
+            signed_out.get()
+        };
+        let mut open = |url: &str| {
+            out.notice(
+                NoticeKind::Info,
+                "Sign in in the browser window that opened (your organization's sign-in page).",
+            );
+            crate::desktop::open_browser(url)
+        };
+        let source =
+            crate::oidc_signin::ensure(&tls, &aor, idp, form.remember, oidc, &mut open, &cancelled);
+        if signed_out.get() {
+            return Ok(());
+        }
+        let source = source.map_err(|e| fail(format!("sign-in at the identity provider: {e}")))?;
+        if verbose() {
+            eprintln!("identity provider sign-in: {source:?}");
+        }
+        Some(server.url())
+    } else {
+        None
+    };
     let mut conn = None;
     let mut last = String::new();
     for (host, port) in &targets {
-        let attempt = match &websocket {
-            Some(path) => tls.connect_ws(host, *port, path, Duration::from_secs(10)),
-            None => tls.connect(host, *port, Duration::from_secs(10)),
+        let attempt = match (&websocket, oidc.as_ref(), &signed_url) {
+            (Some(path), Some(o), Some(url)) => {
+                let make = || o.headers(url);
+                tls.connect_ws_with(host, *port, path, Duration::from_secs(10), Some(&make))
+            }
+            (Some(path), _, _) => tls.connect_ws(host, *port, path, Duration::from_secs(10)),
+            (None, _, _) => tls.connect(host, *port, Duration::from_secs(10)),
         };
         match attempt {
             Ok(c) => {
                 conn = Some(c);
                 break;
+            }
+            Err(commscraft_net::NetError::Unauthorized(e)) if signed_url.is_some() => {
+                // Refused token: new ones on the next attempt (refresh or browser).
+                if let Some(o) = oidc.as_mut() {
+                    o.refused();
+                }
+                return Err(Ended::Lost(format!(
+                    "the server refused the sign-in token ({})",
+                    e.unwrap_or_else(|| "no reason".into())
+                )));
             }
             Err(e) => last = format!("{host}:{port}: {e}"),
         }
@@ -1714,11 +1784,19 @@ fn run(
     });
     let mut reg =
         Registrar::new(cfg, password, rng).map_err(|e| fail(format!("configuration: {e:?}")))?;
-    if let Some(k) = kerberos {
+    if signed_url.is_some() {
+        // The handshake carried the token the server accepted: no MS-SIPAE on this connection.
+        reg = reg.with_transport_binding();
+    } else if let Some(k) = kerberos {
         reg = reg.with_kerberos(k);
     }
+    // When to open the next connection with fresh tokens.
+    let renew_at = signed_url
+        .as_ref()
+        .and(oidc.as_ref())
+        .map(|o| (o.renew_at(), o.tokens.expires_at));
     // Function 6: the account's user certificate and the trust anchors of the connection.
-    if form.tls_dsk {
+    if form.tls_dsk && signed_url.is_none() {
         let dir = commscraft_client::tlsdsk::identity_dir(&aor)
             .ok_or_else(|| fail("no place for the TLS-DSK certificate".into()))?;
         reg = reg.with_tls_dsk(Box::new(commscraft_tlsdsk::TlsDsk::new(dir, tls.roots())));
@@ -1837,6 +1915,18 @@ fn run(
             }
             if !s.signed_in && started.elapsed() > SIGN_IN_LIMIT {
                 return Err(fail("no answer to the sign-in within 120 s".into()));
+            }
+            // SR-84: renew before the token ends – between calls; during a call as late as it
+            // still works (the server closes the connection at the token's end).
+            if let Some((at, end)) = renew_at {
+                let t = now();
+                if s.signing_out.is_none()
+                    && t >= at
+                    && (s.media.is_empty() || t.saturating_add(RENEW_LAST) >= end)
+                {
+                    s.stop_media();
+                    return Err(Ended::Renew);
+                }
             }
             if s.signing_out
                 .is_some_and(|t| t.elapsed() > Duration::from_secs(10))

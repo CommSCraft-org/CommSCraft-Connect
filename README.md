@@ -10,8 +10,8 @@ Clean-room, open-source Linux client for Skype for Business Server.
 | Servers | Skype for Business Server 2015, 2019, Subscription Edition; Lync Server 2013 |
 | Platform | Linux, Wayland |
 | Language | Rust |
-| Crates | 60 + 2 apps (`commscraft`, `commscraft-cli`) |
-| Tests | 1071 |
+| Crates | 61 + 2 apps (`commscraft`, `commscraft-cli`) |
+| Tests | 1095 |
 | Parity with the Windows client | 100 % ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
 | Sources | Microsoft Open Specifications, IETF RFCs, ITU-T Recommendations |
 | Conventions | [storytold Crafting Apps](https://github.com/storytold) |
@@ -42,7 +42,7 @@ More: [`docs/ui/README.md`](docs/ui/README.md#screenshots-of-the-build).
 
 | Area | Functions |
 |---|---|
-| Sign-in | Autodiscover (HTTPS only), DNS SRV, a CommsCraft server found through `/.well-known/commscraft` with SIP over secure WebSocket (RFC 7118), TLS 1.2/1.3 with hybrid post-quantum key exchange (ML-KEM) where the server offers it, NTLM, Kerberos, TLS-DSK with user certificate, MS-SIPAE signing, registration with GRUU, home-pool redirect, keep-alive, in-band provisioning, sign-out |
+| Sign-in | Autodiscover (HTTPS only), DNS SRV, a CommsCraft server found through `/.well-known/commscraft` with SIP over secure WebSocket (RFC 7118) and sign-in at its OpenID Connect identity provider (system browser with PKCE, device grant on the command line, DPoP-bound tokens), TLS 1.2/1.3 with hybrid post-quantum key exchange (ML-KEM) where the server offers it, NTLM, Kerberos, TLS-DSK with user certificate, MS-SIPAE signing, registration with GRUU, home-pool redirect, keep-alive, in-band provisioning, sign-out |
 | Presence, contacts | own state, contacts' presence, contact list (server or Exchange), privacy relationships, blocking, address book search, distribution lists, offline address book, photos (directory, Exchange), managed people and delegates, "Mobile", "Video capable" |
 | Instant messaging | 1:1 with typing indicator, group conversations, invitations, delivery reports, messages to signed-out colleagues as missed messages (Exchange), persistent chat rooms, file transfer 1:1 |
 | Audio calls | G.722, G.711 (Skype for Business), Opus between CommSCraft clients, SRTP, ICE, MS-TURN relay (UDP IPv4/IPv6, TCP 443), DTMF, mute, hold, music on hold, early media, call admission control, ALSA/PipeWire |

@@ -70,3 +70,62 @@ pub fn forget(account: &str) -> Result<(), String> {
             .map_err(|e| e.to_string())
     })
 }
+
+/// The sign-in at an identity provider (SR-84), when the user asked to remember it: refresh
+/// token and device key as one secret (`commscraft_oidc::stored`), in an item of its own
+/// (attribute `oidc=<address>` instead of `account`, so it is never taken for a password).
+fn oidc_attributes(account: &str) -> [(&'static str, &str); 2] {
+    [("application", APPLICATION), ("oidc", account)]
+}
+
+/// Stores (or replaces) the identity provider sign-in of an address.
+pub fn store_oidc(account: &str, secret: &str) -> Result<(), String> {
+    block(async {
+        let k = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
+        k.unlock().await.map_err(|e| e.to_string())?;
+        k.create_item(
+            &format!("CommSCraft sign-in: {account}"),
+            &oidc_attributes(account),
+            oo7::Secret::text(secret),
+            true,
+        )
+        .await
+        .map_err(|e| e.to_string())
+    })
+}
+
+/// The stored identity provider sign-in of an address, if there is one.
+pub fn load_oidc(account: &str) -> Option<Zeroizing<String>> {
+    block(async {
+        let k = oo7::Keyring::new().await.ok()?;
+        let items = k.search_items(&oidc_attributes(account)).await.ok()?;
+        let item = items.first()?;
+        let _ = item.unlock().await;
+        let secret = item.secret().await.ok()?;
+        let text = std::str::from_utf8(secret.as_bytes()).ok()?;
+        Some(Zeroizing::new(text.to_string()))
+    })
+}
+
+/// Whether an identity provider sign-in is stored for an address (no secret is read).
+pub fn has_oidc(account: &str) -> bool {
+    block(async {
+        match oo7::Keyring::new().await {
+            Ok(k) => k
+                .search_items(&oidc_attributes(account))
+                .await
+                .is_ok_and(|i| !i.is_empty()),
+            Err(_) => false,
+        }
+    })
+}
+
+/// Removes the stored identity provider sign-in of an address.
+pub fn forget_oidc(account: &str) -> Result<(), String> {
+    block(async {
+        let k = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
+        k.delete(&oidc_attributes(account))
+            .await
+            .map_err(|e| e.to_string())
+    })
+}

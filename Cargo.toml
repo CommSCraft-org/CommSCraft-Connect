@@ -59,6 +59,7 @@ members = [
     "crates/call-media",
     "crates/url",
     "crates/discovery",
+    "crates/oidc",
     "crates/net",
     "crates/client",
     "crates/ui",

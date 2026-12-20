@@ -25,6 +25,7 @@ pub mod rdp_call;
 pub mod rdp_share_call;
 pub mod recording;
 pub mod setup;
+pub mod signin;
 pub mod tlsdsk;
 pub mod transcript;
 pub mod transfer;
