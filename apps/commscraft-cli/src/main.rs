@@ -946,6 +946,10 @@ fn run(a: Args) -> Result<(), String> {
                 );
                 conn = Some(c);
                 reached_at = Some((host.clone(), *port));
+                // SR-84: the server's address book services take the same token.
+                if let Some(((p, t), _)) = &signed_in {
+                    commscraft_client::web_token::set(&t.access, &p.key, &a.aor);
+                }
                 break;
             }
             Err(e) => eprintln!("  {e}"),
@@ -1037,6 +1041,7 @@ fn run(a: Args) -> Result<(), String> {
                 path,
                 target,
                 template: reg_template,
+                aor: a.aor.clone(),
             }),
             _ => None,
         };
@@ -1527,6 +1532,8 @@ struct Renewal {
     path: String,
     target: (String, u16),
     template: Config,
+    /// The signed-in address (its domain gets the token for the web services).
+    aor: String,
 }
 
 impl Renewal {
@@ -1571,6 +1578,7 @@ impl Renewal {
         )?;
         let issued = now();
         self.next = commscraft_oidc::renew_at(issued, tokens.expires_at, issued);
+        commscraft_client::web_token::set(&tokens.access, &self.provider.key, &self.aor);
         self.tokens = tokens;
         Ok(moved)
     }

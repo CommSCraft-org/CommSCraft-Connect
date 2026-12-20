@@ -34,4 +34,5 @@ pub mod video_call;
 pub mod video_split;
 pub mod video_window;
 pub mod voice;
+pub mod web_token;
 pub mod xdg;

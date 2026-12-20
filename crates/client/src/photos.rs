@@ -35,6 +35,15 @@ pub fn auth_get(
     ntlm: &mut HttpNtlm<'_>,
     kerberos: Option<&mut HttpKerberos<'_>>,
 ) -> Result<commscraft_net::http::HttpResponse, String> {
+    // SR-84: signed in with a token of the server's identity provider, its services take it.
+    let mut with_token = |extra: &[(&str, &str)],
+                          auth: &mut commscraft_net::http::Authorize<'_>| {
+        let all: Vec<(&str, &str)> = headers.iter().chain(extra).copied().collect();
+        commscraft_net::http::get_with_auth(tls, url, &all, user_agent, timeout, limit, auth)
+    };
+    if let Some(r) = crate::web_token::send_with("GET", url, &mut with_token) {
+        return r;
+    }
     let mut send = |auth: &mut commscraft_net::http::Authorize<'_>| {
         commscraft_net::http::get_with_auth(tls, url, headers, user_agent, timeout, limit, auth)
     };
