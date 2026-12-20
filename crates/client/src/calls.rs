@@ -161,6 +161,10 @@ fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<c
 /// not get through): set once by the application.
 pub static TCP_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// DTLS-SRTP for audio calls (SR-85): set at sign-in when the CommsCraft server announces it in
+/// `/.well-known/commscraft`; never at a Skype for Business Server.
+pub static DTLS_SRTP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn spawn(
     id: u32,
     local_ip: IpAddr,
@@ -201,6 +205,14 @@ fn run(
     drop(relay);
     if let Some(cfg) = bwm {
         media.enable_bandwidth_management(cfg);
+    }
+    if DTLS_SRTP.load(Ordering::Relaxed) {
+        // Without a certificate the call keeps SDES (the offer simply has no fingerprint).
+        if let Err(e) = media.enable_dtls() {
+            if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                eprintln!("DTLS-SRTP unavailable: {e}");
+            }
+        }
     }
     media.send_initial(first);
     while !media.gathered(now_ms()) {

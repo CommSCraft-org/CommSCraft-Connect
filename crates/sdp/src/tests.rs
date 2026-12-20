@@ -52,6 +52,7 @@ a=fmtp:101 0-16\r
 
 fn local() -> Local {
     Local {
+        dtls: None,
         address: "192.0.2.5".parse().unwrap(),
         rtp_port: 40000,
         rtcp_port: 40001,
@@ -1443,4 +1444,102 @@ fn ipv6_candidates_use_the_extension_attribute() {
     );
     let s = parse(bad.as_bytes()).unwrap();
     assert_eq!(ice_of(&s.media[0]).unwrap().candidates.len(), 1);
+}
+
+/// SR-85: DTLS-SRTP between CommSCraft clients – the offer carries fingerprint and actpass
+/// beside the SDES key; a DTLS answerer answers active with its fingerprint and no key; a peer
+/// without DTLS keeps SDES; broken or contradictory attributes are refused.
+#[test]
+fn dtls_srtp_offer_and_answer() {
+    let fp_a = Fingerprint([0xab; 32]);
+    let fp_b = Fingerprint([0x01; 32]);
+    let mut caller = local();
+    caller.dtls = Some(Dtls {
+        fingerprint: fp_a,
+        setup: Setup::Active,
+    });
+    let o = offer(&caller, Encryption::Required);
+    assert!(o.contains(&format!("a=fingerprint:{}\r\n", fp_a.attribute())));
+    assert!(o.contains("a=setup:actpass\r\n"));
+    assert!(o.contains("a=crypto:1 "));
+    assert!(!offer(&caller, Encryption::Off).contains("a=fingerprint"));
+    // The callee with DTLS: active, its fingerprint, no key.
+    let mut callee = local();
+    callee.dtls = Some(Dtls {
+        fingerprint: fp_b,
+        setup: Setup::Passive,
+    });
+    let (ans, n) = answer(
+        o.as_bytes(),
+        &callee,
+        Key::new(9, [3; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(ans.contains("a=setup:active\r\n"));
+    assert!(ans.contains(&format!("a=fingerprint:{}\r\n", fp_b.attribute())));
+    assert!(!ans.contains("a=crypto"));
+    assert!(ans.contains(" RTP/SAVP "));
+    assert_eq!(n.remote_key, None);
+    assert_eq!(
+        n.dtls,
+        Some(Dtls {
+            fingerprint: fp_a,
+            setup: Setup::ActPass
+        })
+    );
+    // The caller reads it.
+    let back = answer_to_offer(ans.as_bytes(), caller.key.as_ref(), Encryption::Required).unwrap();
+    assert_eq!(back.remote_key, None);
+    assert_eq!(
+        back.dtls,
+        Some(Dtls {
+            fingerprint: fp_b,
+            setup: Setup::Active
+        })
+    );
+    // A callee without DTLS answers with SDES as before; the caller takes the key.
+    let (sdes, n) = answer(
+        o.as_bytes(),
+        &local(),
+        Key::new(9, [3; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(!sdes.contains("a=fingerprint"));
+    assert!(n.remote_key.is_some() && n.dtls.is_none());
+    let back = answer_to_offer(sdes.as_bytes(), caller.key.as_ref(), Encryption::Required).unwrap();
+    assert!(back.remote_key.is_some() && back.dtls.is_none());
+    // An offer without DTLS gets no fingerprint from a DTLS callee.
+    let (plain, n) = answer(
+        offer(&local(), Encryption::Required).as_bytes(),
+        &callee,
+        Key::new(9, [3; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(!plain.contains("a=fingerprint") && n.dtls.is_none());
+    // An answer may not say actpass.
+    let bad = ans.replace("a=setup:active", "a=setup:actpass");
+    assert!(answer_to_offer(bad.as_bytes(), caller.key.as_ref(), Encryption::Required).is_err());
+}
+
+#[test]
+fn fingerprints_parse_strictly() {
+    let fp = Fingerprint([0x5a; 32]);
+    assert_eq!(Fingerprint::parse(&fp.attribute()), Some(fp));
+    assert_eq!(
+        Fingerprint::parse(&fp.attribute().replace("sha-256", "SHA-256")),
+        Some(fp)
+    );
+    assert_eq!(
+        Fingerprint::parse(&fp.attribute().replace("sha-256", "sha-1")),
+        None
+    );
+    let short = fp.attribute();
+    assert_eq!(Fingerprint::parse(&short[..short.len() - 3]), None);
+    assert_eq!(Fingerprint::parse(&format!("{short}:00")), None);
+    assert_eq!(Fingerprint::parse(&short.replacen("5A", "5", 1)), None);
+    assert_eq!(Fingerprint::parse(&short.replacen("5A", "ZZ", 1)), None);
+    assert_eq!(Fingerprint::parse("sha-256"), None);
 }

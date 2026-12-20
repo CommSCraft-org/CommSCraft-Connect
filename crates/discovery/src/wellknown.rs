@@ -141,6 +141,18 @@ pub fn parse_auth(body: &[u8]) -> Option<IdentityProvider> {
     })
 }
 
+/// Reads `media.dtls_srtp` from the same document (SR-85): the server lets its clients key
+/// SRTP between each other with DTLS-SRTP. Anything but `true` (or an unusable document): no.
+pub fn parse_dtls_srtp(body: &[u8]) -> bool {
+    if body.len() > MAX_BODY {
+        return false;
+    }
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|d| d.get("media")?.get("dtls_srtp")?.as_bool())
+        == Some(true)
+}
+
 /// `wss://host[:port]/path` ([RFC 6455] §3): DNS host name only (no IP literal, no user info),
 /// a path without query, fragment, spaces or control characters.
 ///
@@ -285,6 +297,26 @@ mod tests {
         assert_eq!(a(r#"{"issuer":"https://i.test","dpop":true}"#), None);
         assert_eq!(parse_auth(br#"{"version":1}"#), None);
         assert_eq!(parse_auth(&vec![b' '; MAX_BODY + 1]), None);
+    }
+
+    /// SR-85: DTLS-SRTP only when the server says exactly `true`.
+    #[test]
+    fn dtls_srtp_only_when_announced() {
+        assert!(parse_dtls_srtp(
+            br#"{"version":1,"media":{"dtls_srtp":true}}"#
+        ));
+        for no in [
+            &br#"{"version":1}"#[..],
+            br#"{"media":{"dtls_srtp":false}}"#,
+            br#"{"media":{"dtls_srtp":"true"}}"#,
+            br#"{"media":true}"#,
+            b"not json",
+        ] {
+            assert!(!parse_dtls_srtp(no));
+        }
+        let mut big = br#"{"media":{"dtls_srtp":true}}"#.to_vec();
+        big.resize(MAX_BODY + 1, b' ');
+        assert!(!parse_dtls_srtp(&big));
     }
 
     #[test]

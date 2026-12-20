@@ -2,8 +2,9 @@
 //!
 //! Evidence: `docs/protocol/evidence/15-srtp-ssrtp-media-encryption.md` (SR-01 … SR-07,
 //! SS-01 … SS-06, K-SR-1) and `docs/protocol/evidence/38-ietf-foundations-and-archive-sources.md`
-//! (IE-09). Only AES-CM-128 with HMAC-SHA1-80 and key derivation rate 0 are supported, which is
-//! the single suite MS-SDPEXT allows (SD-10).
+//! (IE-09). With SDES keys only AES-CM-128 with HMAC-SHA1-80 and key derivation rate 0 are
+//! supported, the single suite MS-SDPEXT allows (SD-10); keys from DTLS-SRTP may also use
+//! AES-GCM ([`gcm`], RFC 7714).
 
 use aes::cipher::BlockCipherEncrypt;
 use aes::Aes128;
@@ -208,7 +209,9 @@ pub fn ssrtp_protect(
 }
 
 mod context;
+pub mod gcm;
 pub use context::{Context, MAX_STREAMS, REPLAY_WINDOW};
+pub use gcm::AeadSuite;
 
 #[cfg(test)]
 mod tests;

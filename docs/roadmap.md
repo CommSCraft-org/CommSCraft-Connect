@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (address book with the sign-in token)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (DTLS-SRTP between CommSCraft clients)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](./ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -47,8 +47,9 @@ over secure WebSocket (RFC 7118); when the server names an OpenID Connect provid
 in there in the system browser (command line: device grant) with DPoP-bound tokens. A Skype for
 Business deployment is reached exactly as before. Before a token ends, a new
 connection with fresh tokens takes the registration over and running calls go on; the address
-book search and files use the same token. Next on this
-way: media with DTLS-SRTP and standard ICE/TURN, conferences through a selective forwarding unit with end-to-end encryption.
+book search and files use the same token. Calls between CommSCraft clients at a server that
+announces it are keyed with DTLS-SRTP (AES-GCM SRTP) on the media path, so the keys never pass
+through SIP. Next on this way: standard ICE/TURN, conferences through a selective forwarding unit with end-to-end encryption.
 The ports for Windows and macOS follow.
 
 ## Milestones

@@ -10,6 +10,7 @@ fn now_ms() -> u64 {
 fn negotiated_from(other: &CallMedia) -> sdp::Negotiated {
     let d = other.local_description();
     sdp::Negotiated {
+        dtls: None,
         codec: sdp::Codec::G722,
         payload_type: 9,
         dtmf_payload_type: Some(101),
@@ -1154,4 +1155,67 @@ fn host_sockets_stay_in_the_port_range() {
         assert!((range.0..=range.1).contains(&p), "{p} in {range:?}");
     }
     assert!(CallMedia::prepare_video_in(ip, None, range, now_ms()).is_err());
+}
+
+/// SR-85: two CommSCraft call halves with DTLS-SRTP over loopback: the SDP offer and answer
+/// carry the fingerprints, ICE selects the pairs, the DTLS handshake on the RTP path gives the
+/// keys and encrypted audio flows; nothing is sent before. A peer that picks DTLS we did not
+/// offer is refused.
+#[test]
+fn loopback_dtls_srtp() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let t0 = now_ms();
+    let (mut a, _) = CallMedia::prepare(ip, None, t0).unwrap();
+    let (mut b, _) = CallMedia::prepare(ip, None, t0).unwrap();
+    a.enable_dtls().unwrap();
+    b.enable_dtls().unwrap();
+    // The real offer/answer.
+    let offer = sdp::offer(&a.local_description(), sdp::Encryption::Required);
+    assert!(offer.contains("a=fingerprint:sha-256 ") && offer.contains("a=setup:actpass"));
+    let (answer, nb) = sdp::answer(
+        offer.as_bytes(),
+        &b.local_description(),
+        b.key().clone(),
+        sdp::Encryption::Required,
+    )
+    .unwrap();
+    assert!(answer.contains("a=setup:active") && !answer.contains("a=crypto"));
+    let na =
+        sdp::answer_to_offer(answer.as_bytes(), Some(a.key()), sdp::Encryption::Required).unwrap();
+    assert!(na.remote_key.is_none() && na.dtls.is_some());
+    // Without our offer the answer is refused.
+    let (mut c, _) = CallMedia::prepare(ip, None, t0).unwrap();
+    assert!(c.start(&na, true, "c@test", t0).is_err());
+
+    a.start(&na, true, "a@test", t0).unwrap();
+    b.start(&nb, false, "b@test", t0).unwrap();
+    let frame: Vec<i16> = (0..320)
+        .map(|i| {
+            (8000.0 * (2.0 * std::f64::consts::PI * 1020.0 * f64::from(i) / 16000.0).sin()) as i16
+        })
+        .collect();
+    let deadline = t0 + 15_000;
+    let mut energy = 0f64;
+    let mut failures = Vec::new();
+    while energy < 1e9 && now_ms() < deadline {
+        let now = now_ms();
+        a.send_frame(&frame, now);
+        for e in a.poll(now).into_iter().chain(b.poll(now)) {
+            if let Event::Failed(f) = e {
+                failures.push(f);
+            }
+        }
+        energy += b
+            .playout()
+            .iter()
+            .map(|&s| f64::from(s).powi(2))
+            .sum::<f64>();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+    assert!(energy > 1e9, "encrypted audio arrived: {energy}");
+    assert!(a.quality().is_none_or(|q| q.encrypted));
+    assert!(b.dtls.as_ref().is_some_and(dtls::Session::keyed));
+    a.stop(now_ms());
+    b.stop(now_ms());
 }

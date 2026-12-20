@@ -1090,8 +1090,12 @@ impl<R: Random> Engine<R> {
             )
         });
         match sdp::video::answer_with_video(&offer, &local, key, video, c.policy) {
-            // SD-13: the peer must keep its key as well.
-            Ok((body, n, nv)) if c.policy == sdp::Encryption::Off || n.remote_key.is_some() => {
+            // SD-13: the peer must keep its key as well (or its DTLS-SRTP association, SR-85).
+            Ok((body, n, nv))
+                if c.policy == sdp::Encryption::Off
+                    || n.remote_key.is_some()
+                    || n.dtls.is_some() =>
+            {
                 let mut ok = response_to(req, 200, "OK");
                 ok.push_header("Contact", &format!("<{}>", self.gruu));
                 ok.push_header("Content-Type", "application/sdp");

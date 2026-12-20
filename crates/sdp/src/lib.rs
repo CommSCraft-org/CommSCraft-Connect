@@ -504,6 +504,108 @@ fn ice_of(m: &Media) -> Option<Ice> {
     })
 }
 
+// ----- DTLS-SRTP (a=fingerprint, a=setup; SR-85) -----------------------------------------------
+
+/// The SHA-256 fingerprint of a DTLS certificate ([RFC 8122] §5: `a=fingerprint:sha-256 AB:…`).
+/// SHA-256 only (RFC 8122 §5: SHA-1 must not be used for new uses; inference: one hash keeps
+/// the check simple).
+///
+/// [RFC 8122]: https://www.rfc-editor.org/rfc/rfc8122
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fingerprint(pub [u8; 32]);
+
+impl Fingerprint {
+    pub fn attribute(&self) -> String {
+        let hex: Vec<String> = self.0.iter().map(|b| format!("{b:02X}")).collect();
+        format!("sha-256 {}", hex.join(":"))
+    }
+
+    /// `sha-256` (case-insensitive, RFC 8122 §5) and 32 colon-separated hex octets.
+    pub fn parse(v: &str) -> Option<Self> {
+        let (hash, value) = v.trim().split_once(' ')?;
+        if !hash.eq_ignore_ascii_case("sha-256") {
+            return None;
+        }
+        let mut out = [0u8; 32];
+        let mut n = 0;
+        for part in value.trim().split(':') {
+            if part.len() != 2 || n >= 32 {
+                return None;
+            }
+            *out.get_mut(n)? = u8::from_str_radix(part, 16).ok()?;
+            n += 1;
+        }
+        (n == 32).then_some(Self(out))
+    }
+}
+
+/// Who opens the DTLS association ([RFC 8842] §5.1, RFC 4145 §4).
+///
+/// [RFC 8842]: https://www.rfc-editor.org/rfc/rfc8842
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setup {
+    /// Offer: either (RFC 8842 §5.1: the offerer MUST use `actpass`).
+    ActPass,
+    /// We send the ClientHello (the answerer's default, RFC 8842 §5.1).
+    Active,
+    /// We wait for it.
+    Passive,
+}
+
+impl Setup {
+    fn as_str(self) -> &'static str {
+        match self {
+            Setup::ActPass => "actpass",
+            Setup::Active => "active",
+            Setup::Passive => "passive",
+        }
+    }
+
+    fn parse(v: &str) -> Option<Self> {
+        match v.trim() {
+            "actpass" => Some(Setup::ActPass),
+            "active" => Some(Setup::Active),
+            "passive" => Some(Setup::Passive),
+            _ => None,
+        }
+    }
+}
+
+/// Our or the peer's DTLS parameters of a media description.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dtls {
+    pub fingerprint: Fingerprint,
+    pub setup: Setup,
+}
+
+/// The DTLS parameters of a media description (media level first, then session level, RFC 8122
+/// §5); several fingerprints or none usable: none.
+fn dtls_of(s: &Session, m: &Media) -> Option<Dtls> {
+    let fps: Vec<&str> = m
+        .attrs("fingerprint")
+        .chain(
+            s.attributes
+                .iter()
+                .filter(|(n, _)| n == "fingerprint")
+                .map(|(_, v)| v.as_str()),
+        )
+        .take(4)
+        .collect();
+    let fingerprint = fps.iter().find_map(|v| Fingerprint::parse(v))?;
+    let setup = m
+        .attr("setup")
+        .or_else(|| {
+            s.attributes
+                .iter()
+                .find(|(n, _)| n == "setup")
+                .map(|(_, v)| v.as_str())
+        })
+        .and_then(Setup::parse)
+        // RFC 8842 §5.1 (by RFC 4145 §4): no setup attribute means active.
+        .unwrap_or(Setup::Active);
+    Some(Dtls { fingerprint, setup })
+}
+
 // ----- offer / answer ---------------------------------------------------------------------------
 
 /// Encryption policy (SD-11, SD-14; provisioned `ucPC2PCAVEncryption`).
@@ -538,6 +640,10 @@ pub struct Local {
     pub music_on_hold: bool,
     /// We can code Opus: offers list it first, answers take it when the offer has it.
     pub opus: bool,
+    /// DTLS-SRTP (SR-85): our certificate's fingerprint, offered beside the SDES key to a peer
+    /// at a CommsCraft server; an answer takes it when the offer has it and then carries no
+    /// key. The setup role is set by offer (`actpass`) and answer (`active`/`passive`).
+    pub dtls: Option<Dtls>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -658,6 +764,13 @@ fn audio_section(
     let mut s = format!("m=audio {} {proto} {}\r\n", local.rtp_port, fmts.join(" "));
     transport_attributes(local, &mut s);
     s.push_str("a=label:main-audio\r\n");
+    if let Some(d) = &local.dtls {
+        s.push_str(&format!(
+            "a=fingerprint:{}\r\na=setup:{}\r\n",
+            d.fingerprint.attribute(),
+            d.setup.as_str()
+        ));
+    }
     if let Some(k) = &local.key {
         s.push_str(&format!("a=crypto:{}\r\n", k.attribute()));
         if local.ssrtp {
@@ -699,6 +812,15 @@ pub fn offer(local: &Local, policy: Encryption) -> String {
     let mut l = local.clone();
     if policy == Encryption::Off {
         l.key = None;
+        l.dtls = None;
+    }
+    // RFC 8842 §5.1: an offer says actpass.
+    if let Some(d) = l.dtls.as_mut() {
+        d.setup = Setup::ActPass;
+    }
+    if l.dtls.is_some() && l.key.is_none() {
+        // DTLS goes with SRTP only.
+        l.dtls = None;
     }
     // Opus first when we can code it; the SfB codecs follow unchanged, so an SfB peer (which
     // ignores what it does not know, RFC 3264 §6) answers as before.
@@ -744,6 +866,9 @@ pub struct Negotiated {
     /// The peer (an MCU) sends SSRTP with `remote_key` (answer with server SSRTP, SD-12); we
     /// still send SRTP.
     pub ssrtp: bool,
+    /// DTLS-SRTP was negotiated (SR-85): the peer's fingerprint and setup; `remote_key` is
+    /// `None` and the SRTP keys come from the DTLS handshake – nothing is sent before them.
+    pub dtls: Option<Dtls>,
 }
 
 /// `a=cryptoscale:<tag> server <suite> <key-params>`: the server flavor's key (SD-12).
@@ -821,7 +946,16 @@ pub fn answer_to_offer(
     let m = audio(&s)?;
     let secure = is_savp(&m.proto);
     let mut ssrtp = false;
-    let remote_key = if secure {
+    // SR-85: an answer with a fingerprint and without a key of ours takes DTLS-SRTP; the media
+    // layer refuses it unless we offered DTLS (fail closed).
+    let dtls = dtls_of(&s, m).filter(|_| secure);
+    let ours_answered = our_key.is_some_and(|o| keys_of(m).iter().any(|k| k.tag == o.tag));
+    let remote_key = if dtls.is_some() && !ours_answered {
+        if dtls.is_some_and(|d| d.setup == Setup::ActPass) {
+            return Err(Error::Crypto("an answer may not say actpass"));
+        }
+        None
+    } else if secure {
         let ours = our_key.ok_or(Error::Crypto("SAVP answer without our offer of a key"))?;
         // The answer echoes the tag of the accepted crypto line (§4.3.1.3); an MCU may instead
         // answer our cryptoscale offer (tag + 1) with server SSRTP (SD-12). SRTP wins if both.
@@ -873,6 +1007,7 @@ pub fn answer_to_offer(
         direction: Direction::of(m),
         music_on_hold: music_on_hold(m),
         ssrtp,
+        dtls: dtls.filter(|_| !ours_answered),
     })
 }
 
@@ -902,6 +1037,16 @@ fn answer_audio(
     // A re-INVITE over a TCP pair carries TCP/RTP/SAVP (§3.1.5.9); the answer keeps it.
     let tcp = m.proto.to_ascii_uppercase().starts_with("TCP/");
     let offered = keys_of(m).into_iter().next();
+    // SR-85: an offer with a fingerprint and our own DTLS: answer with DTLS and no key; the
+    // offerer's actpass makes us active (RFC 8842 §5.1).
+    let their_dtls = dtls_of(&s, m).filter(|_| policy != Encryption::Off);
+    if let (Some(theirs), Some(mine)) = (their_dtls, local.dtls) {
+        let setup = match theirs.setup {
+            Setup::ActPass | Setup::Passive => Setup::Active,
+            Setup::Active => Setup::Passive,
+        };
+        return answer_audio_dtls(&s, m, local, Dtls { setup, ..mine }, theirs, tcp);
+    }
     let (proto, ours, remote_key) = match (offered, policy) {
         (Some(k), Encryption::Required | Encryption::Optional { .. }) => {
             let mut mine = fresh_key;
@@ -941,6 +1086,7 @@ fn answer_audio(
     let (rtp, rtcp) = endpoints(&s, m)?;
     let mut l = local.clone();
     l.key = ours;
+    l.dtls = None;
     // An answer names one encryption (§3.1.5.2.1): no cryptoscale offer of our own here.
     l.ssrtp = false;
     // Answer with the direction that matches the offer (RFC 3264 §6.1).
@@ -967,6 +1113,59 @@ fn answer_audio(
             direction: remote_direction,
             music_on_hold: music_on_hold(m),
             ssrtp: false,
+            dtls: None,
+        },
+    ))
+}
+
+/// The audio answer with DTLS-SRTP (SR-85): our fingerprint and setup, no key, SRTP profile.
+fn answer_audio_dtls(
+    s: &Session,
+    m: &Media,
+    local: &Local,
+    mine: Dtls,
+    theirs: Dtls,
+    tcp: bool,
+) -> Result<(String, Negotiated), Error> {
+    let codecs: Vec<(Codec, u8)> = m
+        .formats
+        .iter()
+        .filter_map(|&pt| codec_of(m, pt).map(|c| (c, pt)))
+        .filter(|(c, _)| *c != Codec::Opus || local.opus)
+        .collect();
+    let (codec, pt) = *codecs.first().ok_or(Error::NoAudio)?;
+    let dtmf = dtmf_pt(m, codec);
+    let red = red_pt(m).filter(|_| codec.clock_rate() == 8000);
+    let (rtp, rtcp) = endpoints(s, m)?;
+    let mut l = local.clone();
+    l.key = None;
+    l.ssrtp = false;
+    l.dtls = Some(mine);
+    let remote_direction = Direction::of(m);
+    l.direction = match remote_direction {
+        Direction::SendOnly => Direction::RecvOnly,
+        Direction::RecvOnly => Direction::SendOnly,
+        Direction::Inactive => Direction::Inactive,
+        Direction::SendRecv => local.direction,
+    };
+    let dtmf_list: Vec<(u8, u32)> = dtmf.map(|d| (d, codec.clock_rate())).into_iter().collect();
+    let proto = if tcp { "TCP/RTP/SAVP" } else { "RTP/SAVP" };
+    let sdp = write(&l, proto, &codecs, red, &dtmf_list);
+    Ok((
+        sdp,
+        Negotiated {
+            codec,
+            payload_type: pt,
+            dtmf_payload_type: dtmf,
+            red_payload_type: red,
+            remote_rtp: rtp,
+            remote_rtcp: rtcp,
+            remote_key: None,
+            remote_ice: ice_of(m),
+            direction: remote_direction,
+            music_on_hold: music_on_hold(m),
+            ssrtp: false,
+            dtls: Some(theirs),
         },
     ))
 }

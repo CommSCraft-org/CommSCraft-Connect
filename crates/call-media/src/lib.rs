@@ -30,6 +30,7 @@ use commscraft_turn as turn;
 use commscraft_turn_bwm as turn_bwm;
 
 mod bwm;
+pub mod dtls;
 pub use bwm::{audio_amount, video_amount, BwmConfig};
 
 const MAX_DATAGRAM: usize = 1500;
@@ -273,6 +274,9 @@ pub struct CallMedia {
     /// the early one).
     remote_ice: Option<sdp::Ice>,
     remote_key: Option<sdp::Key>,
+    /// DTLS-SRTP (SR-85): our certificate, when offered, and the call's association.
+    dtls_identity: Option<dtls::Identity>,
+    dtls: Option<dtls::Session>,
     /// Remote TCP-passive candidates (to know our role on a TCP relay connection).
     remote_passive: Vec<SocketAddr>,
     /// We put the call on hold (MS-SDPEXT §3.1.5.23).
@@ -571,6 +575,8 @@ impl CallMedia {
             remote_passive: Vec::new(),
             remote_ice: None,
             remote_key: None,
+            dtls_identity: None,
+            dtls: None,
             local_hold: false,
             hold_music: false,
             remote_direction: sdp::Direction::SendRecv,
@@ -847,6 +853,11 @@ impl CallMedia {
         };
         let rtp = default(1).unwrap_or_else(|| SocketAddr::new(self.local_ip, 9));
         sdp::Local {
+            // DTLS-SRTP (SR-85): the setup role is set by the offer (actpass) or the answer.
+            dtls: self.dtls_identity.as_ref().map(|i| sdp::Dtls {
+                fingerprint: i.fingerprint,
+                setup: sdp::Setup::ActPass,
+            }),
             address: rtp.ip(),
             rtp_port: rtp.port(),
             rtcp_port: default(2).map_or(rtp.port().saturating_add(1), |a| a.port()),
@@ -959,6 +970,83 @@ impl CallMedia {
         &self.key
     }
 
+    /// Offer and accept DTLS-SRTP (SR-85; only towards CommsCraft servers that announce it):
+    /// a fresh certificate whose fingerprint goes into our descriptions beside the SDES key.
+    pub fn enable_dtls(&mut self) -> Result<(), String> {
+        self.dtls_identity = Some(dtls::Identity::new()?);
+        Ok(())
+    }
+
+    /// Starts the DTLS association when the answer or offer chose DTLS-SRTP; refuses one we
+    /// did not offer (fail closed).
+    fn start_dtls(&mut self, n: &sdp::Negotiated, now: u64) -> Result<(), String> {
+        self.dtls = None;
+        let Some(theirs) = n.dtls else {
+            return Ok(());
+        };
+        let id = self
+            .dtls_identity
+            .as_ref()
+            .ok_or("the peer chose DTLS-SRTP, which we did not offer")?;
+        // RFC 8842 §5.1: the peer's active makes us passive; actpass (its offer) or passive makes
+        // us the client.
+        let active = theirs.setup != sdp::Setup::Active;
+        self.dtls = Some(dtls::Session::new(id, active, theirs.fingerprint, now)?);
+        Ok(())
+    }
+
+    /// The DTLS association: retransmissions, records on the RTP path, keys into the audio
+    /// core, a failed handshake ends the call.
+    fn drive_dtls(&mut self, now: u64, events: &mut Vec<Event>) {
+        let Some(s) = self.dtls.as_mut() else {
+            return;
+        };
+        s.on_tick(now);
+        if let Some(why) = s.take_failure() {
+            events.push(Event::Failed(format!("DTLS-SRTP: {why}")));
+            return;
+        }
+        if let Some(keys) = s.take_keys() {
+            match keys {
+                Ok((tx, rx)) => {
+                    if let Some(a) = self.audio.as_mut() {
+                        a.set_srtp(tx, rx);
+                    }
+                }
+                Err(e) => {
+                    events.push(Event::Failed(e));
+                    return;
+                }
+            }
+        }
+        let has_path = self.direct.is_some() || self.rtp_path().is_some();
+        if !has_path {
+            return;
+        }
+        let records = self
+            .dtls
+            .as_mut()
+            .map(|s| s.take_outgoing())
+            .unwrap_or_default();
+        for r in records {
+            if let Some((rtp, _)) = self.direct {
+                self.send_socket(0, rtp, &r);
+            } else if let Some((l, to)) = self.rtp_path() {
+                self.send_from(l, to, &r);
+            }
+        }
+    }
+
+    /// True when the packet comes from the peer: a candidate path or the direct address
+    /// (IC-09).
+    fn is_peer(&self, peer: SocketAddr) -> bool {
+        self.direct.is_some_and(|(r, c)| peer == r || peer == c)
+            || self
+                .selected
+                .is_some_and(|((_, r), c)| peer == r || c.is_some_and(|(_, c)| peer == c))
+            || self.usable.is_some_and(|(_, r)| peer == r)
+    }
+
     /// The call is answered: start ICE (controlling = we called) and the audio core.
     pub fn start(
         &mut self,
@@ -974,6 +1062,7 @@ impl CallMedia {
         self.remote_direction = n.direction;
         self.apply_direction();
         self.remote_key = n.remote_key.clone();
+        self.start_dtls(n, now)?;
         self.start_transport(&n.remote_ice, n.remote_rtp, n.remote_rtcp, controlling, now)
     }
 
@@ -1413,7 +1502,12 @@ impl CallMedia {
             let mut random = [0u8; 10];
             os_random(&mut random);
             let key = n.remote_key.as_ref().map(|_| &self.key);
-            self.audio = Some(Audio::new(n, key, random, cname).map_err(|e| format!("{e:?}"))?);
+            let mut audio = Audio::new(n, key, random, cname).map_err(|e| format!("{e:?}"))?;
+            // DTLS-SRTP: the association goes on, the new core gets fresh contexts of its keys.
+            if let Some(Ok((tx, rx))) = self.dtls.as_ref().and_then(dtls::Session::contexts) {
+                audio.set_srtp(tx, rx);
+            }
+            self.audio = Some(audio);
             self.remote_key = n.remote_key.clone();
         }
         if let Some(a) = self.audio.as_mut() {
@@ -1427,6 +1521,7 @@ impl CallMedia {
     /// 199 for the early media's fork: stop media, keep the sockets and relays for the answer.
     pub fn end_early(&mut self) {
         self.audio = None;
+        self.dtls = None;
         self.ice = None;
         self.selected = None;
         self.usable = None;
@@ -1735,7 +1830,8 @@ impl CallMedia {
             local,
             remote,
             tcp,
-            encrypted: self.remote_key.is_some(),
+            encrypted: self.remote_key.is_some()
+                || self.dtls.as_ref().is_some_and(dtls::Session::keyed),
             relayed,
         })
     }
@@ -1965,6 +2061,7 @@ impl CallMedia {
             }
             self.on_ice_events(ev, now, &mut events);
         }
+        self.drive_dtls(now, &mut events);
         // RTCP reports; NTP timestamp (RFC 3550 §4) from Unix time in ms.
         let ntp = ((now / 1000 + 2_208_988_800) << 32) | (((now % 1000) << 32) / 1000);
         // Probe, report and train packets back to back ([MS-RTP] §3.2.6).
@@ -2291,14 +2388,19 @@ impl CallMedia {
                     }
                 }
             }
+            Kind::Dtls => {
+                // SR-85: only from the peer and only while an association runs.
+                if !self.is_peer(peer) {
+                    return;
+                }
+                if let Some(s) = self.dtls.as_mut() {
+                    s.on_packet(payload);
+                    self.drive_dtls(now, events);
+                }
+            }
             Kind::Rtp | Kind::Rtcp => {
                 // Only from the peer: a candidate path or the direct address (IC-09).
-                let known = self.direct.is_some_and(|(r, c)| peer == r || peer == c)
-                    || self
-                        .selected
-                        .is_some_and(|((_, r), c)| peer == r || c.is_some_and(|(_, c)| peer == c))
-                    || self.usable.is_some_and(|(_, r)| peer == r);
-                if !known {
+                if !self.is_peer(peer) {
                     return;
                 }
                 if let Some(data) = self.data.as_mut() {

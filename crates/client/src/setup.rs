@@ -349,6 +349,8 @@ pub struct CommsCraftServer {
     pub target: d::wellknown::WebSocketTarget,
     /// The identity provider whose DPoP-bound tokens the server takes (SR-84), if any.
     pub idp: Option<d::wellknown::IdentityProvider>,
+    /// The server announces DTLS-SRTP between its clients (SR-85).
+    pub dtls_srtp: bool,
 }
 
 impl CommsCraftServer {
@@ -402,7 +404,15 @@ pub fn discover_websocket(
                     i.issuer
                 ));
             }
-            Some(CommsCraftServer { target: t, idp })
+            let dtls_srtp = d::wellknown::parse_dtls_srtp(&resp.body);
+            if dtls_srtp {
+                log("well-known: calls between clients keyed with DTLS-SRTP");
+            }
+            Some(CommsCraftServer {
+                target: t,
+                idp,
+                dtls_srtp,
+            })
         }
         Err(e) => {
             log(&format!("well-known: unusable document: {e:?}"));

@@ -14,8 +14,11 @@ commscraft-ice-agent = { path = "../ice-agent" }
 commscraft-media = { path = "../media" }
 commscraft-rtp = { path = "../rtp" }
 commscraft-sdp = { path = "../sdp" }
+commscraft-srtp = { path = "../srtp" }
 commscraft-turn = { path = "../turn" }
 commscraft-turn-bwm = { path = "../turn-bwm" }
+aws-lc-rs = "1.20.0"
+dimpl = "0.9.0"
 getrandom.workspace = true
 zeroize.workspace = true
 

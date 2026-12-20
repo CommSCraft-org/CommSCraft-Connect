@@ -59,14 +59,21 @@ const DTMF_STEP: u16 = 160;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Stun,
+    /// A DTLS record (DTLS-SRTP, SR-85).
+    Dtls,
     Rtp,
     Rtcp,
     Other,
 }
 
+/// What a datagram on a media path is, by its first octet ([RFC 7983] §7: 0–3 STUN, 20–63
+/// DTLS, 128–191 RTP/RTCP).
+///
+/// [RFC 7983]: https://www.rfc-editor.org/rfc/rfc7983
 pub fn classify(p: &[u8]) -> Kind {
     match (p.first(), p.get(1)) {
-        (Some(b0), _) if b0 >> 6 == 0 && p.len() >= 20 => Kind::Stun,
+        (Some(b0), _) if *b0 <= 3 && p.len() >= 20 => Kind::Stun,
+        (Some(b0), _) if (20..=63).contains(b0) && p.len() >= 13 => Kind::Dtls,
         (Some(b0), Some(b1)) if b0 >> 6 == 2 && (192..=223).contains(b1) => Kind::Rtcp,
         (Some(b0), Some(_)) if b0 >> 6 == 2 && p.len() >= 12 => Kind::Rtp,
         _ => Kind::Other,
@@ -243,6 +250,8 @@ pub struct Audio {
     decoder: Decoder,
     tx_srtp: Option<srtp::Context>,
     rx_srtp: Option<srtp::Context>,
+    /// DTLS-SRTP negotiated, keys not yet there (SR-85): nothing is sent or taken in the clear.
+    awaiting_keys: bool,
     /// The peer (an MCU) sends SSRTP ([MS-SSRTP], SD-12); RTCP stays SRTCP (§3.1.5.2).
     rx_ssrtp: bool,
     sender: rtp::Sender,
@@ -358,6 +367,7 @@ impl Audio {
             decoder,
             tx_srtp,
             rx_srtp,
+            awaiting_keys: negotiated.dtls.is_some(),
             rx_ssrtp: negotiated.ssrtp,
             sender: rtp::Sender::new(random),
             receiver: rtp::Receiver::default(),
@@ -506,8 +516,21 @@ impl Audio {
     fn protect(&mut self, packet: Vec<u8>) -> Option<Vec<u8>> {
         match self.tx_srtp.as_mut() {
             Some(c) => c.protect_rtp(&packet).ok(),
+            None if self.awaiting_keys => None,
             None => Some(packet),
         }
+    }
+
+    /// The SRTP contexts from the DTLS handshake (SR-85): from now on media flows.
+    pub fn set_srtp(&mut self, tx: srtp::Context, rx: srtp::Context) {
+        self.tx_srtp = Some(tx);
+        self.rx_srtp = Some(rx);
+        self.awaiting_keys = false;
+    }
+
+    /// True while DTLS-SRTP keys are awaited.
+    pub fn awaiting_keys(&self) -> bool {
+        self.awaiting_keys
     }
 
     /// One captured frame (20 ms) → the RTP (or SRTP) packet to send. During a DTMF digit the
@@ -599,6 +622,10 @@ impl Audio {
         let arrival_8k = arrival_ticks;
         let arrival_ticks = arrival_ticks.wrapping_mul(self.clock_factor());
         if packet.len() > rtp::MAX_PACKET {
+            self.stats.dropped += 1;
+            return None;
+        }
+        if self.awaiting_keys {
             self.stats.dropped += 1;
             return None;
         }
@@ -808,6 +835,7 @@ impl Audio {
     fn protect_rtcp(&mut self, p: &[u8]) -> Option<Vec<u8>> {
         match self.tx_srtp.as_mut() {
             Some(c) => c.protect_rtcp(p).ok(),
+            None if self.awaiting_keys => None,
             None => Some(p.to_vec()),
         }
     }
@@ -941,10 +969,7 @@ impl Audio {
     /// RTCP BYE when the call ends (RFC 3550 §6.6).
     pub fn bye(&mut self) -> Option<Vec<u8>> {
         let p = rtp::bye(self.sender.ssrc, &self.cname);
-        match self.tx_srtp.as_mut() {
-            Some(c) => c.protect_rtcp(&p).ok(),
-            None => Some(p),
-        }
+        self.protect_rtcp(&p)
     }
 
     /// A received RTCP packet (authenticated and decrypted when keys are set). Returns true for
@@ -953,6 +978,9 @@ impl Audio {
     /// trains. Probe packets and packet pairs are parsed but not used for estimates (§3.2: "MAY
     /// not be used"), so we never claim to receive them (no −3/−5).
     pub fn on_rtcp(&mut self, packet: &[u8], now_ms: u64) -> bool {
+        if self.awaiting_keys {
+            return false;
+        }
         let plain = match self.rx_srtp.as_mut() {
             Some(c) => match c.unprotect_rtcp(packet) {
                 Ok(p) => p,
