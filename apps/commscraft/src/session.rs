@@ -1668,6 +1668,8 @@ fn run(
         return Err(fail("no SIP access point found for the domain".into()));
     }
     // SR-84: the browser sign-in at the server's identity provider – tokens instead of a password.
+    // The token for the server's web services ends with this run.
+    let _web_token = commscraft_client::web_token::Guard;
     let signed_url = if form.browser {
         let no_idp =
             || fail("the server names no identity provider for a sign-in in the browser".into());
@@ -1719,6 +1721,9 @@ fn run(
             Ok(c) => {
                 conn = Some(c);
                 reached_at = Some((host.clone(), *port));
+                if let (Some(o), Some(_)) = (oidc.as_ref(), &signed_url) {
+                    o.publish(&aor);
+                }
                 break;
             }
             Err(commscraft_net::NetError::Unauthorized(e)) if signed_url.is_some() => {
@@ -2323,6 +2328,7 @@ impl Session {
         // The old connection closes when it is dropped here; its binding has moved.
         self.conn = moved.conn;
         self.local_ip = moved.local_ip;
+        o.publish(&r.account);
         Ok(())
     }
     fn policy(&self) -> commscraft_sdp::Encryption {

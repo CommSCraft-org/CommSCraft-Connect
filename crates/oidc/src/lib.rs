@@ -19,7 +19,7 @@
 //! endpoints of the named issuer; tokens must be DPoP-bound.
 
 pub mod authorize;
-mod b64;
+pub mod b64;
 pub mod dpop;
 pub mod metadata;
 pub mod pkce;

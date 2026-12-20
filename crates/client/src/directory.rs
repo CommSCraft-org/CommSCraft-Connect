@@ -99,6 +99,26 @@ pub fn auth_post(
     kerberos: Option<&mut HttpKerberos<'_>>,
     log: &mut dyn FnMut(&str),
 ) -> Result<commscraft_net::http::HttpResponse, String> {
+    // SR-84: signed in with a token of the server's identity provider, its services take it.
+    let mut with_token = |extra: &[(&str, &str)],
+                          auth: &mut commscraft_net::http::Authorize<'_>| {
+        let all: Vec<(&str, &str)> = headers.iter().chain(extra).copied().collect();
+        commscraft_net::http::post_with_auth(
+            tls,
+            url,
+            &all,
+            body.as_bytes(),
+            user_agent,
+            Duration::from_secs(15),
+            auth,
+        )
+    };
+    if let Some(r) = crate::web_token::send_with("POST", url, &mut with_token) {
+        if r.is_ok() {
+            log("  authentication: sign-in token (DPoP)");
+        }
+        return r;
+    }
     let mut send = |auth: &mut commscraft_net::http::Authorize<'_>| {
         commscraft_net::http::post_with_auth(
             tls,

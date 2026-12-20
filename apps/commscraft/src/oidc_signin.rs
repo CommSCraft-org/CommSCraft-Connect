@@ -47,6 +47,11 @@ impl OidcState {
             .map_err(|e| e.to_string())
     }
 
+    /// The server's address book services take the current token (SR-84).
+    pub fn publish(&self, account: &str) {
+        commscraft_client::web_token::set(&self.tokens.access, &self.provider.key, account);
+    }
+
     /// The server refused the token: the next attempt gets new ones.
     pub fn refused(&mut self) {
         self.tokens.expires_at = 0;
