@@ -311,3 +311,118 @@ fn srtcp_index_is_never_reused() {
     assert_eq!(tx.protect_rtcp(&rtcp), Err(SrtpError::KeyExhausted));
     assert_eq!(tx.protect_rtcp(&rtcp), Err(SrtpError::KeyExhausted));
 }
+
+fn hexv(s: &str) -> Vec<u8> {
+    let s: String = s.split_whitespace().collect();
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+const GALLIA: &str = "8040f17b 8041f8d3 5501a0b2 47616c6c 69612065 7374206f 6d6e6973 20646976
+                      69736120 696e2070 61727465 73207472 6573";
+const QUID: [u8; 12] = *b"Quid pro quo";
+const RTCP_PLAIN: &str = "81c8000d 4d617273 4e545031 4e545032 52545020 0000042a 0000e930 4c756e61
+                          deadbeef deadbeef deadbeef deadbeef deadbeef";
+
+/// SR-85: RFC 7714 §16.1.1/§16.1.2 and §16.2.1/§16.2.2 – SRTP with AEAD_AES_128_GCM and
+/// AEAD_AES_256_GCM, encrypted, tagged and back.
+#[test]
+fn rfc7714_srtp_vectors() {
+    let key128: Vec<u8> = (0u8..16).collect();
+    let key256: Vec<u8> = (0u8..32).collect();
+    for (suite, key, expect) in [
+        (
+            crate::AeadSuite::Aes128Gcm,
+            &key128,
+            "8040f17b 8041f8d3 5501a0b2 f24de3a3 fb34de6c acba861c 9d7e4bca be633bd5
+             0d294e6f 42a5f47a 51c7d19b 36de3adf 8833899d 7f27beb1 6a9152cf 765ee439 0cce",
+        ),
+        (
+            crate::AeadSuite::Aes256Gcm,
+            &key256,
+            "8040f17b 8041f8d3 5501a0b2 32b1de78 a822fe12 ef9f78fa 332e33aa b1801238
+             9a58e2f3 b50b2a02 76ffae0f 1ba63799 b87b7aa3 db36dfff d6b0f9bb 7878d7a7 6c13",
+        ),
+    ] {
+        let mut tx = Context::gcm_session(suite, key, QUID);
+        let sealed = tx.protect_rtp(&hexv(GALLIA)).unwrap();
+        assert_eq!(sealed, hexv(expect), "{suite:?}");
+        let mut rx = Context::gcm_session(suite, key, QUID);
+        assert_eq!(rx.unprotect_rtp(&sealed).unwrap(), hexv(GALLIA));
+        // The same packet again: a replay.
+        assert_eq!(rx.unprotect_rtp(&sealed), Err(SrtpError::Replay));
+        // One flipped bit in the header (AAD), the cipher or the tag: refused.
+        for at in [1, 20, sealed.len() - 1] {
+            let mut bad = sealed.clone();
+            bad[at] ^= 1;
+            let mut rx = Context::gcm_session(suite, key, QUID);
+            assert_eq!(rx.unprotect_rtp(&bad), Err(SrtpError::Authentication));
+        }
+    }
+}
+
+/// SR-85: RFC 7714 §17.1 (SRTCP AEAD_AES_128_GCM encryption, index 0x5d4) and §17.2
+/// (AEAD_AES_256_GCM verification and decryption); a tag-only packet (E = 0) is refused.
+#[test]
+fn rfc7714_srtcp_vectors() {
+    let key128: Vec<u8> = (0u8..16).collect();
+    let key256: Vec<u8> = (0u8..32).collect();
+    let mut tx = Context::gcm_session(crate::AeadSuite::Aes128Gcm, &key128, QUID);
+    tx.set_rtcp_index(0x5d4);
+    let sealed = tx.protect_rtcp(&hexv(RTCP_PLAIN)).unwrap();
+    assert_eq!(
+        sealed,
+        hexv(
+            "81c8000d 4d617273 63e94885 dcdab67c a727d766 2f6b7e99 7ff5c0f7 6c06f32d
+             c676a5f1 730d6fda 4ce09b46 86303ded 0bb9275b c84aa458 96cf4d2f c5abf872
+             45d9eade 800005d4"
+        )
+    );
+    let mut rx = Context::gcm_session(crate::AeadSuite::Aes256Gcm, &key256, QUID);
+    let received = hexv(
+        "81c8000d 4d617273 d50ae4d1 f5ce5d30 4ba297e4 7d470c28 2c3ece5d bffe0a50
+         a2eaa5c1 110555be 8415f658 c61de047 6f1b6fad 1d1eb30c 4446839f 57ff6f6c
+         b26ac3be 800005d4",
+    );
+    assert_eq!(rx.unprotect_rtcp(&received).unwrap(), hexv(RTCP_PLAIN));
+    assert_eq!(rx.unprotect_rtcp(&received), Err(SrtpError::Replay));
+    let mut tag_only = received.clone();
+    let n = tag_only.len();
+    tag_only[n - 4] &= 0x7f;
+    let mut rx = Context::gcm_session(crate::AeadSuite::Aes256Gcm, &key256, QUID);
+    assert_eq!(rx.unprotect_rtcp(&tag_only), Err(SrtpError::Authentication));
+}
+
+/// SR-85: RFC 6188 §7.2 – the AES_256_CM_PRF session cipher key and salt; master keys and
+/// salts from DTLS-SRTP give working contexts in both directions.
+#[test]
+fn rfc6188_prf_and_derived_gcm_contexts() {
+    let mk: [u8; 32] = hexv("f0f04914b513f2763a1b1fa130f10e29 98f6f6e43e4309d1e622a0e332b9f1b6")
+        .try_into()
+        .unwrap();
+    let ms: [u8; 14] = hexv("3b04803de51ee7c96423ab5b78d2").try_into().unwrap();
+    assert_eq!(
+        crate::gcm::derive256(&mk, &ms, Label::RtpEncryption, 32),
+        hexv("5ba1064e30ec51613cad926c5a28ef73 1ec7fb397f70a960653caf06554cd8c4")
+    );
+    assert_eq!(
+        crate::gcm::derive256(&mk, &ms, Label::RtpSalt, 14),
+        hexv("fa31791685ca444a9e07c6c64e93")
+    );
+    for suite in [crate::AeadSuite::Aes128Gcm, crate::AeadSuite::Aes256Gcm] {
+        let key = vec![7u8; suite.key_len()];
+        let salt = [9u8; 12];
+        let mut tx = Context::new_gcm(suite, &key, &salt).unwrap();
+        let mut rx = Context::new_gcm(suite, &key, &salt).unwrap();
+        let p = tx.protect_rtp(&hexv(GALLIA)).unwrap();
+        assert_eq!(rx.unprotect_rtp(&p).unwrap(), hexv(GALLIA));
+        let c = tx.protect_rtcp(&hexv(RTCP_PLAIN)).unwrap();
+        assert_eq!(rx.unprotect_rtcp(&c).unwrap(), hexv(RTCP_PLAIN));
+        // Another key: nothing passes.
+        let mut other = Context::new_gcm(suite, &vec![8u8; suite.key_len()], &salt).unwrap();
+        assert!(other.unprotect_rtp(&p).is_err());
+        assert!(Context::new_gcm(suite, &[0u8; 5], &salt).is_err());
+    }
+}

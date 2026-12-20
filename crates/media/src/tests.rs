@@ -11,6 +11,7 @@ fn pair(codec: sdp::Codec, pt: u8) -> (Audio, Audio) {
 
 fn pair_red(codec: sdp::Codec, pt: u8, red: Option<u8>) -> (Audio, Audio) {
     let n = |remote: u8| sdp::Negotiated {
+        dtls: None,
         codec,
         payload_type: pt,
         dtmf_payload_type: Some(101),
@@ -54,6 +55,13 @@ fn classification() {
     assert_eq!(classify(&[0x80, 200, 0, 6]), Kind::Rtcp);
     assert_eq!(classify(&[0x80, 201]), Kind::Rtcp);
     assert_eq!(classify(&[0x40, 0]), Kind::Other);
+    // RFC 7983 §7: DTLS records (content types 20–63), not STUN.
+    let mut record = vec![22u8, 0xfe, 0xfd];
+    record.resize(30, 0);
+    assert_eq!(classify(&record), Kind::Dtls);
+    record[0] = 0x10;
+    assert_eq!(classify(&record), Kind::Other);
+    assert_eq!(classify(&[23, 0xfe]), Kind::Other);
     assert_eq!(classify(&[]), Kind::Other);
 }
 
@@ -169,6 +177,7 @@ fn hold_stops_rtp() {
 /// Without keys, to look into the RTCP packets.
 fn plain_pair() -> (Audio, Audio) {
     let n = sdp::Negotiated {
+        dtls: None,
         codec: sdp::Codec::Pcmu,
         payload_type: 0,
         dtmf_payload_type: None,
@@ -419,6 +428,7 @@ fn policy_bandwidth_five_times() {
 fn receives_ssrtp_from_an_mcu() {
     let mcu = key(2);
     let n = sdp::Negotiated {
+        dtls: None,
         codec: sdp::Codec::Pcmu,
         payload_type: 0,
         dtmf_payload_type: None,
@@ -613,6 +623,7 @@ impl AudioCodec for RawCodec {
 #[test]
 fn opus_through_a_registered_coder() {
     let n = sdp::Negotiated {
+        dtls: None,
         codec: sdp::Codec::Opus,
         payload_type: 111,
         dtmf_payload_type: Some(100),
@@ -674,4 +685,48 @@ fn opus_through_a_registered_coder() {
         digit = digit.or(b.on_rtp(&p, 0));
     }
     assert_eq!((digit, last), (Some('7'), Some(4800)));
+}
+
+/// SR-85: with DTLS-SRTP negotiated nothing goes out or comes in before the keys; afterwards
+/// the call runs encrypted (here with AES-256-GCM contexts as DTLS-SRTP gives them).
+#[test]
+fn dtls_srtp_waits_for_the_keys() {
+    let n = sdp::Negotiated {
+        dtls: Some(sdp::Dtls {
+            fingerprint: sdp::Fingerprint([1; 32]),
+            setup: sdp::Setup::Active,
+        }),
+        codec: sdp::Codec::G722,
+        payload_type: 9,
+        dtmf_payload_type: Some(101),
+        red_payload_type: None,
+        remote_rtp: ("192.0.2.1".parse().unwrap(), 5000),
+        remote_rtcp: ("192.0.2.1".parse().unwrap(), 5001),
+        remote_key: None,
+        remote_ice: None,
+        direction: sdp::Direction::SendRecv,
+        music_on_hold: false,
+        ssrtp: false,
+    };
+    let mut a = Audio::new(&n, None, [1; 10], "a@client").unwrap();
+    let mut b = Audio::new(&n, None, [2; 10], "b@client").unwrap();
+    assert!(a.awaiting_keys());
+    assert_eq!(
+        a.on_capture(&tone(320, 16000.0, 0)),
+        None,
+        "no plaintext RTP"
+    );
+    assert!(a.bye().is_none(), "no plaintext RTCP");
+    let mut plain = vec![0x80u8, 9, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7];
+    plain.extend_from_slice(&[0u8; 160]);
+    assert_eq!(b.on_rtp(&plain, 0), None, "no plaintext taken");
+    let suite = srtp::AeadSuite::Aes256Gcm;
+    let ctx = |k: u8| srtp::Context::new_gcm(suite, &[k; 32], &[k; 12]).unwrap();
+    a.set_srtp(ctx(1), ctx(2));
+    b.set_srtp(ctx(2), ctx(1));
+    assert!(!a.awaiting_keys());
+    let p = a.on_capture(&tone(320, 16000.0, 0)).unwrap();
+    assert_eq!(p.len(), 12 + 160 + 16, "header + G.722 + GCM tag");
+    assert_eq!(b.on_rtp(&p, 0), None);
+    assert_eq!(b.stats.received, 1);
 }

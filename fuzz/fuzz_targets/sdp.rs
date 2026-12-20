@@ -1,11 +1,11 @@
 //! SDP bodies of offers and answers (MS-SDPEXT): the parser and every entry point that takes a
 //! peer's offer or answer – audio, video, screen sharing (video and RDP), file transfer.
-//! The first byte picks the encryption policy and whether our own key is known; the rest is the
-//! SDP body.
+//! The first byte picks the encryption policy, whether our own key is known and whether we
+//! offer DTLS-SRTP; the rest is the SDP body.
 #![no_main]
 use commscraft_sdp::{
-    file, screen, video, CandidateType, Direction, Encryption, Ice, Key, Local, Candidate,
-    Transport,
+    file, screen, video, CandidateType, Direction, Dtls, Encryption, Fingerprint, Ice, Key,
+    Local, Candidate, Setup, Transport,
 };
 
 /// Our side, as a call would have it (documentation addresses only).
@@ -36,6 +36,7 @@ fn local() -> Local {
         remote_candidates: Vec::new(),
         ssrtp: false,
         music_on_hold: false,
+        dtls: None,
     }
 }
 
@@ -56,7 +57,14 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     };
     let ours = Key::new(1, [7; 30]);
     let our_key = (mode & 4 != 0).then_some(&ours);
-    let local = local();
+    let mut local = local();
+    if mode & 8 != 0 {
+        local.dtls = Some(Dtls {
+            fingerprint: Fingerprint([0x5a; 32]),
+            setup: Setup::ActPass,
+        });
+    }
+    let _ = Fingerprint::parse(&String::from_utf8_lossy(body));
     let video_local = video::VideoLocal {
         codecs: vec![video::VideoCodec::Av1, video::VideoCodec::Vp9],
         media: local.clone(),

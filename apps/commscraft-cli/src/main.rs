@@ -891,6 +891,10 @@ fn run(a: Args) -> Result<(), String> {
             }
         }
     };
+    calls::DTLS_SRTP.store(
+        commscraft.as_ref().is_some_and(|c| c.dtls_srtp),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     if a.discover_only {
         println!("discovery result (in order):");
         for (h, p) in &targets {
