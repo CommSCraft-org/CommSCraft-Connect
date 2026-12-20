@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (sign-in at the CommsCraft server's identity provider)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (calls kept through the token renewal)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](./ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -45,9 +45,9 @@ complete.
 The client finds it through `https://<SIP domain>/.well-known/commscraft` and signs in over SIP
 over secure WebSocket (RFC 7118); when the server names an OpenID Connect provider, the user signs
 in there in the system browser (command line: device grant) with DPoP-bound tokens. A Skype for
-Business deployment is reached exactly as before. Next on this way: calls kept through the token
-renewal, media with DTLS-SRTP and
-standard ICE/TURN, conferences through a selective forwarding unit with end-to-end encryption.
+Business deployment is reached exactly as before. Before a token ends, a new
+connection with fresh tokens takes the registration over and running calls go on. Next on this
+way: media with DTLS-SRTP and standard ICE/TURN, conferences through a selective forwarding unit with end-to-end encryption.
 The ports for Windows and macOS follow.
 
 ## Milestones

@@ -527,8 +527,22 @@ enum Ended {
     Renew,
 }
 
-/// During a call the renewal waits until this many seconds before the token ends.
+/// When the move to a new connection did not work: a new sign-in this many seconds before the
+/// token ends.
 const RENEW_LAST: u64 = 20;
+/// Seconds before the next try of a move that failed.
+const RENEW_RETRY: u64 = 15;
+
+/// What a new connection of a token sign-in needs (make-before-break, SR-84).
+struct Renewal {
+    /// The WebSocket URL (for the DPoP proof) and its path.
+    url: String,
+    path: String,
+    target: (String, u16),
+    template: RegConfig,
+    account: String,
+    remember: bool,
+}
 
 /// Redirects followed in a row at most (a loop between pools ends here).
 const MAX_REDIRECTS: u32 = 3;
@@ -1690,6 +1704,8 @@ fn run(
     };
     let mut conn = None;
     let mut last = String::new();
+    // The access point that took us (a new connection goes there for make-before-break).
+    let mut reached_at: Option<(String, u16)> = None;
     for (host, port) in &targets {
         let attempt = match (&websocket, oidc.as_ref(), &signed_url) {
             (Some(path), Some(o), Some(url)) => {
@@ -1702,6 +1718,7 @@ fn run(
         match attempt {
             Ok(c) => {
                 conn = Some(c);
+                reached_at = Some((host.clone(), *port));
                 break;
             }
             Err(commscraft_net::NetError::Unauthorized(e)) if signed_url.is_some() => {
@@ -1782,6 +1799,8 @@ fn run(
             },
         ))
     });
+    // The registration of a later connection (make-before-break) is built from the same.
+    let reg_template = cfg.clone();
     let mut reg =
         Registrar::new(cfg, password, rng).map_err(|e| fail(format!("configuration: {e:?}")))?;
     if signed_url.is_some() {
@@ -1791,10 +1810,21 @@ fn run(
         reg = reg.with_kerberos(k);
     }
     // When to open the next connection with fresh tokens.
-    let renew_at = signed_url
+    let mut renew_at = signed_url
         .as_ref()
         .and(oidc.as_ref())
         .map(|o| (o.renew_at(), o.tokens.expires_at));
+    let renewal = match (&signed_url, &websocket, &reached_at) {
+        (Some(url), Some(path), Some(at)) => Some(Renewal {
+            url: url.clone(),
+            path: path.clone(),
+            target: at.clone(),
+            template: reg_template,
+            account: aor.clone(),
+            remember: form.remember,
+        }),
+        _ => None,
+    };
     // Function 6: the account's user certificate and the trust anchors of the connection.
     if form.tls_dsk && signed_url.is_none() {
         let dir = commscraft_client::tlsdsk::identity_dir(&aor)
@@ -1918,12 +1948,29 @@ fn run(
             }
             // SR-84: renew before the token ends – between calls; during a call as late as it
             // still works (the server closes the connection at the token's end).
-            if let Some((at, end)) = renew_at {
+            // SR-84: before the token ends, a new connection with fresh tokens takes over
+            // (make-before-break: calls, conversations and subscriptions go on); when that does
+            // not work, a new sign-in just before the end.
+            if let (Some((at, end)), Some(r)) = (renew_at, renewal.as_ref()) {
                 let t = now();
-                if s.signing_out.is_none()
-                    && t >= at
-                    && (s.media.is_empty() || t.saturating_add(RENEW_LAST) >= end)
-                {
+                if s.signing_out.is_none() && t >= at && s.engine.is_quiet() {
+                    match s.renew_connection(r, oidc) {
+                        Ok(()) => {
+                            if verbose() {
+                                eprintln!("moved to a new connection with fresh sign-in tokens");
+                            }
+                            renew_at = oidc.as_ref().map(|o| (o.renew_at(), o.tokens.expires_at));
+                        }
+                        Err(e) => {
+                            if verbose() {
+                                eprintln!("renewal on a new connection failed ({e})");
+                            }
+                            // Again in a while, or a new sign-in at the end.
+                            renew_at = Some((t.saturating_add(RENEW_RETRY), end));
+                        }
+                    }
+                }
+                if s.signing_out.is_none() && t.saturating_add(RENEW_LAST) >= end {
                     s.stop_media();
                     return Err(Ended::Renew);
                 }
@@ -2246,6 +2293,38 @@ fn path_gone(conn: &commscraft_net::SipConnection) -> Option<String> {
 }
 
 impl Session {
+    /// Make-before-break (SR-84): fresh tokens from the refresh token, a new connection with
+    /// them, the same endpoint registered there (the registrar moves the binding), then the
+    /// engine works over it and the old connection closes. Nothing of the running session
+    /// is lost; on any failure the old connection stays as it was.
+    fn renew_connection(
+        &mut self,
+        r: &Renewal,
+        oidc: &mut Option<crate::oidc_signin::OidcState>,
+    ) -> Result<(), String> {
+        crate::oidc_signin::refresh_only(&self.tls, &r.account, r.remember, oidc)?;
+        let o = oidc.as_ref().ok_or("no sign-in")?;
+        let make = || o.headers(&r.url);
+        let moved = commscraft_client::signin::new_connection(
+            &self.tls,
+            (&r.target.0, r.target.1),
+            &r.path,
+            &make,
+            &r.template,
+            &mut |dir, m| trace(dir, m),
+        )?;
+        self.engine.hand_over(
+            moved.reg,
+            &moved.registration,
+            moved.via_host,
+            moved.local_ip,
+            now(),
+        );
+        // The old connection closes when it is dropped here; its binding has moved.
+        self.conn = moved.conn;
+        self.local_ip = moved.local_ip;
+        Ok(())
+    }
     fn policy(&self) -> commscraft_sdp::Encryption {
         calls::policy(self.services.as_ref().and_then(|s| s.av_encryption))
     }

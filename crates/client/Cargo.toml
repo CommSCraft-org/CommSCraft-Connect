@@ -27,6 +27,7 @@ commscraft-oidc = { path = "../oidc" }
 commscraft-abs = { path = "../abs" }
 commscraft-provisioning = { path = "../provisioning" }
 commscraft-register = { path = "../register" }
+commscraft-sip-msg = { path = "../sip-msg" }
 commscraft-qoe = { path = "../qoe" }
 commscraft-sdp = { path = "../sdp" }
 commscraft-tones = { path = "../tones" }

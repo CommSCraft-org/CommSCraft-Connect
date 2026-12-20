@@ -245,6 +245,80 @@ impl Provider {
     }
 }
 
+/// A connection that took over the endpoint (make-before-break, SR-84).
+pub struct Moved {
+    pub conn: commscraft_net::SipConnection,
+    pub reg: commscraft_register::Registrar<commscraft_net::OsRandom>,
+    pub registration: commscraft_register::Registration,
+    /// `host:port` of the new connection for Via.
+    pub via_host: String,
+    pub local_ip: std::net::IpAddr,
+}
+
+/// Opens a new connection to `target` with the handshake `headers` (fresh tokens) and
+/// registers the same endpoint there (`template`: the registration settings of the running
+/// one; same endpoint ID, so the same instance – the registrar moves the binding). The caller
+/// hands it to its engine (`Engine::hand_over`) and drops the old connection.
+pub fn new_connection(
+    tls: &TlsClient,
+    target: (&str, u16),
+    path: &str,
+    headers: commscraft_net::HandshakeHeaders<'_>,
+    template: &commscraft_register::Config,
+    trace: &mut dyn FnMut(&str, &commscraft_sip_msg::Message),
+) -> Result<Moved, String> {
+    use commscraft_register::{Event, Password, Registrar};
+    let mut conn = tls
+        .connect_ws_with(target.0, target.1, path, TIMEOUT, Some(headers))
+        .map_err(|e| e.to_string())?;
+    let local = conn.local_addr().map_err(|e| e.to_string())?;
+    let local_host = match local {
+        std::net::SocketAddr::V4(v4) => v4.ip().to_string(),
+        std::net::SocketAddr::V6(v6) => format!("[{}]", v6.ip()),
+    };
+    let mut cfg = template.clone();
+    cfg.local_host = local_host.clone();
+    cfg.local_port = local.port();
+    let rng = commscraft_net::OsRandom::new().map_err(|e| e.to_string())?;
+    let mut reg = Registrar::new(cfg, Password::new(String::new()), rng)
+        .map_err(|e| format!("configuration: {e:?}"))?
+        .with_transport_binding();
+    conn.set_timeout(Duration::from_millis(100))
+        .map_err(|e| e.to_string())?;
+    let first = reg.start(now());
+    trace(">>>", &first);
+    conn.send(&first).map_err(|e| e.to_string())?;
+    let until = Instant::now() + TIMEOUT;
+    while Instant::now() < until {
+        let Some(m) = conn.recv().map_err(|e| e.to_string())? else {
+            continue;
+        };
+        trace("<<<", &m);
+        let mut registered = None;
+        for e in reg.on_message(&m, now()) {
+            match e {
+                Event::Send(m) => {
+                    trace(">>>", &m);
+                    conn.send(&m).map_err(|e| e.to_string())?
+                }
+                Event::Registered(r) => registered = Some(r),
+                Event::Failed(f) => return Err(format!("registration: {f:?}")),
+                _ => {}
+            }
+        }
+        if let Some(registration) = registered {
+            return Ok(Moved {
+                conn,
+                reg,
+                registration,
+                via_host: format!("{local_host}:{}", local.port()),
+                local_ip: local.ip(),
+            });
+        }
+    }
+    Err("no answer to the registration on the new connection".into())
+}
+
 /// The page the browser shows after the redirect (no external resources, no script).
 const DONE_PAGE: &str =
     "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>CommSCraft</title></head>\

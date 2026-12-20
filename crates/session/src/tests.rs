@@ -6770,3 +6770,55 @@ fn redirect_to_the_home_pool_is_its_own_event() {
     );
     assert!(!e.is_registered());
 }
+
+/// SR-84 make-before-break: a registrar signed in over a new connection takes over; what the
+/// engine sends then goes with the new connection's address and its (transport-bound) sign-in.
+#[test]
+fn hand_over_to_a_new_connection() {
+    let (mut e, mut server, out) = signed_in();
+    // The bootstrap's requests wait for answers: not the moment to move.
+    assert!(!e.is_quiet());
+    let mut out = out;
+    for _ in 0..20 {
+        let reqs = sends(&out);
+        if reqs.is_empty() {
+            break;
+        }
+        out = reqs
+            .iter()
+            .flat_map(|r| e.on_message(&answer(&mut server, r, 200, None, "", &[]), NOW))
+            .collect();
+    }
+    assert!(e.is_quiet());
+    let mut reg = registrar().with_transport_binding();
+    let r1 = reg.start(NOW);
+    let mut ok = Server::reply(&r1, 200, "OK");
+    ok.push_header(
+        "Contact",
+        &format!(
+            "<sip:192.0.2.1:4320;transport=ws>;expires=600;+sip.instance=\"<urn:uuid:{}>\";gruu=\"sip:alice@contoso.com;opaque=user:epid:new;gruu\"",
+            reg.instance()
+        ),
+    );
+    ok.push_header("Expires", "600");
+    let registration = match reg.on_message(&ok, NOW).as_slice() {
+        [RegEvent::Registered(r)] => r.clone(),
+        other => panic!("{other:?}"),
+    };
+    e.hand_over(
+        reg,
+        &registration,
+        "192.0.2.9:5000".into(),
+        "192.0.2.9".parse().unwrap(),
+        NOW,
+    );
+    assert!(e.is_registered());
+    let out = e.command(Command::SetStatus(pres::UserStatus::Busy), NOW);
+    let service = find(&out, "SERVICE");
+    assert!(service
+        .single("Via")
+        .unwrap()
+        .unwrap()
+        .contains("192.0.2.9:5000"));
+    assert_eq!(service.header_values("Proxy-Authorization").count(), 0);
+}

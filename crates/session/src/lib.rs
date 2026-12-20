@@ -1136,6 +1136,36 @@ impl<R: Random> Engine<R> {
         }
     }
 
+    /// Whether no request of ours waits for its answer: the moment to move to another
+    /// connection (`hand_over`).
+    pub fn is_quiet(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    /// Make-before-break (SR-84): `reg` registered this endpoint (same instance, so the same
+    /// binding and GRUU at the registrar) over a new connection whose local address is
+    /// `via_host`/`local_ip`; from now on the engine works over that one. Dialogs, conversations
+    /// and subscriptions stay: they are addressed through the GRUU. Call it only when
+    /// [`Self::is_quiet`], since answers to earlier requests would come on the old connection.
+    pub fn hand_over(
+        &mut self,
+        reg: Registrar<R>,
+        registration: &Registration,
+        via_host: String,
+        local_ip: std::net::IpAddr,
+        now: u64,
+    ) {
+        self.reg = reg;
+        self.cfg.via_host = via_host;
+        self.cfg.local_ip = local_ip;
+        if let Some(g) = &registration.gruu {
+            self.gruu = g.clone();
+        }
+        self.keepalive = registration
+            .keepalive_timeout
+            .map(|t| KeepAlive::new(t, now));
+    }
+
     /// Starts the sign-in.
     pub fn start(&mut self, now: u64) -> Vec<Output> {
         vec![Output::Send(self.reg.start(now))]
