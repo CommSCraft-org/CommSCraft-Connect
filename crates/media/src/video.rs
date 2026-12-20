@@ -1,5 +1,7 @@
 //! The video core of a call (function 28): H.264 UC access units to SRTP packets and back
-//! ([MS-H264PF] through `commscraft-h264uc`, PL-01 … PL-09), RTCP sender/receiver reports and
+//! ([MS-H264PF] through `commscraft-h264uc`, PL-01 … PL-09) – or, between CommSCraft peers,
+//! VP9 frames and AV1 temporal units (`commscraft-video-payload`; one stream, no FEC), RTCP
+//! sender/receiver reports and
 //! the video feedback of [MS-RTP] §2.2.12 (PLI, VSR; RT-25, RT-26). Sans-I/O like [`Audio`]:
 //! the caller moves packets and the clock.
 //!
@@ -14,6 +16,7 @@ use commscraft_h264uc as uc;
 use commscraft_rtp as rtp;
 use commscraft_sdp as sdp;
 use commscraft_srtp as srtp;
+use commscraft_video_payload as vp;
 use rtp::feedback::{self, Pli, Retransmit, Vsr, VsrEntry};
 
 use crate::rate::{Estimator, SendRate};
@@ -76,6 +79,9 @@ struct Layer {
 /// The video stream of one call.
 pub struct Video {
     pt: u8,
+    codec: sdp::video::VideoCodec,
+    /// VP9 or AV1: their packetizer and depacketizer (H.264 UC uses the fields below).
+    vpx: Option<(vp::Packetizer, vp::Depacketizer)>,
     tx_srtp: Option<srtp::Context>,
     rx_srtp: Option<srtp::Context>,
     sender: rtp::Sender,
@@ -158,8 +164,27 @@ impl Video {
         sender.skip_sequence_zero();
         let packetizer =
             uc::Packetizer::new(VIDEO_MTU, 0, layout).map_err(|_| Error::Video("stream layout"))?;
+        let vpx = match negotiated.codec {
+            sdp::video::VideoCodec::H264Uc => None,
+            c => {
+                let pc = if c == sdp::video::VideoCodec::Vp9 {
+                    vp::Codec::Vp9
+                } else {
+                    vp::Codec::Av1
+                };
+                let start = u16::from_be_bytes([random[8], random[9]]);
+                Some((
+                    vp::Packetizer::new(pc, VIDEO_MTU, start)
+                        .map_err(|_| Error::Video("payload"))?,
+                    vp::Depacketizer::new(pc),
+                ))
+            }
+        };
+        let h264 = vpx.is_none();
         Ok(Video {
             pt: negotiated.payload_type,
+            codec: negotiated.codec,
+            vpx,
             tx_srtp,
             rx_srtp,
             sender,
@@ -174,7 +199,7 @@ impl Video {
             depacketizer: uc::Depacketizer::new(),
             fec_pt: negotiated
                 .fec_payload_type
-                .filter(|f| *f != negotiated.payload_type),
+                .filter(|f| *f != negotiated.payload_type && h264),
             recovery: uc::fec::Recovery::default(),
             fec_reports: 0,
             cname: cname
@@ -212,6 +237,10 @@ impl Video {
     /// MS-RTP §3.1 lets related streams share the session by SSRC, MS-H264PF tells them apart by
     /// PRID, neither says which SSRC a stream takes), streams no longer in it end.
     pub fn set_layout(&mut self, layout: uc::StreamLayout) -> Result<(), Error> {
+        if self.vpx.is_some() {
+            // VP9/AV1: one stream; the size comes from the encoder, not from a layout.
+            return Ok(());
+        }
         let bad = Error::Video("stream layout");
         let span = self.our_range.1.saturating_sub(self.our_range.0);
         if layout.layers.iter().any(|l| u32::from(l.prid) > span) {
@@ -283,6 +312,11 @@ impl Video {
         self.send_rate.target(now_ms)
     }
 
+    /// The negotiated codec.
+    pub fn codec(&self) -> sdp::video::VideoCodec {
+        self.codec
+    }
+
     /// Our SSRC (the start of our range).
     pub fn ssrc(&self) -> u32 {
         self.sender.ssrc
@@ -296,6 +330,33 @@ impl Video {
     /// One access unit of the simulcast stream with priority ID `prid`; nothing for a stream
     /// that is not in the stream layout (§3.1.5.3: no NAL unit of a removed layer).
     pub fn on_layer_access_unit(&mut self, prid: u8, au: &[u8], timestamp: u32) -> Vec<Vec<u8>> {
+        if let Some((packetizer, _)) = self.vpx.as_mut() {
+            if prid != 0 {
+                return Vec::new();
+            }
+            let key = vp::is_key(packetizer.codec(), au);
+            let Ok(payloads) = packetizer.packetize(au, key) else {
+                return Vec::new();
+            };
+            let mut out = Vec::with_capacity(payloads.len());
+            for p in payloads {
+                self.sender.skip_sequence_zero();
+                let Ok(packet) = self
+                    .sender
+                    .packet_at(self.pt, p.marker, &p.payload, timestamp)
+                else {
+                    return Vec::new();
+                };
+                let Some(protected) = protect_rtp(&mut self.tx_srtp, packet) else {
+                    return Vec::new();
+                };
+                out.push(protected);
+            }
+            if !out.is_empty() {
+                self.sent_units += 1;
+            }
+            return out;
+        }
         // FEC costs at least one packet per access unit, so it is sent where it is worth that
         // (design): always for IDR pictures, whose loss costs the most, otherwise after the peer
         // reported loss; never for a single packet, whose copy would help little more.
@@ -384,6 +445,20 @@ impl Video {
         {
             self.expected_seq = Some(h.sequence.wrapping_add(1));
         }
+        let mut events = Vec::new();
+        if let Some((_, depacketizer)) = self.vpx.as_mut() {
+            let outputs = depacketizer.push(h.sequence, h.timestamp, h.marker, parsed.payload);
+            for out in outputs {
+                match out {
+                    vp::Output::Frame { data, key } => {
+                        self.received_units += 1;
+                        events.push(VideoEvent::AccessUnit { data, idr: key });
+                    }
+                    vp::Output::Lost => self.on_lost(now_ms, &mut events),
+                }
+            }
+            return events;
+        }
         let packets = if is_fec {
             self.recovery
                 .push_fec(h.sequence, h.timestamp, parsed.payload)
@@ -404,7 +479,6 @@ impl Video {
                 payload: parsed.payload.to_vec(),
             }]
         };
-        let mut events = Vec::new();
         // A recovered packet can claim another format: it counts as lost then.
         let pt = self.pt;
         for p in packets.into_iter().filter(|p| p.payload_type == pt) {
@@ -420,22 +494,26 @@ impl Video {
                         self.received_units += 1;
                         events.push(VideoEvent::AccessUnit { data, idr });
                     }
-                    uc::Output::Lost { .. } => {
-                        self.lost_units += 1;
-                        self.request_key_frame(now_ms);
-                        if !self.peer_accepts.recv_pli
-                            && self
-                                .last_picture_update
-                                .is_none_or(|t| now_ms.saturating_sub(t) >= PICTURE_UPDATE_MS)
-                        {
-                            self.last_picture_update = Some(now_ms);
-                            events.push(VideoEvent::PictureUpdateNeeded);
-                        }
-                    }
+                    uc::Output::Lost { .. } => self.on_lost(now_ms, &mut events),
                 }
             }
         }
         events
+    }
+
+    /// A lost access unit: a key frame request at once (PLI), or through signalling if the
+    /// peer takes no PLI.
+    fn on_lost(&mut self, now_ms: u64, events: &mut Vec<VideoEvent>) {
+        self.lost_units += 1;
+        self.request_key_frame(now_ms);
+        if !self.peer_accepts.recv_pli
+            && self
+                .last_picture_update
+                .is_none_or(|t| now_ms.saturating_sub(t) >= PICTURE_UPDATE_MS)
+        {
+            self.last_picture_update = Some(now_ms);
+            events.push(VideoEvent::PictureUpdateNeeded);
+        }
     }
 
     /// Another SSRC of the peer's range is the stream now: its own sequence numbers, packets and
@@ -445,6 +523,9 @@ impl Video {
         self.remote_ssrc = Some(ssrc);
         self.receiver = rtp::Receiver::default();
         self.depacketizer.restart();
+        if let Some((_, d)) = self.vpx.as_mut() {
+            d.restart();
+        }
         let recovered = self.recovery.recovered;
         self.recovery = uc::fec::Recovery::default();
         self.recovery.recovered = recovered;

@@ -194,6 +194,78 @@ fn from_nv12(f: &ff::frame::Video) -> Result<Picture, Error> {
     })
 }
 
+/// The video codecs of this adapter: H.264 (for H.264 UC and SfB) and the royalty-free VP9 and
+/// AV1 between CommSCraft peers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VideoCodec {
+    H264,
+    Vp9,
+    Av1,
+}
+
+impl VideoCodec {
+    /// The GPU encoder (VA-API).
+    fn vaapi_encoder(self) -> &'static str {
+        match self {
+            VideoCodec::H264 => "h264_vaapi",
+            VideoCodec::Vp9 => "vp9_vaapi",
+            VideoCodec::Av1 => "av1_vaapi",
+        }
+    }
+
+    /// The CPU encoders in our order (the fastest real-time one first).
+    fn software_encoders(self) -> &'static [&'static str] {
+        match self {
+            VideoCodec::H264 => &["libx264"],
+            VideoCodec::Vp9 => &["libvpx-vp9"],
+            VideoCodec::Av1 => &["libsvtav1", "libaom-av1", "librav1e"],
+        }
+    }
+
+    /// The decoders: FFmpeg's own (with its VA-API path) first, dav1d for AV1 on the CPU.
+    fn decoders(self, hardware: bool) -> &'static [&'static str] {
+        match (self, hardware) {
+            (VideoCodec::H264, _) => &["h264"],
+            (VideoCodec::Vp9, _) => &["vp9", "libvpx-vp9"],
+            (VideoCodec::Av1, true) => &["av1", "libdav1d"],
+            (VideoCodec::Av1, false) => &["libdav1d", "av1", "libaom-av1"],
+        }
+    }
+}
+
+impl VideoCodec {
+    /// The name on a helper's command line.
+    pub fn arg(self) -> &'static str {
+        match self {
+            VideoCodec::H264 => "h264",
+            VideoCodec::Vp9 => "vp9",
+            VideoCodec::Av1 => "av1",
+        }
+    }
+
+    /// Back from [`VideoCodec::arg`]; anything else is H.264.
+    pub fn from_arg(s: &str) -> VideoCodec {
+        match s {
+            "vp9" => VideoCodec::Vp9,
+            "av1" => VideoCodec::Av1,
+            _ => VideoCodec::H264,
+        }
+    }
+}
+
+/// Whether this FFmpeg can encode and decode the codec on the CPU (the GPU is tried first
+/// where asked, and falls back to the CPU).
+pub fn video_codec_available(codec: VideoCodec) -> bool {
+    codec
+        .software_encoders()
+        .iter()
+        .any(|n| ff::encoder::find_by_name(n).is_some())
+        && codec
+            .decoders(false)
+            .iter()
+            .any(|n| ff::decoder::find_by_name(n).is_some())
+}
+
 /// Encoder settings for one H.264 UC layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncoderConfig {
@@ -231,13 +303,22 @@ enum Path {
 /// every IDR so a receiver can start at any IDR.
 pub struct Encoder {
     enc: ff::encoder::Video,
+    codec: VideoCodec,
     config: EncoderConfig,
     pts: i64,
     path: Path,
 }
 
 impl Encoder {
+    /// An H.264 encoder (H.264 UC).
     pub fn new(config: EncoderConfig) -> Result<Encoder, Error> {
+        Encoder::for_codec(VideoCodec::H264, config)
+    }
+
+    /// An encoder of `codec`: the GPU first if asked, otherwise (or if that fails) the CPU –
+    /// libvpx for VP9, SVT-AV1, libaom or rav1e for AV1, all set for real time without
+    /// look-ahead or B frames; a picture marked I becomes a key frame.
+    pub fn for_codec(codec: VideoCodec, config: EncoderConfig) -> Result<Encoder, Error> {
         check_size(config.width, config.height)?;
         if !(5..=60).contains(&config.fps)
             || !(32_000..=8_000_000).contains(&config.bitrate)
@@ -247,10 +328,21 @@ impl Encoder {
         }
         if config.hardware {
             // The GPU if it works, otherwise the CPU – never no video.
-            if let Ok(e) = Encoder::new_vaapi(config) {
+            if let Ok(e) = Encoder::new_vaapi(codec, config) {
                 return Ok(e);
             }
         }
+        if codec != VideoCodec::H264 {
+            let mut last = Error::NoEncoder;
+            for name in codec.software_encoders() {
+                match Encoder::new_software(codec, name, config) {
+                    Ok(e) => return Ok(e),
+                    Err(e) => last = e,
+                }
+            }
+            return Err(last);
+        }
+        let codec_id = codec;
         let codec = ff::encoder::find_by_name("libx264").ok_or(Error::NoEncoder)?;
         let mut enc = ff::codec::context::Context::new_with_codec(codec)
             .encoder()
@@ -274,16 +366,78 @@ impl Encoder {
         let enc = enc.open_as_with(codec, opts)?;
         Ok(Encoder {
             enc,
+            codec: codec_id,
             config,
             pts: 0,
             path: Path::Software,
         })
     }
 
+    /// A VP9 or AV1 encoder on the CPU, set for real time (no look-ahead, no B frames).
+    fn new_software(
+        codec: VideoCodec,
+        name: &str,
+        config: EncoderConfig,
+    ) -> Result<Encoder, Error> {
+        let ffc = ff::encoder::find_by_name(name).ok_or(Error::NoEncoder)?;
+        let mut enc = ff::codec::context::Context::new_with_codec(ffc)
+            .encoder()
+            .video()?;
+        enc.set_width(config.width);
+        enc.set_height(config.height);
+        enc.set_format(ff::format::Pixel::YUV420P);
+        let fps = i32::try_from(config.fps).map_err(|_| Error::BadParameter("fps"))?;
+        enc.set_time_base((1, fps));
+        enc.set_frame_rate(Some((fps, 1)));
+        enc.set_bit_rate(config.bitrate as usize);
+        enc.set_max_b_frames(0);
+        enc.set_gop(config.idr_interval);
+        let mut opts = ff::Dictionary::new();
+        match name {
+            "libvpx-vp9" => {
+                opts.set("deadline", "realtime");
+                opts.set("cpu-used", "8");
+                opts.set("lag-in-frames", "0");
+                opts.set("row-mt", "1");
+                opts.set("error-resilient", "1");
+            }
+            "libsvtav1" => {
+                opts.set("preset", "12");
+                // Low-delay prediction structure needs constant bit rate (SVT-AV1 refuses it
+                // otherwise); no look-ahead then.
+                opts.set("svtav1-params", "pred-struct=1:rc=2");
+            }
+            "libaom-av1" => {
+                opts.set("usage", "realtime");
+                opts.set("cpu-used", "8");
+                opts.set("lag-in-frames", "0");
+                opts.set("row-mt", "1");
+            }
+            "librav1e" => {
+                opts.set("speed", "10");
+                opts.set("rav1e-params", "low_latency=true");
+            }
+            _ => {}
+        }
+        let enc = enc.open_as_with(ffc, opts)?;
+        Ok(Encoder {
+            enc,
+            codec,
+            config,
+            pts: 0,
+            path: Path::Software,
+        })
+    }
+
+    /// The codec this encoder writes.
+    pub fn codec(&self) -> VideoCodec {
+        self.codec
+    }
+
     /// `h264_vaapi` with a VA-API surface pool: constrained baseline, no B frames, the
     /// same rate and IDR settings as the software path; SPS/PPS come with every IDR.
-    fn new_vaapi(config: EncoderConfig) -> Result<Encoder, Error> {
-        let codec = ff::encoder::find_by_name("h264_vaapi").ok_or(Error::NoEncoder)?;
+    fn new_vaapi(codec_id: VideoCodec, config: EncoderConfig) -> Result<Encoder, Error> {
+        let codec = ff::encoder::find_by_name(codec_id.vaapi_encoder()).ok_or(Error::NoEncoder)?;
         let frames = hw::VaapiFrames::new(config.width, config.height)?;
         let mut ctx = ff::codec::context::Context::new_with_codec(codec);
         frames.attach(&mut ctx)?;
@@ -298,8 +452,10 @@ impl Encoder {
         enc.set_max_b_frames(0);
         enc.set_gop(config.idr_interval);
         let mut opts = ff::Dictionary::new();
-        opts.set("profile", "constrained_baseline");
-        opts.set("aud", "0");
+        if codec_id == VideoCodec::H264 {
+            opts.set("profile", "constrained_baseline");
+            opts.set("aud", "0");
+        }
         let enc = enc.open_as_with(codec, opts)?;
         let to_nv12 = ff::software::scaling::Context::get(
             ff::format::Pixel::YUV420P,
@@ -312,6 +468,7 @@ impl Encoder {
         )?;
         Ok(Encoder {
             enc,
+            codec: codec_id,
             config,
             pts: 0,
             path: Path::Vaapi { frames, to_nv12 },
@@ -420,8 +577,21 @@ const MAX_GPU_ERRORS: u32 = 16;
 /// in the driver; a call changes size now and then, not all the time).
 const MAX_GPU_RESIZES: u32 = 32;
 
-fn open_decoder(hardware: bool) -> Result<ff::decoder::Video, Error> {
-    let codec = ff::decoder::find(ff::codec::Id::H264).ok_or(Error::NoDecoder)?;
+fn open_decoder(codec_id: VideoCodec, hardware: bool) -> Result<ff::decoder::Video, Error> {
+    let mut last = Error::NoDecoder;
+    for name in codec_id.decoders(hardware) {
+        let Some(codec) = ff::decoder::find_by_name(name) else {
+            continue;
+        };
+        match open_decoder_as(codec, hardware) {
+            Ok(d) => return Ok(d),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+fn open_decoder_as(codec: ff::Codec, hardware: bool) -> Result<ff::decoder::Video, Error> {
     // Issue #93: FFmpeg itself refuses pictures above our size before it allocates them
     // (AVCodecContext.max_pixels); the check of the decoded frame alone comes too late.
     let mut opts = ff::Dictionary::new();
@@ -438,6 +608,7 @@ fn open_decoder(hardware: bool) -> Result<ff::decoder::Video, Error> {
 /// H.264 decoder (FFmpeg's own `h264` decoder, on the GPU through its VA-API path if wanted).
 pub struct Decoder {
     dec: ff::decoder::Video,
+    codec: VideoCodec,
     /// The context has a VA-API device.
     gpu: bool,
     backend: Backend,
@@ -454,13 +625,20 @@ impl Decoder {
 
     /// A decoder on the GPU if `hardware` is set and a device works, otherwise on the CPU.
     pub fn with_hardware(hardware: bool) -> Result<Decoder, Error> {
-        let (dec, gpu) = match open_decoder(hardware) {
+        Decoder::for_codec(VideoCodec::H264, hardware)
+    }
+
+    /// A decoder of `codec` (frames as the RTP payload hands them on: H.264 Annex B access
+    /// units, VP9 frames, AV1 temporal units), on the GPU if `hardware` and a device works.
+    pub fn for_codec(codec: VideoCodec, hardware: bool) -> Result<Decoder, Error> {
+        let (dec, gpu) = match open_decoder(codec, hardware) {
             Ok(dec) => (dec, hardware),
-            Err(_) if hardware => (open_decoder(false)?, false),
+            Err(_) if hardware => (open_decoder(codec, false)?, false),
             Err(e) => return Err(e),
         };
         Ok(Decoder {
             dec,
+            codec,
             gpu,
             backend: Backend::Software,
             errors: 0,
@@ -511,7 +689,7 @@ impl Decoder {
 
     /// The CPU from here on; it starts with the stream's next IDR picture.
     fn use_cpu(&mut self) -> Result<(), Error> {
-        self.dec = open_decoder(false)?;
+        self.dec = open_decoder(self.codec, false)?;
         self.gpu = false;
         self.backend = Backend::Software;
         Ok(())

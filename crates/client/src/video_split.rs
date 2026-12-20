@@ -108,7 +108,7 @@ pub fn cpu_frame(id: u32, width: u32, height: u32, bgrx: &[u8]) -> Option<Messag
 
 /// The decoder helper: access units in on standard input, pictures out on standard output,
 /// messages on standard error. `gpu`: decode on the GPU and lend its surfaces as DMA-BUFs.
-pub fn decode_main(gpu: bool) -> i32 {
+pub fn decode_main(gpu: bool, codec: vf::VideoCodec) -> i32 {
     let (Some(input), Some(output)) = (
         channel_on(std::io::stdin().as_fd()),
         channel_on(std::io::stdout().as_fd()),
@@ -119,7 +119,7 @@ pub fn decode_main(gpu: bool) -> i32 {
     let output = Arc::new(output);
     let units = receive(Arc::new(input), 2);
     let releases = receive(Arc::clone(&output), 16);
-    let mut decoder = match vf::init().and_then(|()| vf::Decoder::with_hardware(gpu)) {
+    let mut decoder = match vf::init().and_then(|()| vf::Decoder::for_codec(codec, gpu)) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("no video decoder: {e:?}");

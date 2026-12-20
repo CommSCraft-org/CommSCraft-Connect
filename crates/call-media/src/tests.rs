@@ -712,6 +712,7 @@ fn video_layout() -> commscraft_h264uc::StreamLayout {
 fn video_negotiated_from(other: &CallMedia, range: (u32, u32)) -> sdp::video::NegotiatedVideo {
     let d = other.local_description();
     sdp::video::NegotiatedVideo {
+        codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: (d.address, d.rtp_port),
         remote_rtcp: (d.address, d.rtcp_port),
@@ -832,6 +833,7 @@ fn video_stream_bandwidth_reservation() {
     }
     let d = m.local_description();
     let n = sdp::video::NegotiatedVideo {
+        codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("198.51.100.7".parse().unwrap(), 7000),
         remote_rtcp: ("198.51.100.7".parse().unwrap(), 7001),

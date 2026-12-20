@@ -6,11 +6,54 @@
 //!
 //! Answers name every `m=` line of the offer in its order; what we do not take is rejected with
 //! port 0 ([RFC3264] §6).
+//!
+//! Between CommSCraft peers the same line also carries AV1 (`AV1/90000`, AOM RTP payload
+//! v1.0.0 §7.2) and VP9 (`VP9/90000`, RFC 9628 §6.1), listed before H.264 UC when the local
+//! side can code them ([`VideoLocal::codecs`]); the first format of the offer that both sides
+//! take wins. An SfB peer or server does not know them and answers with H.264 UC as before.
+//! FEC (x-ulpfecuc) goes with H.264 UC only.
 
 use super::*;
 
 /// Payload type of H.264 UC in the examples (SD-27).
 pub const H264UC_PT: u8 = 122;
+/// Our dynamic payload types of VP9 and AV1.
+pub const VP9_PT: u8 = 98;
+pub const AV1_PT: u8 = 99;
+
+/// The video codecs of the main video line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VideoCodec {
+    H264Uc,
+    Vp9,
+    Av1,
+}
+
+impl VideoCodec {
+    pub fn payload_type(self) -> u8 {
+        match self {
+            VideoCodec::H264Uc => H264UC_PT,
+            VideoCodec::Vp9 => VP9_PT,
+            VideoCodec::Av1 => AV1_PT,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            VideoCodec::H264Uc => "H.264 UC",
+            VideoCodec::Vp9 => "VP9",
+            VideoCodec::Av1 => "AV1",
+        }
+    }
+
+    fn rtpmap(self) -> &'static str {
+        match self {
+            VideoCodec::H264Uc => "X-H264UC/90000",
+            VideoCodec::Vp9 => "VP9/90000",
+            VideoCodec::Av1 => "AV1/90000",
+        }
+    }
+}
 /// Payload type of the FEC format in the examples (§4.1, p. 55; SD-28).
 pub const ULPFEC_PT: u8 = 123;
 const ULPFEC_NAME: &str = "x-ulpfecuc/90000";
@@ -50,16 +93,19 @@ pub struct Feedback {
     pub recv_pli: bool,
 }
 
-/// Our video stream: its transport (ports, ICE, key, direction) and its SSRC range.
+/// Our video stream: its transport (ports, ICE, key, direction), its SSRC range and the codecs
+/// we take besides H.264 UC, in our order of preference (AV1, VP9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VideoLocal {
     pub media: Local,
     pub ssrc_range: (u32, u32),
+    pub codecs: Vec<VideoCodec>,
 }
 
 /// The negotiated video stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NegotiatedVideo {
+    pub codec: VideoCodec,
     pub payload_type: u8,
     pub remote_rtp: Endpoint,
     pub remote_rtcp: Endpoint,
@@ -132,6 +178,33 @@ fn h264uc_pt(m: &Media) -> Option<u8> {
     })
 }
 
+/// The codec of a payload type of a video line: H.264 UC only as [`h264uc_pt`] accepts it, VP9
+/// and AV1 by their rtpmap; all of them need an SSRC range (SD-64).
+fn codec_of_pt(m: &Media, pt: u8) -> Option<VideoCodec> {
+    ssrc_range_of(m)?;
+    if h264uc_pt(m) == Some(pt) {
+        return Some(VideoCodec::H264Uc);
+    }
+    let name = m.attrs("rtpmap").find_map(|v| {
+        let (p, name) = v.split_once(' ')?;
+        (p.trim().parse::<u8>().ok()? == pt).then(|| name.trim().to_ascii_uppercase())
+    })?;
+    match name.as_str() {
+        "VP9/90000" => Some(VideoCodec::Vp9),
+        "AV1/90000" => Some(VideoCodec::Av1),
+        _ => None,
+    }
+}
+
+/// The first format of a video line (in its order) that we take: H.264 UC always, the others
+/// when listed in `ours`.
+fn choose(m: &Media, ours: &[VideoCodec]) -> Option<(VideoCodec, u8)> {
+    m.formats.iter().find_map(|&pt| {
+        let c = codec_of_pt(m, pt)?;
+        (c == VideoCodec::H264Uc || ours.contains(&c)).then_some((c, pt))
+    })
+}
+
 /// The payload type of ULPFEC-UC in a video line (SD-28).
 fn ulpfec_pt(m: &Media) -> Option<u8> {
     m.attrs("rtpmap").find_map(|v| {
@@ -163,14 +236,26 @@ pub(crate) fn labelled_video_section(
     fec: Option<u8>,
     label: &str,
 ) -> Result<String, Error> {
+    codec_section(v, proto, &[(VideoCodec::H264Uc, pt)], fec, label)
+}
+
+/// A video section with these formats in this order (and FEC after them).
+fn codec_section(
+    v: &VideoLocal,
+    proto: &str,
+    codecs: &[(VideoCodec, u8)],
+    fec: Option<u8>,
+    label: &str,
+) -> Result<String, Error> {
     if !valid_range(v.ssrc_range) {
         return Err(Error::Syntax("SSRC range"));
     }
     let l = &v.media;
-    let formats = match fec {
-        Some(f) => format!("{pt} {f}"),
-        None => pt.to_string(),
-    };
+    let mut list: Vec<String> = codecs.iter().map(|(_, pt)| pt.to_string()).collect();
+    if let Some(f) = fec {
+        list.push(f.to_string());
+    }
+    let formats = list.join(" ");
     let mut s = format!("m=video {} {proto} {formats}\r\n", l.rtp_port);
     s.push_str(&format!(
         "a=x-ssrc-range:{}-{}\r\n",
@@ -185,9 +270,12 @@ pub(crate) fn labelled_video_section(
     }
     s.push_str(&format!("a=rtcp:{}\r\n", l.rtcp_port));
     s.push_str(&format!("a={}\r\n", l.direction.as_str()));
-    s.push_str(&format!(
-        "a=rtpmap:{pt} X-H264UC/90000\r\na=fmtp:{pt} {H264UC_FMTP}\r\n"
-    ));
+    for (c, pt) in codecs {
+        s.push_str(&format!("a=rtpmap:{pt} {}\r\n", c.rtpmap()));
+        if *c == VideoCodec::H264Uc {
+            s.push_str(&format!("a=fmtp:{pt} {H264UC_FMTP}\r\n"));
+        }
+    }
     if let Some(f) = fec {
         s.push_str(&format!("a=rtpmap:{f} {ULPFEC_NAME}\r\n"));
     }
@@ -209,7 +297,22 @@ pub fn offer_with_video(
     if policy == Encryption::Off {
         v.media.key = None;
     }
-    s.push_str(&video_section(&v, proto, H264UC_PT, Some(ULPFEC_PT))?);
+    // Our codecs first (AV1, VP9 as far as we take them), H.264 UC for SfB, then its FEC.
+    let codecs: Vec<(VideoCodec, u8)> = v
+        .codecs
+        .iter()
+        .copied()
+        .filter(|c| *c != VideoCodec::H264Uc)
+        .chain([VideoCodec::H264Uc])
+        .map(|c| (c, c.payload_type()))
+        .collect();
+    s.push_str(&codec_section(
+        &v,
+        proto,
+        &codecs,
+        Some(ULPFEC_PT),
+        MAIN_VIDEO_LABEL,
+    )?);
     Ok(with_mediabw(s))
 }
 
@@ -219,6 +322,26 @@ pub fn offered_video(offer: &[u8]) -> bool {
     parse(offer)
         .ok()
         .is_some_and(|s| video_line(&s).is_some_and(|m| h264uc_pt(m).is_some()))
+}
+
+/// The video codecs of an offer's video line we could take, in the offer's order (H.264 UC
+/// with the NI-TC parameters, VP9, AV1; each with an SSRC range).
+pub fn offered_video_codecs(offer: &[u8]) -> Vec<VideoCodec> {
+    let Ok(s) = parse(offer) else {
+        return Vec::new();
+    };
+    let Some(m) = video_line(&s) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for &pt in &m.formats {
+        if let Some(c) = codec_of_pt(m, pt) {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    }
+    out
 }
 
 /// The ICE candidates of an offer's video line (for the callee's bandwidth check of the video
@@ -243,7 +366,11 @@ pub fn video_answer_to_offer(
     let Some(m) = video_line(&s) else {
         return Ok(None);
     };
-    let (Some(pt), Some(range)) = (h264uc_pt(m), ssrc_range_of(m)) else {
+    // The answer names a subset of what we offered: its first known format wins.
+    let (Some((codec, pt)), Some(range)) = (
+        choose(m, &[VideoCodec::Av1, VideoCodec::Vp9]),
+        ssrc_range_of(m),
+    ) else {
         return Ok(None);
     };
     let secure = m.proto.eq_ignore_ascii_case("RTP/SAVP");
@@ -268,13 +395,14 @@ pub fn video_answer_to_offer(
     };
     let (rtp, rtcp) = endpoints(&s, m)?;
     Ok(Some(NegotiatedVideo {
+        codec,
         payload_type: pt,
         remote_rtp: rtp,
         remote_rtcp: rtcp,
         remote_key,
         remote_ice: ice_of(m),
         direction: Direction::of(m),
-        fec_payload_type: ulpfec_pt(m),
+        fec_payload_type: ulpfec_pt(m).filter(|_| codec == VideoCodec::H264Uc),
         ssrc_range: range,
         feedback: feedback_of(m),
     }))
@@ -363,7 +491,7 @@ pub(crate) fn answer_labelled_video_line(
     policy: Encryption,
     label: &str,
 ) -> Option<(String, NegotiatedVideo)> {
-    let pt = h264uc_pt(m)?;
+    let (codec, pt) = choose(m, &ours.codecs)?;
     let range = ssrc_range_of(m)?;
     let required = m.proto.eq_ignore_ascii_case("RTP/SAVP");
     let offered = keys_of(m).into_iter().next();
@@ -405,11 +533,12 @@ pub(crate) fn answer_labelled_video_line(
         Direction::Inactive => Direction::Inactive,
         Direction::SendRecv => ours.media.direction,
     };
-    let fec = ulpfec_pt(m);
-    let section = labelled_video_section(&v, proto, pt, fec, label).ok()?;
+    let fec = ulpfec_pt(m).filter(|_| codec == VideoCodec::H264Uc);
+    let section = codec_section(&v, proto, &[(codec, pt)], fec, label).ok()?;
     Some((
         section,
         NegotiatedVideo {
+            codec,
             payload_type: pt,
             remote_rtp: rtp,
             remote_rtcp: rtcp,

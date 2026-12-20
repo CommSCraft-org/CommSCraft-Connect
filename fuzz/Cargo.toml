@@ -20,6 +20,7 @@ commscraft-xml = { path = "../crates/xml" }
 commscraft-stun = { path = "../crates/stun" }
 commscraft-rtp = { path = "../crates/rtp" }
 commscraft-psom = { path = "../crates/psom" }
+commscraft-video-payload = { path = "../crates/video-payload" }
 
 [[bin]]
 name = "sip"
@@ -59,6 +60,13 @@ bench = false
 [[bin]]
 name = "psom"
 path = "fuzz_targets/psom.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "video_payload"
+path = "fuzz_targets/video_payload.rs"
 test = false
 doc = false
 bench = false

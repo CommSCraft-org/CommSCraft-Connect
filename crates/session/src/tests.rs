@@ -3844,6 +3844,7 @@ fn conflict_retries_per_operation() {
 
 fn video_local(port: u16, key_byte: u8) -> commscraft_sdp::video::VideoLocal {
     commscraft_sdp::video::VideoLocal {
+        codecs: Vec::new(),
         media: media_local(port, key_byte),
         ssrc_range: (5000, 5099),
     }

@@ -11,6 +11,7 @@ publish.workspace = true
 commscraft-g711 = { path = "../g711" }
 commscraft-g722 = { path = "../g722" }
 commscraft-h264uc = { path = "../h264uc" }
+commscraft-video-payload = { path = "../video-payload" }
 commscraft-rtp = { path = "../rtp" }
 commscraft-sdp = { path = "../sdp" }
 commscraft-srtp = { path = "../srtp" }

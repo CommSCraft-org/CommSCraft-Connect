@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.8.3** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.8.4** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-19 · **Change:** minor (relay ports as the server announces them, media port range; version 1.8.3)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (Opus, AV1 and VP9 between CommSCraft clients, Skype for Business codecs unchanged; version 1.8.4)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **59 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1041 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **60 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1060 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-20 | More efficient codecs between CommSCraft clients (version 1.8.4): calls offer Opus (RFC 7587, through the system's FFmpeg and libopus) before G.722/G.711, video offers AV1 and VP9 (AOMedia AV1 RTP v1.0.0, RFC 9628; new crate `video-payload`, fuzzed) before H.264 UC. Two CommSCraft clients take Opus and AV1 – encoded and decoded on the GPU where VA-API can, otherwise with SVT-AV1/libaom and dav1d; a Skype for Business server, MCU or Windows client offers and answers only its own codecs, so their calls keep G.722/G.711 and H.264 UC with FEC and simulcast unchanged (RFC 3264 §6). Nothing is offered that the installed FFmpeg cannot code; `COMMSCRAFT_VIDEO_CODECS` limits the video offer and `COMMSCRAFT_NO_OPUS` turns Opus off for diagnosis. Security rules SR-81 and SR-82. |
 | 2026-12-19 | Relay ports as announced (version 1.8.3): the media relay service may leave out the UDP or the TCP port of a relay ([MS-AVEDGEA] 20250520 §2.2.4.4, p. 17: both optional). A missing port now means the relay does not listen on that transport – no TCP allocation without a TCP port, a relay without a UDP port is not used; before, 3478 and 443 were assumed. The call media can bind their host sockets in a given port range (for media servers behind a firewall). |
 | 2026-12-19 | The chat rooms are there after signing in (version 1.8.2): where provisioning names a persistent chat pool, the desktop client lists and joins the user's rooms on its own once signed in, as the Windows client shows the followed rooms at once; before, they came only with *Load chat rooms*. A server without persistent chat is not asked, and the notices of a load the user asked for stay out. After a new registration (a lost connection) the rooms are loaded again. |
 | 2026-12-19 | Chat rooms show the others' messages (version 1.8.1): the server puts the originatingMessageId of the sending client on every copy of a chat, also those for the other participants (MS-XCCOSIP 20240820 §3.2.6.5 step 6, pp. 69–70). The client took every message carrying it for its own coming back, so the command-line tool showed no messages of others and the desktop client counted them as the delivery of its own message. A message is now ours only when the identifier names a chat this client sent and has not seen back yet (§3.1.14.5, p. 56). The Flatpak bundles MIT Kerberos 1.22.5 (signature checked). |

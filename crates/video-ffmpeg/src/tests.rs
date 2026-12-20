@@ -463,7 +463,7 @@ fn decode_phases() {
         units.extend(enc.encode(&p, n == 0).unwrap());
     }
     for phase in ["decode only", "decode+download", "decode+download+convert"] {
-        let mut dec = open_decoder(true).unwrap();
+        let mut dec = open_decoder(VideoCodec::H264, true).unwrap();
         let (cpu, wall) = (cpu_ticks(), std::time::Instant::now());
         let (mut n, mut hw) = (0, 0);
         let mut frame = ff::frame::Video::empty();
@@ -687,4 +687,87 @@ fn opus_round_trip() {
     assert!(dec.decode(&vec![0u8; opus::MAX_PAYLOAD + 1]).is_err());
     // Garbage is an error or a frame, never a panic.
     let _ = dec.decode(&[0xff; 40]);
+}
+
+/// VP9 and AV1 on the CPU (and AV1 on the GPU where VA-API can): a packet for every picture
+/// (real time, no look-ahead), the first and every requested one a key frame, and the decoder
+/// gets the picture back through the RTP payload format.
+#[test]
+fn vp9_and_av1_round_trip() {
+    use commscraft_video_payload as vp;
+    init().unwrap();
+    for (codec, pcodec, hardware) in [
+        (VideoCodec::Vp9, vp::Codec::Vp9, false),
+        (VideoCodec::Av1, vp::Codec::Av1, false),
+        (VideoCodec::Av1, vp::Codec::Av1, true),
+    ] {
+        if !video_codec_available(codec) {
+            eprintln!("{codec:?}: not in this FFmpeg");
+            continue;
+        }
+        let mut enc = match Encoder::for_codec(
+            codec,
+            EncoderConfig {
+                width: 320,
+                height: 240,
+                fps: 30,
+                bitrate: 300_000,
+                idr_interval: 300,
+                hardware,
+            },
+        ) {
+            Ok(e) => e,
+            Err(e) if hardware => {
+                eprintln!("{codec:?} on the GPU: {e:?}");
+                continue;
+            }
+            Err(e) => panic!("{codec:?}: {e:?}"),
+        };
+        assert_eq!(enc.codec(), codec);
+        let mut dec = Decoder::for_codec(codec, false).unwrap();
+        let mut packetizer = vp::Packetizer::new(pcodec, 1200, 1).unwrap();
+        let mut depacketizer = vp::Depacketizer::new(pcodec);
+        let mut seq = 0u16;
+        let (mut units, mut keys, mut pictures) = (0, Vec::new(), 0);
+        let mut last = None;
+        for n in 0..30u32 {
+            let src = gradient(320, 240, n);
+            let out = enc.encode(&src, n == 20).unwrap();
+            assert!(out.len() <= 1, "{codec:?}: one unit per picture");
+            for unit in out {
+                let key = vp::is_key(pcodec, &unit);
+                if key {
+                    keys.push(units);
+                }
+                units += 1;
+                for p in packetizer.packetize(&unit, key).unwrap() {
+                    for o in depacketizer.push(seq, n * 3000, p.marker, &p.payload) {
+                        if let vp::Output::Frame { data, .. } = o {
+                            for pic in dec.decode(&data).unwrap() {
+                                assert_eq!((pic.width, pic.height), (320, 240));
+                                pictures += 1;
+                                last = Some((pic, src.clone()));
+                            }
+                        }
+                    }
+                    seq = seq.wrapping_add(1);
+                }
+            }
+        }
+        assert!(
+            units >= 28,
+            "{codec:?} {hardware}: {units} units for 30 pictures"
+        );
+        assert_eq!(keys.first(), Some(&0), "{codec:?}: starts with a key frame");
+        assert!(
+            keys.len() >= 2,
+            "{codec:?} {hardware}: the requested key frame {keys:?}"
+        );
+        assert!(pictures >= 25, "{codec:?}: {pictures} pictures decoded");
+        let (got, sent) = last.unwrap();
+        assert!(
+            mean_abs_diff(&got, &sent) < 25.0,
+            "{codec:?}: picture similar"
+        );
+    }
 }

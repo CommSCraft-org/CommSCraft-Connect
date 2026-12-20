@@ -438,6 +438,7 @@ fn video_local() -> video::VideoLocal {
     media.rtcp_port = 40003;
     media.key = Some(Key::new(1, [9; 30]));
     video::VideoLocal {
+        codecs: Vec::new(),
         media,
         ssrc_range: (1001, 1100),
     }
@@ -1271,4 +1272,97 @@ fn answer_takes_opus_only_when_we_can() {
         (Codec::G722, Some(101), Some(97))
     );
     assert!(!sdp.contains("opus"));
+}
+
+/// AV1 and VP9 (AV1 RTP v1.0.0 §7.2, RFC 9628 §6.1) before H.264 UC when we take them; an SfB
+/// answer (H.264 UC only) gives H.264 UC with its FEC; a CommSCraft answer AV1 without FEC.
+#[test]
+fn av1_and_vp9_before_h264uc() {
+    let policy = Encryption::Required;
+    let mut v = video_local();
+    v.codecs = vec![video::VideoCodec::Av1, video::VideoCodec::Vp9];
+    let offer = video::offer_with_video(&local(), &v, policy).unwrap();
+    assert!(
+        offer.contains("m=video 40002 RTP/SAVP 99 98 122 123\r\n"),
+        "{offer}"
+    );
+    assert!(offer.contains("a=rtpmap:99 AV1/90000\r\n"));
+    assert!(offer.contains("a=rtpmap:98 VP9/90000\r\n"));
+    assert!(offer.contains("a=fmtp:122 packetization-mode=1;mst-mode=NI-TC\r\n"));
+    assert!(!offer.contains("a=fmtp:99") && !offer.contains("a=fmtp:98"));
+    // Without them, the offer of before.
+    assert!(video::offer_with_video(&local(), &video_local(), policy)
+        .unwrap()
+        .contains("RTP/SAVP 122 123\r\n"));
+    assert_eq!(
+        video::offered_video_codecs(offer.as_bytes()),
+        vec![
+            video::VideoCodec::Av1,
+            video::VideoCodec::Vp9,
+            video::VideoCodec::H264Uc
+        ]
+    );
+    // The SfB answer: H.264 UC with FEC.
+    let ours = Key::new(2, [9; 30]);
+    let sfb = format!("{SPEC_OFFER}{SPEC_VIDEO}");
+    let n = video::video_answer_to_offer(sfb.as_bytes(), Some(&ours), policy)
+        .unwrap()
+        .unwrap();
+    assert_eq!((n.codec, n.payload_type), (video::VideoCodec::H264Uc, 122));
+    assert_eq!(n.fec_payload_type, Some(123));
+    // A CommSCraft peer answers our offer: it takes the first format both sides have.
+    let mut peer = video_local();
+    peer.codecs = vec![video::VideoCodec::Vp9, video::VideoCodec::Av1];
+    peer.media.key = Some(Key::new(1, [0x44; 30]));
+    // SD-64: a range of its own.
+    peer.ssrc_range = (2001, 2100);
+    let (answer, _, nv) = video::answer_with_video(
+        offer.as_bytes(),
+        &local(),
+        Key::new(1, [0x55; 30]),
+        Some((&peer, Key::new(1, [0x66; 30]))),
+        policy,
+    )
+    .unwrap();
+    let nv = nv.unwrap();
+    assert_eq!(
+        (nv.codec, nv.payload_type, nv.fec_payload_type),
+        (video::VideoCodec::Av1, 99, None)
+    );
+    assert!(answer.contains("m=video 40002 RTP/SAVP 99\r\n"), "{answer}");
+    assert!(!answer.contains("X-H264UC"));
+    // Our side reads that answer as AV1.
+    let back = video::video_answer_to_offer(answer.as_bytes(), v.media.key.as_ref(), policy)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (back.codec, back.fec_payload_type),
+        (video::VideoCodec::Av1, None)
+    );
+    // A peer without AV1/VP9 answers H.264 UC with FEC.
+    peer.codecs.clear();
+    let (answer, _, nv) = video::answer_with_video(
+        offer.as_bytes(),
+        &local(),
+        Key::new(1, [0x55; 30]),
+        Some((&peer, Key::new(1, [0x66; 30]))),
+        policy,
+    )
+    .unwrap();
+    assert_eq!(nv.unwrap().codec, video::VideoCodec::H264Uc);
+    assert!(answer.contains("RTP/SAVP 122 123\r\n"));
+    // VP9 only on one side: VP9.
+    peer.codecs = vec![video::VideoCodec::Vp9];
+    let (_, _, nv) = video::answer_with_video(
+        offer.as_bytes(),
+        &local(),
+        Key::new(1, [0x55; 30]),
+        Some((&peer, Key::new(1, [0x66; 30]))),
+        policy,
+    )
+    .unwrap();
+    assert_eq!(nv.unwrap().codec, video::VideoCodec::Vp9);
+    // Without an SSRC range nothing is taken (SD-64).
+    let bare = offer.replace("a=x-ssrc-range:1001-1100\r\n", "");
+    assert!(video::offered_video_codecs(bare.as_bytes()).is_empty());
 }

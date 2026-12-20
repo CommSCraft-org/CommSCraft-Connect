@@ -212,7 +212,7 @@ fn send_frame(last: &mut Option<std::time::Instant>, w: u32, h: u32, rgba: &[u8]
 }
 
 /// Embedded mode: decode and hand the pictures back, no window.
-fn embed_main(raw: bool) -> i32 {
+fn embed_main(raw: bool, codec: vf::VideoCodec) -> i32 {
     let mut last = None;
     if raw {
         let units = read_units(MAX_RAW_UNIT);
@@ -243,7 +243,7 @@ fn embed_main(raw: bool) -> i32 {
         }
         return 0;
     }
-    let mut decoder = match vf::init().and_then(|()| vf::Decoder::with_hardware(false)) {
+    let mut decoder = match vf::init().and_then(|()| vf::Decoder::for_codec(codec, false)) {
         Ok(d) => d,
         Err(e) => {
             println!("no video decoder: {e:?}");
@@ -539,6 +539,8 @@ pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
     // The arguments are only strings; the profile follows from the mode (issues #207, #315).
     let id = args.next().unwrap_or_default();
     let mode = args.next().unwrap_or_default();
+    // The codec of the received stream (H.264 unless named).
+    let codec = vf::VideoCodec::from_arg(&args.next().unwrap_or_default());
     let profile = Profile::of_mode(Some(&mode));
     // The decoder writes its messages to standard error (its standard output is the channel to
     // the window); the others to standard output.
@@ -585,10 +587,10 @@ pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
     let title = format!("CommSCraft – call {}", clean_notice(&id));
     match (mode.as_str(), compositor) {
         ("present", Some(c)) => crate::video_split::present_main(c, &title),
-        ("decode-gpu", _) => crate::video_split::decode_main(!devices.is_empty()),
-        ("decode-cpu", _) => crate::video_split::decode_main(false),
-        ("embed-raw", _) => embed_main(true),
-        _ => embed_main(false),
+        ("decode-gpu", _) => crate::video_split::decode_main(!devices.is_empty(), codec),
+        ("decode-cpu", _) => crate::video_split::decode_main(false, codec),
+        ("embed-raw", _) => embed_main(true, codec),
+        _ => embed_main(false, codec),
     }
 }
 
@@ -597,10 +599,11 @@ fn gpu_wanted() -> bool {
         && std::env::var("COMMSCRAFT_VIDEO_DECODE").map_or(true, |v| v.trim() != "cpu")
 }
 
-fn start(id: u32, mode: &str) -> std::io::Result<Child> {
+fn start(id: u32, mode: &str, codec: vf::VideoCodec) -> std::io::Result<Child> {
     start_with(
         id,
         mode,
+        codec,
         Stdio::piped(),
         Stdio::piped(),
         Stdio::null(),
@@ -613,6 +616,7 @@ fn start(id: u32, mode: &str) -> std::io::Result<Child> {
 fn start_with(
     id: u32,
     mode: &str,
+    codec: vf::VideoCodec,
     stdin: Stdio,
     stdout: Stdio,
     stderr: Stdio,
@@ -623,6 +627,7 @@ fn start_with(
         .arg(COMMAND)
         .arg(id.to_string())
         .arg(mode)
+        .arg(codec.arg())
         .env_clear()
         .current_dir("/")
         .stdin(stdin)
@@ -745,7 +750,18 @@ fn feed(
 /// CPU, and the peer is asked for a new picture; a helper still failing then ends the received video
 /// and nothing else.
 pub fn spawn(input: Receiver<Vec<u8>>, stop: Arc<AtomicBool>, events: Sender<FromVideo>, id: u32) {
-    spawn_mode(input, stop, events, id, false);
+    spawn_codec(input, stop, events, id, vf::VideoCodec::H264);
+}
+
+/// [`spawn`] for a stream of another codec (VP9 frames, AV1 temporal units).
+pub fn spawn_codec(
+    input: Receiver<Vec<u8>>,
+    stop: Arc<AtomicBool>,
+    events: Sender<FromVideo>,
+    id: u32,
+    codec: vf::VideoCodec,
+) {
+    spawn_mode(input, stop, events, id, false, codec);
 }
 
 /// The same for raw pictures ([`raw_unit`]): a shared window over RDP (function 43).
@@ -755,7 +771,7 @@ pub fn spawn_raw(
     events: Sender<FromVideo>,
     id: u32,
 ) {
-    spawn_mode(input, stop, events, id, true);
+    spawn_mode(input, stop, events, id, true, vf::VideoCodec::H264);
 }
 
 fn spawn_mode(
@@ -764,6 +780,7 @@ fn spawn_mode(
     events: Sender<FromVideo>,
     id: u32,
     raw: bool,
+    codec: vf::VideoCodec,
 ) {
     std::thread::spawn(move || {
         let notice = |text: String| {
@@ -777,9 +794,9 @@ fn spawn_mode(
                 return;
             };
             let run = if EMBEDDED.load(Ordering::Relaxed) {
-                run_embedded(id, raw, units, &stop, &events)
+                run_embedded(id, raw, codec, units, &stop, &events)
             } else {
-                run_split(id, raw, gpu, units, &stop, &events)
+                run_split(id, raw, gpu, codec, units, &stop, &events)
             };
             let Some((units, ended, status)) = run else {
                 return;
@@ -851,11 +868,12 @@ fn wait_all(children: &mut [Child], stop: &AtomicBool) -> Option<std::process::E
 fn run_embedded(
     id: u32,
     raw: bool,
+    codec: vf::VideoCodec,
     units: Receiver<Vec<u8>>,
     stop: &Arc<AtomicBool>,
     events: &Sender<FromVideo>,
 ) -> Run {
-    let mut child = match start(id, if raw { "embed-raw" } else { "embed" }) {
+    let mut child = match start(id, if raw { "embed-raw" } else { "embed" }, codec) {
         Ok(c) => c,
         Err(e) => {
             let _ = events.send(FromVideo::Notice(id, format!("no video process: {e}")));
@@ -883,6 +901,7 @@ fn run_split(
     id: u32,
     raw: bool,
     gpu: bool,
+    codec: vf::VideoCodec,
     units: Receiver<Vec<u8>>,
     stop: &Arc<AtomicBool>,
     events: &Sender<FromVideo>,
@@ -901,6 +920,7 @@ fn run_split(
     let mut window = match start_with(
         id,
         "present",
+        codec,
         Stdio::from(window_end.into_fd()),
         Stdio::piped(),
         Stdio::null(),
@@ -930,6 +950,7 @@ fn run_split(
         match start_with(
             id,
             mode,
+            codec,
             Stdio::from(decoder_end.into_fd()),
             Stdio::from(to_window.into_fd()),
             Stdio::piped(),

@@ -94,6 +94,30 @@ peers that both offer it use it and an SfB peer or server, which does not, keeps
 Inference: the redundant audio of [MS-RTPRADEX] is `RED/8000` (SD-23) and carries 8000-clock
 codecs; it is not used with Opus.
 
+## VP9 and AV1 (IETF / AOMedia, obtained 2026-12-19)
+
+Neither is part of the Microsoft set; CommSCraft offers them before H.264 UC, so two CommSCraft
+peers take AV1 (or VP9) and an SfB peer or server, which offers and answers only H.264 UC, keeps it
+([RFC3264] §6). Sources: RFC 9628 (text edition without page numbers: sections only) and
+"RTP Payload Format For AV1", AOMedia, v1.0.0 (15 December 2024; web edition, sections only).
+
+| ID | Requirement | Source |
+|---|---|---|
+| VA-01 | VP9: RTP clock 90000; the marker bit on the last packet of a picture; one picture per timestamp | RFC 9628 §4.1 |
+| VA-02 | VP9 payload descriptor: I (picture ID present), B/E (start/end of a frame), V (scalability structure); a 15-bit picture ID wraps; non-flexible mode without layers needs no layer indices | RFC 9628 §4.2, §4.2.1 |
+| VA-03 | A frame is split over packets in order, B on the first and E on the last | RFC 9628 §4.3 |
+| VA-04 | SDP `a=rtpmap:<pt> VP9/90000`; `max-fr`/`max-fs`/`profile-id` optional (profile 0 if absent) | RFC 9628 §6.1, §6.1.1, §6.1.2 |
+| VA-05 | AV1: RTP clock 90000; marker bit on the last packet of a temporal unit | AV1 RTP §4.1, §4.2 |
+| VA-06 | Aggregation header Z, Y, W (2 bits), N; OBU elements with leb128 lengths, the last without when W ≠ 0 | AV1 RTP §4.4, §4.5 |
+| VA-07 | Temporal delimiter and tile list OBUs are not sent; OBU size fields are removed; N = 1 on the first packet of a coded video sequence | AV1 RTP §5 |
+| VA-08 | SDP `a=rtpmap:<pt> AV1/90000`; `profile`, `level-idx`, `tier` optional (defaults 0) | AV1 RTP §7.2.1, §7.2.3 |
+| VA-09 | Full intra request / PLI as for other formats | RFC 9628 §5; AV1 RTP §8 |
+
+Inference (design): the receiver rebuilds the low-overhead bitstream (a temporal delimiter first,
+every OBU with its size field) for the decoder; a gap in the sequence numbers loses the frame and
+asks for a key frame; nothing reaches the decoder before a key frame. No FEC ([MS-H264PF] §2.2.8 is
+H.264 UC only) and no simulcast with VP9/AV1.
+
 ## Conflicts / gaps (codecs)
 - K-G2-1: Table 14 prints QQ4 and WL on addresses 2 … 9, while INVQAL/LOGSCL address them with IL4 = 0 … 7 (Table 17). Resolved: address = IL4; confirmed by the test sequences.
 - K-G2-2: INFA (Appendix II) writes `XL = S# >> 1`; X# is meant (editorial).

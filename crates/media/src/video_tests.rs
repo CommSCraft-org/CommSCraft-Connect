@@ -32,6 +32,7 @@ fn pair(seq_zero: bool) -> (Video, Video) {
     let ka = sdp::Key::new(1, [1; 30]);
     let kb = sdp::Key::new(1, [2; 30]);
     let neg = |range, key: &sdp::Key| sdp::video::NegotiatedVideo {
+        codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
         remote_rtcp: ("192.0.2.1".parse().unwrap(), 2),
@@ -133,6 +134,7 @@ fn foreign_packets_dropped() {
     assert!(b.on_rtp(&forged, 0, 0).is_empty());
     // Plaintext RTP with an SSRC outside the range, to a core without SRTP.
     let neg = sdp::video::NegotiatedVideo {
+        codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
         remote_rtcp: ("192.0.2.1".parse().unwrap(), 2),
@@ -210,6 +212,7 @@ fn feedback_loop() {
 
 fn plain_neg(range: (u32, u32)) -> sdp::video::NegotiatedVideo {
     sdp::video::NegotiatedVideo {
+        codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
         remote_rtcp: ("192.0.2.1".parse().unwrap(), 2),
@@ -348,6 +351,7 @@ fn packet_loss_notification() {
 #[test]
 fn picture_update_without_pli() {
     let neg = |range, pli| sdp::video::NegotiatedVideo {
+        codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
         remote_rtcp: ("192.0.2.1".parse().unwrap(), 2),
@@ -407,6 +411,7 @@ fn fec_recovers_a_lost_packet() {
     let ka = sdp::Key::new(1, [1; 30]);
     let kb = sdp::Key::new(1, [2; 30]);
     let neg = |range, key: &sdp::Key, fec| sdp::video::NegotiatedVideo {
+        codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
         remote_rtcp: ("192.0.2.1".parse().unwrap(), 2),
@@ -719,4 +724,135 @@ fn pli_names_the_stream_that_arrives() {
         .collect();
     assert_eq!(bits.len(), 1);
     assert_eq!(bits[0].map(|(_, b)| b), Some(0b10));
+}
+
+/// Two video cores negotiated on VP9 or AV1 (with an FEC type offered that must stay unused).
+fn codec_pair(codec: sdp::video::VideoCodec) -> (Video, Video) {
+    let ka = sdp::Key::new(1, [1; 30]);
+    let kb = sdp::Key::new(1, [2; 30]);
+    let neg = |range, key: &sdp::Key| sdp::video::NegotiatedVideo {
+        codec,
+        payload_type: codec.payload_type(),
+        remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
+        remote_rtcp: ("192.0.2.1".parse().unwrap(), 2),
+        remote_key: Some(key.clone()),
+        remote_ice: None,
+        direction: sdp::Direction::SendRecv,
+        fec_payload_type: Some(123),
+        ssrc_range: range,
+        feedback: all_feedback(),
+    };
+    let a = Video::new(
+        &neg((200, 299), &kb),
+        Some(&ka),
+        (100, 199),
+        layout(),
+        [9; 10],
+        "a",
+    )
+    .unwrap();
+    let b = Video::new(
+        &neg((100, 199), &ka),
+        Some(&kb),
+        (200, 299),
+        layout(),
+        [7; 10],
+        "b",
+    )
+    .unwrap();
+    (a, b)
+}
+
+/// SR-82: VP9 frames and AV1 temporal units through SRTP arrive unchanged (AV1 in the
+/// low-overhead form the decoder reads), one stream, no FEC packets; a lost packet loses the
+/// frame, the next delta frame is held back and a PLI asks for a key frame.
+#[test]
+fn vp9_and_av1_through_srtp() {
+    let vp9 = |key: bool, len: usize| {
+        let mut f = vec![if key { 0b1000_0000 } else { 0b1000_0100 }];
+        f.extend((0..len).map(|i| (i % 251) as u8));
+        f
+    };
+    let av1 = |key: bool, len: usize| {
+        let mut t = vec![0x12, 0x00];
+        if key {
+            t.extend([0x0a, 0x03, 0x00, 0x00, 0x00]);
+        }
+        t.push(0x32);
+        // leb128 (AV1 §4.10.5) of a length below 2^14.
+        t.extend([(len & 0x7f) as u8 | 0x80, (len >> 7) as u8]);
+        t.extend((0..len).map(|i| (i % 251) as u8));
+        t
+    };
+    for codec in [sdp::video::VideoCodec::Vp9, sdp::video::VideoCodec::Av1] {
+        let frame = |key, len| {
+            if codec == sdp::video::VideoCodec::Vp9 {
+                vp9(key, len)
+            } else {
+                av1(key, len)
+            }
+        };
+        let (mut a, mut b) = codec_pair(codec);
+        assert_eq!(a.codec(), codec);
+        assert!(a.set_layout(layout()).is_ok());
+        for (n, (key, len)) in [(true, 3000), (false, 400), (false, 2600)]
+            .into_iter()
+            .enumerate()
+        {
+            let unit = frame(key, len);
+            let packets = a.on_access_unit(&unit, 3000 * n as u32);
+            assert!(
+                packets.iter().all(|p| p[1] & 0x7f == codec.payload_type()),
+                "no FEC"
+            );
+            let mut got = Vec::new();
+            for p in &packets {
+                got.extend(b.on_rtp(p, 0, 0));
+            }
+            match got.as_slice() {
+                [VideoEvent::AccessUnit { data, idr }] => {
+                    assert_eq!(data, &unit, "{codec:?} {n}");
+                    assert_eq!(*idr, key);
+                }
+                other => panic!("{codec:?} {n}: {other:?}"),
+            }
+        }
+        // Simulcast layers are H.264 UC's only.
+        assert!(a
+            .on_layer_access_unit(1, &frame(false, 100), 9000)
+            .is_empty());
+        // Loss: the middle packet of a fragmented frame.
+        let packets = a.on_access_unit(&frame(false, 3000), 12_000);
+        assert!(packets.len() >= 3);
+        for (i, p) in packets.iter().enumerate() {
+            if i != 1 {
+                assert!(b
+                    .on_rtp(p, 0, 1000)
+                    .iter()
+                    .all(|e| !matches!(e, VideoEvent::AccessUnit { .. })));
+            }
+        }
+        assert_eq!(b.lost_units, 1);
+        // The next delta frame waits for a key frame.
+        for p in a.on_access_unit(&frame(false, 300), 15_000) {
+            assert!(b.on_rtp(&p, 0, 1000).is_empty());
+        }
+        let mut events = Vec::new();
+        for p in b.rtcp_due(1000, 0) {
+            events.extend(a.on_rtcp(&p, 1000));
+        }
+        assert!(
+            events.contains(&VideoEvent::KeyFrameRequested),
+            "{events:?}"
+        );
+        let key = frame(true, 500);
+        let mut got = Vec::new();
+        for p in a.on_access_unit(&key, 18_000) {
+            got.extend(b.on_rtp(&p, 0, 1100));
+        }
+        assert!(
+            matches!(got.as_slice(), [VideoEvent::AccessUnit { idr: true, .. }]),
+            "{got:?}"
+        );
+    }
 }
