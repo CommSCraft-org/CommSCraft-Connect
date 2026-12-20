@@ -355,6 +355,76 @@ fn video_line(s: &Session) -> Option<&Media> {
     s.media.iter().find(|m| m.kind == "video" && m.port != 0)
 }
 
+/// Why an answer gives no video (diagnosis for the user, design): the video line is missing or
+/// has port 0, or which of our conditions its formats miss. Only format names and the payload
+/// types are named – cleaned, bounded – no addresses and no keys.
+pub fn why_no_video(answer: &[u8]) -> String {
+    let Ok(s) = parse(answer) else {
+        return "answer not readable".into();
+    };
+    let Some(m) = s.media.iter().find(|m| m.kind == "video") else {
+        return "no video line in the answer".into();
+    };
+    if m.port == 0 {
+        return "video line rejected (port 0)".into();
+    }
+    let clean = |v: &str| -> String {
+        v.chars()
+            .filter(|c| c.is_ascii_graphic())
+            .take(40)
+            .collect()
+    };
+    let formats: Vec<String> = m
+        .formats
+        .iter()
+        .take(8)
+        .map(|pt| {
+            let name = m
+                .attrs("rtpmap")
+                .find_map(|v| {
+                    let (p, name) = v.split_once(' ')?;
+                    (p.trim().parse::<u8>().ok()? == *pt).then(|| clean(name))
+                })
+                .unwrap_or_else(|| "?".into());
+            format!("{pt} {name}")
+        })
+        .collect();
+    let mut missing = Vec::new();
+    if m.attr("x-ssrc-range").is_none() {
+        missing.push("no x-ssrc-range".to_string());
+    } else if ssrc_range_of(m).is_none() {
+        missing.push("invalid x-ssrc-range".to_string());
+    }
+    let h264 = m.formats.iter().find(|pt| {
+        m.attrs("rtpmap").any(|v| {
+            v.split_once(' ').is_some_and(|(p, name)| {
+                p.trim().parse::<u8>().ok() == Some(**pt)
+                    && name.trim().eq_ignore_ascii_case("X-H264UC/90000")
+            })
+        })
+    });
+    if let Some(pt) = h264 {
+        let fmtp = m.attrs("fmtp").find_map(|v| {
+            let (p, params) = v.split_once(' ')?;
+            (p.trim().parse::<u8>().ok()? == *pt).then(|| clean(params.trim()))
+        });
+        match fmtp {
+            Some(f) if f == H264UC_FMTP.replace(' ', "") => {}
+            Some(f) => missing.push(format!("H.264 UC fmtp {f}")),
+            None => missing.push("H.264 UC without fmtp".to_string()),
+        }
+    }
+    format!(
+        "video line with formats [{}]{}",
+        formats.join(", "),
+        if missing.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", missing.join(", "))
+        }
+    )
+}
+
 /// The peer's answer to our video line: `None` if it rejected video (port 0, no line, or no
 /// acceptable H.264 UC format); an error if the line is there but unusable (key, encryption).
 pub fn video_answer_to_offer(

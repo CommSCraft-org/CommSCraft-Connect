@@ -1366,3 +1366,34 @@ fn av1_and_vp9_before_h264uc() {
     let bare = offer.replace("a=x-ssrc-range:1001-1100\r\n", "");
     assert!(video::offered_video_codecs(bare.as_bytes()).is_empty());
 }
+
+/// The reason for no video names the missing condition, never an address or a key.
+#[test]
+fn why_no_video_names_the_cause() {
+    let full = format!("{SPEC_OFFER}{SPEC_VIDEO}");
+    let ok = video::why_no_video(full.as_bytes());
+    assert!(
+        ok.starts_with("video line with formats [122 X-H264UC/90000"),
+        "{ok}"
+    );
+    assert!(!ok.contains(':') || !ok.contains("no x-ssrc"), "{ok}");
+    assert!(!ok.contains("172.") && !ok.contains("inline"), "{ok}");
+    let no_range = full.replace("a=x-ssrc-range:101-200\r\n", "");
+    assert!(video::why_no_video(no_range.as_bytes()).ends_with(": no x-ssrc-range"));
+    let fmtp = full.replace("mst-mode=NI-TC", "mst-mode=NI-T");
+    assert!(video::why_no_video(fmtp.as_bytes())
+        .contains("H.264 UC fmtp packetization-mode=1;mst-mode=NI-T"));
+    assert_eq!(
+        video::why_no_video(SPEC_OFFER.as_bytes()),
+        "no video line in the answer"
+    );
+    let i = full.find("m=video ").unwrap();
+    let j = full[i..].find(' ').unwrap() + i + 1;
+    let k = full[j..].find(' ').unwrap() + j;
+    let zero = format!("{}0{}", &full[..j], &full[k..]);
+    assert_eq!(
+        video::why_no_video(zero.as_bytes()),
+        "video line rejected (port 0)"
+    );
+    assert_eq!(video::why_no_video(b"\xff"), "answer not readable");
+}

@@ -742,7 +742,8 @@ impl<R: Random> Engine<R> {
                         continues_early,
                     },
                 );
-                self.report_video(id, video, out);
+                let why = answer.as_deref().map(sdp::video::why_no_video);
+                self.report_video(id, video, why, out);
                 if transferred {
                     self.transferred_call_result(id, 200, now, out);
                 }
@@ -927,6 +928,7 @@ impl<R: Random> Engine<R> {
         &mut self,
         id: CallId,
         video: Option<Result<Option<sdp::video::NegotiatedVideo>, sdp::Error>>,
+        why: Option<String>,
         out: &mut Vec<Output>,
     ) {
         match video {
@@ -941,9 +943,10 @@ impl<R: Random> Engine<R> {
                 if let Some(c) = self.calls.get_mut(&id) {
                     c.video = None;
                 }
-                out.push(Output::Event(Event::Notice(format!(
-                    "call {id}: the other side takes no video"
-                ))));
+                out.push(Output::Event(Event::Notice(match why {
+                    Some(w) => format!("call {id}: the other side takes no video ({w})"),
+                    None => format!("call {id}: the other side takes no video"),
+                })));
             }
             Some(Err(e)) => {
                 if let Some(c) = self.calls.get_mut(&id) {
@@ -1316,6 +1319,7 @@ impl<R: Random> Engine<R> {
             (true, _, None) => Some(Err(sdp::Error::NoAudio)),
             _ => None,
         };
+        let why = answer.as_deref().map(sdp::video::why_no_video);
         match answer
             .ok_or(sdp::Error::NoAudio)
             .and_then(|s| sdp::answer_to_offer(&s, key.as_ref(), policy))
@@ -1328,7 +1332,7 @@ impl<R: Random> Engine<R> {
                         media: Box::new(n),
                     },
                 );
-                self.report_video(id, video, out);
+                self.report_video(id, video, why, out);
             }
             Err(e) => out.push(Output::Event(Event::Notice(format!(
                 "call {id}: unusable re-INVITE answer ({e:?})"
