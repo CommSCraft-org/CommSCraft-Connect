@@ -105,13 +105,22 @@ fn server(
     std::net::SocketAddr,
     std::thread::JoinHandle<Option<Vec<u8>>>,
 ) {
+    server_with(dir, commscraft_net::crypto_provider())
+}
+
+fn server_with(
+    dir: &Path,
+    provider: rustls::crypto::CryptoProvider,
+) -> (
+    std::net::SocketAddr,
+    std::thread::JoinHandle<Option<Vec<u8>>>,
+) {
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(dir.join("leaf.pem"))
         .unwrap()
         .map(|c| c.unwrap())
         .collect();
     let key = PrivateKeyDer::from_pem_file(dir.join("leaf.key")).unwrap();
-    let provider = Arc::new(commscraft_net::crypto_provider());
-    let config = rustls::ServerConfig::builder_with_provider(provider)
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
@@ -546,4 +555,36 @@ fn websocket_without_the_sip_subprotocol_is_refused() {
         client.connect_addr_ws(addr, NAME, "sip", Duration::from_secs(5)),
         Err(NetError::BadHostName)
     ));
+}
+
+/// A server offering a hybrid post-quantum group gets it; one with classical groups only (as
+/// Skype for Business Server) gets a classical one, without a failed handshake.
+#[test]
+fn hybrid_post_quantum_key_exchange_when_the_server_offers_it() {
+    use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
+    let Some(dir) = make_certs("pq") else {
+        eprintln!("openssl not available; skipping");
+        return;
+    };
+    let client = TlsClient::with_roots(roots(&dir)).unwrap();
+    for (groups, want) in [
+        (
+            vec![kx_group::SECP384R1MLKEM1024, kx_group::SECP384R1],
+            "secp384r1MLKEM1024",
+        ),
+        (vec![kx_group::SECP256R1MLKEM768], "secp256r1MLKEM768"),
+        (vec![kx_group::X25519MLKEM768], "X25519MLKEM768"),
+        (vec![kx_group::SECP384R1], "secp384r1"),
+        (vec![kx_group::SECP256R1], "secp256r1"),
+    ] {
+        let provider = rustls::crypto::CryptoProvider {
+            kx_groups: groups,
+            ..default_provider()
+        };
+        let (addr, _h) = server_with(&dir, provider);
+        let conn = client
+            .connect_addr(addr, NAME, Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(conn.key_exchange_group().as_deref(), Some(want));
+    }
 }

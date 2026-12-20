@@ -528,6 +528,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "aws-lc-rs"
+version = "1.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
+dependencies = [
+ "aws-lc-sys",
+ "zeroize",
+]
+
+[[package]]
+name = "aws-lc-sys"
+version = "0.48.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
+dependencies = [
+ "cc",
+ "cmake",
+ "dunce",
+ "pkg-config",
+]
+
+[[package]]
 name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -944,6 +966,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmake"
+version = "0.1.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -979,7 +1010,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "ashpd",
  "commscraft-abs",
@@ -1025,28 +1056,28 @@ dependencies = [
 
 [[package]]
 name = "commscraft-abs"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "commscraft-audio-alsa"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "alsa",
 ]
 
 [[package]]
 name = "commscraft-audio-devices"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "pipewire",
 ]
 
 [[package]]
 name = "commscraft-avedgea"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-xml",
  "zeroize",
@@ -1054,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-call-media"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-h264uc",
  "commscraft-ice",
@@ -1071,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-captions"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-gpu-infer",
  "serde_json",
@@ -1082,7 +1113,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-cli"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -1124,7 +1155,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-client"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -1180,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-conf"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-presence",
  "commscraft-sip-msg",
@@ -1189,7 +1220,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-discovery"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1198,36 +1229,36 @@ dependencies = [
 
 [[package]]
 name = "commscraft-dlx"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ews"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ft"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-g711"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-g722"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-gpu-infer"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-seccomp",
  "pollster",
@@ -1237,11 +1268,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-gpu-select"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-gssapi"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1251,22 +1282,22 @@ dependencies = [
 
 [[package]]
 name = "commscraft-h264uc"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-helper-ipc"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "rustix 1.1.6",
 ]
 
 [[package]]
 name = "commscraft-ice"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-ice-agent"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-ice",
  "commscraft-stun",
@@ -1274,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-im"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-sipae",
@@ -1283,7 +1314,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-media"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-g711",
  "commscraft-g722",
@@ -1296,7 +1327,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-net"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-register",
  "commscraft-sip-msg",
@@ -1312,7 +1343,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ntlm"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "hmac 0.13.0",
  "md-5 0.11.0",
@@ -1323,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocauthws"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-sipae",
  "commscraft-xml",
@@ -1331,7 +1362,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocer"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1339,7 +1370,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-presence"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1347,7 +1378,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-provisioning"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-url",
@@ -1356,18 +1387,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-qoe"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-rdp-share"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-rdp-view",
  "ironrdp-core",
@@ -1380,7 +1411,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rdp-view"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1393,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-register"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-identity",
@@ -1405,11 +1436,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rtp"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-screen-capture"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "ashpd",
  "futures-lite",
@@ -1418,7 +1449,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sdp"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -1426,7 +1457,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-seccomp"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "libc",
  "seccompiler",
@@ -1434,7 +1465,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-session"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-avedgea",
  "commscraft-conf",
@@ -1453,18 +1484,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-identity"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "sha1",
 ]
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-sipae"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -1474,11 +1505,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sipcomp"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-srtp"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "aes",
  "hmac 0.13.0",
@@ -1488,7 +1519,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-ice",
  "hmac 0.13.0",
@@ -1500,7 +1531,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tlsdsk"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1518,11 +1549,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tones"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-translate"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "serde_json",
  "tract-linalg",
@@ -1531,7 +1562,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-stun",
  "zeroize",
@@ -1539,11 +1570,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn-bwm"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-ucwa"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1552,7 +1583,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ui"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "egui",
  "egui_kittest",
@@ -1560,11 +1591,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-url"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-video-effects"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "image",
  "tract-onnx",
@@ -1572,7 +1603,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-ffmpeg"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-h264uc",
  "commscraft-video-payload",
@@ -1581,11 +1612,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-payload"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "commscraft-video-wayland"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-video-ffmpeg",
  "rustix 1.1.6",
@@ -1595,7 +1626,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-wayland-activation"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "raw-window-handle",
  "wayland-backend",
@@ -1605,14 +1636,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-xccos"
-version = "1.8.6"
+version = "1.8.7"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-xml"
-version = "1.8.6"
+version = "1.8.7"
 
 [[package]]
 name = "concurrent-queue"
@@ -2052,6 +2083,12 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "dwrote"
@@ -4975,8 +5012,8 @@ version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
+ "aws-lc-rs",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
@@ -5010,6 +5047,7 @@ version = "0.103.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4443b1b6d39d7c663139942cc4558262562d2c84123bb6282ef177009ca8b281"
 dependencies = [
+ "aws-lc-rs",
  "ring",
  "rustls-pki-types",
  "untrusted",
@@ -5650,7 +5688,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",

@@ -510,6 +510,15 @@ impl SipConnection {
             .map(|v| format!("{v:?}"))
     }
 
+    /// Negotiated key exchange group (e.g. `secp384r1MLKEM1024`), for diagnostics.
+    pub fn key_exchange_group(&self) -> Option<String> {
+        self.tls
+            .stream()
+            .conn
+            .negotiated_key_exchange_group()
+            .map(|g| format!("{:?}", g.name()))
+    }
+
     /// Local address of the TCP connection (for Via and Contact).
     pub fn local_addr(&self) -> Result<SocketAddr, NetError> {
         self.tls.sock().local_addr().map_err(NetError::Io)
@@ -739,17 +748,27 @@ impl commscraft_register::Random for OsRandom {
     }
 }
 
-/// The TLS crypto provider: rustls on *ring*.
+/// The TLS crypto provider: rustls on aws-lc-rs with hybrid post-quantum key exchange first.
 ///
-/// rustls 0.23.48 deprecates `ring::default_provider` because *ring* offers no post-quantum key
-/// exchange (X25519MLKEM768), which rustls offers only with aws-lc-rs. Kept deliberately: the
-/// servers this client talks to (Skype for Business Server, Exchange, their reverse proxies)
-/// negotiate classical ECDHE only, so a hybrid group would not be used, and aws-lc-rs would bring
-/// a large C library across the native boundary (`docs/native-boundaries.md`). Revisit when the
-/// servers offer it (`docs/security.md`, Verified TLS).
-#[allow(deprecated)]
+/// Groups in order of preference: the hybrids SecP384r1MLKEM1024 and SecP256r1MLKEM768, which
+/// [BSI TR-02102-2] 2026-01 p. 13 announces for TLS, then X25519MLKEM768 (the hybrid most servers
+/// offer), then the classical groups as before. Skype for Business Server, Exchange and their
+/// reverse proxies negotiate a classical group, so nothing changes there; a server that offers a
+/// hybrid (the CommsCraft server) gets one, which protects recorded traffic against a future
+/// quantum computer ("harvest now, decrypt later").
 pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
-    rustls::crypto::ring::default_provider()
+    use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
+    rustls::crypto::CryptoProvider {
+        kx_groups: vec![
+            kx_group::SECP384R1MLKEM1024,
+            kx_group::SECP256R1MLKEM768,
+            kx_group::X25519MLKEM768,
+            kx_group::X25519,
+            kx_group::SECP256R1,
+            kx_group::SECP384R1,
+        ],
+        ..default_provider()
+    }
 }
 
 #[cfg(test)]

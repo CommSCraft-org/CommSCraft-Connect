@@ -459,17 +459,17 @@ impl Mic for TlsDskMic {
     }
 }
 
-/// The TLS crypto provider: rustls on *ring*.
+/// The TLS crypto provider: rustls on aws-lc-rs with the classical groups only.
 ///
-/// rustls 0.23.48 deprecates `ring::default_provider` because *ring* offers no post-quantum key
-/// exchange (X25519MLKEM768), which rustls offers only with aws-lc-rs. Kept deliberately: the
-/// servers this client talks to (Skype for Business Server, Exchange, their reverse proxies)
-/// negotiate classical ECDHE only, so a hybrid group would not be used, and aws-lc-rs would bring
-/// a large C library across the native boundary (`docs/native-boundaries.md`). Revisit when the
-/// servers offer it (`docs/security.md`, Verified TLS).
-#[allow(deprecated)]
+/// TLS-DSK runs the handshake inside MS-SIPAE headers to Skype for Business Server, which
+/// negotiates classical ECDHE only; a hybrid key share would add about 2 KB to every header
+/// without any use, so the groups stay those used before.
 pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
-    rustls::crypto::ring::default_provider()
+    use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
+    rustls::crypto::CryptoProvider {
+        kx_groups: vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
+        ..default_provider()
+    }
 }
 
 #[cfg(test)]
