@@ -1086,3 +1086,53 @@ fn the_transport_names_wss_or_tls() {
         .unwrap()
         .contains(";transport=tls>"));
 }
+
+/// SR-84: a connection signed in by an access token in its WebSocket handshake registers without
+/// MS-SIPAE; a challenge then means the binding is gone, never a fallback to NTLM.
+#[test]
+fn transport_bound_registration() {
+    let ok = |req: &Message| {
+        let mut r = Server::reply(req, 200, "OK");
+        r.push_header(
+            "Contact",
+            &format!(
+                "<sip:192.0.2.1:4320;transport=ws>;expires=600;+sip.instance=\"<urn:uuid:{}>\"",
+                commscraft_sip_identity::instance_uuid_from_epid("8248ca9ebb").unwrap()
+            ),
+        );
+        r.push_header("Expires", "600");
+        r
+    };
+    let mut reg = registrar().with_transport_binding();
+    let r1 = reg.start(NOW);
+    assert_eq!(r1.header_values("Authorization").count(), 0);
+    let events = reg.on_message(&ok(&r1), NOW);
+    assert!(
+        matches!(events.as_slice(), [Event::Registered(r)] if r.expires == 600),
+        "{events:?}"
+    );
+    // Requests go unsigned.
+    let mut sub = Message::request("SUBSCRIBE", "sip:alice@contoso.com");
+    reg.sign_request(&mut sub).unwrap();
+    assert_eq!(sub.header_values("Proxy-Authorization").count(), 0);
+    // Refresh, then a challenge on the next refresh ends the sign-in.
+    let r2 = only_send(reg.on_tick(NOW + 480));
+    let events = reg.on_message(&ok(&r2), NOW + 480);
+    assert!(
+        matches!(events.as_slice(), [Event::Registered(_)]),
+        "{events:?}"
+    );
+    let r3 = only_send(reg.on_tick(NOW + 960));
+    let challenge = Server::new().challenge_401(&r3);
+    assert_eq!(
+        reg.on_message(&challenge, NOW + 960),
+        vec![Event::Failed(Failure::AuthenticationRejected)]
+    );
+    // The first REGISTER challenged: no NTLM.
+    let mut reg = registrar().with_transport_binding();
+    let r1 = reg.start(NOW);
+    assert_eq!(
+        reg.on_message(&Server::new().challenge_401(&r1), NOW),
+        vec![Event::Failed(Failure::AuthenticationRejected)]
+    );
+}

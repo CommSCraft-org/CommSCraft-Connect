@@ -588,3 +588,106 @@ fn hybrid_post_quantum_key_exchange_when_the_server_offers_it() {
         assert_eq!(conn.key_exchange_group().as_deref(), Some(want));
     }
 }
+
+/// A WebSocket server that wants `Authorization: DPoP good` and one `DPoP` header: answers 101
+/// then, else 401 with `WWW-Authenticate: DPoP … error="invalid_token"` (RFC 9449 §7.1).
+fn ws_token_server(
+    dir: &Path,
+) -> (
+    std::net::SocketAddr,
+    std::thread::JoinHandle<Option<(String, usize)>>,
+) {
+    use tungstenite::handshake::server::{ErrorResponse, Request, Response};
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(dir.join("leaf.pem"))
+        .unwrap()
+        .map(|c| c.unwrap())
+        .collect();
+    let key = PrivateKeyDer::from_pem_file(dir.join("leaf.key")).unwrap();
+    let provider = Arc::new(commscraft_net::crypto_provider());
+    let config = Arc::new(
+        rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        let mut seen = None;
+        for _ in 0..2 {
+            let (tcp, _) = listener.accept().ok()?;
+            tcp.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+            let conn = rustls::ServerConnection::new(config.clone()).ok()?;
+            let tls = rustls::StreamOwned::new(conn, tcp);
+            let check = |req: &Request, mut resp: Response| {
+                let auth = req
+                    .headers()
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string();
+                let proofs = req.headers().get_all("dpop").iter().count();
+                seen = Some((auth.clone(), proofs));
+                if auth != "DPoP good" || proofs != 1 {
+                    let mut e = ErrorResponse::new(None);
+                    *e.status_mut() = tungstenite::http::StatusCode::UNAUTHORIZED;
+                    e.headers_mut().insert(
+                        "www-authenticate",
+                        "DPoP algs=\"ES256\", error=\"invalid_token\""
+                            .parse()
+                            .unwrap(),
+                    );
+                    return Err(e);
+                }
+                resp.headers_mut()
+                    .insert("sec-websocket-protocol", "sip".parse().unwrap());
+                Ok(resp)
+            };
+            let _ = tungstenite::accept_hdr(tls, check);
+        }
+        seen
+    });
+    (addr, handle)
+}
+
+/// SR-84: the sign-in headers go with the handshake, made fresh per attempt; a refusal comes
+/// back as `Unauthorized` with the server's error code.
+#[test]
+fn websocket_handshake_with_a_token() {
+    let Some(dir) = make_certs("ws-token") else {
+        eprintln!("openssl not available; skipping");
+        return;
+    };
+    let (addr, handle) = ws_token_server(&dir);
+    let client = TlsClient::with_roots(roots(&dir)).unwrap();
+    let made = std::cell::Cell::new(0);
+    let headers = |token: &'static str| {
+        move || -> Result<Vec<(&'static str, zeroize::Zeroizing<String>)>, String> {
+            Ok(vec![
+                (
+                    "authorization",
+                    zeroize::Zeroizing::new(format!("DPoP {token}")),
+                ),
+                ("dpop", zeroize::Zeroizing::new("proof".into())),
+            ])
+        }
+    };
+    let bad = headers("bad");
+    let counted = || {
+        made.set(made.get() + 1);
+        bad()
+    };
+    match client.connect_addr_ws_with(addr, NAME, "/sip", Duration::from_secs(5), Some(&counted)) {
+        Err(NetError::Unauthorized(e)) => assert_eq!(e.as_deref(), Some("invalid_token")),
+        other => panic!("{:?}", other.err()),
+    }
+    assert_eq!(made.get(), 1);
+    let good = headers("good");
+    let conn = client
+        .connect_addr_ws_with(addr, NAME, "/sip", Duration::from_secs(5), Some(&good))
+        .unwrap();
+    assert!(conn.is_websocket());
+    assert_eq!(handle.join().unwrap(), Some(("DPoP good".to_string(), 1)));
+}

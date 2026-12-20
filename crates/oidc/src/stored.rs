@@ -1,0 +1,110 @@
+//! What the keyring keeps when the user chose "remember" (SR-84): the issuer, the refresh token
+//! and the device key the tokens are bound to – one secret, so a refresh token never outlives
+//! its key or moves to another provider. Nothing of it goes to a file of our own.
+
+use crate::{b64, dpop::DeviceKey, Error};
+use zeroize::Zeroizing;
+
+/// The longest stored secret we read back.
+pub const MAX_STORED: usize = 64 * 1024;
+
+pub struct Stored {
+    pub issuer: String,
+    pub refresh: Zeroizing<String>,
+    pub key: DeviceKey,
+}
+
+impl std::fmt::Debug for Stored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Stored")
+            .field("issuer", &self.issuer)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Stored {
+    /// The secret for the keyring (JSON, version 1).
+    pub fn to_secret(&self) -> Zeroizing<String> {
+        let key = Zeroizing::new(b64::encode(self.key.pkcs8()));
+        Zeroizing::new(
+            serde_json::json!({
+                "v": 1,
+                "issuer": self.issuer,
+                "refresh": self.refresh.as_str(),
+                "key": key.as_str(),
+            })
+            .to_string(),
+        )
+    }
+
+    /// Reads a secret back; anything unexpected is no stored sign-in.
+    pub fn from_secret(secret: &str) -> Result<Self, Error> {
+        if secret.len() > MAX_STORED {
+            return Err(Error::TooLarge);
+        }
+        let doc: Zeroizing<String> = Zeroizing::new(secret.to_string());
+        let v: serde_json::Value = serde_json::from_str(&doc).map_err(|_| Error::Malformed)?;
+        if v.get("v").and_then(serde_json::Value::as_u64) != Some(1) {
+            return Err(Error::Malformed);
+        }
+        let s = |k: &str| {
+            v.get(k)
+                .and_then(serde_json::Value::as_str)
+                .ok_or(Error::Malformed)
+        };
+        let issuer = s("issuer")?;
+        if !crate::metadata::https_url(issuer) {
+            return Err(Error::NotHttps);
+        }
+        let refresh = s("refresh")?;
+        if refresh.is_empty() || !refresh.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(Error::Malformed);
+        }
+        let pkcs8 = Zeroizing::new(b64::decode(s("key")?).ok_or(Error::Malformed)?);
+        Ok(Self {
+            issuer: issuer.to_string(),
+            refresh: Zeroizing::new(refresh.to_string()),
+            key: DeviceKey::from_pkcs8(&pkcs8)?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn round_trip_and_refusals() {
+        let key = DeviceKey::generate().unwrap();
+        let jkt = key.thumbprint();
+        let st = Stored {
+            issuer: "https://idp.contoso.test/realms/cs".into(),
+            refresh: Zeroizing::new("rt.1".into()),
+            key,
+        };
+        let secret = st.to_secret();
+        assert!(!format!("{st:?}").contains("rt.1"));
+        let back = Stored::from_secret(&secret).unwrap();
+        assert_eq!(
+            (back.issuer.as_str(), back.refresh.as_str()),
+            (st.issuer.as_str(), "rt.1")
+        );
+        assert_eq!(back.key.thumbprint(), jkt, "the same key comes back");
+        for bad in [
+            "",
+            "{}",
+            r#"{"v":2,"issuer":"https://i.test","refresh":"r","key":"AA"}"#,
+            r#"{"v":1,"issuer":"http://i.test","refresh":"r","key":"AA"}"#,
+            r#"{"v":1,"issuer":"https://i.test","refresh":"r r","key":"AA"}"#,
+            r#"{"v":1,"issuer":"https://i.test","refresh":"r","key":"AA"}"#,
+            "an old password",
+        ] {
+            assert!(Stored::from_secret(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            Stored::from_secret(&" ".repeat(MAX_STORED + 1)).unwrap_err(),
+            Error::TooLarge
+        );
+    }
+}

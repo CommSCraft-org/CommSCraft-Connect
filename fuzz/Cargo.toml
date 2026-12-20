@@ -21,6 +21,8 @@ commscraft-stun = { path = "../crates/stun" }
 commscraft-rtp = { path = "../crates/rtp" }
 commscraft-psom = { path = "../crates/psom" }
 commscraft-video-payload = { path = "../crates/video-payload" }
+commscraft-oidc = { path = "../crates/oidc" }
+commscraft-discovery = { path = "../crates/discovery" }
 
 [[bin]]
 name = "sip"
@@ -67,6 +69,13 @@ bench = false
 [[bin]]
 name = "video_payload"
 path = "fuzz_targets/video_payload.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oidc"
+path = "fuzz_targets/oidc.rs"
 test = false
 doc = false
 bench = false

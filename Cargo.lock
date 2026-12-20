@@ -534,6 +534,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
 dependencies = [
  "aws-lc-sys",
+ "untrusted 0.7.1",
  "zeroize",
 ]
 
@@ -1019,12 +1020,14 @@ dependencies = [
  "commscraft-call-media",
  "commscraft-client",
  "commscraft-conf",
+ "commscraft-discovery",
  "commscraft-dlx",
  "commscraft-ews",
  "commscraft-gssapi",
  "commscraft-im",
  "commscraft-net",
  "commscraft-ocer",
+ "commscraft-oidc",
  "commscraft-presence",
  "commscraft-provisioning",
  "commscraft-psom",
@@ -1131,6 +1134,7 @@ dependencies = [
  "commscraft-net",
  "commscraft-ntlm",
  "commscraft-ocauthws",
+ "commscraft-oidc",
  "commscraft-presence",
  "commscraft-provisioning",
  "commscraft-psom",
@@ -1175,6 +1179,7 @@ dependencies = [
  "commscraft-net",
  "commscraft-ntlm",
  "commscraft-ocauthws",
+ "commscraft-oidc",
  "commscraft-presence",
  "commscraft-provisioning",
  "commscraft-psom",
@@ -1366,6 +1371,15 @@ version = "1.8.7"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
+]
+
+[[package]]
+name = "commscraft-oidc"
+version = "1.8.7"
+dependencies = [
+ "aws-lc-rs",
+ "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -4911,7 +4925,7 @@ dependencies = [
  "cfg-if",
  "getrandom 0.2.17",
  "libc",
- "untrusted",
+ "untrusted 0.9.0",
  "windows-sys 0.52.0",
 ]
 
@@ -5050,7 +5064,7 @@ dependencies = [
  "aws-lc-rs",
  "ring",
  "rustls-pki-types",
- "untrusted",
+ "untrusted 0.9.0",
 ]
 
 [[package]]
@@ -6197,6 +6211,12 @@ name = "unicode-xid"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
+
+[[package]]
+name = "untrusted"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a156c684c91ea7d62626509bce3cb4e1d9ed5c4d978f7b4352658f96a4c26b4a"
 
 [[package]]
 name = "untrusted"

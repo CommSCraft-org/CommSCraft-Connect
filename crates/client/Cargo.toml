@@ -23,6 +23,7 @@ commscraft-sip-identity = { path = "../sip-identity" }
 commscraft-tlsdsk = { path = "../tlsdsk" }
 commscraft-media = { path = "../media" }
 commscraft-net = { path = "../net" }
+commscraft-oidc = { path = "../oidc" }
 commscraft-abs = { path = "../abs" }
 commscraft-provisioning = { path = "../provisioning" }
 commscraft-register = { path = "../register" }

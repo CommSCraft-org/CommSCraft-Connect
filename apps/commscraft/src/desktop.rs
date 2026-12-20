@@ -286,6 +286,45 @@ pub fn send_email(address: &str) {
         .spawn();
 }
 
+/// `--sign-in-url-file`: where scripted tests take the sign-in address from.
+static SIGN_IN_URL_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+pub fn sign_in_url_file(path: std::path::PathBuf) {
+    let _ = SIGN_IN_URL_FILE.set(path);
+}
+
+/// Opens an `https` address in the system browser (`xdg-open`; in the Flatpak sandbox it goes
+/// to the OpenURI portal): the identity provider's sign-in page (RFC 8252 §4.1 – the system
+/// browser, never a view of our own). Nothing but a printable `https` URL reaches the command.
+pub fn open_browser(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://")
+        || url.len() > 8192
+        || !url.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return Err("not an https address".into());
+    }
+    if let Some(path) = SIGN_IN_URL_FILE.get() {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        // Scripted tests: a new file only (no link or existing file is written through).
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        return writeln!(f, "{url}").map_err(|e| e.to_string());
+    }
+    std::process::Command::new("xdg-open")
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("the browser could not be opened ({e})"))
+}
+
 /// Opens the recordings folder (`$XDG_VIDEOS_DIR/CommSCraft`, created if missing) in the
 /// desktop's file manager.
 pub fn open_recordings() {

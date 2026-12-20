@@ -343,6 +343,26 @@ pub fn autodiscover(
     outcome
 }
 
+/// A CommsCraft server named by the SIP domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommsCraftServer {
+    pub target: d::wellknown::WebSocketTarget,
+    /// The identity provider whose DPoP-bound tokens the server takes (SR-84), if any.
+    pub idp: Option<d::wellknown::IdentityProvider>,
+}
+
+impl CommsCraftServer {
+    /// The WebSocket URL, for DPoP proofs.
+    pub fn url(&self) -> String {
+        let t = &self.target;
+        if t.port == 443 {
+            format!("wss://{}{}", t.host, t.path)
+        } else {
+            format!("wss://{}:{}{}", t.host, t.port, t.path)
+        }
+    }
+}
+
 /// A CommsCraft server for the SIP domain: its SIP-over-WebSocket endpoint from
 /// `https://<domain>/.well-known/commscraft` (`discovery::wellknown`). `None` for anything else,
 /// above all a Skype for Business deployment, which then goes the Autodiscover way unchanged.
@@ -350,7 +370,7 @@ pub fn discover_websocket(
     tls: &TlsClient,
     user_domain: &str,
     log: &mut dyn FnMut(&str),
-) -> Option<d::wellknown::WebSocketTarget> {
+) -> Option<CommsCraftServer> {
     let url = commscraft_url::parse_https(&d::wellknown::url(user_domain)?)?;
     let resp = match commscraft_net::http::get(
         tls,
@@ -375,7 +395,14 @@ pub fn discover_websocket(
                 "well-known: CommsCraft server, SIP over WebSocket wss://{}:{}{}",
                 t.host, t.port, t.path
             ));
-            Some(t)
+            let idp = d::wellknown::parse_auth(&resp.body);
+            if let Some(i) = &idp {
+                log(&format!(
+                    "well-known: sign-in with the identity provider {}",
+                    i.issuer
+                ));
+            }
+            Some(CommsCraftServer { target: t, idp })
         }
         Err(e) => {
             log(&format!("well-known: unusable document: {e:?}"));

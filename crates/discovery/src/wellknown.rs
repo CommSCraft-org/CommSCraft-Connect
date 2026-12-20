@@ -8,7 +8,17 @@
 //! { "version": 1, "sip": { "websocket": "wss://pool.contoso.test:8445/sip" } }
 //! ```
 //!
-//! Unknown members are ignored, so later versions can add endpoints (sign-in, media).
+//! Unknown members are ignored, so later versions can add endpoints (sign-in, media). A server
+//! that accepts tokens of an OpenID Connect provider names it (read by [`parse_auth`]):
+//!
+//! ```json
+//! { "auth": { "oidc": { "issuer": "https://idp.contoso.test/realms/cs",
+//!                       "client_id": "commscraft", "scope": "openid", "dpop": true } } }
+//! ```
+//!
+//! The provider may live outside the SIP domain (inference: enterprises run one provider for
+//! many services); the document itself comes over verified HTTPS from the SIP domain, so the
+//! domain's owner names it.
 //! A Skype for Business deployment has no such document: any failure (no answer, an HTTP error,
 //! an unusable document) means "no CommsCraft server", and the caller goes on with Autodiscover
 //! unchanged.
@@ -86,6 +96,49 @@ pub fn parse(body: &[u8], domain: &str) -> Result<WebSocketTarget, Error> {
         return Err(Error::OutsideDomain(target.host));
     }
     Ok(target)
+}
+
+/// The identity provider a CommsCraft server names (`auth.oidc`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentityProvider {
+    /// An `https` URL (OpenID Connect Discovery 1.0 §2).
+    pub issuer: String,
+    pub client_id: String,
+    pub scope: String,
+}
+
+/// Reads `auth.oidc` from the same document: `None` when it is missing, does not promise
+/// DPoP-bound tokens or is unusable (sign-in then works as without it).
+pub fn parse_auth(body: &[u8]) -> Option<IdentityProvider> {
+    if body.len() > MAX_BODY {
+        return None;
+    }
+    let doc: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let o = doc.get("auth")?.get("oidc")?;
+    let s = |k: &str| o.get(k).and_then(serde_json::Value::as_str);
+    let text = |v: &str, spaces: bool| {
+        !v.is_empty()
+            && v.len() <= 512
+            && v.bytes()
+                .all(|b| b.is_ascii_graphic() || (spaces && b == b' '))
+    };
+    if o.get("dpop").and_then(serde_json::Value::as_bool) != Some(true) {
+        return None;
+    }
+    let issuer = s("issuer").filter(|i| text(i, false))?;
+    let url = commscraft_url::parse_https(issuer)?;
+    // RFC 8414 §2: no query or fragment in an issuer.
+    if issuer.contains(['?', '#']) || url.host.is_empty() {
+        return None;
+    }
+    Some(IdentityProvider {
+        issuer: issuer.to_string(),
+        client_id: s("client_id").filter(|c| text(c, false))?.to_string(),
+        scope: s("scope")
+            .filter(|c| text(c, true))
+            .unwrap_or("openid")
+            .to_string(),
+    })
 }
 
 /// `wss://host[:port]/path` ([RFC 6455] §3): DNS host name only (no IP literal, no user info),
@@ -188,6 +241,50 @@ mod tests {
         assert_eq!(parse(&big, "contoso.test"), Err(Error::TooLarge));
         let deep = "[".repeat(10_000);
         assert_eq!(p(&deep), Err(Error::Malformed));
+    }
+
+    #[test]
+    fn reads_the_identity_provider() {
+        let doc = br#"{"version":1,"sip":{"websocket":"wss://contoso.test/sip"},
+            "auth":{"oidc":{"issuer":"https://idp.example.test/realms/cs","client_id":"commscraft",
+            "scope":"openid sip","dpop":true}}}"#;
+        assert_eq!(
+            parse_auth(doc),
+            Some(IdentityProvider {
+                issuer: "https://idp.example.test/realms/cs".into(),
+                client_id: "commscraft".into(),
+                scope: "openid sip".into()
+            })
+        );
+        let a = |o: &str| parse_auth(format!(r#"{{"auth":{{"oidc":{o}}}}}"#).as_bytes());
+        assert!(
+            a(r#"{"issuer":"https://i.test","client_id":"c","dpop":true}"#)
+                .is_some_and(|p| p.scope == "openid")
+        );
+        assert_eq!(
+            a(r#"{"issuer":"https://i.test","client_id":"c"}"#),
+            None,
+            "no DPoP promise"
+        );
+        assert_eq!(
+            a(r#"{"issuer":"http://i.test","client_id":"c","dpop":true}"#),
+            None
+        );
+        assert_eq!(
+            a(r#"{"issuer":"https://i.test/?x","client_id":"c","dpop":true}"#),
+            None
+        );
+        assert_eq!(
+            a(r#"{"issuer":"https://u@i.test","client_id":"c","dpop":true}"#),
+            None
+        );
+        assert_eq!(
+            a(r#"{"issuer":"https://i.test","client_id":"c d","dpop":true}"#),
+            None
+        );
+        assert_eq!(a(r#"{"issuer":"https://i.test","dpop":true}"#), None);
+        assert_eq!(parse_auth(br#"{"version":1}"#), None);
+        assert_eq!(parse_auth(&vec![b' '; MAX_BODY + 1]), None);
     }
 
     #[test]

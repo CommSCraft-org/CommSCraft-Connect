@@ -13,6 +13,7 @@ mod fonts;
 mod global_keys;
 mod idle;
 mod notify;
+mod oidc_signin;
 mod photos;
 mod prefs;
 mod script;
@@ -38,9 +39,13 @@ const USAGE: &str =
                   [--layout windows|modern]
                   [--size WIDTHxHEIGHT] [--screenshot FILE.png] [--screenshot-after SECONDS]
                   [--ca-file PEM] [--commands FILE] [--embed-windows]
-                  [--sign-in sip:ADDRESS [--user USER] [--domain DOMAIN] [--server HOST:PORT] [--kerberos] [--tls-dsk] [--compression] [--remember]]
+                  [--sign-in sip:ADDRESS [--user USER] [--domain DOMAIN] [--server HOST:PORT] [--kerberos] [--tls-dsk] [--compression] [--remember] [--browser]]
+                  [--sign-in-url-file FILE]
   --ca-file    adds an enterprise CA to the system trust store (never replaces the checks)
-  --sign-in    signs in at start; the password is the first line of standard input
+  --sign-in    signs in at start; the password is the first line of standard input (none with
+               --browser: the sign-in at the server's identity provider in the browser)
+  --sign-in-url-file  scripted tests: the identity provider's sign-in address is written to FILE
+               (new, 0600) instead of being opened in the browser
   --commands   follows FILE for test commands (see the documentation in docs/ui/README.md)";
 
 struct Args {
@@ -140,6 +145,10 @@ fn parse_args() -> Result<Args, String> {
             "--tls-dsk" => form.tls_dsk = true,
             "--compression" => form.compression = true,
             "--remember" => form.remember = true,
+            "--browser" => form.browser = true,
+            "--sign-in-url-file" => {
+                desktop::sign_in_url_file(PathBuf::from(it.next().ok_or(USAGE)?))
+            }
             "-h" | "--help" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -148,13 +157,15 @@ fn parse_args() -> Result<Args, String> {
         form.address = commscraft_ui::normalise_address(&form.address)
             .ok_or("--sign-in: not a SIP address")?;
         let mut line = String::new();
-        std::io::stdin()
-            .read_line(&mut line)
-            .map_err(|e| e.to_string())?;
+        if !form.browser {
+            std::io::stdin()
+                .read_line(&mut line)
+                .map_err(|e| e.to_string())?;
+        }
         form.password = line.trim_end_matches(['\r', '\n']).to_string();
         line.clear();
         // An empty line: the keyring's password (with --remember, for the last address).
-        if form.password.is_empty() && !form.remember {
+        if form.password.is_empty() && !form.remember && !form.browser {
             return Err("--sign-in: no password on standard input".into());
         }
         a.sign_in = Some(form);
@@ -178,6 +189,7 @@ fn auto_sign_in_form(ui: &CommsUi, quiet: bool) -> Option<commscraft_ui::app::Si
     (!quiet && ui.prefs.auto_sign_in && !account.is_empty()).then(|| commscraft_ui::app::SignIn {
         address: account.to_string(),
         remember: true,
+        browser: ui.sign_in_browser(),
         ..Default::default()
     })
 }
@@ -740,6 +752,7 @@ impl DesktopApp {
         if let UiIntent::SignIn(mut form) = intent {
             // The keyring's password when the field stayed empty.
             if form.password.is_empty()
+                && !form.browser
                 && self.ui.stored_password_for.as_deref() == Some(form.address.as_str())
             {
                 match vault::load(&form.address) {
@@ -751,12 +764,13 @@ impl DesktopApp {
                     )),
                 }
             }
-            self.pending_store = (form.remember && !form.password.is_empty()).then(|| {
-                (
-                    form.address.clone(),
-                    zeroize::Zeroizing::new(form.password.clone()),
-                )
-            });
+            self.pending_store = (form.remember && !form.browser && !form.password.is_empty())
+                .then(|| {
+                    (
+                        form.address.clone(),
+                        zeroize::Zeroizing::new(form.password.clone()),
+                    )
+                });
             self.ui.prefs.last_address = form.address.clone();
             let ctx = self.ctx.clone();
             let repaint: Box<dyn Fn() + Send> = Box::new(move || {
@@ -1079,6 +1093,11 @@ impl DesktopApp {
                 if let Some(account) = self.ui.stored_password_for.take() {
                     if let Err(e) = vault::forget(&account) {
                         eprintln!("keyring: {e}");
+                    }
+                    if vault::has_oidc(&account) {
+                        if let Err(e) = vault::forget_oidc(&account) {
+                            eprintln!("keyring: {e}");
+                        }
                     }
                 }
                 None
@@ -1733,7 +1752,11 @@ fn main() {
             let last = ui.prefs.last_address.clone();
             if !last.is_empty() {
                 ui.set_sign_in_address(last.trim_start_matches("sip:"));
-                if vault::has(&last) {
+                if vault::has_oidc(&last) {
+                    ui.set_sign_in_remember(true);
+                    ui.set_sign_in_browser(true);
+                    ui.stored_password_for = Some(last);
+                } else if vault::has(&last) {
                     ui.set_sign_in_remember(true);
                     ui.stored_password_for = Some(last);
                 }

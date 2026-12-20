@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Which targets run: on a pull request those its changes touch, otherwise all six.
+  # Which targets run: on a pull request those its changes touch, otherwise all of them.
   select:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -40,7 +40,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             targets=$(git diff --name-only "$BASE" "$HEAD" | python3 -I scripts/fuzz_select.py)
           else
-            targets='["sip","sdp","xml","stun","rtp","psom","video_payload"]'
+            targets='["sip","sdp","xml","stun","rtp","psom","video_payload","oidc"]'
           fi
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
           echo "fuzz targets: $targets"

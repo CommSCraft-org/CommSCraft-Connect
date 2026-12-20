@@ -12,6 +12,8 @@ commscraft-ui = { path = "../../crates/ui" }
 # The session adapter: sign-in, the engine, call media.
 commscraft-audio-alsa = { path = "../../crates/audio-alsa" }
 commscraft-client = { path = "../../crates/client" }
+commscraft-discovery = { path = "../../crates/discovery" }
+commscraft-oidc = { path = "../../crates/oidc" }
 # Sharing the own screen: the ScreenCast portal and PipeWire (function 43).
 commscraft-screen-capture = { path = "../../crates/screen-capture" }
 commscraft-video-effects = { path = "../../crates/video-effects" }
