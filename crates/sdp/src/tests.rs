@@ -1405,3 +1405,42 @@ fn rejected_video_line_stays() {
     let again = video::with_rejected_video(offer.clone());
     assert_eq!(again, format!("{offer}m=video 0 RTP/SAVP 122\r\n"));
 }
+
+/// SD-42 ([MS-SDPEXT] 20250520 §3.1.5.20.5, §3.1.5.21.1, pp. 34–35): IPv6 candidates go into
+/// `a=x-candidate-ipv6`, never into a=candidate; the peer's x-candidate-ipv6 is read, but only
+/// with an IPv6 address.
+#[test]
+fn ipv6_candidates_use_the_extension_attribute() {
+    let mut l = local();
+    if let Some(ice) = l.ice.as_mut() {
+        ice.candidates.push(Candidate {
+            foundation: "2".into(),
+            component: 1,
+            transport: Transport::Udp,
+            priority: 16515327,
+            address: "2001:db8::40".parse().unwrap(),
+            port: 50000,
+            kind: CandidateType::Relay,
+            related: Some(("2001:db8::40".parse().unwrap(), 50000)),
+        });
+    }
+    let o = offer(&l, Encryption::Required);
+    assert!(
+        o.contains("a=x-candidate-ipv6:2 1 UDP 16515327 2001:db8::40 50000 typ relay raddr 2001:db8::40 rport 50000\r\n"),
+        "{o}"
+    );
+    assert!(o.contains("a=candidate:1 1 UDP 2130706431 192.0.2.5 40000 typ host\r\n"));
+    assert!(!o.contains("a=candidate:2 "), "{o}");
+    // Read back: both candidates, IPv6 from the extension.
+    let s = parse(o.as_bytes()).unwrap();
+    let ice = ice_of(&s.media[0]).unwrap();
+    assert_eq!(ice.candidates.len(), 2);
+    assert!(ice.candidates[1].address.is_ipv6());
+    // An x-candidate-ipv6 with an IPv4 address is syntactically wrong and ignored.
+    let bad = o.replace(
+        "a=x-candidate-ipv6:2 1 UDP 16515327 2001:db8::40",
+        "a=x-candidate-ipv6:2 1 UDP 16515327 198.51.100.9",
+    );
+    let s = parse(bad.as_bytes()).unwrap();
+    assert_eq!(ice_of(&s.media[0]).unwrap().candidates.len(), 1);
+}

@@ -486,9 +486,15 @@ fn ice_of(m: &Media) -> Option<Ice> {
     };
     let ufrag = m.attr("ice-ufrag").filter(|u| ok(u, 4))?.to_string();
     let pwd = m.attr("ice-pwd").filter(|p| ok(p, 22))?.to_string();
+    // IPv6 candidates may also come as `a=x-candidate-ipv6`, whose address MUST be IPv6 (SD-42).
+    let ipv6 = m
+        .attrs("x-candidate-ipv6")
+        .filter_map(|c| Candidate::parse(c).ok())
+        .filter(|c| c.address.is_ipv6());
     let candidates = m
         .attrs("candidate")
         .filter_map(|c| Candidate::parse(c).ok())
+        .chain(ipv6)
         .take(MAX_CANDIDATES)
         .collect();
     Some(Ice {
@@ -598,8 +604,17 @@ fn transport_attributes(local: &Local, s: &mut String) {
             "a=ice-ufrag:{}\r\na=ice-pwd:{}\r\n",
             ice.ufrag, ice.pwd
         ));
+        // An a=candidate address MUST be IPv4 for older peers; IPv6 candidates go into
+        // `a=x-candidate-ipv6` when the peer's IPv6 support is unknown (SD-42, [MS-SDPEXT]
+        // 20250520 §3.1.5.20.5, §3.1.5.21.1, pp. 34–35). Inference: we always use the extension, since a peer
+        // that handles IPv6 candidates implements the section that defines it.
         for c in &ice.candidates {
-            s.push_str(&format!("a=candidate:{}\r\n", c.attribute()));
+            let name = if c.address.is_ipv6() {
+                "x-candidate-ipv6"
+            } else {
+                "candidate"
+            };
+            s.push_str(&format!("a={name}:{}\r\n", c.attribute()));
         }
     }
     if !local.remote_candidates.is_empty() {
