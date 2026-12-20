@@ -1,6 +1,6 @@
 # Where CommSCraft falls short of the Skype for Business client
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (Opus, AV1 and VP9 between CommSCraft clients)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (CommsCraft server: SIP over secure WebSocket done, next steps listed)
 
 The work list, ranked by how much each item blocks the alpha gate in
 [`roadmap.md`](roadmap.md#alpha-gate-core-workflows) (**A** = blocks alpha). Each entry says what is
@@ -76,6 +76,13 @@ Windows-client behaviour that only a capture can show. These are the owner test 
 | IT-31 | Calls in from a gateway, call back | The caller's number shown; numbers are not dialled |
 | IT-32 | Call transfer (blind, with consultation, being transferred) | REFER only in a call dialog; Replaces only for our own calls |
 | IT-33 | Call forwarding and simultaneous ring | Only checked targets published; private category |
+
+## CommsCraft server (beyond parity)
+
+Done: discovery through `/.well-known/commscraft` and sign-in over SIP over secure WebSocket.
+Missing: sign-in through an external OpenID Connect provider with bound tokens; media with
+DTLS-SRTP and standard ICE/TURN; conferences through a selective forwarding unit with optional
+end-to-end encryption (SFrame, MLS); the Windows and macOS ports.
 
 ## Not planned for now
 

@@ -115,6 +115,8 @@ im        signs in, opens a 1:1 conversation with --to, sends --text, shows answ
 --ntlm-legacy    diagnostic: NTLMv2 without the optional MIC/channel-binding additions, with LMv2.
 --tcp-only    calls over TCP only (MS-ICE2 TCP-only mode: TCP host and relay candidates, no UDP),
               for networks that block UDP.
+--websocket PATH  SIP over secure WebSocket (RFC 7118) with this handshake path, e.g. /sip
+              (CommsCraft server; with --server HOST:PORT).
 --compression ask the server for SIP compression (MS-SIPCOMP) right after the TLS handshake; the
               connection stays uncompressed when the server declines. /sipcomp shows the counts.
 --verbose     also prints the non-secret NTLM facts (offered/chosen flags, domain names).
@@ -135,6 +137,8 @@ struct Args {
     ntlm_legacy: bool,
     /// Function 3: negotiate SIP compression after connecting.
     compression: bool,
+    /// SIP over secure WebSocket (RFC 7118) to the CommsCraft server: the handshake path.
+    websocket: Option<String>,
     /// Function 5: sign in with Kerberos when the server offers it (else NTLM).
     kerberos: bool,
     /// Function 6: sign in with TLS-DSK and a user certificate when the server offers it.
@@ -200,6 +204,7 @@ fn parse_args() -> Result<Args, String> {
         trust_domains: Vec::new(),
         ntlm_legacy: false,
         compression: false,
+        websocket: None,
         kerberos: false,
         tls_dsk: false,
         calendar: true,
@@ -236,6 +241,7 @@ fn parse_args() -> Result<Args, String> {
             "--discover-only" => a.discover_only = true,
             "--ntlm-legacy" => a.ntlm_legacy = true,
             "--compression" => a.compression = true,
+            "--websocket" => a.websocket = Some(value()?),
             "--tcp-only" => calls::TCP_ONLY.store(true, std::sync::atomic::Ordering::Relaxed),
             "--kerberos" => a.kerberos = true,
             "--tls-dsk" => a.tls_dsk = true,
@@ -812,9 +818,20 @@ fn run(a: Args) -> Result<(), String> {
     };
     let tls = TlsClient::new(ca.as_deref()).map_err(|e| e.to_string())?;
     let mut trust = Trust::load(&a.aor, &a.trust_domains);
+    let mut websocket = a.websocket.clone();
     let targets: Vec<(String, u16)> = match &a.server {
         Some(s) => vec![s.clone()],
-        None => discover(&tls, &a.aor, &user_domain, a.verbose, &mut trust)?,
+        None => {
+            // A CommsCraft server first (SIP over WebSocket), else Skype for Business as before.
+            let mut log = |l: &str| eprintln!("{l}");
+            match commscraft_client::setup::discover_websocket(&tls, &user_domain, &mut log) {
+                Some(t) => {
+                    websocket = Some(t.path);
+                    vec![(t.host, t.port)]
+                }
+                None => discover(&tls, &a.aor, &user_domain, a.verbose, &mut trust)?,
+            }
+        }
     };
     if a.discover_only {
         println!("discovery result (in order):");
@@ -827,8 +844,17 @@ fn run(a: Args) -> Result<(), String> {
     let timeout = Duration::from_secs(10);
     let mut conn = None;
     for (host, port) in &targets {
-        eprintln!("connecting to {host}:{port} (TLS) ...");
-        match tls.connect(host, *port, timeout) {
+        let attempt = match &websocket {
+            Some(path) => {
+                eprintln!("connecting to {host}:{port} (secure WebSocket {path}) ...");
+                tls.connect_ws(host, *port, path, timeout)
+            }
+            None => {
+                eprintln!("connecting to {host}:{port} (TLS) ...");
+                tls.connect(host, *port, timeout)
+            }
+        };
+        match attempt {
             Ok(c) => {
                 eprintln!("connected, {}", c.protocol_version().unwrap_or_default());
                 conn = Some(c);
@@ -865,6 +891,11 @@ fn run(a: Args) -> Result<(), String> {
         subnet: None,
         policy: Policy::default(),
         ntlm_legacy: a.ntlm_legacy,
+        transport: if conn.is_websocket() {
+            commscraft_register::Transport::Wss
+        } else {
+            commscraft_register::Transport::Tls
+        },
     };
     // Function 5: the Kerberos principal (UPN, else the DNS domain given with --domain, else the
     // SIP domain; see `user_principal`); the ticket cache is used when it holds a ticket for it,

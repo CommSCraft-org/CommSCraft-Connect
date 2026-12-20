@@ -135,6 +135,36 @@ impl std::fmt::Debug for Password {
     }
 }
 
+/// The SIP transport of the connection to the server: TLS towards Skype for Business, secure
+/// WebSocket ([RFC 7118]) towards the CommsCraft server.
+///
+/// [RFC 7118]: https://www.rfc-editor.org/rfc/rfc7118
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Transport {
+    #[default]
+    Tls,
+    /// Via transport `WSS` (§5.1), URI parameter `transport=ws` (§5.2).
+    Wss,
+}
+
+impl Transport {
+    /// The Via transport token.
+    pub fn via(self) -> &'static str {
+        match self {
+            Transport::Tls => "TLS",
+            Transport::Wss => "WSS",
+        }
+    }
+
+    /// The value of the SIP URI `transport` parameter.
+    pub fn uri_param(self) -> &'static str {
+        match self {
+            Transport::Tls => "tls",
+            Transport::Wss => "ws",
+        }
+    }
+}
+
 /// Static configuration of one endpoint.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -159,6 +189,8 @@ pub struct Config {
     /// target name) and send the LMv2 response, as in the MS-NLMP §4.2.4 example. Still NTLMv2.
     /// Diagnostic switch for interop runs.
     pub ntlm_legacy: bool,
+    /// The transport of the connection (Via and Contact).
+    pub transport: Transport,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -431,6 +463,11 @@ fn unquote(v: &str) -> String {
 }
 
 impl<R: Random> Registrar<R> {
+    /// The transport of the connection (for the Via of other requests).
+    pub fn transport(&self) -> Transport {
+        self.cfg.transport
+    }
+
     pub fn new(cfg: Config, password: Password, mut rng: R) -> Result<Self, ConfigError> {
         let instance = validate(&cfg)?;
         let mut call_id = [0u8; 16];
@@ -572,8 +609,11 @@ impl<R: Random> Registrar<R> {
         m.push_header(
             "Via",
             &format!(
-                "SIP/2.0/TLS {}:{};branch={}",
-                c.local_host, c.local_port, self.branch
+                "SIP/2.0/{} {}:{};branch={}",
+                c.transport.via(),
+                c.local_host,
+                c.local_port,
+                self.branch
             ),
         );
         m.push_header("Max-Forwards", "70");
@@ -587,8 +627,11 @@ impl<R: Random> Registrar<R> {
         m.push_header(
             "Contact",
             &format!(
-                "<sip:{}:{};transport=tls>;proxy=replace;+sip.instance=\"<urn:uuid:{}>\"",
-                c.local_host, c.local_port, self.instance
+                "<sip:{}:{};transport={}>;proxy=replace;+sip.instance=\"<urn:uuid:{}>\"",
+                c.local_host,
+                c.local_port,
+                c.transport.uri_param(),
+                self.instance
             ),
         );
         m.push_header("User-Agent", &c.user_agent);

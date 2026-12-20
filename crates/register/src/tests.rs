@@ -1054,3 +1054,35 @@ fn credentials_for_a_form() {
     let reg = Registrar::new(c, Password::new(String::new()), Counter(0)).unwrap();
     assert!(reg.with_credentials(|u, _| u.to_string()).is_none());
 }
+
+/// RFC 7118 §5.1/§5.2: over secure WebSocket the REGISTER names `WSS` in the Via and
+/// `transport=ws` in the Contact; over TLS it stays as before.
+#[test]
+fn the_transport_names_wss_or_tls() {
+    let mut c = config();
+    c.transport = Transport::Wss;
+    let mut r = Registrar::new(c, Password::new("Password".into()), Counter(1)).unwrap();
+    assert_eq!(r.transport(), Transport::Wss);
+    let m = r.start(NOW);
+    let via = m.header_values("Via").next().unwrap();
+    assert!(
+        via.starts_with("SIP/2.0/WSS 192.0.2.1:4320;branch="),
+        "{via}"
+    );
+    let contact = m.header_values("Contact").next().unwrap();
+    assert!(
+        contact.starts_with("<sip:192.0.2.1:4320;transport=ws>"),
+        "{contact}"
+    );
+    let m = registrar().start(NOW);
+    assert!(m
+        .header_values("Via")
+        .next()
+        .unwrap()
+        .starts_with("SIP/2.0/TLS "));
+    assert!(m
+        .header_values("Contact")
+        .next()
+        .unwrap()
+        .contains(";transport=tls>"));
+}

@@ -442,3 +442,108 @@ fn a_trickling_server_meets_the_deadline() {
     // The deadline is 5 × 400 ms; the trickle alone would take 30 s.
     assert!(took < Duration::from_secs(4), "took {took:?}");
 }
+
+/// A SIP-over-WebSocket server (RFC 7118) on one connection: answers the handshake with `sip`
+/// (or without it, `with_sip = false`), then echoes one SIP request as `200 OK` in a text
+/// message and returns the request it got.
+fn ws_server(
+    dir: &Path,
+    with_sip: bool,
+) -> (
+    std::net::SocketAddr,
+    std::thread::JoinHandle<Option<Vec<u8>>>,
+) {
+    use tungstenite::handshake::server::{Request, Response};
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(dir.join("leaf.pem"))
+        .unwrap()
+        .map(|c| c.unwrap())
+        .collect();
+    let key = PrivateKeyDer::from_pem_file(dir.join("leaf.key")).unwrap();
+    let provider = Arc::new(commscraft_net::crypto_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        let (tcp, _) = listener.accept().ok()?;
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+        let conn = rustls::ServerConnection::new(Arc::new(config)).ok()?;
+        let tls = rustls::StreamOwned::new(conn, tcp);
+        let check = |req: &Request, mut resp: Response| {
+            assert_eq!(req.uri().path(), "/sip");
+            assert_eq!(req.headers().get("sec-websocket-protocol").unwrap(), "sip");
+            if with_sip {
+                resp.headers_mut()
+                    .insert("sec-websocket-protocol", "sip".parse().unwrap());
+            }
+            Ok(resp)
+        };
+        let mut ws = tungstenite::accept_hdr(tls, check).ok()?;
+        loop {
+            match ws.read().ok()? {
+                tungstenite::Message::Text(t) => {
+                    let m = commscraft_sip_msg::parse(t.as_bytes(), &Limits::default()).ok()?;
+                    let mut ok = Message::response(200, "OK");
+                    ok.push_header("Call-ID", m.call_id().ok()??);
+                    let text = String::from_utf8(ok.to_bytes().ok()?).ok()?;
+                    ws.send(tungstenite::Message::Text(text.into())).ok()?;
+                    return Some(t.as_bytes().to_vec());
+                }
+                // The client's keep-alive arrives as a Ping, never as a message.
+                tungstenite::Message::Ping(_) => {}
+                _ => return None,
+            }
+        }
+    });
+    (addr, handle)
+}
+
+/// RFC 7118: handshake with `sip`, keep-alive as Ping, one SIP message per WebSocket message.
+#[test]
+fn sip_over_websocket_round_trip() {
+    let Some(dir) = make_certs("ws") else {
+        eprintln!("openssl not available; skipping");
+        return;
+    };
+    let (addr, handle) = ws_server(&dir, true);
+    let client = TlsClient::with_roots(roots(&dir)).unwrap();
+    let mut conn = client
+        .connect_addr_ws(addr, NAME, "/sip", Duration::from_secs(5))
+        .unwrap();
+    assert!(conn.is_websocket());
+    let mut req = Message::request("OPTIONS", "sip:pool.contoso.test");
+    req.push_header("Via", "SIP/2.0/WSS df7jal23ls0d.invalid;branch=z9hG4bK1");
+    req.push_header("Call-ID", "ws");
+    conn.send_raw(b"\r\n\r\n").unwrap();
+    conn.send(&req).unwrap();
+    let resp = conn.recv().unwrap().unwrap();
+    assert_eq!(resp.status_code(), Some(200));
+    assert_eq!(resp.call_id().unwrap(), Some("ws"));
+    assert_eq!(handle.join().unwrap(), Some(req.to_bytes().unwrap()));
+    // No SIP compression over WebSocket (a Skype for Business extension of SIP over TLS).
+    assert!(!conn
+        .negotiate_compression("sip:alice@contoso.test", "1")
+        .unwrap());
+}
+
+/// A server that does not take the `sip` subprotocol is refused (RFC 7118 §4.1).
+#[test]
+fn websocket_without_the_sip_subprotocol_is_refused() {
+    let Some(dir) = make_certs("ws-nosip") else {
+        eprintln!("openssl not available; skipping");
+        return;
+    };
+    let (addr, _h) = ws_server(&dir, false);
+    let client = TlsClient::with_roots(roots(&dir)).unwrap();
+    assert!(client
+        .connect_addr_ws(addr, NAME, "/sip", Duration::from_secs(5))
+        .is_err());
+    assert!(matches!(
+        client.connect_addr_ws(addr, NAME, "sip", Duration::from_secs(5)),
+        Err(NetError::BadHostName)
+    ));
+}

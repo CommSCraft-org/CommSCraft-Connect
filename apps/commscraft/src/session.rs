@@ -1558,9 +1558,26 @@ fn run(
     let epid = setup::load_or_create_epid(&mut rng).map_err(fail)?;
     let tls = TlsClient::new(ca).map_err(|e| fail(e.to_string()))?;
     let mut trust = setup::Trust::load(&aor, &[]);
+    // A CommsCraft server named by the SIP domain's well-known document: SIP over WebSocket.
+    let mut websocket = None;
     let targets = if let Some(h) = home {
         // The home pool named by the signed redirect of the registrar.
         vec![h.clone()]
+    } else if let Some(t) = form
+        .server
+        .trim()
+        .is_empty()
+        .then(|| {
+            setup::discover_websocket(&tls, &user_domain, &mut |line: &str| {
+                if verbose() {
+                    eprintln!("{line}");
+                }
+            })
+        })
+        .flatten()
+    {
+        websocket = Some(t.path);
+        vec![(t.host, t.port)]
     } else if form.server.trim().is_empty() {
         let mut log = |line: &str| {
             if verbose() {
@@ -1618,7 +1635,11 @@ fn run(
     let mut conn = None;
     let mut last = String::new();
     for (host, port) in &targets {
-        match tls.connect(host, *port, Duration::from_secs(10)) {
+        let attempt = match &websocket {
+            Some(path) => tls.connect_ws(host, *port, path, Duration::from_secs(10)),
+            None => tls.connect(host, *port, Duration::from_secs(10)),
+        };
+        match attempt {
             Ok(c) => {
                 conn = Some(c);
                 break;
@@ -1674,6 +1695,11 @@ fn run(
         subnet: None,
         policy: commscraft_sipae::Policy::default(),
         ntlm_legacy: false,
+        transport: if conn.is_websocket() {
+            commscraft_register::Transport::Wss
+        } else {
+            commscraft_register::Transport::Tls
+        },
     };
     // Function 5: the principal (UPN, else the domain field when it is a DNS name, else the SIP
     // domain; see `user_principal`, as in the CLI); the ticket cache is used when it holds a

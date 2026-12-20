@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (Opus, AV1 and VP9 between CommSCraft clients)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (SIP over secure WebSocket to the CommsCraft server)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](./ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -39,6 +39,14 @@ device is unplugged, an avatar instead of the camera (#249, second phase), autom
 light correction of the camera (MCE-05), a data saver for weak connections (MCE-03), pinned
 conversations and a command palette (MCE-06) are done: the track's requested features are
 complete.
+
+**CommsCraft server:** besides Skype for Business Server the client works with its own server
+(a separate repository), which uses current standards where they are more secure or faster.
+The client finds it through `https://<SIP domain>/.well-known/commscraft` and signs in over SIP
+over secure WebSocket (RFC 7118); a Skype for Business deployment is reached exactly as before.
+Next on this way: sign-in through an external OpenID Connect provider, media with DTLS-SRTP and
+standard ICE/TURN, conferences through a selective forwarding unit with end-to-end encryption.
+The ports for Windows and macOS follow.
 
 ## Milestones
 
