@@ -50,7 +50,7 @@ pub struct Config {
     pub device: String,
     /// The microphone's device when it is another one (empty: `device`).
     pub capture_device: String,
-    /// 8000 (G.711), 16000 (G.722) or 44100 (the alert sounds' master rate).
+    /// 8000 (G.711), 16000 (G.722), 44100 (the alert sounds' master rate) or 48000 (Opus, RFC 7587 §4.1).
     pub rate: u32,
     /// Frame duration in milliseconds (RTP packet time, [MS-RTP] §2.2.1: 20 ms usual).
     pub frame_ms: u32,
@@ -78,8 +78,8 @@ impl Config {
         if !name_ok {
             return Err(Error::BadConfig("device name"));
         }
-        if !matches!(self.rate, 8000 | 16000 | 44100) {
-            return Err(Error::BadConfig("rate must be 8000, 16000 or 44100"));
+        if !matches!(self.rate, 8000 | 16000 | 44100 | 48000) {
+            return Err(Error::BadConfig("rate must be 8000, 16000, 44100 or 48000"));
         }
         if !matches!(self.frame_ms, 10 | 20 | 30 | 40 | 60) {
             return Err(Error::BadConfig("frame must be 10, 20, 30, 40 or 60 ms"));
@@ -233,6 +233,13 @@ mod tests {
             ..Config::default()
         };
         assert_eq!(g711.frame_samples(), 160);
+        // Opus calls run the devices at 48 kHz (a call's rate follows its codec).
+        let opus = Config {
+            rate: 48000,
+            ..Config::default()
+        };
+        assert_eq!(opus.validate(), Ok(()));
+        assert_eq!(opus.frame_samples(), 960);
         for bad in [
             Config {
                 device: "hw:0;rm -rf".into(),
@@ -247,7 +254,7 @@ mod tests {
                 ..Config::default()
             },
             Config {
-                rate: 48000,
+                rate: 22050,
                 ..Config::default()
             },
             Config {

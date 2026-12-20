@@ -919,6 +919,8 @@ fn run(a: Args) -> Result<(), String> {
     };
     let timeout = Duration::from_secs(10);
     let mut conn = None;
+    // The access point that took us (a new connection goes there before the token ends).
+    let mut reached_at: Option<(String, u16)> = None;
     for (host, port) in &targets {
         let attempt = match (&websocket, &signed_in) {
             (Some(path), Some(((p, t), url))) => {
@@ -943,6 +945,7 @@ fn run(a: Args) -> Result<(), String> {
                     c.key_exchange_group().unwrap_or_default()
                 );
                 conn = Some(c);
+                reached_at = Some((host.clone(), *port));
                 break;
             }
             Err(e) => eprintln!("  {e}"),
@@ -993,6 +996,7 @@ fn run(a: Args) -> Result<(), String> {
             },
         ))
     });
+    let reg_template = cfg.clone();
     let mut reg =
         Registrar::new(cfg, password, rng).map_err(|e| format!("configuration: {e:?}"))?;
     if signed_in.is_some() {
@@ -1023,6 +1027,19 @@ fn run(a: Args) -> Result<(), String> {
             user_agent: user_agent(),
             machine_name: "CommSCraft".into(),
         };
+        // SR-84: with tokens, a new connection takes over before they end.
+        let renewal = match (signed_in, websocket, reached_at) {
+            (Some(((provider, tokens), url)), Some(path), Some(target)) => Some(Renewal {
+                next: commscraft_oidc::renew_at(now(), tokens.expires_at, now()),
+                provider,
+                tokens,
+                url,
+                path,
+                target,
+                template: reg_template,
+            }),
+            _ => None,
+        };
         return interactive(
             conn,
             commscraft_session::Engine::new(ecfg, reg),
@@ -1031,6 +1048,7 @@ fn run(a: Args) -> Result<(), String> {
             a.verbose,
             a.address_book,
             (a.calendar, a.history),
+            renewal,
         );
     }
     let mut reg = reg;
@@ -1498,6 +1516,67 @@ fn provision_certificate(
     Ok(())
 }
 
+/// What the interactive session needs to move to a new connection before its token ends
+/// (make-before-break, SR-84).
+struct Renewal {
+    provider: commscraft_client::signin::Provider,
+    tokens: commscraft_oidc::token::Tokens,
+    /// When to move next (Unix seconds).
+    next: u64,
+    url: String,
+    path: String,
+    target: (String, u16),
+    template: Config,
+}
+
+impl Renewal {
+    fn due(&self, t: u64) -> bool {
+        t >= self.next
+    }
+
+    /// Fresh tokens (refresh token), a new connection with them, the endpoint registered there.
+    fn move_on(
+        &mut self,
+        tls: &TlsClient,
+        verbose: bool,
+    ) -> Result<commscraft_client::signin::Moved, String> {
+        let refresh = self
+            .tokens
+            .refresh
+            .clone()
+            .ok_or("the identity provider gave no refresh token")?;
+        let tokens = self.provider.refresh(tls, &refresh)?;
+        let (p, url) = (&self.provider, &self.url);
+        let make = || {
+            commscraft_oidc::handshake_headers(
+                &p.key,
+                &tokens.access,
+                url,
+                commscraft_client::signin::now(),
+            )
+            .map(Vec::from)
+            .map_err(|e| e.to_string())
+        };
+        let moved = commscraft_client::signin::new_connection(
+            tls,
+            (&self.target.0, self.target.1),
+            &self.path,
+            &make,
+            &self.template,
+            &mut |dir, m| {
+                if verbose {
+                    show(dir, m);
+                }
+            },
+        )?;
+        let issued = now();
+        self.next = commscraft_oidc::renew_at(issued, tokens.expires_at, issued);
+        self.tokens = tokens;
+        Ok(moved)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn interactive(
     conn: SipConnection,
     mut engine: commscraft_session::Engine<OsRandom>,
@@ -1506,6 +1585,7 @@ fn interactive(
     verbose: bool,
     book_options: AddressBookOptions,
     (calendar, history): (bool, bool),
+    mut renewal: Option<Renewal>,
 ) -> Result<(), String> {
     use commscraft_session::{Command as C, Event as E, Output};
     use std::collections::BTreeMap;
@@ -2727,6 +2807,23 @@ fn interactive(
             outputs.extend(engine.command(c, now()));
         }
         let t = now();
+        // SR-84: before the token ends, a new connection takes over (calls go on).
+        if let Some(r) = renewal.as_mut() {
+            if r.due(t) && engine.is_quiet() {
+                match r.move_on(tls, verbose) {
+                    Ok(m) => {
+                        engine.hand_over(m.reg, &m.registration, m.via_host, m.local_ip, t);
+                        // The old connection closes here; its binding has moved.
+                        conn = m.conn;
+                        println!("* moved to a new connection with fresh sign-in tokens");
+                    }
+                    Err(e) => {
+                        println!("* renewal on a new connection failed ({e}); trying again");
+                        r.next = t.saturating_add(15);
+                    }
+                }
+            }
+        }
         match conn.recv() {
             Ok(Some(m)) => {
                 if verbose {

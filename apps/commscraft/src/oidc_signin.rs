@@ -155,3 +155,23 @@ fn keep(account: &str, remember: bool, s: &OidcState) {
         eprintln!("the sign-in could not be kept in the keyring ({e})");
     }
 }
+
+/// Fresh tokens from the refresh token only – never the browser (for the move to a new
+/// connection while the user works).
+pub fn refresh_only(
+    tls: &TlsClient,
+    account: &str,
+    remember: bool,
+    state: &mut Option<OidcState>,
+) -> Result<(), String> {
+    let s = state.as_mut().ok_or("no sign-in")?;
+    let r = s
+        .tokens
+        .refresh
+        .clone()
+        .ok_or("the identity provider gave no refresh token")?;
+    s.tokens = s.provider.refresh(tls, &r)?;
+    s.issued = now();
+    keep(account, remember, s);
+    Ok(())
+}

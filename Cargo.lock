@@ -1193,6 +1193,7 @@ dependencies = [
  "commscraft-seccomp",
  "commscraft-session",
  "commscraft-sip-identity",
+ "commscraft-sip-msg",
  "commscraft-sipae",
  "commscraft-tlsdsk",
  "commscraft-tones",
