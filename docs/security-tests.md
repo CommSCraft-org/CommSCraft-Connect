@@ -47,7 +47,7 @@ request; a removed or renamed test fails the check until the row is updated.
 | SR-27 | Flatpak devices | – | Manifest permissions are reviewed in the pull request; no automated test | uncovered |
 | SR-28 | Native components | – | A newer Kerberos release fails the check | native-components |
 | SR-29 | Strict HTTP | `net::refuses_ambiguous_or_broken_responses`<br>`net::caller_limit_on_every_layer` | Ambiguous framing and responses over the limit are refused | rust |
-| SR-30 | Verified TLS | `net::verified_tls_round_trip`<br>`net::certificate_problems_fail_closed` | Certificate problems end the connection | rust |
+| SR-30 | Verified TLS | `net::verified_tls_round_trip`<br>`net::certificate_problems_fail_closed`<br>`net::tests::post_quantum_groups_come_first`<br>`net::hybrid_post_quantum_key_exchange_when_the_server_offers_it` | Certificate problems end the connection; a hybrid post-quantum group is negotiated when the server offers one, a classical group with a classical-only server | rust |
 | SR-31 | OS randomness, fail closed | `net::os_random_works` | The OS generator is used; a failure is an error | rust |
 | SR-32 | Owner-only network use | – | Process rule: network commands run only on the owner's command; no automated test | uncovered (process) |
 | SR-33 | Display data is neutralised | `presence::hostile_presence_data_is_neutralised`<br>`presence::hostile_input` | Control and bidi characters and malformed SIP URIs are removed or refused | rust |

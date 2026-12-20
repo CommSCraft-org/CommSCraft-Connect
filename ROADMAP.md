@@ -1,8 +1,8 @@
 # CommSCraft roadmap
 
-**Version 1.8.6** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
+**Version 1.8.7** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (SIP over secure WebSocket to a CommsCraft server, found through a well-known document; version 1.8.6)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (post-quantum key exchange in TLS; version 1.8.7)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **60 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1069 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **60 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1071 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-20 | Post-quantum key exchange in TLS (version 1.8.7): rustls now runs on aws-lc-rs and offers the hybrid groups SecP384r1MLKEM1024, SecP256r1MLKEM768 (announced in BSI TR-02102-2) and X25519MLKEM768 ahead of the classical ones. Servers that offer a hybrid – the CommsCraft server – get one; Skype for Business Server, Exchange and their reverse proxies keep negotiating classical ECDHE. TLS-DSK keeps the classical groups. |
 | 2026-12-20 | SIP over secure WebSocket to a CommsCraft server (version 1.8.6): before Autodiscover the client reads `https://<SIP domain>/.well-known/commscraft` (RFC 8615); a version 1 document naming a `wss://` endpoint inside the SIP domain makes it sign in over SIP over secure WebSocket (RFC 7118: `sip` subprotocol, one SIP message per WebSocket message, Via `WSS`, keep-alive as Ping). Anything else goes the Skype for Business way unchanged. New rule SR-83. |
 | 2026-12-20 | Meeting video through a media relay (version 1.8.5): a meeting's media asks the relay for IPv4 addresses only, but the command-line client's meeting video and the desktop client's screen sharing in a meeting still took a relay for both address families; the conferencing server then refused the video line (port 0). Both now use the IPv4 relay as the meeting's audio does. IPv6 candidates now go into `a=x-candidate-ipv6` instead of `a=candidate`, whose address must be IPv4, and the peer's `a=x-candidate-ipv6` is read (SD-42, [MS-SDPEXT] 20250520 §3.1.5.20.5, §3.1.5.21.1, pp. 34–35). 1063 tests. |
 | 2026-12-20 | More efficient codecs between CommSCraft clients (version 1.8.4): calls offer Opus (RFC 7587, through the system's FFmpeg and libopus) before G.722/G.711, video offers AV1 and VP9 (AOMedia AV1 RTP v1.0.0, RFC 9628; new crate `video-payload`, fuzzed) before H.264 UC. Two CommSCraft clients take Opus and AV1 – encoded and decoded on the GPU where VA-API can, otherwise with SVT-AV1/libaom and dav1d; a Skype for Business server, MCU or Windows client offers and answers only its own codecs, so their calls keep G.722/G.711 and H.264 UC with FEC and simulcast unchanged (RFC 3264 §6). Nothing is offered that the installed FFmpeg cannot code; `COMMSCRAFT_VIDEO_CODECS` limits the video offer and `COMMSCRAFT_NO_OPUS` turns Opus off for diagnosis. Security rules SR-81 and SR-82. Fix: when the other side rejects the video line (port 0), later re-INVITEs keep it with port 0 (RFC 3264 §8); an A/V MCU refused the update after ICE with 488 before. The notice says why video was not taken. |

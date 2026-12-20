@@ -856,7 +856,11 @@ fn run(a: Args) -> Result<(), String> {
         };
         match attempt {
             Ok(c) => {
-                eprintln!("connected, {}", c.protocol_version().unwrap_or_default());
+                eprintln!(
+                    "connected, {}, key exchange {}",
+                    c.protocol_version().unwrap_or_default(),
+                    c.key_exchange_group().unwrap_or_default()
+                );
                 conn = Some(c);
                 break;
             }

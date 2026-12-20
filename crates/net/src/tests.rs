@@ -45,3 +45,25 @@ fn route_source_of_loopback() {
         Some("127.0.0.1".parse::<std::net::IpAddr>().unwrap())
     );
 }
+
+/// Hybrid post-quantum groups first (TR-02102-2 2026-01 p. 13 announces the two NIST-curve
+/// hybrids), the classical groups after them so Skype for Business keeps working.
+#[test]
+fn post_quantum_groups_come_first() {
+    let groups: Vec<String> = crate::crypto_provider()
+        .kx_groups
+        .iter()
+        .map(|g| format!("{:?}", g.name()))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            "secp384r1MLKEM1024",
+            "secp256r1MLKEM768",
+            "X25519MLKEM768",
+            "X25519",
+            "secp256r1",
+            "secp384r1"
+        ]
+    );
+}
