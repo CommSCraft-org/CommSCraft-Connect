@@ -93,9 +93,11 @@ dependencies = [
  "commscraft-sdp",
  "commscraft-sip-msg",
  "commscraft-stun",
+ "commscraft-turn",
  "commscraft-video-payload",
  "commscraft-xml",
  "libfuzzer-sys",
+ "zeroize",
 ]
 
 [[package]]
@@ -162,6 +164,14 @@ dependencies = [
  "sha1",
  "sha2",
  "subtle",
+]
+
+[[package]]
+name = "commscraft-turn"
+version = "1.8.9"
+dependencies = [
+ "commscraft-stun",
+ "zeroize",
 ]
 
 [[package]]

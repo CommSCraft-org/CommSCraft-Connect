@@ -2,7 +2,7 @@
 
 **Version 1.8.9** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (address book with the sign-in token, DTLS-SRTP between CommSCraft clients; version 1.8.9)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-20 · **Change:** minor (TURN after RFC 8656, client side)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **61 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1109 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **61 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1114 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-21 | TURN after RFC 8656 (client side): the STUN layer knows MESSAGE-INTEGRITY-SHA256 with the SHA-256 long-term key of RFC 8489 (its Appendix B.1 vector, as corrected by errata 6290, is a test) and the TURN attributes of RFC 8656; a new TURN client (Allocate, permissions, Send/Data indications, channels, refreshes) uses SHA-256 only and refuses a bid-down to MD5 (SR-86). It is used once the CommsCraft server offers standard TURN; Skype for Business keeps MS-TURN. |
 | 2026-12-20 | DTLS-SRTP between CommSCraft clients (version 1.8.9): where a CommsCraft server announces it (`media.dtls_srtp` in `/.well-known/commscraft`), audio calls offer a certificate fingerprint beside the SDES key; two CommSCraft clients then key SRTP with a DTLS 1.3 handshake on the media path, checked against that fingerprint, and protect it with AES-GCM (RFC 7714, test vectors of RFC 7714 and RFC 6188 as tests). The keys never pass through SIP; nothing is sent before them; a foreign certificate ends the call (SR-85). Skype for Business calls keep SDES unchanged. |
 | 2026-12-20 | Address book with the sign-in token (version 1.8.9): signed in at a CommsCraft server's identity provider, the address book search, distribution list expansion, the address book file and directory photos send the same DPoP-bound token with a fresh proof per request (only to hosts of the user's SIP domain); until now these services answered 401. Skype for Business keeps Kerberos and NTLM. |
 | 2026-12-20 | Calls kept through the token renewal and Opus sound back (version 1.8.8): before the access token of a CommsCraft server ends, the desktop and the command-line client open a new connection with fresh tokens, register the same endpoint there and only then drop the old one (make-before-break, SR-84; `Engine::hand_over`); running calls go on. Opus calls run the sound devices at 48 kHz (RFC 7587 §4.1); until now the ALSA adapter refused that rate, so Opus calls since 1.8.4 had no speaker or microphone. |

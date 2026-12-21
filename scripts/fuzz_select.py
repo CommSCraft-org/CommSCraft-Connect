@@ -18,7 +18,7 @@ TARGETS = {
     "sip": "commscraft-sip-msg",
     "sdp": "commscraft-sdp",
     "xml": "commscraft-xml",
-    "stun": "commscraft-stun",
+    "stun": "commscraft-turn",  # and commscraft-stun, its path dependency
     "rtp": "commscraft-rtp",
     "psom": "commscraft-psom",
     "video_payload": "commscraft-video-payload",

@@ -7,7 +7,10 @@
 //! (IC-02 … IC-04, IC-13 … IC-16) and file 38 (IE-02, IE-03). Sources: RFC 5389 §6, §15
 //! (attributes, XOR-MAPPED-ADDRESS, MESSAGE-INTEGRITY, FINGERPRINT); RFC 5769 (test vectors);
 //! draft-ietf-behave-rfc3489bis-02 §10.1, §10.2, §10.2.8, §10.2.12; [MS-TURN] 20250520 §2.2.1–2.2.2.3
-//! (pp. 20–25); [MS-ICE2] 20250520 §2.2.2 (p. 17).
+//! (pp. 20–25); [MS-ICE2] 20250520 §2.2.2 (p. 17). TURN of a CommsCraft server: RFC 8489 §9.2
+//! (long-term credentials, SHA-256 key), §14.6 (MESSAGE-INTEGRITY-SHA256), §14.11–14.12
+//! (PASSWORD-ALGORITHMS, PASSWORD-ALGORITHM), §14.4 (USERHASH), Appendix B.1 (test vector);
+//! RFC 8656 §18 (TURN attributes).
 //!
 //! Security by design: messages ≤ 1500 octets (IC-02), at most 32 attributes, every attribute
 //! length checked; MESSAGE-INTEGRITY is compared in constant time and must be the last
@@ -40,6 +43,24 @@ pub const NONCE: u16 = 0x0014;
 pub const REALM: u16 = 0x0015;
 pub const REQUESTED_ADDRESS_FAMILY: u16 = 0x0017;
 pub const XOR_MAPPED_ADDRESS: u16 = 0x0020;
+// RFC 8489 §18.3 and RFC 8656 §18.
+pub const CHANNEL_NUMBER: u16 = 0x000C;
+/// RFC 8656 §18.3 (same code as MS-TURN's REMOTE-ADDRESS, different encoding).
+pub const XOR_PEER_ADDRESS: u16 = 0x0012;
+pub const XOR_RELAYED_ADDRESS: u16 = 0x0016;
+pub const EVEN_PORT: u16 = 0x0018;
+pub const REQUESTED_TRANSPORT: u16 = 0x0019;
+pub const DONT_FRAGMENT: u16 = 0x001A;
+pub const MESSAGE_INTEGRITY_SHA256: u16 = 0x001C;
+pub const PASSWORD_ALGORITHM: u16 = 0x001D;
+pub const USERHASH: u16 = 0x001E;
+pub const RESERVATION_TOKEN: u16 = 0x0022;
+pub const ADDITIONAL_ADDRESS_FAMILY: u16 = 0x8000;
+pub const ADDRESS_ERROR_CODE: u16 = 0x8001;
+pub const PASSWORD_ALGORITHMS: u16 = 0x8002;
+pub const ICMP: u16 = 0x8004;
+/// PASSWORD-ALGORITHM value SHA-256 (RFC 8489 §18.5).
+pub const ALGORITHM_SHA256: u16 = 0x0002;
 pub const PRIORITY: u16 = 0x0024;
 pub const USE_CANDIDATE: u16 = 0x0025;
 pub const MS_VERSION: u16 = 0x8008;
@@ -233,6 +254,9 @@ pub enum Integrity<'a> {
     LegacySha1(&'a [u8]),
     /// MS-TURN version ≥ 3: HMAC-SHA256 with [`ms_turn_sha256_key`], text padded to 64 octets.
     LegacySha256(&'a [u8]),
+    /// RFC 8489 §14.6: MESSAGE-INTEGRITY-SHA256, HMAC-SHA256 (32 octets, not truncated) with the
+    /// long-term key of [`long_term_key_sha256`] or a short-term password.
+    Sha256(&'a [u8]),
 }
 
 impl std::fmt::Debug for Integrity<'_> {
@@ -241,6 +265,7 @@ impl std::fmt::Debug for Integrity<'_> {
             Integrity::Rfc5389(_) => "Rfc5389",
             Integrity::LegacySha1(_) => "LegacySha1",
             Integrity::LegacySha256(_) => "LegacySha256",
+            Integrity::Sha256(_) => "Sha256",
         })
     }
 }
@@ -254,6 +279,28 @@ pub fn long_term_key(username: &[u8], realm: &[u8], password: &[u8]) -> [u8; 16]
     h.update(realm);
     h.update(b":");
     h.update(password);
+    h.finalize().into()
+}
+
+/// RFC 8489 §9.2.2 with PASSWORD-ALGORITHM SHA-256: SHA-256(username ":" realm ":" password).
+/// The OpaqueString profile (RFC 8265) is the identity for the printable ASCII credentials of a
+/// CommsCraft server (inference: its relay tokens are ASCII; recomputed with Appendix B.1).
+pub fn long_term_key_sha256(username: &[u8], realm: &[u8], password: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(username);
+    h.update(b":");
+    h.update(realm);
+    h.update(b":");
+    h.update(password);
+    h.finalize().into()
+}
+
+/// USERHASH (RFC 8489 §14.4): SHA-256(username ":" realm).
+pub fn userhash(username: &[u8], realm: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(username);
+    h.update(b":");
+    h.update(realm);
     h.finalize().into()
 }
 
@@ -302,6 +349,7 @@ fn mac_parts(integrity: Integrity<'_>, text: &[u8]) -> Vec<u8> {
         Integrity::Rfc5389(k) => hmac1(k, text),
         Integrity::LegacySha1(k) => hmac1(k, &padded(text)),
         Integrity::LegacySha256(k) => hmac256(k, &[&padded(text)]).to_vec(),
+        Integrity::Sha256(k) => hmac256(k, &[text]).to_vec(),
     }
 }
 
@@ -317,12 +365,20 @@ fn hmac1(key: &[u8], text: &[u8]) -> Vec<u8> {
 
 fn mac_len(integrity: Integrity<'_>) -> usize {
     match integrity {
-        Integrity::LegacySha256(_) => 32,
+        Integrity::LegacySha256(_) | Integrity::Sha256(_) => 32,
         _ => 20,
     }
 }
 
-/// Appends MESSAGE-INTEGRITY to an encoded message.
+/// The attribute that carries the MAC.
+fn mi_kind(integrity: Integrity<'_>) -> u16 {
+    match integrity {
+        Integrity::Sha256(_) => MESSAGE_INTEGRITY_SHA256,
+        _ => MESSAGE_INTEGRITY,
+    }
+}
+
+/// Appends MESSAGE-INTEGRITY (MESSAGE-INTEGRITY-SHA256 for [`Integrity::Sha256`]).
 /// RFC 5389: the length field covers the MI attribute while hashing (§15.4).
 /// Legacy: the text is the message up to the MI attribute with the length field counting MI
 /// (equal to the transmitted header when MI is last, as in MS-TURN), padded to 64 octets.
@@ -331,7 +387,7 @@ pub fn with_integrity(mut p: Vec<u8>, integrity: Integrity<'_>) -> Result<Vec<u8
     let total = p.len() + 4 + n;
     set_length(&mut p, total)?;
     let mac = mac_parts(integrity, &p);
-    p.extend_from_slice(&MESSAGE_INTEGRITY.to_be_bytes());
+    p.extend_from_slice(&mi_kind(integrity).to_be_bytes());
     p.extend_from_slice(&(n as u16).to_be_bytes());
     p.extend_from_slice(&mac);
     if p.len() > MAX_MESSAGE {
@@ -363,7 +419,7 @@ pub fn verify_integrity(p: &[u8], integrity: Integrity<'_>) -> Result<(), Error>
     let attrs = walk(p, format)?;
     let pos = attrs
         .iter()
-        .position(|a| a.0 == MESSAGE_INTEGRITY)
+        .position(|a| a.0 == mi_kind(integrity))
         .ok_or(Error::Integrity)?;
     let after = attrs.get(pos + 1..).unwrap_or(&[]);
     if !(after.is_empty() || (after.len() == 1 && after.iter().all(|a| a.0 == FINGERPRINT))) {
