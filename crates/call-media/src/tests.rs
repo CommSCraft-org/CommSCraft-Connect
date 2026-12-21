@@ -274,6 +274,7 @@ fn tcp_relay_allocation_and_check() {
         password: zeroize::Zeroizing::new(b"pw".to_vec()),
         ipv4_only: false,
         rfc8656: false,
+        tls: None,
     };
     let server = mock_tcp_turn(listener, relayed);
     let ip: IpAddr = "127.0.0.1".parse().unwrap();
@@ -360,6 +361,7 @@ fn tcp_write_buffer_bounded() {
         password: zeroize::Zeroizing::new(b"p".to_vec()),
         ipv4_only: false,
         rfc8656: false,
+        tls: None,
     };
     let mut t = TcpRelay {
         stream,
@@ -569,6 +571,7 @@ fn bwm_stream(answer: CheckAnswer, peer: Option<sdp::Ice>, video: bool) -> BwmSe
         password: zeroize::Zeroizing::new(b"pw".to_vec()),
         ipv4_only: false,
         rfc8656: false,
+        tls: None,
     };
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let handle = mock_udp_turn_bwm(
@@ -1042,6 +1045,7 @@ fn dual_family_udp_allocation() {
         password: zeroize::Zeroizing::new(b"pw".to_vec()),
         ipv4_only: false,
         rfc8656: false,
+        tls: None,
     };
     let v4: SocketAddr = "192.0.2.40:50000".parse().unwrap();
     let v6: SocketAddr = "[2001:db8::40]:50001".parse().unwrap();
@@ -1236,6 +1240,7 @@ fn rfc_8656_relay_only_when_announced() {
         password: zeroize::Zeroizing::new(b"pw".to_vec()),
         ipv4_only: false,
         rfc8656,
+        tls: None,
     };
     let (_, first) = CallMedia::prepare(ip, Some(&relay(true)), now_ms()).unwrap();
     assert_eq!(first.len(), 2);
@@ -1259,4 +1264,237 @@ fn rfc_8656_relay_only_when_announced() {
         assert_eq!(m.format(), commscraft_stun::Format::Legacy);
         assert!(m.get(commscraft_stun::MS_SERVICE_QUALITY).is_some());
     }
+}
+
+/// A local TLS "relay" for `relay.example.test` with its CA: the client configuration trusts
+/// only that CA.
+fn tls_relay() -> (
+    std::net::TcpListener,
+    std::sync::Arc<rustls::ServerConfig>,
+    std::sync::Arc<rustls::ClientConfig>,
+) {
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(ca_params, ca_key);
+    let key = KeyPair::generate().unwrap();
+    let cert = CertificateParams::new(vec!["relay.example.test".to_string()])
+        .unwrap()
+        .signed_by(&key, &issuer)
+        .unwrap();
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let server = rustls::ServerConfig::builder_with_provider(provider.clone())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
+        )
+        .unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca.der().clone()).unwrap();
+    let client = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    (
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap(),
+        std::sync::Arc::new(server),
+        std::sync::Arc::new(client),
+    )
+}
+
+fn tls_relay_config(
+    tcp: SocketAddr,
+    config: std::sync::Arc<rustls::ClientConfig>,
+    name: &str,
+) -> Relay {
+    Relay {
+        server: "127.0.0.1:9".parse().unwrap(),
+        tcp_server: Some(tcp),
+        username: "user".into(),
+        password: zeroize::Zeroizing::new(b"pw".to_vec()),
+        ipv4_only: false,
+        rfc8656: true,
+        tls: Some(RelayTls {
+            config,
+            name: rustls::pki_types::ServerName::try_from(name.to_string()).unwrap(),
+        }),
+    }
+}
+
+/// The TLS relays' (index, failed) after polling for up to `ms`, or until `done` holds.
+fn poll_tls(
+    m: &mut CallMedia,
+    ms: u64,
+    done: impl Fn(&[(usize, bool)]) -> bool,
+) -> Vec<(usize, bool)> {
+    let start = std::time::Instant::now();
+    loop {
+        m.poll(now_ms());
+        let state: Vec<(usize, bool)> = m
+            .sockets
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| match s {
+                Socket::Relay {
+                    link: Link::Tls(_),
+                    failed,
+                    ..
+                } => Some((i, *failed)),
+                _ => None,
+            })
+            .collect();
+        if done(&state) || start.elapsed() > std::time::Duration::from_millis(ms) {
+            return state;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// SR-86: at an RFC 8656 relay with a TCP port, each component also allocates over TLS (§3.1):
+/// the certificate is verified, the first Allocate arrives as one framed STUN message, and the
+/// MS-TURN TCP relay is not used. TLS candidates are UDP relayed ones with their own foundation
+/// and a lower priority.
+#[test]
+fn rfc_8656_relay_over_tls() {
+    use std::io::Read;
+    let (listener, server, client) = tls_relay();
+    let tcp = listener.local_addr().unwrap();
+    let got = std::thread::spawn(move || {
+        let mut firsts = Vec::new();
+        for _ in 0..2 {
+            let (s, _) = listener.accept().unwrap();
+            s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let conn = rustls::ServerConnection::new(server.clone()).unwrap();
+            let mut tls = rustls::StreamOwned::new(conn, s);
+            let mut head = [0u8; 20];
+            tls.read_exact(&mut head).unwrap();
+            let len = usize::from(u16::from_be_bytes([head[2], head[3]]));
+            let mut rest = vec![0u8; len];
+            tls.read_exact(&mut rest).unwrap();
+            let mut msg = head.to_vec();
+            msg.extend_from_slice(&rest);
+            assert_eq!(
+                turn::rfc8656::frame_len(&msg),
+                turn::rfc8656::Frame::Len(msg.len())
+            );
+            // A relayed address for the candidate test: answer with ChannelData that no
+            // channel takes (ignored), then keep the connection until the client is done.
+            firsts.push((msg, tls));
+        }
+        firsts
+    });
+    let relay = tls_relay_config(tcp, client, "relay.example.test");
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let (mut m, first) = CallMedia::prepare(ip, Some(&relay), now_ms()).unwrap();
+    // The UDP Allocates come back to send; the TLS ones are queued on their links.
+    assert_eq!(first.len(), 2);
+    assert!(!m.sockets.iter().any(|s| matches!(s, Socket::Tcp(_))));
+    let state = poll_tls(&mut m, 5000, |s| s.len() == 2 && got.is_finished());
+    assert_eq!(state.len(), 2);
+    assert!(state.iter().all(|(_, failed)| !failed), "{state:?}");
+    let firsts = got.join().unwrap();
+    for (msg, _) in &firsts {
+        let a = commscraft_stun::Message::decode(msg).unwrap();
+        assert_eq!(a.kind, turn::rfc8656::ALLOCATE);
+        assert_eq!(
+            a.get(commscraft_stun::REQUESTED_TRANSPORT),
+            Some(&[17, 0, 0, 0][..])
+        );
+    }
+    // Candidates of an allocated TLS relay: UDP, relayed, foundation 10, below the UDP relay.
+    let (i, _) = state[0];
+    if let Some(Socket::Relay { allocated, .. }) = m.sockets.get_mut(i) {
+        *allocated = Some("192.0.2.10:50000".parse().unwrap());
+    }
+    let (j, udp_relay) = m
+        .sockets
+        .iter()
+        .enumerate()
+        .find(|(_, s)| {
+            matches!(
+                s,
+                Socket::Relay {
+                    link: Link::Udp(_),
+                    ..
+                }
+            )
+        })
+        .map(|(j, _)| (j, "192.0.2.11:50000".parse::<SocketAddr>().unwrap()))
+        .unwrap();
+    if let Some(Socket::Relay { allocated, .. }) = m.sockets.get_mut(j) {
+        *allocated = Some(udp_relay);
+    }
+    let c = m.candidates();
+    let tls_c = c.iter().find(|(s, _)| *s == i).map(|(_, l)| l).unwrap();
+    let udp_c = c.iter().find(|(s, _)| *s == j).map(|(_, l)| l).unwrap();
+    assert_eq!(tls_c.transport, ice::Transport::Udp);
+    assert_eq!(tls_c.kind, ice::Kind::Relayed);
+    assert_eq!(tls_c.foundation, "10");
+    assert_eq!(udp_c.foundation, "3");
+    assert!(tls_c.priority < udp_c.priority);
+    drop(firsts);
+}
+
+/// SR-86: a relay certificate for another name ends the TLS relay (never unverified), and so
+/// does a stream that is neither STUN nor ChannelData (fail closed).
+#[test]
+fn rfc_8656_tls_relay_fails_closed() {
+    use std::io::Write;
+    // Wrong name: the handshake fails, the relay is given up.
+    let (listener, server, client) = tls_relay();
+    let tcp = listener.local_addr().unwrap();
+    let srv = server.clone();
+    let t = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let Ok((s, _)) = listener.accept() else {
+                return;
+            };
+            s.set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                .unwrap();
+            let conn = rustls::ServerConnection::new(srv.clone()).unwrap();
+            let mut tls = rustls::StreamOwned::new(conn, s);
+            let _ = tls.flush();
+            let mut b = [0u8; 1];
+            let _ = std::io::Read::read(&mut tls, &mut b);
+        }
+    });
+    let relay = tls_relay_config(tcp, client.clone(), "other.example.test");
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let (mut m, _) = CallMedia::prepare(ip, Some(&relay), now_ms()).unwrap();
+    let state = poll_tls(&mut m, 5000, |s| s.iter().all(|(_, f)| *f));
+    assert_eq!(state.len(), 2);
+    assert!(state.iter().all(|(_, f)| *f), "{state:?}");
+    drop(m);
+    t.join().unwrap();
+
+    // Right name, but the relay sends bytes that are no TURN message.
+    let (listener, server, client) = tls_relay();
+    let tcp = listener.local_addr().unwrap();
+    let t = std::thread::spawn(move || {
+        let mut keep = Vec::new();
+        for _ in 0..2 {
+            let (s, _) = listener.accept().unwrap();
+            let conn = rustls::ServerConnection::new(server.clone()).unwrap();
+            let mut tls = rustls::StreamOwned::new(conn, s);
+            tls.write_all(&[0x80, 0, 0, 4, 1, 2, 3, 4]).unwrap();
+            tls.flush().unwrap();
+            keep.push(tls);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(3000));
+    });
+    let relay = tls_relay_config(tcp, client, "relay.example.test");
+    let (mut m, _) = CallMedia::prepare(ip, Some(&relay), now_ms()).unwrap();
+    let state = poll_tls(&mut m, 5000, |s| s.len() == 2 && s.iter().all(|(_, f)| *f));
+    assert_eq!(state.len(), 2);
+    assert!(state.iter().all(|(_, f)| *f), "{state:?}");
+    drop(m);
+    t.join().unwrap();
 }

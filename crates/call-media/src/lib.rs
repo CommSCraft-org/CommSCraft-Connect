@@ -96,6 +96,174 @@ pub struct Relay {
     /// `/.well-known/commscraft`): UDP allocations use it instead of MS-TURN (SR-86). Never set
     /// for Skype for Business; TCP relays stay MS-TURN.
     pub rfc8656: bool,
+    /// TLS to `tcp_server` for an RFC 8656 relay (§3.1): the client's trust store and the
+    /// relay's name from MRAS, checked against its certificate (SR-86). Without it, or without
+    /// `rfc8656`, `tcp_server` is the MS-TURN TCP relay.
+    pub tls: Option<RelayTls>,
+}
+
+/// TLS to an RFC 8656 relay: the verified client configuration (system trust store, TLS 1.3/1.2)
+/// and the name its certificate must carry.
+#[derive(Clone)]
+pub struct RelayTls {
+    pub config: std::sync::Arc<rustls::ClientConfig>,
+    pub name: rustls::pki_types::ServerName<'static>,
+}
+
+impl std::fmt::Debug for RelayTls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RelayTls")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The way to a relay: UDP datagrams, or one TLS-over-TCP stream (RFC 8656 §3.1) that carries
+/// STUN and padded ChannelData messages (§12.5).
+enum Link {
+    Udp(UdpSocket),
+    Tls(Box<TlsLink>),
+}
+
+/// A non-blocking TLS stream to a relay. Plaintext waits in `out` (whole messages, bounded)
+/// until the handshake is done; a TLS or framing error ends the link (fail closed).
+struct TlsLink {
+    tcp: TcpStream,
+    tls: rustls::ClientConnection,
+    /// Plaintext not yet handed to TLS.
+    out: Vec<u8>,
+    /// Plaintext received, not yet a whole message.
+    inbuf: Vec<u8>,
+    failed: bool,
+}
+
+/// The largest unframed plaintext kept from a relay stream (one maximal message and a bit).
+const MAX_TLS_INBUF: usize = 2 * (65_535 + 20);
+
+impl Link {
+    fn send(&mut self, w: &[u8], server: SocketAddr) {
+        match self {
+            Link::Udp(s) => {
+                let _ = s.send_to(w, server);
+            }
+            Link::Tls(t) => t.send(w),
+        }
+    }
+
+    fn is_tls(&self) -> bool {
+        matches!(self, Link::Tls(_))
+    }
+}
+
+impl TlsLink {
+    /// Connects (blocking, 3 s) and starts the handshake; the rest runs in `flush` and `recv`.
+    /// The certificate is verified against `tls.name` (never disabled).
+    fn connect(server: SocketAddr, tls: &RelayTls) -> std::io::Result<Self> {
+        let tcp = TcpStream::connect_timeout(&server, Duration::from_millis(TCP_CONNECT_MS))?;
+        tcp.set_nodelay(true)?;
+        tcp.set_nonblocking(true)?;
+        let conn = rustls::ClientConnection::new(tls.config.clone(), tls.name.clone())
+            .map_err(std::io::Error::other)?;
+        let mut me = TlsLink {
+            tcp,
+            tls: conn,
+            out: Vec::new(),
+            inbuf: Vec::new(),
+            failed: false,
+        };
+        me.flush();
+        Ok(me)
+    }
+
+    /// One whole message; dropped when the buffer is full (as UDP would lose it), so the
+    /// stream never carries part of a message.
+    fn send(&mut self, w: &[u8]) {
+        if !self.failed && self.out.len() + w.len() <= MAX_WRITE_BUFFER {
+            self.out.extend_from_slice(w);
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        for _ in 0..64 {
+            if self.failed {
+                return;
+            }
+            if !self.tls.is_handshaking() && !self.out.is_empty() {
+                match self.tls.writer().write(&self.out) {
+                    Ok(n) => {
+                        self.out.drain(..n.min(self.out.len()));
+                    }
+                    Err(_) => {
+                        self.failed = true;
+                        return;
+                    }
+                }
+            }
+            if !self.tls.wants_write() {
+                return;
+            }
+            match self.tls.write_tls(&mut self.tcp) {
+                Ok(0) => self.failed = true,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return,
+                Err(_) => self.failed = true,
+            }
+        }
+    }
+
+    /// Reads what arrived and returns the whole messages.
+    fn recv(&mut self) -> Vec<Vec<u8>> {
+        let mut frames = Vec::new();
+        let mut chunk = [0u8; 4096];
+        for _ in 0..16 {
+            if self.failed {
+                break;
+            }
+            match self.tls.read_tls(&mut self.tcp) {
+                Ok(0) => self.failed = true,
+                Ok(_) => {
+                    if self.tls.process_new_packets().is_err() {
+                        // The alert that tells the relay why (a refused certificate).
+                        let _ = self.tls.write_tls(&mut self.tcp);
+                        self.failed = true;
+                        break;
+                    }
+                    loop {
+                        match self.tls.reader().read(&mut chunk) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                if self.inbuf.len() + n > MAX_TLS_INBUF {
+                                    self.failed = true;
+                                    break;
+                                }
+                                self.inbuf.extend_from_slice(chunk.get(..n).unwrap_or(&[]));
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    self.cut(&mut frames);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => self.failed = true,
+            }
+        }
+        // Handshake messages and plaintext that waited for it.
+        self.flush();
+        frames
+    }
+
+    fn cut(&mut self, frames: &mut Vec<Vec<u8>>) {
+        while !self.failed {
+            match turn::rfc8656::frame_len(&self.inbuf) {
+                turn::rfc8656::Frame::Incomplete => break,
+                turn::rfc8656::Frame::Invalid => self.failed = true,
+                turn::rfc8656::Frame::Len(n) => {
+                    frames.push(self.inbuf.drain(..n.min(self.inbuf.len())).collect());
+                }
+            }
+        }
+    }
 }
 
 /// The component a STUN binding request names in its PRIORITY attribute (0x0024): the low byte
@@ -232,7 +400,8 @@ enum Socket {
     Host(UdpSocket),
     TcpHost(Box<TcpHost>),
     Relay {
-        socket: UdpSocket,
+        /// UDP to the relay, or a TLS stream (RFC 8656 §3.1) where UDP may be blocked.
+        link: Link,
         server: SocketAddr,
         client: Box<turn::UdpClient>,
         allocated: Option<SocketAddr>,
@@ -535,7 +704,7 @@ impl CallMedia {
                     first.push((sockets.len(), w));
                 }
                 sockets.push(Socket::Relay {
-                    socket,
+                    link: Link::Udp(socket),
                     server: r.server,
                     client: Box::new(client),
                     allocated: None,
@@ -544,8 +713,33 @@ impl CallMedia {
                     failed: false,
                 });
             }
-            // The TCP relay is optional: without it, calls still work over UDP.
-            if let Some(tcp) = r.tcp_server {
+            // RFC 8656 over TLS (§3.1) to the relay's TCP port, one per component, for networks
+            // that block UDP: the relayed addresses are UDP all the same (SR-86). Optional too.
+            if let (true, Some(tcp), Some(tls)) = (r.rfc8656, r.tcp_server, r.tls.as_ref()) {
+                for _ in 0..2 {
+                    let Ok(link) = TlsLink::connect(tcp, tls) else {
+                        break;
+                    };
+                    let mut client = udp_client(r, stream);
+                    client.set_stream();
+                    let mut link = Link::Tls(Box::new(link));
+                    if let Some(w) = client.start(now) {
+                        link.send(&w, tcp);
+                    }
+                    sockets.push(Socket::Relay {
+                        link,
+                        server: tcp,
+                        client: Box::new(client),
+                        allocated: None,
+                        allocated6: None,
+                        active: None,
+                        failed: false,
+                    });
+                }
+            }
+            // The MS-TURN TCP relay is optional: without it, calls still work over UDP. Not at
+            // an RFC 8656 relay, whose TCP port speaks TLS.
+            if let (false, Some(tcp)) = (r.rfc8656, r.tcp_server) {
                 if let Ok(connection) = connect_tcp_relay(tcp, now) {
                     let mut client = turn_client(r, turn::Transport::Tcp, stream);
                     let mut out = Vec::new();
@@ -618,8 +812,8 @@ impl CallMedia {
     /// Sends the first UDP TURN Allocates returned by [`prepare`] (the TCP one is queued).
     pub fn send_initial(&mut self, first: InitialAllocates) {
         for (i, w) in first {
-            if let Some(Socket::Relay { socket, server, .. }) = self.sockets.get(i) {
-                let _ = socket.send_to(&w, *server);
+            if let Some(Socket::Relay { link, server, .. }) = self.sockets.get_mut(i) {
+                link.send(&w, *server);
             }
         }
         self.flush_tcp();
@@ -662,6 +856,7 @@ impl CallMedia {
         for s in &self.sockets {
             match s {
                 Socket::Relay {
+                    link,
                     server,
                     allocated,
                     allocated6,
@@ -669,8 +864,9 @@ impl CallMedia {
                     ..
                 } => {
                     any = true;
+                    let t = if link.is_tls() { "TLS" } else { "UDP" };
                     out.push_str(&format!(
-                        "  UDP relay {server}: allocated {allocated:?} (IPv6 {allocated6:?}), failed {failed}\n"
+                        "  {t} relay {server}: allocated {allocated:?} (IPv6 {allocated6:?}), failed {failed}\n"
                     ));
                 }
                 Socket::Tcp(t) => {
@@ -733,16 +929,25 @@ impl CallMedia {
                     }
                 }
                 Socket::Relay {
+                    link,
                     allocated: Some(a),
                     allocated6,
                     ..
                 } if self.relay_allowed() => {
                     // IE-05: relay UDP: type 0, local preference 15·2^12 + 7·2^9 (= 0xfe00).
-                    let p = commscraft_ice::candidate_priority(0, 0xfe00, component);
+                    // Reached over TLS (RFC 8656 §3.1): another base, so its own foundation, and
+                    // a lower local preference, so a relay reached over UDP comes first (RFC 8445
+                    // §5.1.2.1; design).
+                    let (foundation, lp) = if link.is_tls() {
+                        ("10", 0xf000)
+                    } else {
+                        ("3", 0xfe00)
+                    };
+                    let p = commscraft_ice::candidate_priority(0, lp, component);
                     out.push((
                         i,
                         local(
-                            "3",
+                            foundation,
                             component,
                             ice::Transport::Udp,
                             ice::Kind::Relayed,
@@ -1328,13 +1533,13 @@ impl CallMedia {
         };
         match self.sockets.get_mut(sock)? {
             Socket::Relay {
-                socket,
+                link,
                 server,
                 client,
                 ..
             } => {
                 let w = client.bac(wrapped, now)?;
-                let _ = socket.send_to(&w, *server);
+                link.send(&w, *server);
             }
             Socket::Tcp(t) => {
                 let w = t.client.bac(wrapped, now)?;
@@ -1630,7 +1835,7 @@ impl CallMedia {
                 let _ = s.send_to(data, to);
             }
             Some(Socket::Relay {
-                socket,
+                link,
                 server,
                 client,
                 active,
@@ -1642,7 +1847,7 @@ impl CallMedia {
                     client.send(to, data)
                 };
                 for w in wires {
-                    let _ = socket.send_to(&w, *server);
+                    link.send(&w, *server);
                 }
             }
             Some(Socket::TcpHost(h)) => {
@@ -1691,6 +1896,12 @@ impl CallMedia {
 
     fn flush_tcp(&mut self) {
         for s in self.sockets.iter_mut() {
+            if let Socket::Relay {
+                link: Link::Tls(t), ..
+            } = s
+            {
+                t.flush();
+            }
             if let Socket::TcpHost(h) = s {
                 for c in h.conns.iter_mut() {
                     let Some(stream) = c.stream.as_mut() else {
@@ -1890,13 +2101,13 @@ impl CallMedia {
         for s in self.sockets.iter_mut() {
             match s {
                 Socket::Relay {
-                    socket,
+                    link,
                     server,
                     client,
                     ..
                 } => {
                     if let Some(w) = client.close(now) {
-                        let _ = socket.send_to(&w, *server);
+                        link.send(&w, *server);
                     }
                 }
                 Socket::Tcp(t) => {
@@ -1919,7 +2130,20 @@ impl CallMedia {
         let mut udp: Vec<(usize, SocketAddr, Vec<u8>)> = Vec::new();
         for (i, s) in self.sockets.iter_mut().enumerate() {
             match s {
-                Socket::Host(sock) | Socket::Relay { socket: sock, .. } => {
+                Socket::Relay {
+                    link: Link::Tls(t),
+                    server,
+                    ..
+                } => {
+                    for f in t.recv() {
+                        udp.push((i, *server, f));
+                    }
+                }
+                Socket::Host(sock)
+                | Socket::Relay {
+                    link: Link::Udp(sock),
+                    ..
+                } => {
                     for _ in 0..64 {
                         match sock.recv_from(&mut buf) {
                             Ok((n, from)) => {
@@ -2018,7 +2242,7 @@ impl CallMedia {
         for s in self.sockets.iter_mut() {
             match s {
                 Socket::Relay {
-                    socket,
+                    link,
                     server,
                     client,
                     failed,
@@ -2026,14 +2250,20 @@ impl CallMedia {
                 } => {
                     let (w, e) = client.on_tick(now);
                     for x in w {
-                        let _ = socket.send_to(&x, *server);
+                        link.send(&x, *server);
                     }
+                    let transport = if link.is_tls() { "TLS" } else { "UDP" };
                     if let Some(code) = e.iter().find_map(|e| match e {
                         turn::Event::Failed(c) => Some(*c),
                         _ => None,
                     }) {
                         *failed = true;
-                        relay_failed_log(*server, "UDP", code);
+                        relay_failed_log(*server, transport, code);
+                    }
+                    // A broken TLS link (connection lost, TLS or framing error) ends the relay.
+                    if matches!(link, Link::Tls(t) if t.failed) && !*failed {
+                        *failed = true;
+                        relay_failed_log(*server, transport, 0);
                     }
                 }
                 Socket::Tcp(t) => {
@@ -2246,13 +2476,13 @@ impl CallMedia {
                         };
                         match self.sockets.get_mut(sock) {
                             Some(Socket::Relay {
-                                socket,
+                                link,
                                 server,
                                 client,
                                 ..
                             }) => {
                                 if let Some(w) = client.set_active(r, now) {
-                                    let _ = socket.send_to(&w, *server);
+                                    link.send(&w, *server);
                                 }
                             }
                             Some(Socket::Tcp(t)) if t.active.is_none() => {
@@ -2289,7 +2519,7 @@ impl CallMedia {
     ) -> Option<(usize, SocketAddr, Vec<u8>)> {
         match self.sockets.get_mut(sock)? {
             Socket::Relay {
-                socket,
+                link,
                 server,
                 client,
                 allocated,
@@ -2302,7 +2532,7 @@ impl CallMedia {
                 }
                 let (wires, evs) = client.on_packet(data, now);
                 for w in wires {
-                    let _ = socket.send_to(&w, *server);
+                    link.send(&w, *server);
                 }
                 let mut got = None;
                 for e in evs {

@@ -85,7 +85,7 @@ refresh tokens in the keyring on request; before the token ends a new connection
 tokens takes the registration over, so running calls go on; the server's address book
 services take the same token; calls between CommSCraft clients keyed with DTLS-SRTP and AES-GCM
 SRTP where the server announces it).
-Missing: video and application sharing with DTLS-SRTP (they keep SDES); RFC 8656 TURN over TCP/TLS (UDP is used where the CommsCraft server announces it); ICE after RFC 8445 instead of MS-ICE2 at the CommsCraft server; conferences through a selective forwarding unit with optional
+Missing: video and application sharing with DTLS-SRTP (they keep SDES); ICE after RFC 8445 instead of MS-ICE2 at the CommsCraft server; conferences through a selective forwarding unit with optional
 end-to-end encryption (SFrame, MLS); the Windows and macOS ports.
 
 ## Not planned for now

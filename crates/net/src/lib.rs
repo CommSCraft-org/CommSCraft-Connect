@@ -130,6 +130,12 @@ impl TlsClient {
         })
     }
 
+    /// The verified client configuration, for TLS run elsewhere with the same trust and
+    /// versions (TLS to an RFC 8656 media relay).
+    pub fn config(&self) -> Arc<ClientConfig> {
+        self.config.clone()
+    }
+
     /// The trust anchors, for TLS run elsewhere with the same trust (the TLS-DSK handshake).
     pub fn roots(&self) -> Arc<RootCertStore> {
         self.roots.clone()
