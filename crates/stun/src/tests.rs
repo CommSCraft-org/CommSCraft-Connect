@@ -180,3 +180,47 @@ fn hostile_messages() {
         (401, "Unauthorized".into())
     );
 }
+
+/// RFC 8489 Appendix B.1 as corrected by verified errata 6290 (message length 0x90, with
+/// PASSWORD-ALGORITHM SHA-256): the request with USERHASH and MESSAGE-INTEGRITY-SHA256 verifies
+/// with the SHA-256 long-term key, our encoder produces the same bytes, and a changed bit or
+/// another key fails.
+#[test]
+fn rfc8489_sha256_vector() {
+    let raw = hex(
+        "00010090 2112a442 78ad3433 c6ad72c0 29da412e 001e0020 4a3cf38f ef6992bd a952c678
+         0417da0f 24819415 569e60b2 05c46e41 407f1704 00150029 6f624d61 744a6f73 32414141
+         43662f2f 3439396b 39353464 364f4c33 346f4c39 46535476 79363473 41000000 0014000b
+         6578616d 706c652e 6f726700 001d0004 00020000 001c0020 b5c7bf00 5b6c52a2 1c51c5e8
+         92f81924 136296cb 927c4314 9309278c c6518e65",
+    );
+    let user = "\u{30de}\u{30c8}\u{30ea}\u{30c3}\u{30af}\u{30b9}".as_bytes();
+    let key = long_term_key_sha256(user, b"example.org", b"TheMatrIX");
+    assert_eq!(verify_integrity(&raw, Integrity::Sha256(&key)), Ok(()));
+    let m = Message::decode(&raw).unwrap();
+    assert_eq!(m.get(USERHASH), Some(&userhash(user, b"example.org")[..]));
+    assert_eq!(m.get(PASSWORD_ALGORITHM), Some(&[0, 2, 0, 0][..]));
+    // Re-encoded without the MAC, then sealed: identical.
+    let mut plain = m.clone();
+    plain
+        .attributes
+        .retain(|a| a.kind != MESSAGE_INTEGRITY_SHA256);
+    let sealed = with_integrity(plain.encode().unwrap(), Integrity::Sha256(&key)).unwrap();
+    assert_eq!(sealed, raw);
+    let mut bad = raw.clone();
+    bad[30] ^= 1;
+    assert_eq!(
+        verify_integrity(&bad, Integrity::Sha256(&key)),
+        Err(Error::Integrity)
+    );
+    let other = long_term_key_sha256(user, b"example.org", b"TheMatrix");
+    assert_eq!(
+        verify_integrity(&raw, Integrity::Sha256(&other)),
+        Err(Error::Integrity)
+    );
+    // A SHA-1 MESSAGE-INTEGRITY is not accepted in its place.
+    assert_eq!(
+        verify_integrity(&raw, Integrity::Rfc5389(&key)),
+        Err(Error::Integrity)
+    );
+}

@@ -18,6 +18,8 @@ commscraft-sip-msg = { path = "../crates/sip-msg" }
 commscraft-sdp = { path = "../crates/sdp" }
 commscraft-xml = { path = "../crates/xml" }
 commscraft-stun = { path = "../crates/stun" }
+commscraft-turn = { path = "../crates/turn" }
+zeroize = "1"
 commscraft-rtp = { path = "../crates/rtp" }
 commscraft-psom = { path = "../crates/psom" }
 commscraft-video-payload = { path = "../crates/video-payload" }

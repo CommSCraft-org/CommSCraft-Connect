@@ -19,6 +19,8 @@
 
 use std::net::SocketAddr;
 
+pub mod rfc8656;
+
 use commscraft_stun::{self as stun, Integrity, Message};
 use zeroize::Zeroizing;
 
