@@ -351,6 +351,8 @@ pub struct CommsCraftServer {
     pub idp: Option<d::wellknown::IdentityProvider>,
     /// The server announces DTLS-SRTP between its clients (SR-85).
     pub dtls_srtp: bool,
+    /// The server's relay speaks TURN after RFC 8656 (SR-86).
+    pub turn_rfc8656: bool,
 }
 
 impl CommsCraftServer {
@@ -408,10 +410,15 @@ pub fn discover_websocket(
             if dtls_srtp {
                 log("well-known: calls between clients keyed with DTLS-SRTP");
             }
+            let turn_rfc8656 = d::wellknown::parse_turn_rfc8656(&resp.body);
+            if turn_rfc8656 {
+                log("well-known: media relay with TURN after RFC 8656");
+            }
             Some(CommsCraftServer {
                 target: t,
                 idp,
                 dtls_srtp,
+                turn_rfc8656,
             })
         }
         Err(e) => {

@@ -49,7 +49,7 @@ Business deployment is reached exactly as before. Before a token ends, a new
 connection with fresh tokens takes the registration over and running calls go on; the address
 book search and files use the same token. Calls between CommSCraft clients at a server that
 announces it are keyed with DTLS-SRTP (AES-GCM SRTP) on the media path, so the keys never pass
-through SIP. Next on this way: standard ICE/TURN, conferences through a selective forwarding unit with end-to-end encryption.
+through SIP. Relays of a CommsCraft server are used with standard TURN (RFC 8656) where it announces it. Next on this way: ICE after RFC 8445, conferences through a selective forwarding unit with end-to-end encryption.
 The ports for Windows and macOS follow.
 
 ## Milestones

@@ -11,7 +11,7 @@ Clean-room, open-source Linux client for Skype for Business Server.
 | Platform | Linux, Wayland |
 | Language | Rust |
 | Crates | 61 + 2 apps (`commscraft`, `commscraft-cli`) |
-| Tests | 1114 |
+| Tests | 1116 |
 | Parity with the Windows client | 100 % ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
 | Sources | Microsoft Open Specifications, IETF RFCs, ITU-T Recommendations |
 | Conventions | [storytold Crafting Apps](https://github.com/storytold) |

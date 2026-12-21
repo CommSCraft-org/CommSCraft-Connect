@@ -1672,6 +1672,11 @@ fn run(
         commscraft.as_ref().is_some_and(|c| c.dtls_srtp),
         std::sync::atomic::Ordering::Relaxed,
     );
+    // SR-86: RFC 8656 TURN only where the CommsCraft server announces it.
+    commscraft_client::calls::TURN_RFC8656.store(
+        commscraft.as_ref().is_some_and(|c| c.turn_rfc8656),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     // SR-84: the browser sign-in at the server's identity provider – tokens instead of a password.
     // The token for the server's web services ends with this run.
     let _web_token = commscraft_client::web_token::Guard;

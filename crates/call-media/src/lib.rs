@@ -92,6 +92,10 @@ pub struct Relay {
     /// with IPv6 relayed candidates (lab: 488, ms-diagnostics 7014 "Invalid ICE transport
     /// candidates"; observed, inference that it is the IPv6 ones – IPv4 alone is accepted).
     pub ipv4_only: bool,
+    /// The relay speaks TURN after RFC 8656 (a CommsCraft server announces it in its
+    /// `/.well-known/commscraft`): UDP allocations use it instead of MS-TURN (SR-86). Never set
+    /// for Skype for Business; TCP relays stay MS-TURN.
+    pub rfc8656: bool,
 }
 
 /// The component a STUN binding request names in its PRIORITY attribute (0x0024): the low byte
@@ -230,7 +234,7 @@ enum Socket {
     Relay {
         socket: UdpSocket,
         server: SocketAddr,
-        client: Box<turn::Client>,
+        client: Box<turn::UdpClient>,
         allocated: Option<SocketAddr>,
         /// The IPv6 relay of a dual allocation (MS-Alternate Mapped Address, TU-15 version 4).
         allocated6: Option<SocketAddr>,
@@ -335,6 +339,26 @@ fn bind_in(ip: IpAddr, ports: (u16, u16)) -> std::io::Result<UdpSocket> {
         std::io::ErrorKind::AddrInUse,
         "no free port in the media port range",
     ))
+}
+
+/// The UDP allocation's client: RFC 8656 where the server announced it, else MS-TURN.
+fn udp_client(r: &Relay, stream: turn::Stream) -> turn::UdpClient {
+    if !r.rfc8656 {
+        return turn::UdpClient::Ms(turn_client(r, turn::Transport::Udp, stream));
+    }
+    let mut c = turn::UdpClient::Rfc(turn::rfc8656::Client::new(
+        turn::Credentials {
+            username: r.username.clone(),
+            password: r.password.clone(),
+        },
+        Box::new(os_random),
+    ));
+    // RFC 8656 allocates one family (§7.1: IPv4 unless asked); IPv6 only when asked for.
+    match std::env::var("COMMSCRAFT_RELAY_FAMILY").as_deref() {
+        Ok("6") if !r.ipv4_only => c.set_family(Some(2)),
+        _ => c.set_family(Some(1)),
+    }
+    c
 }
 
 fn turn_client(r: &Relay, transport: turn::Transport, stream: turn::Stream) -> turn::Client {
@@ -506,7 +530,7 @@ impl CallMedia {
                 } else {
                     local_ip
                 })?;
-                let mut client = turn_client(r, turn::Transport::Udp, stream);
+                let mut client = udp_client(r, stream);
                 if let Some(w) = client.start(now) {
                     first.push((sockets.len(), w));
                 }
@@ -1612,12 +1636,12 @@ impl CallMedia {
                 active,
                 ..
             }) => {
-                let wire = if *active == Some(to) {
-                    client.send_raw(data)
+                let wires = if *active == Some(to) {
+                    client.send_raw(data).into_iter().collect()
                 } else {
                     client.send(to, data)
                 };
-                if let Some(w) = wire {
+                for w in wires {
                     let _ = socket.send_to(&w, *server);
                 }
             }

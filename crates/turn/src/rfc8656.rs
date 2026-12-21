@@ -99,11 +99,14 @@ pub struct Client {
     relayed: Option<SocketAddr>,
     family: Option<u8>,
     refresh_at: Option<u64>,
-    /// Peer IP permissions: address (port ignored by the server) → installed at.
-    permissions: HashMap<std::net::IpAddr, Option<u64>>,
+    /// Peer IP permissions: address → the peer it was made for (refreshed with that full
+    /// address – the server checks it like any peer, port 0 is refused) and when installed.
+    permissions: HashMap<std::net::IpAddr, (SocketAddr, Option<u64>)>,
     /// The channel to the active destination: peer, number, bound at.
     channel: Option<(SocketAddr, u16, Option<u64>)>,
     closed: bool,
+    /// The latest time the caller passed in (ms), for requests made from `send`.
+    clock: u64,
 }
 
 impl std::fmt::Debug for Client {
@@ -156,6 +159,7 @@ impl Client {
             permissions: HashMap::new(),
             channel: None,
             closed: false,
+            clock: 0,
         }
     }
 
@@ -227,6 +231,7 @@ impl Client {
 
     /// The first Allocate, unauthenticated (RFC 8489 §9.2.3.1). `now` in milliseconds.
     pub fn start(&mut self, now: u64) -> Option<Wire> {
+        self.clock = self.clock.max(now);
         let m = self.allocate_message();
         self.request(Kind::Allocate, m, now)
     }
@@ -242,7 +247,9 @@ impl Client {
 
     /// Data to a peer as a Send indication (§11.1), after a permission for its address (§10);
     /// the CreatePermission goes first when there is none yet.
-    pub fn send(&mut self, peer: SocketAddr, data: &[u8], now: u64) -> Vec<Wire> {
+    /// The time is the latest one passed to the other calls.
+    pub fn send(&mut self, peer: SocketAddr, data: &[u8]) -> Vec<Wire> {
+        let now = self.clock;
         let mut out = Vec::new();
         if self.relayed.is_none() || self.closed {
             return out;
@@ -251,7 +258,7 @@ impl Client {
             if self.permissions.len() >= MAX_PERMISSIONS {
                 return out;
             }
-            self.permissions.insert(peer.ip(), None);
+            self.permissions.insert(peer.ip(), (peer, None));
             if let Some(w) = self.create_permission(peer, now) {
                 out.push(w);
             }
@@ -288,6 +295,7 @@ impl Client {
     /// The active destination (the selected peer): a channel binding (§12.1), which also
     /// installs the permission.
     pub fn set_active(&mut self, peer: SocketAddr, now: u64) -> Option<Wire> {
+        self.clock = self.clock.max(now);
         self.relayed?;
         let number = match self.channel {
             Some((p, n, _)) if p == peer => n,
@@ -314,6 +322,7 @@ impl Client {
 
     /// Deletes the allocation: Refresh with LIFETIME 0 (§7.3).
     pub fn close(&mut self, now: u64) -> Option<Wire> {
+        self.clock = self.clock.max(now);
         self.relayed?;
         self.refresh_at = None;
         self.closed = true;
@@ -324,6 +333,7 @@ impl Client {
 
     /// Retransmissions and refreshes of the allocation, permissions and channel.
     pub fn on_tick(&mut self, now: u64) -> (Vec<Wire>, Vec<Event>) {
+        self.clock = self.clock.max(now);
         let mut wires = Vec::new();
         let mut events = Vec::new();
         let mut expired = Vec::new();
@@ -358,15 +368,15 @@ impl Client {
             let m = self.base(REFRESH);
             wires.extend(self.request(Kind::Refresh, m, now));
         }
-        let due: Vec<std::net::IpAddr> = self
+        let due: Vec<SocketAddr> = self
             .permissions
-            .iter()
+            .values()
             .filter(|(_, at)| at.is_some_and(|a| now >= a + PERMISSION_REFRESH_MS))
-            .map(|(ip, _)| *ip)
+            .map(|(peer, _)| *peer)
             .collect();
-        for ip in due {
-            self.permissions.insert(ip, None);
-            wires.extend(self.create_permission(SocketAddr::new(ip, 0), now));
+        for peer in due {
+            self.permissions.insert(peer.ip(), (peer, None));
+            wires.extend(self.create_permission(peer, now));
         }
         if let Some((peer, number, Some(at))) = self.channel {
             if now >= at + CHANNEL_REFRESH_MS {
@@ -380,6 +390,7 @@ impl Client {
 
     /// One datagram from the server.
     pub fn on_packet(&mut self, p: &[u8], now: u64) -> (Vec<Wire>, Vec<Event>) {
+        self.clock = self.clock.max(now);
         let mut wires = Vec::new();
         let mut events = Vec::new();
         if is_channel_data(p) {
@@ -492,7 +503,7 @@ impl Client {
                 self.relayed = None;
             }
             Kind::Permission(peer) => {
-                self.permissions.insert(peer.ip(), Some(now));
+                self.permissions.insert(peer.ip(), (peer, Some(now)));
             }
             Kind::Channel(peer) => {
                 if let Some((p, n, _)) = self.channel {
@@ -500,7 +511,7 @@ impl Client {
                         let first = self.channel.is_some_and(|c| c.2.is_none());
                         self.channel = Some((p, n, Some(now)));
                         // The binding installs the permission too (§12.2).
-                        self.permissions.insert(peer.ip(), Some(now));
+                        self.permissions.insert(peer.ip(), (peer, Some(now)));
                         if first {
                             events.push(Event::ActiveDestination(peer));
                         }

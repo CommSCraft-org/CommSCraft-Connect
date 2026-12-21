@@ -144,12 +144,23 @@ pub fn parse_auth(body: &[u8]) -> Option<IdentityProvider> {
 /// Reads `media.dtls_srtp` from the same document (SR-85): the server lets its clients key
 /// SRTP between each other with DTLS-SRTP. Anything but `true` (or an unusable document): no.
 pub fn parse_dtls_srtp(body: &[u8]) -> bool {
+    media_flag(body, "dtls_srtp")
+}
+
+/// Reads `media.turn_rfc8656` (SR-86): the media relay the Media Relay Authentication Service
+/// names also speaks TURN after RFC 8656, with the same address and credentials. Anything but
+/// `true` (or an unusable document): no – MS-TURN as before.
+pub fn parse_turn_rfc8656(body: &[u8]) -> bool {
+    media_flag(body, "turn_rfc8656")
+}
+
+fn media_flag(body: &[u8], name: &str) -> bool {
     if body.len() > MAX_BODY {
         return false;
     }
     serde_json::from_slice::<serde_json::Value>(body)
         .ok()
-        .and_then(|d| d.get("media")?.get("dtls_srtp")?.as_bool())
+        .and_then(|d| d.get("media")?.get(name)?.as_bool())
         == Some(true)
 }
 
@@ -317,6 +328,28 @@ mod tests {
         let mut big = br#"{"media":{"dtls_srtp":true}}"#.to_vec();
         big.resize(MAX_BODY + 1, b' ');
         assert!(!parse_dtls_srtp(&big));
+    }
+
+    /// SR-86: RFC 8656 TURN only when the server says exactly `true`; independent of DTLS-SRTP.
+    #[test]
+    fn rfc_turn_only_when_announced() {
+        let both = br#"{"version":1,"media":{"dtls_srtp":true,"turn_rfc8656":true}}"#;
+        assert!(parse_turn_rfc8656(both) && parse_dtls_srtp(both));
+        assert!(parse_turn_rfc8656(br#"{"media":{"turn_rfc8656":true}}"#));
+        assert!(!parse_dtls_srtp(br#"{"media":{"turn_rfc8656":true}}"#));
+        for no in [
+            &br#"{"version":1}"#[..],
+            br#"{"media":{"dtls_srtp":true}}"#,
+            br#"{"media":{"turn_rfc8656":1}}"#,
+            br#"{"media":{"turn_rfc8656":"true"}}"#,
+            br#"{"turn_rfc8656":true}"#,
+            b"not json",
+        ] {
+            assert!(!parse_turn_rfc8656(no));
+        }
+        let mut big = br#"{"media":{"turn_rfc8656":true}}"#.to_vec();
+        big.resize(MAX_BODY + 1, b' ');
+        assert!(!parse_turn_rfc8656(&big));
     }
 
     #[test]

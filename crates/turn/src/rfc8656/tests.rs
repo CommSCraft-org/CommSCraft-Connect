@@ -113,7 +113,7 @@ fn allocation_permissions_channels_and_refresh() {
     allocated(&mut c);
     let peer: SocketAddr = "203.0.113.5:6000".parse().unwrap();
     // First data to a peer: CreatePermission, then the Send indication.
-    let w = c.send(peer, b"check", 30);
+    let w = c.send(peer, b"check");
     assert_eq!(w.len(), 2);
     let perm = Message::decode(&w[0]).unwrap();
     assert_eq!(perm.kind, CREATE_PERMISSION);
@@ -126,7 +126,7 @@ fn allocation_permissions_channels_and_refresh() {
     assert_eq!(ind.get(stun::DATA), Some(&b"check"[..]));
     assert!(ind.get(stun::MESSAGE_INTEGRITY_SHA256).is_none());
     // Further data: no second permission request.
-    assert_eq!(c.send(peer, b"again", 31).len(), 1);
+    assert_eq!(c.send(peer, b"again").len(), 1);
     let (_, e) = c.on_packet(&success(&w[0], |_| vec![], &key()), 40);
     assert!(e.is_empty());
     // Data indications: from the permitted peer only.
@@ -159,7 +159,7 @@ fn allocation_permissions_channels_and_refresh() {
     assert_eq!(e, vec![Event::ActiveDestination(peer)]);
     assert_eq!(c.send_raw(b"media").unwrap(), b"\x40\x00\x00\x05media");
     assert_eq!(
-        c.send(peer, b"media", 71),
+        c.send(peer, b"media"),
         vec![b"\x40\x00\x00\x05media".to_vec()]
     );
     let (_, e) = c.on_packet(b"\x40\x00\x00\x03abc", 72);
@@ -178,6 +178,14 @@ fn allocation_permissions_channels_and_refresh() {
     let (w, _) = c.on_tick(240_100);
     let kinds: Vec<u16> = w.iter().map(|x| Message::decode(x).unwrap().kind).collect();
     assert!(kinds.contains(&CREATE_PERMISSION), "{kinds:x?}");
+    // The refresh names the full peer address (a server refuses port 0 like any bad peer).
+    for x in &w {
+        let m = Message::decode(x).unwrap();
+        if m.kind == CREATE_PERMISSION {
+            let a = m.get(stun::XOR_PEER_ADDRESS).unwrap();
+            assert_eq!(stun::decode_xor_address(a, &m.transaction), Ok(peer));
+        }
+    }
     for x in &w {
         c.on_packet(&success(x, |_| vec![], &key()), 240_200);
     }
