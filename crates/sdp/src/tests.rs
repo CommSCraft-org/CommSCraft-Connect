@@ -1543,3 +1543,133 @@ fn fingerprints_parse_strictly() {
     assert_eq!(Fingerprint::parse(&short.replacen("5A", "ZZ", 1)), None);
     assert_eq!(Fingerprint::parse("sha-256"), None);
 }
+
+/// The callee's video: its own SSRC range (SD-64: no overlap with the caller's).
+fn callee_video() -> video::VideoLocal {
+    let mut v = video_local();
+    v.ssrc_range = (2001, 2100);
+    v
+}
+
+/// SR-85: video offers DTLS-SRTP like audio (fingerprint, actpass, beside the SDES key); a DTLS
+/// callee answers with its fingerprint, active and no key, and the caller reads it; a callee
+/// without DTLS answers with SDES as before; an answer saying actpass is refused.
+#[test]
+fn video_dtls_srtp_offer_and_answer() {
+    let (fp_a, fp_b, fp_c, fp_d) = (
+        Fingerprint([0xab; 32]),
+        Fingerprint([0x01; 32]),
+        Fingerprint([0xcd; 32]),
+        Fingerprint([0x02; 32]),
+    );
+    let dtls = |fingerprint| {
+        Some(Dtls {
+            fingerprint,
+            setup: Setup::Passive,
+        })
+    };
+    let (mut audio, mut video) = (local(), video_local());
+    audio.dtls = dtls(fp_a);
+    video.media.dtls = dtls(fp_c);
+    let o = video::offer_with_video(&audio, &video, Encryption::Required).unwrap();
+    let vpart = &o[o.find("m=video").unwrap()..];
+    assert!(vpart.contains(&format!("a=fingerprint:{}\r\n", fp_c.attribute())));
+    assert!(vpart.contains("a=setup:actpass\r\n"));
+    assert!(vpart.contains("a=crypto:"));
+    assert!(!video::offer_with_video(&audio, &video, Encryption::Off)
+        .unwrap()
+        .contains("a=fingerprint"));
+
+    // The callee with DTLS on both streams.
+    let (mut ca, mut cv) = (local(), callee_video());
+    ca.dtls = dtls(fp_b);
+    cv.media.dtls = dtls(fp_d);
+    let (ans, _, v) = video::answer_with_video(
+        o.as_bytes(),
+        &ca,
+        Key::new(9, [3; 30]),
+        Some((&cv, Key::new(9, [5; 30]))),
+        Encryption::Required,
+    )
+    .unwrap();
+    let v = v.unwrap();
+    let vans = &ans[ans.find("m=video").unwrap()..];
+    assert!(vans.starts_with("m=video 40002 RTP/SAVP "));
+    assert!(vans.contains("a=setup:active\r\n"));
+    assert!(vans.contains(&format!("a=fingerprint:{}\r\n", fp_d.attribute())));
+    assert!(!vans.contains("a=crypto"));
+    assert_eq!(v.remote_key, None);
+    assert_eq!(
+        v.dtls,
+        Some(Dtls {
+            fingerprint: fp_c,
+            setup: Setup::ActPass
+        })
+    );
+    // The caller reads the video answer: DTLS, no key.
+    let back = video::video_answer_to_offer(
+        ans.as_bytes(),
+        video.media.key.as_ref(),
+        Encryption::Required,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(back.remote_key, None);
+    assert_eq!(
+        back.dtls,
+        Some(Dtls {
+            fingerprint: fp_d,
+            setup: Setup::Active
+        })
+    );
+
+    // A callee without video DTLS answers with SDES; the caller takes the key.
+    let (sdes, _, v) = video::answer_with_video(
+        o.as_bytes(),
+        &ca,
+        Key::new(9, [3; 30]),
+        Some((&callee_video(), Key::new(9, [5; 30]))),
+        Encryption::Required,
+    )
+    .unwrap();
+    let v = v.unwrap();
+    assert!(v.remote_key.is_some() && v.dtls.is_none());
+    let vs = &sdes[sdes.find("m=video").unwrap()..];
+    assert!(!vs.contains("a=fingerprint") && vs.contains("a=crypto:"));
+    let back = video::video_answer_to_offer(
+        sdes.as_bytes(),
+        video.media.key.as_ref(),
+        Encryption::Required,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(back.remote_key.is_some() && back.dtls.is_none());
+
+    // An offer without video DTLS gets no fingerprint from a DTLS callee.
+    let plain = video::offer_with_video(&local(), &video_local(), Encryption::Required).unwrap();
+    let (ans, _, v) = video::answer_with_video(
+        plain.as_bytes(),
+        &ca,
+        Key::new(9, [3; 30]),
+        Some((&cv, Key::new(9, [5; 30]))),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(!ans[ans.find("m=video").unwrap()..].contains("a=fingerprint"));
+    assert!(v.unwrap().dtls.is_none());
+
+    // An answer that says actpass is refused.
+    // (No key of ours in it, a fingerprint saying actpass on the video line, which is last.)
+    let bad = ans.replace("a=crypto:", "a=x-dropped:");
+    let bad = format!(
+        "{}a=fingerprint:{}\r\na=setup:actpass\r\n",
+        bad,
+        fp_d.attribute()
+    );
+    assert!(video::video_answer_to_offer(
+        bad.as_bytes(),
+        video.media.key.as_ref(),
+        Encryption::Required
+    )
+    .is_err());
+}

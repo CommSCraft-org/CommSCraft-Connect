@@ -734,6 +734,7 @@ fn video_negotiated_from(other: &CallMedia, range: (u32, u32)) -> sdp::video::Ne
             send_pli: true,
             recv_pli: true,
         },
+        dtls: None,
     }
 }
 
@@ -855,6 +856,7 @@ fn video_stream_bandwidth_reservation() {
             send_pli: true,
             recv_pli: true,
         },
+        dtls: None,
     };
     assert!(d.ice.is_some());
     m.start_video(&n, (1000, 1099), video_layout(), true, "a@test", now_ms())
@@ -1497,4 +1499,89 @@ fn rfc_8656_tls_relay_fails_closed() {
     assert!(state.iter().all(|(_, f)| *f), "{state:?}");
     drop(m);
     t.join().unwrap();
+}
+
+/// SR-85 for video: two video streams with DTLS-SRTP over loopback – the real SDP offer and
+/// answer carry the video fingerprints (no SDES key in the answer), ICE selects the pairs, the
+/// stream's own DTLS association keys SRTP and access units arrive; nothing flows before.
+#[test]
+fn loopback_video_dtls_srtp() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let t0 = now_ms();
+    let (mut a, _) = CallMedia::prepare_video(ip, None, t0).unwrap();
+    let (mut b, _) = CallMedia::prepare_video(ip, None, t0).unwrap();
+    a.enable_dtls().unwrap();
+    b.enable_dtls().unwrap();
+    let video = |m: &CallMedia, range| sdp::video::VideoLocal {
+        media: m.local_description(),
+        ssrc_range: range,
+        codecs: Vec::new(),
+    };
+    let (va, vb) = (video(&a, (1000, 1099)), video(&b, (2000, 2099)));
+    let mut audio = a.local_description();
+    audio.dtls = None;
+    let offer = sdp::video::offer_with_video(&audio, &va, sdp::Encryption::Required).unwrap();
+    let voffer = &offer[offer.find("m=video").unwrap()..];
+    assert!(voffer.contains("a=fingerprint:sha-256 ") && voffer.contains("a=setup:actpass"));
+    let mut b_audio = b.local_description();
+    b_audio.dtls = None;
+    let (answer, _, nb) = sdp::video::answer_with_video(
+        offer.as_bytes(),
+        &b_audio,
+        sdp::Key::new(5, [3; 30]),
+        Some((&vb, sdp::Key::new(5, [4; 30]))),
+        sdp::Encryption::Required,
+    )
+    .unwrap();
+    let nb = nb.unwrap();
+    let vanswer = &answer[answer.find("m=video").unwrap()..];
+    assert!(vanswer.contains("a=setup:active") && !vanswer.contains("a=crypto"));
+    let na = sdp::video::video_answer_to_offer(
+        answer.as_bytes(),
+        Some(a.key()),
+        sdp::Encryption::Required,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(na.remote_key.is_none() && na.dtls.is_some() && nb.dtls.is_some());
+
+    a.start_video(&na, (1000, 1099), video_layout(), true, "a@test", t0)
+        .unwrap();
+    b.start_video(&nb, (2000, 2099), video_layout(), false, "b@test", t0)
+        .unwrap();
+    let p = vec![0, 0, 0, 1, 0x41, 9, 8, 7];
+    let mut idr = vec![
+        0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1e, 0, 0, 0, 1, 0x68, 0xce, 0x3c, 0, 0, 0, 1, 0x65,
+    ];
+    idr.extend((0..2000u32).map(|i| (i % 250) as u8 + 1));
+    let deadline = t0 + 15_000;
+    let (mut got, mut failures) = (Vec::new(), Vec::new());
+    let mut n = 0u32;
+    while got.is_empty() && now_ms() < deadline {
+        let now = now_ms();
+        // Before the keys nothing is sent; afterwards the access units arrive encrypted.
+        if b.dtls.as_ref().is_some_and(dtls::Session::keyed) {
+            a.send_access_unit(&idr, 3000 * n, now);
+            a.send_access_unit(&p, 3000 * n + 1500, now);
+            n += 1;
+        }
+        for e in a.poll(now) {
+            if let Event::Failed(f) = e {
+                failures.push(f);
+            }
+        }
+        for e in b.poll(now) {
+            match e {
+                Event::Video(media::VideoEvent::AccessUnit { data, .. }) => got.push(data),
+                Event::Failed(f) => failures.push(f),
+                _ => {}
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+    assert!(!got.is_empty(), "encrypted video arrived");
+    assert!(a.dtls.as_ref().is_some_and(dtls::Session::keyed));
+    a.stop(now_ms());
+    b.stop(now_ms());
 }

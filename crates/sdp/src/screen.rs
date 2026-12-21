@@ -101,6 +101,7 @@ pub fn viewer_offer(video: &VideoLocal, policy: Encryption) -> Result<String, Er
     if policy == Encryption::Off {
         v.media.key = None;
     }
+    super::video::offer_dtls(&mut v);
     let mut out = header(&v.media);
     out.push_str(&format!(
         "a=x-mediabw:{SCREEN_VIDEO_LABEL} send={SCREEN_MEDIABW_KBPS};recv={SCREEN_MEDIABW_KBPS}\r\n"
@@ -130,6 +131,7 @@ pub fn sharer_offer(video: &VideoLocal, policy: Encryption) -> Result<String, Er
     if policy == Encryption::Off {
         v.media.key = None;
     }
+    super::video::offer_dtls(&mut v);
     let mut out = header(&v.media);
     out.push_str(&format!(
         "a=x-mediabw:{SCREEN_VIDEO_LABEL} send={SCREEN_MEDIABW_KBPS};recv={SCREEN_MEDIABW_KBPS}\r\n"
@@ -440,6 +442,7 @@ pub fn hybrid_sharer_offer(
     if policy == Encryption::Off {
         v.media.key = None;
     }
+    super::video::offer_dtls(&mut v);
     let mut out = header(&one);
     out.push_str(&format!(
         "a=x-mediabw:{SCREEN_VIDEO_LABEL} send={SCREEN_MEDIABW_KBPS};recv={SCREEN_MEDIABW_KBPS}\r\n"

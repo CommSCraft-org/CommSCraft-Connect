@@ -118,6 +118,9 @@ pub struct NegotiatedVideo {
     pub ssrc_range: (u32, u32),
     /// What the peer declared (its `send` is what we receive and vice versa).
     pub feedback: Feedback,
+    /// DTLS-SRTP chosen for this stream (SR-85): the peer's fingerprint and setup; the SRTP keys
+    /// come from the handshake, `remote_key` is then `None`.
+    pub dtls: Option<Dtls>,
 }
 
 fn valid_range((a, b): (u32, u32)) -> bool {
@@ -265,6 +268,13 @@ fn codec_section(
     s.push_str("a=rtcp-fb:* x-message app send:src,x-pli recv:src,x-pli\r\na=rtcp-rsize\r\n");
     s.push_str(&format!("a=label:{label}\r\n"));
     transport_attributes(l, &mut s);
+    if let Some(d) = &l.dtls {
+        s.push_str(&format!(
+            "a=fingerprint:{}\r\na=setup:{}\r\n",
+            d.fingerprint.attribute(),
+            d.setup.as_str()
+        ));
+    }
     if let Some(k) = &l.key {
         s.push_str(&format!("a=crypto:{}\r\n", k.attribute()));
     }
@@ -282,6 +292,16 @@ fn codec_section(
     Ok(s)
 }
 
+/// SR-85 in a video offer as for audio: actpass (RFC 8842 §5.1), DTLS only beside an SRTP key.
+pub(crate) fn offer_dtls(v: &mut VideoLocal) {
+    if v.media.key.is_none() {
+        v.media.dtls = None;
+    }
+    if let Some(d) = v.media.dtls.as_mut() {
+        d.setup = Setup::ActPass;
+    }
+}
+
 /// Our audio and video offer (audio first, as in the examples).
 pub fn offer_with_video(
     audio: &Local,
@@ -297,6 +317,7 @@ pub fn offer_with_video(
     if policy == Encryption::Off {
         v.media.key = None;
     }
+    offer_dtls(&mut v);
     // Our codecs first (AV1, VP9 as far as we take them), H.264 UC for SfB, then its FEC.
     let codecs: Vec<(VideoCodec, u8)> = v
         .codecs
@@ -457,7 +478,17 @@ pub fn video_answer_to_offer(
         return Ok(None);
     };
     let secure = m.proto.eq_ignore_ascii_case("RTP/SAVP");
-    let remote_key = if secure {
+    // SR-85: a fingerprint and no key of ours in the answer takes DTLS-SRTP; the media layer
+    // refuses it unless we offered DTLS (fail closed).
+    let dtls = dtls_of(&s, m).filter(|_| secure);
+    let ours_answered = our_key.is_some_and(|o| keys_of(m).iter().any(|k| k.tag == o.tag));
+    let dtls = dtls.filter(|_| !ours_answered);
+    if dtls.is_some_and(|d| d.setup == Setup::ActPass) {
+        return Err(Error::Crypto("an answer may not say actpass"));
+    }
+    let remote_key = if dtls.is_some() {
+        None
+    } else if secure {
         let ours = our_key.ok_or(Error::Crypto("SAVP answer without our offer of a key"))?;
         let k = keys_of(m)
             .into_iter()
@@ -488,6 +519,7 @@ pub fn video_answer_to_offer(
         fec_payload_type: ulpfec_pt(m).filter(|_| codec == VideoCodec::H264Uc),
         ssrc_range: range,
         feedback: feedback_of(m),
+        dtls,
     }))
 }
 
@@ -578,7 +610,24 @@ pub(crate) fn answer_labelled_video_line(
     let range = ssrc_range_of(m)?;
     let required = m.proto.eq_ignore_ascii_case("RTP/SAVP");
     let offered = keys_of(m).into_iter().next();
+    // SR-85: an offer with a fingerprint and our own DTLS is answered with DTLS and no key; the
+    // offerer's actpass makes us active (RFC 8842 §5.1).
+    let their_dtls = dtls_of(s, m).filter(|_| policy != Encryption::Off && offered.is_some());
+    let my_dtls = match (their_dtls, ours.media.dtls) {
+        (Some(theirs), Some(mine)) => Some((
+            theirs,
+            Dtls {
+                setup: match theirs.setup {
+                    Setup::ActPass | Setup::Passive => Setup::Active,
+                    Setup::Active => Setup::Passive,
+                },
+                ..mine
+            },
+        )),
+        _ => None,
+    };
     let (proto, my_key, remote_key) = match (offered, policy) {
+        _ if my_dtls.is_some() => ("RTP/SAVP", None, None),
         (Some(k), Encryption::Required | Encryption::Optional { .. }) => {
             let mut mine = fresh;
             mine.tag = k.tag;
@@ -609,6 +658,7 @@ pub(crate) fn answer_labelled_video_line(
     let remote_direction = Direction::of(m);
     let mut v = ours.clone();
     v.media.key = my_key;
+    v.media.dtls = my_dtls.map(|(_, mine)| mine);
     v.media.ssrtp = false;
     v.media.direction = match remote_direction {
         Direction::SendOnly => Direction::RecvOnly,
@@ -631,6 +681,7 @@ pub(crate) fn answer_labelled_video_line(
             fec_payload_type: fec,
             ssrc_range: range,
             feedback: feedback_of(m),
+            dtls: my_dtls.map(|(theirs, _)| theirs),
         },
     ))
 }
