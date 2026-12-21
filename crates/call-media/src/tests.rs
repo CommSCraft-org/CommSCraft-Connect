@@ -273,6 +273,7 @@ fn tcp_relay_allocation_and_check() {
         username: "user".into(),
         password: zeroize::Zeroizing::new(b"pw".to_vec()),
         ipv4_only: false,
+        rfc8656: false,
     };
     let server = mock_tcp_turn(listener, relayed);
     let ip: IpAddr = "127.0.0.1".parse().unwrap();
@@ -358,6 +359,7 @@ fn tcp_write_buffer_bounded() {
         username: "u".into(),
         password: zeroize::Zeroizing::new(b"p".to_vec()),
         ipv4_only: false,
+        rfc8656: false,
     };
     let mut t = TcpRelay {
         stream,
@@ -566,6 +568,7 @@ fn bwm_stream(answer: CheckAnswer, peer: Option<sdp::Ice>, video: bool) -> BwmSe
         username: "user".into(),
         password: zeroize::Zeroizing::new(b"pw".to_vec()),
         ipv4_only: false,
+        rfc8656: false,
     };
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let handle = mock_udp_turn_bwm(
@@ -1038,6 +1041,7 @@ fn dual_family_udp_allocation() {
         username: "user".into(),
         password: zeroize::Zeroizing::new(b"pw".to_vec()),
         ipv4_only: false,
+        rfc8656: false,
     };
     let v4: SocketAddr = "192.0.2.40:50000".parse().unwrap();
     let v6: SocketAddr = "[2001:db8::40]:50001".parse().unwrap();
@@ -1218,4 +1222,41 @@ fn loopback_dtls_srtp() {
     assert!(b.dtls.as_ref().is_some_and(dtls::Session::keyed));
     a.stop(now_ms());
     b.stop(now_ms());
+}
+
+/// SR-86: UDP relays use RFC 8656 TURN only when the CommsCraft server announced it; otherwise
+/// (and always at Skype for Business) the first Allocate is MS-TURN.
+#[test]
+fn rfc_8656_relay_only_when_announced() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let relay = |rfc8656: bool| Relay {
+        server: "127.0.0.1:9".parse().unwrap(),
+        tcp_server: None,
+        username: "user".into(),
+        password: zeroize::Zeroizing::new(b"pw".to_vec()),
+        ipv4_only: false,
+        rfc8656,
+    };
+    let (_, first) = CallMedia::prepare(ip, Some(&relay(true)), now_ms()).unwrap();
+    assert_eq!(first.len(), 2);
+    for (_, w) in &first {
+        let m = commscraft_stun::Message::decode(w).unwrap();
+        assert_eq!(m.format(), commscraft_stun::Format::Rfc5389);
+        assert_eq!(m.kind, turn::rfc8656::ALLOCATE);
+        assert_eq!(
+            m.get(commscraft_stun::REQUESTED_TRANSPORT),
+            Some(&[17, 0, 0, 0][..])
+        );
+        assert_eq!(
+            m.get(commscraft_stun::REQUESTED_ADDRESS_FAMILY),
+            Some(&[1, 0, 0, 0][..])
+        );
+    }
+    let (_, first) = CallMedia::prepare(ip, Some(&relay(false)), now_ms()).unwrap();
+    assert_eq!(first.len(), 2);
+    for (_, w) in &first {
+        let m = commscraft_stun::Message::decode(w).unwrap();
+        assert_eq!(m.format(), commscraft_stun::Format::Legacy);
+        assert!(m.get(commscraft_stun::MS_SERVICE_QUALITY).is_some());
+    }
 }

@@ -152,6 +152,7 @@ fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<c
         username,
         password,
         ipv4_only: false,
+        rfc8656: TURN_RFC8656.load(Ordering::Relaxed),
     })
 }
 
@@ -164,6 +165,10 @@ pub static TCP_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// DTLS-SRTP for audio calls (SR-85): set at sign-in when the CommsCraft server announces it in
 /// `/.well-known/commscraft`; never at a Skype for Business Server.
 pub static DTLS_SRTP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// TURN after RFC 8656 for UDP relays (SR-86): set at sign-in when the CommsCraft server announces
+/// it in `/.well-known/commscraft`; never at a Skype for Business Server (MS-TURN there).
+pub static TURN_RFC8656: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn spawn(
     id: u32,
