@@ -899,6 +899,7 @@ fn run(a: Args) -> Result<(), String> {
         commscraft.as_ref().is_some_and(|c| c.turn_rfc8656),
         std::sync::atomic::Ordering::Relaxed,
     );
+    calls::set_relay_tls(&tls);
     if a.discover_only {
         println!("discovery result (in order):");
         for (h, p) in &targets {

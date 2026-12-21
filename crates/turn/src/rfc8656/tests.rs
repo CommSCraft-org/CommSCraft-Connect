@@ -316,3 +316,76 @@ fn nonce_features_and_algorithm_lists() {
     assert!(is_channel_data(&[0x40, 0]) && is_channel_data(&[0x7f]));
     assert!(!is_channel_data(&[0x00]) && !is_channel_data(&[0x80]) && !is_channel_data(&[]));
 }
+
+/// SR-86: over a TLS stream (§3.1) ChannelData is padded to four (§12.5), requests are not
+/// retransmitted and end after Ti = 39.5 s (RFC 8489 §6.2.2).
+#[test]
+fn stream_mode_pads_and_does_not_retransmit() {
+    let mut c = client();
+    c.set_stream();
+    assert!(c.is_stream());
+    let first = c.start(0).unwrap();
+    // No retransmission over a stream, however long the answer takes …
+    let (w, e) = c.on_tick(30_000);
+    assert!(w.is_empty() && e.is_empty());
+    // … and the transaction ends after 39.5 s.
+    let (w, e) = c.on_tick(39_500);
+    assert!(w.is_empty());
+    assert_eq!(e, vec![Event::Failed(0)]);
+    assert_eq!(frame_len(&first), Frame::Len(first.len()));
+
+    let mut c = client();
+    c.set_stream();
+    allocated(&mut c);
+    let peer: SocketAddr = "203.0.113.5:6000".parse().unwrap();
+    let bind = c.set_active(peer, 100).unwrap();
+    let (_, e) = c.on_packet(&success(&bind, |_| vec![], &key()), 110);
+    assert_eq!(e, vec![Event::ActiveDestination(peer)]);
+    // Five bytes of data: 4 + 5 = 9, padded to 12; the length field says 5.
+    let w = c.send_raw(b"hello").unwrap();
+    assert_eq!(w.len(), 12);
+    assert_eq!(&w[..4], &[0x40, 0x00, 0x00, 0x05]);
+    assert_eq!(&w[9..], &[0, 0, 0]);
+    assert_eq!(frame_len(&w), Frame::Len(12));
+    // Padded ChannelData from the server is taken as well.
+    let (_, e) = c.on_packet(&w, 120);
+    assert_eq!(
+        e,
+        vec![Event::Data {
+            from: Some(peer),
+            data: b"hello".to_vec()
+        }]
+    );
+}
+
+/// SR-86: the stream is cut only into STUN and ChannelData messages; anything else ends it.
+#[test]
+fn stream_framing_is_strict() {
+    assert_eq!(frame_len(&[]), Frame::Incomplete);
+    assert_eq!(frame_len(&[0x00, 0x01, 0x00]), Frame::Incomplete);
+    // STUN: 20 bytes of header plus the length.
+    let mut stun = vec![0x00, 0x01, 0x00, 0x08];
+    stun.resize(27, 0);
+    assert_eq!(frame_len(&stun), Frame::Incomplete);
+    stun.push(0);
+    assert_eq!(frame_len(&stun), Frame::Len(28));
+    stun.extend_from_slice(&[0x40, 0x00]);
+    assert_eq!(frame_len(&stun), Frame::Len(28), "only the first message");
+    // A STUN length that is not a multiple of four (RFC 8489 §6.3).
+    assert_eq!(frame_len(&[0x00, 0x01, 0x00, 0x05]), Frame::Invalid);
+    // ChannelData: padded to four; channels outside 0x4000–0x4FFF are refused.
+    assert_eq!(
+        frame_len(&[0x40, 0x00, 0x00, 0x01, 0xAA]),
+        Frame::Incomplete
+    );
+    assert_eq!(
+        frame_len(&[0x40, 0x00, 0x00, 0x01, 0xAA, 0, 0, 0]),
+        Frame::Len(8)
+    );
+    assert_eq!(frame_len(&[0x50, 0x00, 0x00, 0x00]), Frame::Invalid);
+    // The first bits 10 and 11 are neither form.
+    assert_eq!(frame_len(&[0x80, 0x00, 0x00, 0x00]), Frame::Invalid);
+    assert_eq!(frame_len(&[0xC0, 0x00, 0x00, 0x00]), Frame::Invalid);
+    // The largest messages stay bounded by the 16-bit length.
+    assert_eq!(frame_len(&[0x4F, 0xFF, 0xFF, 0xFF]), Frame::Incomplete);
+}

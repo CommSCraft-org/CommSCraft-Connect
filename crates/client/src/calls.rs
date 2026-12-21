@@ -153,6 +153,11 @@ fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<c
         password,
         ipv4_only: false,
         rfc8656: TURN_RFC8656.load(Ordering::Relaxed),
+        tls: if TURN_RFC8656.load(Ordering::Relaxed) && relay.tcp_port.is_some() {
+            relay_tls(&relay.host)
+        } else {
+            None
+        },
     })
 }
 
@@ -169,6 +174,33 @@ pub static DTLS_SRTP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// TURN after RFC 8656 for UDP relays (SR-86): set at sign-in when the CommsCraft server announces
 /// it in `/.well-known/commscraft`; never at a Skype for Business Server (MS-TURN there).
 pub static TURN_RFC8656: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The client's verified TLS configuration for RFC 8656 relays over TLS (SR-86): set at sign-in.
+static RELAY_TLS: std::sync::Mutex<Option<std::sync::Arc<rustls::ClientConfig>>> =
+    std::sync::Mutex::new(None);
+
+/// Keeps the sign-in's TLS configuration (system trust store and the user's CA file, TLS
+/// 1.3/1.2) for TLS to RFC 8656 relays.
+pub fn set_relay_tls(tls: &commscraft_net::TlsClient) {
+    if let Ok(mut t) = RELAY_TLS.lock() {
+        *t = Some(tls.config());
+    }
+}
+
+/// TLS to an RFC 8656 relay's TCP port: the name its certificate must carry is the relay's
+/// host name from MRAS, or its address where MRAS names none (SR-86).
+fn relay_tls(host: &commscraft_avedgea::RelayHost) -> Option<cm::RelayTls> {
+    let config = RELAY_TLS.lock().ok()?.clone()?;
+    let name = match host {
+        commscraft_avedgea::RelayHost::Name(n) => {
+            rustls::pki_types::ServerName::try_from(n.clone()).ok()?
+        }
+        commscraft_avedgea::RelayHost::Address(a) => {
+            rustls::pki_types::ServerName::IpAddress((*a).into())
+        }
+    };
+    Some(cm::RelayTls { config, name })
+}
 
 pub fn spawn(
     id: u32,

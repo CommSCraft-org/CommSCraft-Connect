@@ -32,6 +32,13 @@ impl UdpClient {
         }
     }
 
+    /// RFC 8656 over a TLS stream (§3.1); MS-TURN UDP clients stay datagram clients.
+    pub fn set_stream(&mut self) {
+        if let UdpClient::Rfc(c) = self {
+            c.set_stream();
+        }
+    }
+
     pub fn set_family(&mut self, family: Option<u8>) {
         match self {
             UdpClient::Ms(c) => c.set_family(family),
