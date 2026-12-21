@@ -84,6 +84,8 @@ pub struct Video {
     vpx: Option<(vp::Packetizer, vp::Depacketizer)>,
     tx_srtp: Option<srtp::Context>,
     rx_srtp: Option<srtp::Context>,
+    /// DTLS-SRTP chosen (SR-85): nothing is sent or taken before the handshake's keys.
+    awaiting_keys: bool,
     sender: rtp::Sender,
     receiver: rtp::Receiver,
     remote_range: (u32, u32),
@@ -187,6 +189,7 @@ impl Video {
             vpx,
             tx_srtp,
             rx_srtp,
+            awaiting_keys: negotiated.dtls.is_some(),
             sender,
             receiver: rtp::Receiver::default(),
             remote_range: negotiated.ssrc_range,
@@ -322,6 +325,18 @@ impl Video {
         self.sender.ssrc
     }
 
+    /// The SRTP contexts from the DTLS handshake (SR-85): from now on video flows.
+    pub fn set_srtp(&mut self, tx: srtp::Context, rx: srtp::Context) {
+        self.tx_srtp = Some(tx);
+        self.rx_srtp = Some(rx);
+        self.awaiting_keys = false;
+    }
+
+    /// True while DTLS-SRTP keys are awaited.
+    pub fn awaiting_keys(&self) -> bool {
+        self.awaiting_keys
+    }
+
     /// One access unit (Annex B) captured at `timestamp` (90 kHz) → the protected RTP packets.
     pub fn on_access_unit(&mut self, au: &[u8], timestamp: u32) -> Vec<Vec<u8>> {
         self.on_layer_access_unit(0, au, timestamp)
@@ -330,6 +345,9 @@ impl Video {
     /// One access unit of the simulcast stream with priority ID `prid`; nothing for a stream
     /// that is not in the stream layout (§3.1.5.3: no NAL unit of a removed layer).
     pub fn on_layer_access_unit(&mut self, prid: u8, au: &[u8], timestamp: u32) -> Vec<Vec<u8>> {
+        if self.awaiting_keys {
+            return Vec::new();
+        }
         if let Some((packetizer, _)) = self.vpx.as_mut() {
             if prid != 0 {
                 return Vec::new();
@@ -389,7 +407,7 @@ impl Video {
     /// A received RTP/SRTP packet; `arrival` in 90 kHz ticks. A lost access unit asks the
     /// peer for a key frame at once (PLI).
     pub fn on_rtp(&mut self, packet: &[u8], arrival: u32, now_ms: u64) -> Vec<VideoEvent> {
-        if packet.len() > rtp::MAX_PACKET {
+        if packet.len() > rtp::MAX_PACKET || self.awaiting_keys {
             return Vec::new();
         }
         let plain = match self.rx_srtp.as_mut() {
@@ -605,6 +623,7 @@ impl Video {
     fn protect_rtcp(&mut self, p: &[u8]) -> Option<Vec<u8>> {
         match self.tx_srtp.as_mut() {
             Some(c) => c.protect_rtcp(p).ok(),
+            None if self.awaiting_keys => None,
             None => Some(p.to_vec()),
         }
     }
@@ -710,6 +729,9 @@ impl Video {
 
     /// A received RTCP packet: reports, BYE and the peer's feedback about our stream.
     pub fn on_rtcp(&mut self, packet: &[u8], now_ms: u64) -> Vec<VideoEvent> {
+        if self.awaiting_keys {
+            return Vec::new();
+        }
         let plain = match self.rx_srtp.as_mut() {
             Some(c) => match c.unprotect_rtcp(packet) {
                 Ok(p) => p,

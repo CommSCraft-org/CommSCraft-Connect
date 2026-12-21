@@ -1210,9 +1210,9 @@ impl CallMedia {
 
     /// Starts the DTLS association when the answer or offer chose DTLS-SRTP; refuses one we
     /// did not offer (fail closed).
-    fn start_dtls(&mut self, n: &sdp::Negotiated, now: u64) -> Result<(), String> {
+    fn start_dtls(&mut self, dtls: Option<sdp::Dtls>, now: u64) -> Result<(), String> {
         self.dtls = None;
-        let Some(theirs) = n.dtls else {
+        let Some(theirs) = dtls else {
             return Ok(());
         };
         let id = self
@@ -1242,6 +1242,8 @@ impl CallMedia {
                 Ok((tx, rx)) => {
                     if let Some(a) = self.audio.as_mut() {
                         a.set_srtp(tx, rx);
+                    } else if let Some(v) = self.video.as_mut() {
+                        v.set_srtp(tx, rx);
                     }
                 }
                 Err(e) => {
@@ -1293,7 +1295,7 @@ impl CallMedia {
         self.remote_direction = n.direction;
         self.apply_direction();
         self.remote_key = n.remote_key.clone();
-        self.start_dtls(n, now)?;
+        self.start_dtls(n.dtls, now)?;
         self.start_transport(&n.remote_ice, n.remote_rtp, n.remote_rtcp, controlling, now)
     }
 
@@ -1317,6 +1319,8 @@ impl CallMedia {
         );
         self.remote_direction = n.direction;
         self.remote_key = n.remote_key.clone();
+        // SR-85: video keyed by its own DTLS association on its own path.
+        self.start_dtls(n.dtls, now)?;
         self.start_transport(&n.remote_ice, n.remote_rtp, n.remote_rtcp, controlling, now)
     }
 

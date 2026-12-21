@@ -2,6 +2,7 @@ use super::video::*;
 use commscraft_h264uc as uc;
 use commscraft_rtp as rtp;
 use commscraft_sdp as sdp;
+use commscraft_srtp as srtp;
 
 fn layout() -> uc::StreamLayout {
     uc::StreamLayout::full(vec![uc::LayerDescription {
@@ -42,6 +43,7 @@ fn pair(seq_zero: bool) -> (Video, Video) {
         fec_payload_type: None,
         ssrc_range: range,
         feedback: all_feedback(),
+        dtls: None,
     };
     let random = if seq_zero {
         [9, 9, 9, 9, 0, 0, 1, 2, 3, 4]
@@ -144,6 +146,7 @@ fn foreign_packets_dropped() {
         fec_payload_type: None,
         ssrc_range: (100, 199),
         feedback: all_feedback(),
+        dtls: None,
     };
     let mut plain = Video::new(&neg, None, (200, 299), layout(), [3; 10], "p").unwrap();
     let mut s = rtp::Sender::new([0, 0, 1, 244, 0, 1, 0, 0, 0, 0]); // SSRC 500
@@ -222,6 +225,7 @@ fn plain_neg(range: (u32, u32)) -> sdp::video::NegotiatedVideo {
         fec_payload_type: None,
         ssrc_range: range,
         feedback: all_feedback(),
+        dtls: None,
     }
 }
 
@@ -364,6 +368,7 @@ fn picture_update_without_pli() {
             recv_pli: pli,
             ..all_feedback()
         },
+        dtls: None,
     };
     for pli in [false, true] {
         let mut a = Video::new(
@@ -421,6 +426,7 @@ fn fec_recovers_a_lost_packet() {
         fec_payload_type: fec,
         ssrc_range: range,
         feedback: all_feedback(),
+        dtls: None,
     };
     let mut a = Video::new(
         &neg((200, 299), &kb, Some(123)),
@@ -741,6 +747,7 @@ fn codec_pair(codec: sdp::video::VideoCodec) -> (Video, Video) {
         fec_payload_type: Some(123),
         ssrc_range: range,
         feedback: all_feedback(),
+        dtls: None,
     };
     let a = Video::new(
         &neg((200, 299), &kb),
@@ -855,4 +862,30 @@ fn vp9_and_av1_through_srtp() {
             "{got:?}"
         );
     }
+}
+
+/// SR-85: a video stream keyed by DTLS sends and takes nothing before the keys; afterwards
+/// packets flow protected with them.
+#[test]
+fn video_dtls_srtp_waits_for_the_keys() {
+    let mut neg = plain_neg((2000, 2099));
+    neg.dtls = Some(sdp::Dtls {
+        fingerprint: sdp::Fingerprint([1; 32]),
+        setup: sdp::Setup::Active,
+    });
+    let mut v = Video::new(&neg, None, (1000, 1099), layout(), [7; 10], "a@test").unwrap();
+    assert!(v.awaiting_keys());
+    let au = [0u8, 0, 0, 1, 0x41, 9, 8, 7];
+    assert!(v.on_access_unit(&au, 0).is_empty());
+    assert!(v.rtcp_due(10_000, 0).is_empty());
+    assert!(v.bye().is_none());
+    let key = sdp::Key::new(1, [9; 30]);
+    let ctx = || srtp::Context::new(&key.key, &key.salt, None);
+    v.set_srtp(ctx(), ctx());
+    assert!(!v.awaiting_keys());
+    let out = v.on_access_unit(&au, 3000);
+    assert_eq!(out.len(), 1);
+    // Protected with the keys: the plain payload is not in it, our own context opens it.
+    assert!(!out[0].windows(4).any(|w| w == [0x41, 9, 8, 7]));
+    assert!(ctx().unprotect_rtp(&out[0]).is_ok());
 }

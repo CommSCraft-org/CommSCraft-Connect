@@ -533,6 +533,15 @@ fn run(
     if let Some(cfg) = bwm {
         media.enable_bandwidth_management(cfg);
     }
+    // SR-85: DTLS-SRTP for video and video-based sharing too, where the CommsCraft server
+    // announces it; its own certificate and association on this stream's path.
+    if crate::calls::DTLS_SRTP.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Err(e) = media.enable_dtls() {
+            if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                eprintln!("DTLS-SRTP unavailable for video: {e}");
+            }
+        }
+    }
     media.send_initial(first);
     while !media.gathered(now_ms()) {
         media.poll(now_ms());
@@ -1599,6 +1608,7 @@ mod tests {
             fec_payload_type: None,
             ssrc_range: (100, 199),
             feedback: sdp::video::Feedback::default(),
+            dtls: None,
         };
         let (tx, rx) = mpsc::channel();
         tx.send(ToVideo::Source(7)).unwrap();
