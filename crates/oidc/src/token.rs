@@ -13,6 +13,7 @@
 //! [RFC 9449]: https://www.rfc-editor.org/rfc/rfc9449
 //! [RFC 9700]: https://www.rfc-editor.org/rfc/rfc9700
 
+use crate::secret_json::{self, Field, Fields};
 use crate::{authorize::printable, b64, Error};
 use zeroize::Zeroizing;
 
@@ -106,32 +107,49 @@ pub fn device_token_request(
     ]))
 }
 
-fn json(body: &[u8]) -> Result<serde_json::Value, Error> {
+/// The fields of an answer the client reads; every other one (an `id_token` included) is
+/// skipped without a copy (`secret_json`).
+const TOKEN_FIELDS: &[&str] = &[
+    "error",
+    "token_type",
+    "access_token",
+    "refresh_token",
+    "expires_in",
+];
+const DEVICE_FIELDS: &[&str] = &[
+    "error",
+    "device_code",
+    "user_code",
+    "verification_uri",
+    "verification_uri_complete",
+    "expires_in",
+    "interval",
+];
+
+fn json(body: &[u8], names: &'static [&'static str]) -> Result<Fields, Error> {
     if body.len() > MAX_ANSWER {
         return Err(Error::TooLarge);
     }
-    serde_json::from_slice(body).map_err(|_| Error::Malformed)
+    secret_json::fields(body, names)
 }
 
-/// A token text: printable ASCII, bounded (RFC 6749 Appendix A.12 allows VSCHAR).
-fn token_text(v: Option<&serde_json::Value>, max: usize) -> Result<Zeroizing<String>, Error> {
-    let s = v
-        .and_then(serde_json::Value::as_str)
-        .ok_or(Error::Malformed)?;
+/// A token text: printable ASCII, bounded (RFC 6749 Appendix A.12 allows VSCHAR). The
+/// zeroized text of the answer is moved, not copied.
+fn token_text(v: Option<Field>, max: usize) -> Result<Zeroizing<String>, Error> {
+    let Some(Field::Text(s)) = v else {
+        return Err(Error::Malformed);
+    };
     if s.is_empty() || s.len() > max || !s.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(Error::Malformed);
     }
-    Ok(Zeroizing::new(s.to_string()))
+    Ok(s)
 }
 
 /// Parses a token endpoint answer: HTTP `status`, `nonce` from a `DPoP-Nonce` header, at `now`.
 pub fn parse(status: u16, nonce: Option<&str>, body: &[u8], now: u64) -> Result<Answer, Error> {
-    let doc = json(body)?;
+    let mut doc = json(body, TOKEN_FIELDS)?;
     if status != 200 {
-        let code = doc
-            .get("error")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default();
+        let code = doc.text("error").unwrap_or_default();
         return match code {
             "use_dpop_nonce" => {
                 let n = nonce
@@ -147,29 +165,25 @@ pub fn parse(status: u16, nonce: Option<&str>, body: &[u8], now: u64) -> Result<
             c => Err(Error::Provider(printable(c))),
         };
     }
-    let kind = doc
-        .get("token_type")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default();
+    let kind = doc.text("token_type").unwrap_or_default();
     if !kind.eq_ignore_ascii_case("DPoP") {
         return Err(Error::NotBound);
     }
     if doc
-        .get("access_token")
-        .and_then(serde_json::Value::as_str)
+        .text("access_token")
         .is_some_and(|s| s.len() > MAX_TOKEN)
     {
         return Err(Error::TokenTooLarge);
     }
-    let access = token_text(doc.get("access_token"), MAX_TOKEN)?;
-    let refresh = match doc.get("refresh_token") {
-        None | Some(serde_json::Value::Null) => None,
+    let access = token_text(doc.take("access_token"), MAX_TOKEN)?;
+    let refresh = match doc.take("refresh_token") {
+        None | Some(Field::Null) => None,
         v => Some(token_text(v, MAX_ANSWER)?),
     };
     let lifetime = match doc.get("expires_in") {
         None => DEFAULT_LIFETIME,
-        Some(v) => v
-            .as_u64()
+        Some(_) => doc
+            .uint("expires_in")
             .filter(|s| (1..=366 * 86_400).contains(s))
             .ok_or(Error::Malformed)?,
     };
@@ -203,20 +217,22 @@ impl std::fmt::Debug for Device {
 }
 
 pub fn parse_device(status: u16, body: &[u8], now: u64) -> Result<Device, Error> {
-    let doc = json(body)?;
+    let mut doc = json(body, DEVICE_FIELDS)?;
     if status != 200 {
-        let code = doc
-            .get("error")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default();
+        let code = doc.text("error").unwrap_or_default();
         return Err(if code.is_empty() {
             Error::Http(status)
         } else {
             Error::Provider(printable(code))
         });
     }
-    let s = |k: &str| doc.get(k).and_then(serde_json::Value::as_str);
+    let s = |k: &str| doc.text(k);
     let uri = |k: &str| -> Result<Option<String>, Error> {
+        match doc.get(k) {
+            Some(Field::Text(_)) => {}
+            None => return Ok(None),
+            Some(_) => return Err(Error::NotHttps),
+        }
         match s(k) {
             None => Ok(None),
             Some(u) if crate::metadata::https_url(u) => Ok(Some(u.to_string())),
@@ -226,23 +242,25 @@ pub fn parse_device(status: u16, body: &[u8], now: u64) -> Result<Device, Error>
     let user_code = s("user_code")
         .filter(|c| !c.is_empty() && c.len() <= 64 && c.bytes().all(|b| b.is_ascii_graphic()))
         .ok_or(Error::Malformed)?;
+    let user_code = user_code.to_string();
     let lifetime = doc
-        .get("expires_in")
-        .and_then(serde_json::Value::as_u64)
+        .uint("expires_in")
         .filter(|s| (1..=86_400).contains(s))
         .ok_or(Error::Malformed)?;
     let interval = match doc.get("interval") {
         None => DEFAULT_INTERVAL,
-        Some(v) => v
-            .as_u64()
+        Some(_) => doc
+            .uint("interval")
             .filter(|s| (1..=300).contains(s))
             .ok_or(Error::Malformed)?,
     };
+    let verification_uri = uri("verification_uri")?.ok_or(Error::Malformed)?;
+    let verification_uri_complete = uri("verification_uri_complete")?;
     Ok(Device {
-        device_code: token_text(doc.get("device_code"), 4096)?,
-        user_code: user_code.to_string(),
-        verification_uri: uri("verification_uri")?.ok_or(Error::Malformed)?,
-        verification_uri_complete: uri("verification_uri_complete")?,
+        device_code: token_text(doc.take("device_code"), 4096)?,
+        user_code,
+        verification_uri,
+        verification_uri_complete,
         expires_at: now.saturating_add(lifetime),
         interval,
     })
@@ -399,6 +417,51 @@ mod tests {
         assert_eq!(
             parse_device(400, br#"{"error":"invalid_client"}"#, 0).unwrap_err(),
             Error::Provider("invalid_client".into())
+        );
+    }
+
+    /// Issue #486: only the fields the client needs are read; an `id_token` (or anything
+    /// else) is skipped, an escaped token is decoded, a field given twice is refused, and the
+    /// device grant reads its secret the same way.
+    #[test]
+    fn answers_are_read_field_by_field() {
+        let body = br#"{"id_token":"id.secret","access_token":"a\/b","token_type":"DPoP","refresh_token":null,"x":{"y":[1,"z"]}}"#;
+        let Answer::Tokens(t) = parse(200, None, body, 0).unwrap() else {
+            panic!()
+        };
+        assert_eq!((t.access.as_str(), t.refresh.is_none()), ("a/b", true));
+        for twice in [
+            &br#"{"access_token":"a","access_token":"b","token_type":"DPoP"}"#[..],
+            br#"{"access_token":"a","token_type":"DPoP","token_type":"DPoP"}"#,
+        ] {
+            assert_eq!(parse(200, None, twice, 0).unwrap_err(), Error::Malformed);
+        }
+        // A refresh token that is not text, an expiry that is not a number.
+        for bad in [
+            &br#"{"access_token":"a","token_type":"DPoP","refresh_token":7}"#[..],
+            br#"{"access_token":"a","token_type":"DPoP","expires_in":"60"}"#,
+            br#"{"access_token":"a","token_type":"DPoP","expires_in":-1}"#,
+        ] {
+            assert_eq!(parse(200, None, bad, 0).unwrap_err(), Error::Malformed);
+        }
+        let d = parse_device(
+            200,
+            br#"{"device_code":"dc","user_code":"U-1","verification_uri":"https://idp.contoso.test/d","expires_in":60,"extra":"x"}"#,
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            (d.device_code.as_str(), d.interval),
+            ("dc", DEFAULT_INTERVAL)
+        );
+        assert_eq!(
+            parse_device(
+                200,
+                br#"{"device_code":"dc","user_code":"U-1","verification_uri":7,"expires_in":60}"#,
+                0
+            )
+            .unwrap_err(),
+            Error::NotHttps
         );
     }
 }

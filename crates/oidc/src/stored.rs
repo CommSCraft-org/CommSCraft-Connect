@@ -26,14 +26,14 @@ impl Stored {
     /// The secret for the keyring (JSON, version 1).
     pub fn to_secret(&self) -> Zeroizing<String> {
         let key = Zeroizing::new(b64::encode(self.key.pkcs8()));
-        Zeroizing::new(
-            serde_json::json!({
-                "v": 1,
-                "issuer": self.issuer,
-                "refresh": self.refresh.as_str(),
-                "key": key.as_str(),
-            })
-            .to_string(),
+        // Written straight into zeroized memory (no `serde_json::Value` with plain copies).
+        crate::secret_json::object(
+            &[("v", 1)],
+            &[
+                ("issuer", self.issuer.as_str()),
+                ("refresh", self.refresh.as_str()),
+                ("key", key.as_str()),
+            ],
         )
     }
 
@@ -42,16 +42,12 @@ impl Stored {
         if secret.len() > MAX_STORED {
             return Err(Error::TooLarge);
         }
-        let doc: Zeroizing<String> = Zeroizing::new(secret.to_string());
-        let v: serde_json::Value = serde_json::from_str(&doc).map_err(|_| Error::Malformed)?;
-        if v.get("v").and_then(serde_json::Value::as_u64) != Some(1) {
+        // Read straight from the keyring's text; only these fields, texts zeroized.
+        let v = crate::secret_json::fields(secret.as_bytes(), &["v", "issuer", "refresh", "key"])?;
+        if v.uint("v") != Some(1) {
             return Err(Error::Malformed);
         }
-        let s = |k: &str| {
-            v.get(k)
-                .and_then(serde_json::Value::as_str)
-                .ok_or(Error::Malformed)
-        };
+        let s = |k: &str| v.text(k).ok_or(Error::Malformed);
         let issuer = s("issuer")?;
         if !crate::metadata::issuer_url(issuer) {
             return Err(Error::NotHttps);
@@ -106,5 +102,19 @@ mod tests {
             Stored::from_secret(&" ".repeat(MAX_STORED + 1)).unwrap_err(),
             Error::TooLarge
         );
+    }
+
+    /// Issue #486: the keyring text is written and read without a `serde_json::Value`; a
+    /// refresh token with characters JSON must escape survives the round trip.
+    #[test]
+    fn escaped_refresh_tokens_round_trip() {
+        let st = Stored {
+            issuer: "https://idp.contoso.test/realms/cs".into(),
+            refresh: Zeroizing::new(r#"r"t\x/1"#.into()),
+            key: DeviceKey::generate().unwrap(),
+        };
+        let back = Stored::from_secret(&st.to_secret()).unwrap();
+        assert_eq!(back.refresh.as_str(), r#"r"t\x/1"#);
+        assert_eq!(back.key.thumbprint(), st.key.thumbprint());
     }
 }

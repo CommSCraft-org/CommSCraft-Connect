@@ -106,7 +106,7 @@ pub fn headers(
         })
         .map(|proof| {
             (
-                Zeroizing::new(format!("DPoP {}", c.access.as_str())),
+                commscraft_oidc::authorization(&c.access),
                 Zeroizing::new(proof),
             )
         })

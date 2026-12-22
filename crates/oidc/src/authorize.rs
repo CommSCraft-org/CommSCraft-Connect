@@ -94,14 +94,17 @@ impl std::fmt::Debug for Code {
 }
 
 /// The request target of the browser's first line (`GET <target> HTTP/1.1`), bounded.
-pub fn request_target(first_line: &[u8]) -> Result<String, Error> {
+pub fn request_target(first_line: &[u8]) -> Result<Zeroizing<String>, Error> {
     if first_line.len() > MAX_REQUEST_LINE {
         return Err(Error::TooLarge);
     }
     let line = std::str::from_utf8(first_line).map_err(|_| Error::Malformed)?;
     let mut parts = line.trim_end().split(' ');
     match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some("GET"), Some(t), Some(v), None) if v.starts_with("HTTP/1.") => Ok(t.to_string()),
+        // The target carries the authorization code (issue #486).
+        (Some("GET"), Some(t), Some(v), None) if v.starts_with("HTTP/1.") => {
+            Ok(Zeroizing::new(t.to_string()))
+        }
         _ => Err(Error::Malformed),
     }
 }
@@ -124,7 +127,8 @@ impl Pending {
         let mut error = None;
         for pair in query.split('&').filter(|p| !p.is_empty()) {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            let v = b64::form_decode(v).ok_or(Error::Malformed)?;
+            // Each value wiped when it goes, the code above all (issue #486).
+            let v = Zeroizing::new(b64::form_decode(v).ok_or(Error::Malformed)?);
             let slot = match k {
                 "code" => &mut code,
                 "state" => &mut state,
@@ -137,11 +141,11 @@ impl Pending {
                 return Err(Error::Malformed);
             }
         }
-        if state.as_deref() != Some(self.state.as_str()) {
+        if state.as_ref().map(|s| s.as_str()) != Some(self.state.as_str()) {
             return Err(Error::State);
         }
         match iss {
-            Some(i) if i != self.issuer => return Err(Error::Issuer),
+            Some(i) if *i != self.issuer => return Err(Error::Issuer),
             None if self.iss_required => return Err(Error::Issuer),
             _ => {}
         }
@@ -151,7 +155,7 @@ impl Pending {
         let code = code
             .filter(|c| !c.is_empty() && c.len() <= 4096)
             .ok_or(Error::Malformed)?;
-        Ok(Code(Zeroizing::new(code)))
+        Ok(Code(code))
     }
 }
 
@@ -322,7 +326,9 @@ mod tests {
     #[test]
     fn the_browser_request_line() {
         assert_eq!(
-            request_target(b"GET /callback?code=a HTTP/1.1\r\n").unwrap(),
+            request_target(b"GET /callback?code=a HTTP/1.1\r\n")
+                .unwrap()
+                .as_str(),
             "/callback?code=a"
         );
         assert_eq!(

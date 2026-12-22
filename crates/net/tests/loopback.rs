@@ -268,7 +268,7 @@ fn https_get_for_autodiscover() {
         addr.port()
     ))
     .unwrap();
-    let r = commscraft_net::http::get_at(
+    let mut r = commscraft_net::http::get_at(
         &client,
         addr,
         &url,
@@ -278,7 +278,7 @@ fn https_get_for_autodiscover() {
     )
     .unwrap();
     assert_eq!(r.status, 200);
-    assert!(String::from_utf8(r.body)
+    assert!(String::from_utf8(r.take_body())
         .unwrap()
         .starts_with("<AutodiscoverResponse"));
     let req = handle.join().unwrap();

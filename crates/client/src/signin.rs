@@ -367,7 +367,9 @@ fn callback_within(
 ) -> Result<Option<authorize::Code>, Error> {
     let _ = s.set_nonblocking(false);
     let until = Instant::now() + budget;
-    let mut line = Vec::new();
+    // The request line carries the authorization code: reserved once, wiped when it goes
+    // (issue #486).
+    let mut line = zeroize::Zeroizing::new(Vec::with_capacity(authorize::MAX_REQUEST_LINE + 1));
     let mut b = [0u8; 1];
     while line.len() <= authorize::MAX_REQUEST_LINE {
         let left = until.saturating_duration_since(Instant::now());

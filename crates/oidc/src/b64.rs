@@ -71,9 +71,11 @@ pub fn form(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-/// Decodes a form value (`+` and `%XX`); `None` for broken escapes or invalid UTF-8.
+/// Decodes a form value (`+` and `%XX`); `None` for broken escapes or invalid UTF-8. The value
+/// may be an authorization code: the buffer is reserved once (never reallocated) and wiped
+/// when decoding fails (issue #486).
 pub fn form_decode(s: &str) -> Option<String> {
-    let mut out = Vec::with_capacity(s.len());
+    let mut out = zeroize::Zeroizing::new(Vec::with_capacity(s.len()));
     let mut it = s.bytes();
     while let Some(b) = it.next() {
         match b {
@@ -86,7 +88,13 @@ pub fn form_decode(s: &str) -> Option<String> {
             b => out.push(b),
         }
     }
-    String::from_utf8(out).ok()
+    match String::from_utf8(std::mem::take(&mut *out)) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            zeroize::Zeroize::zeroize(&mut e.into_bytes());
+            None
+        }
+    }
 }
 
 #[cfg(test)]

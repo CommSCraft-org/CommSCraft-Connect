@@ -545,7 +545,7 @@ pub fn meeting_focus(
     user_agent: &str,
 ) -> Result<String, String> {
     let url = commscraft_url::parse_https(link).ok_or("not a usable https address")?;
-    let r = commscraft_net::http::get(
+    let mut r = commscraft_net::http::get(
         tls,
         &url,
         commscraft_conf::MEETING_ACCEPT,
@@ -556,7 +556,7 @@ pub fn meeting_focus(
     if r.status != 200 {
         return Err(format!("HTTP {}", r.status));
     }
-    let body = String::from_utf8(r.body).map_err(|_| "answer is not UTF-8")?;
+    let body = String::from_utf8(r.take_body()).map_err(|_| "answer is not UTF-8")?;
     commscraft_conf::parse_meeting(&body).map_err(|e| format!("{e:?}"))
 }
 

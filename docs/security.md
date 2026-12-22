@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (SR-84: RFC 9207 issuer response, strict URLs, authoritative keyring choice; SR-87 end-to-end network deadlines)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (SR-84: RFC 9207 issuer response, strict URLs, authoritative keyring choice; SR-87 end-to-end network deadlines; SR-84 secret lifetime)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -112,6 +112,36 @@ kept where and how it is removed).
 | SR-83 | SIP over secure WebSocket only to a CommsCraft server in the SIP domain | `https://<SIP domain>/.well-known/commscraft` (RFC 8615) is read over verified HTTPS only, bounded to 16 KiB and refused unless it is version 1 JSON naming a `wss://` URL with a DNS host name inside the user's SIP domain (no IP literal, no user info, no query); any failure falls back to Autodiscover unchanged, so a Skype for Business deployment is never affected. The WebSocket handshake (RFC 7118 §4.1) needs the `sip` subprotocol in the 101 answer, else the connection is refused; a WebSocket message or frame is at most the SIP message limit and must be exactly one SIP message (§5); keep-alives go as WebSocket Ping, SIP compression (MS-SIPCOMP) is never negotiated over WebSocket; certificate checks are those of SIP over TLS | `discovery`, `net`, `register`, `client` |
 | SR-82 | VP9/AV1 payloads bounded, SfB video unaffected | `video-payload` (no `unsafe`) depacketizes hostile RTP into at most 2 MiB per frame and 4096 packets; leb128 lengths at most 8 octets and below 2^32, every OBU length checked against the packet; a gap, a malformed descriptor or an oversized frame drops the frame and asks for a key frame; nothing reaches the decoder before a key frame. AV1/VP9 are offered only when FFmpeg codes them, before H.264 UC; an SfB answer keeps H.264 UC with its FEC and simulcast unchanged | `video-payload`, `media`, `sdp`, `video-ffmpeg` |
 | SR-80 | No real servers in development | Work happens offline against specification examples and own fixtures; besides the owner's runs, only the owner's isolated lab is used, and nothing about it is published | [`interop-tests.md`](interop-tests.md) |
+
+## Secret lifetime of the identity provider sign-in (SR-84)
+
+What the browser and device sign-in hold, where, and for how long. Zeroizing memory is wiped
+when it is dropped; it is not locked against swapping and does not survive a core dump or a
+debugger attached to the process (see residual risks).
+
+| Secret | Created | Lives in | Ends |
+|---|---|---|---|
+| PKCE verifier | per authorization request | `Pkce` (zeroized) | with the request |
+| Authorization code | in the loopback redirect | request line and target (zeroized, reserved once so they are never reallocated), each decoded query value (zeroized), `Code` | after the token request |
+| Device code | device authorization answer | `Device` (zeroized) | with the device grant |
+| Access token | token answer | `Tokens` (zeroized), the address book's copy (`web_token`, zeroized), each `Authorization: DPoP` value (zeroized, built in reserved memory) | at refresh, sign-out or the session's end |
+| Refresh token | token answer | `Tokens` (zeroized); in the keyring only when the user chose "remember" (one secret with the key) | replaced at each refresh; removed by "forget" |
+| Device key (P-256) | per new browser sign-in | `DeviceKey` (PKCS#8 zeroized), the address book's copy (zeroized) | with the sign-in; in the keyring as above |
+
+How answers are read and written:
+- **Token, device and keyring JSON** are read field by field (`oidc::secret_json`). Each wanted text goes once, straight from the input, into zeroized memory, and is moved on from there, not copied. Other fields, an `id_token` included, are skipped without a copy. A wanted field given twice is refused. The keyring secret is written straight into zeroized memory reserved up front; no `serde_json::Value` holds plain copies.
+- **HTTP answers:** the raw answer and the read buffer are wiped when the exchange ends. Buffers that grow move to a new allocation and wipe the old one first, because a plain `Vec` reallocation frees the old memory unwiped. A dechunked body that is given up is wiped. An `HttpResponse` wipes its body and header values when dropped; `take_body` hands the body on.
+- **Diagnostics:** no secret has a printable form (`Debug` shows `…` or omits the field), and none is logged.
+
+Residual copies (documented; this is no guarantee of erasure):
+- **Libraries:**
+  - rustls holds TLS records and plaintext in buffers of its own;
+  - the kernel holds socket buffers;
+  - aws-lc holds the signing key inside `EcdsaKeyPair`;
+  - the WebSocket handshake copies the `Authorization` value into an `http::HeaderValue` (marked sensitive, not wiped);
+  - serde_json passes an escaped string through its scratch buffer.
+- **Outside the process:** the keyring service (Secret Service or the portal) and the D-Bus transfer to it are outside the process's control.
+- **Not prevented:** memory is not locked (`mlock`), so it can reach swap, and core dumps are not disabled. Use encrypted swap and restrict core dumps on systems with high protection needs.
 
 ## Rules for the next building blocks
 
