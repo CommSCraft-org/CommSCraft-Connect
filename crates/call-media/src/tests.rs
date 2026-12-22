@@ -1585,3 +1585,24 @@ fn loopback_video_dtls_srtp() {
     a.stop(now_ms());
     b.stop(now_ms());
 }
+
+/// Issue #484: this host's addresses are found by the OS, not by a list we keep.
+#[test]
+fn this_host_is_checked_against_the_interfaces() {
+    assert!(on_this_host("127.0.0.1".parse().unwrap()));
+    assert!(on_this_host("::ffff:127.0.0.1".parse().unwrap()));
+    // Documentation addresses are never configured here (and where the system binds foreign
+    // addresses, the check says "not known" for every address).
+    assert!(!on_this_host("203.0.113.9".parse().unwrap()));
+    assert!(!on_this_host("2001:db8::9".parse().unwrap()));
+    // The address a route would use, where there is one.
+    if let Some(ip) = std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| s.connect("192.0.2.1:9").map(|()| s))
+        .and_then(|s| s.local_addr())
+        .ok()
+        .map(|a| a.ip())
+        .filter(|ip| !ip.is_unspecified())
+    {
+        assert!(on_this_host(ip), "{ip}");
+    }
+}

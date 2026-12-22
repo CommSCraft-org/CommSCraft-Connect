@@ -58,6 +58,22 @@ pub type InitialAllocates = Vec<(usize, Vec<u8>)>;
 /// Candidate gathering ends after 10 s (IC-06).
 pub const GATHER_MS: u64 = 10_000;
 
+/// Issue #484: whether `ip` is an address of this host, checked against all its interfaces at
+/// the moment of asking: the OS lets a socket bind only to an address it owns. Where the system
+/// also binds foreign addresses (`ip_nonlocal_bind` or similar: a documentation address binds
+/// too), this check cannot tell and only the addresses we use count.
+pub fn on_this_host(ip: IpAddr) -> bool {
+    let ip = commscraft_ice::canonical(ip);
+    let probe: IpAddr = match ip {
+        IpAddr::V4(_) => IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 1)),
+        IpAddr::V6(_) => IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
+    };
+    if UdpSocket::bind(SocketAddr::new(probe, 0)).is_ok() {
+        return false;
+    }
+    UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok()
+}
+
 /// OS CSPRNG; aborts if the OS cannot deliver randomness (never continue with predictable keys).
 pub fn os_random(buf: &mut [u8]) {
     if getrandom::fill(buf).is_err() {
@@ -1433,6 +1449,7 @@ impl CallMedia {
                     self.pwd.clone(),
                     Box::new(os_random),
                 );
+                agent.set_this_host(std::sync::Arc::new(on_this_host));
                 self.candidate_socket.clear();
                 for (sock, c) in self.candidates() {
                     let tr = c.transport;
@@ -1780,8 +1797,8 @@ impl CallMedia {
     fn set_direct(&mut self, rtp: sdp::Endpoint, rtcp: sdp::Endpoint) -> Result<(), String> {
         let (rtp, rtcp): (SocketAddr, SocketAddr) = (rtp.into(), rtcp.into());
         let ours = [self.local_ip];
-        if !commscraft_ice::usable_peer_address(rtp, &ours)
-            || !commscraft_ice::usable_peer_address(rtcp, &ours)
+        if !commscraft_ice::usable_destination(rtp, &ours, &on_this_host)
+            || !commscraft_ice::usable_destination(rtcp, &ours, &on_this_host)
         {
             return Err("the peer's media address is not usable".into());
         }

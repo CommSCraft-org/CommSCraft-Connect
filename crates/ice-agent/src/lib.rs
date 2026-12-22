@@ -26,6 +26,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 
 use commscraft_stun::{self as stun, Integrity, Message};
 
@@ -217,6 +218,8 @@ pub struct Agent {
     random: Random,
     done: bool,
     restrictions: Restrictions,
+    /// Issue #484: whether an address is one of this host's (set by the adapter).
+    this_host: Option<Arc<dyn Fn(IpAddr) -> bool + Send + Sync>>,
 }
 
 impl std::fmt::Debug for Agent {
@@ -270,6 +273,7 @@ impl Agent {
             random,
             done: false,
             restrictions: Restrictions::default(),
+            this_host: None,
         }
     }
 
@@ -281,10 +285,26 @@ impl Agent {
         Some(self.locals.len() - 1)
     }
 
-    /// Issue #42: no checks towards loopback/link-local addresses unless we use such ourselves.
+    /// Issues #42, #484: no checks towards this host (unless we test on loopback ourselves),
+    /// the local link (unless we use it) or addresses that are never a destination.
     fn usable(&self, a: SocketAddr) -> bool {
         let ours: Vec<IpAddr> = self.locals.iter().map(|l| l.base.ip()).collect();
-        commscraft_ice::usable_peer_address(a, &ours)
+        match &self.this_host {
+            Some(check) => commscraft_ice::usable_destination(a, &ours, check.as_ref()),
+            None => commscraft_ice::usable_peer_address(a, &ours),
+        }
+    }
+
+    /// Issue #42: a mapped address in an answer is ours as seen from outside.
+    fn plausible_mapped(&self, a: SocketAddr) -> bool {
+        let ours: Vec<IpAddr> = self.locals.iter().map(|l| l.base.ip()).collect();
+        commscraft_ice::plausible_mapped_address(a, &ours)
+    }
+
+    /// Issue #484: the adapter's check whether an address belongs to this host (all its
+    /// interfaces); a peer candidate there is refused like loopback.
+    pub fn set_this_host(&mut self, check: Arc<dyn Fn(IpAddr) -> bool + Send + Sync>) {
+        self.this_host = Some(check);
     }
 
     /// A diagnosis of the checks for a log (no credentials): our and the peer's candidates with
@@ -1125,7 +1145,7 @@ impl Agent {
             && !m
                 .get(stun::XOR_MAPPED_ADDRESS)
                 .and_then(|v| stun::decode_xor_address(v, &m.transaction).ok())
-                .is_some_and(|a| self.usable(a))
+                .is_some_and(|a| self.plausible_mapped(a))
         {
             return;
         }
