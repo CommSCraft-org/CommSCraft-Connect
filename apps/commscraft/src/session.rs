@@ -1684,6 +1684,9 @@ fn run(
         commscraft.as_ref().is_some_and(|c| c.turn_rfc8656),
         std::sync::atomic::Ordering::Relaxed,
     );
+    // ICE after RFC 8445 at a CommsCraft server (MS-ICE2 at Skype for Business).
+    commscraft_client::calls::ICE_RFC8445
+        .store(commscraft.is_some(), std::sync::atomic::Ordering::Relaxed);
     commscraft_client::calls::set_relay_tls(&tls);
     // SR-84: the browser sign-in at the server's identity provider – tokens instead of a password.
     // The token for the server's web services ends with this run.

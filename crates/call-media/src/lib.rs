@@ -467,6 +467,8 @@ pub struct CallMedia {
     remote_key: Option<sdp::Key>,
     /// DTLS-SRTP (SR-85): our certificate, when offered, and the call's association.
     dtls_identity: Option<dtls::Identity>,
+    /// ICE after RFC 8445 offered (`a=ice-options:ice2`; only at a CommsCraft server).
+    ice2: bool,
     dtls: Option<dtls::Session>,
     /// Remote TCP-passive candidates (to know our role on a TCP relay connection).
     remote_passive: Vec<SocketAddr>,
@@ -812,6 +814,7 @@ impl CallMedia {
             remote_ice: None,
             remote_key: None,
             dtls_identity: None,
+            ice2: false,
             dtls: None,
             local_hold: false,
             hold_music: false,
@@ -1113,6 +1116,7 @@ impl CallMedia {
                 ufrag: self.ufrag.clone(),
                 pwd: self.pwd.clone(),
                 candidates: cands.iter().map(to_sdp).collect(),
+                ice2: self.ice2,
             }),
             direction: sdp::Direction::SendRecv,
             remote_candidates: Vec::new(),
@@ -1224,6 +1228,12 @@ impl CallMedia {
         Ok(())
     }
 
+    /// Announce ICE after RFC 8445 (`a=ice-options:ice2`, RFC 8839 §5.6; only at a CommsCraft
+    /// server): used when the peer's description carries it too, else MS-ICE2.
+    pub fn enable_ice2(&mut self) {
+        self.ice2 = true;
+    }
+
     /// Starts the DTLS association when the answer or offer chose DTLS-SRTP; refuses one we
     /// did not offer (fail closed).
     fn start_dtls(&mut self, dtls: Option<sdp::Dtls>, now: u64) -> Result<(), String> {
@@ -1288,12 +1298,16 @@ impl CallMedia {
 
     /// True when the packet comes from the peer: a candidate path or the direct address
     /// (IC-09).
+    /// Before the nomination each side sends on its own first valid pair, which need not be the
+    /// mirror of ours; any address ICE validated with an authenticated check is the peer's
+    /// (RFC 8445 §12.2 even asks to receive on every candidate; we keep to validated ones).
     fn is_peer(&self, peer: SocketAddr) -> bool {
         self.direct.is_some_and(|(r, c)| peer == r || peer == c)
             || self
                 .selected
                 .is_some_and(|((_, r), c)| peer == r || c.is_some_and(|(_, c)| peer == c))
             || self.usable.is_some_and(|(_, r)| peer == r)
+            || self.ice.as_ref().is_some_and(|a| a.validated(peer))
     }
 
     /// The call is answered: start ICE (controlling = we called) and the audio core.
@@ -1450,6 +1464,9 @@ impl CallMedia {
                     Box::new(os_random),
                 );
                 agent.set_this_host(std::sync::Arc::new(on_this_host));
+                if self.ice2 && remote.ice2 {
+                    agent.set_rfc8445();
+                }
                 self.candidate_socket.clear();
                 for (sock, c) in self.candidates() {
                     let tr = c.transport;

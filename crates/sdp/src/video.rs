@@ -369,7 +369,7 @@ pub fn offered_video_codecs(offer: &[u8]) -> Vec<VideoCodec> {
 /// stream, [MS-ICE2BWM] §3.1.4.8.1.1 – every media stream is managed on its own).
 pub fn offer_video_ice(offer: &[u8]) -> Option<crate::Ice> {
     let s = parse(offer).ok()?;
-    ice_of(video_line(&s)?)
+    ice_of(&s, video_line(&s)?)
 }
 
 fn video_line(s: &Session) -> Option<&Media> {
@@ -514,7 +514,7 @@ pub fn video_answer_to_offer(
         remote_rtp: rtp,
         remote_rtcp: rtcp,
         remote_key,
-        remote_ice: ice_of(m),
+        remote_ice: ice_of(&s, m),
         direction: Direction::of(m),
         fec_payload_type: ulpfec_pt(m).filter(|_| codec == VideoCodec::H264Uc),
         ssrc_range: range,
@@ -676,7 +676,7 @@ pub(crate) fn answer_labelled_video_line(
             remote_rtp: rtp,
             remote_rtcp: rtcp,
             remote_key,
-            remote_ice: ice_of(m),
+            remote_ice: ice_of(s, m),
             direction: remote_direction,
             fec_payload_type: fec,
             ssrc_range: range,

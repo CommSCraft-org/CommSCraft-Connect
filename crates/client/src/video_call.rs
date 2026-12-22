@@ -542,6 +542,9 @@ fn run(
             }
         }
     }
+    if crate::calls::ICE_RFC8445.load(std::sync::atomic::Ordering::Relaxed) {
+        media.enable_ice2();
+    }
     media.send_initial(first);
     while !media.gathered(now_ms()) {
         media.poll(now_ms());

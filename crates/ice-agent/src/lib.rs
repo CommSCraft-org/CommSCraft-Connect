@@ -8,6 +8,15 @@
 //! (pairs, priority, states), §5.8 (scheduling), §7.1 (requests, responses, peer-reflexive),
 //! §7.2 (incoming requests, triggered checks), §8.1.1.1 (regular nomination), §16 (Ta, RTO).
 //!
+//! ICE after RFC 8445 (`set_rfc8445`, when both descriptions carry `a=ice-options:ice2`, RFC 8839
+//! §5.6 – between CommSCraft clients at a CommsCraft server): the same state machine with the
+//! RFC's rules where they differ – RFC 5389 STUN only, without the MS-ICE2 attributes
+//! (IMPLEMENTATION-VERSION, CANDIDATE-IDENTIFIER); retransmission timeout
+//! `max(500 ms, Ta × N × (waiting + in-progress pairs))` (RFC 8445 §14.3); no shortened check phase
+//! (an MS-ICE2 timer, IC-06); consent requests at random 4–6 s intervals (RFC 7675 §5.1).
+//! Role conflicts in incoming requests are resolved by the tie-breaker in both modes (RFC 8445
+//! §7.3.1.1, as ice-19 §7.2.1.1), and a role change recomputes the pair priorities.
+//!
 //! Scope: UDP candidates (TCP candidates – IC-10/IC-11 – follow with the TCP media path). The
 //! 2007-generation duplicate with the misprinted CRC table (IC-14) is not sent (OB-42: only
 //! towards peers without IMPLEMENTATION-VERSION from Office Communicator 2007).
@@ -40,6 +49,11 @@ pub const TA_MS: u64 = 20;
 /// Retransmissions of one check: RTO 100 ms doubled, 5 attempts (design within ice-19 §16).
 const RTO_MS: u64 = 100;
 const MAX_ATTEMPTS: u32 = 5;
+/// RFC 8445 §14.3: the lower bound of the retransmission timeout of a check.
+const RTO_RFC8445_MIN_MS: u64 = 500;
+/// The check phase in RFC 8445 mode: a bound of our own (inference) for 5 attempts at the
+/// 500 ms timeout of §14.3 (0.5 + 1 + 2 + 4 s, then 8 s waiting).
+pub const CHECK_PHASE_RFC8445_MS: u64 = 20_000;
 /// IC-06 timers (milliseconds).
 pub const CHECK_PHASE_MS: u64 = 10_000;
 pub const CHECK_PHASE_AFTER_PEER_MS: u64 = 5_000;
@@ -220,6 +234,8 @@ pub struct Agent {
     restrictions: Restrictions,
     /// Issue #484: whether an address is one of this host's (set by the adapter).
     this_host: Option<Arc<dyn Fn(IpAddr) -> bool + Send + Sync>>,
+    /// ICE after RFC 8445 instead of MS-ICE2 (both sides announced `ice2`).
+    rfc8445: bool,
 }
 
 impl std::fmt::Debug for Agent {
@@ -274,6 +290,76 @@ impl Agent {
             done: false,
             restrictions: Restrictions::default(),
             this_host: None,
+            rfc8445: false,
+        }
+    }
+
+    /// ICE after RFC 8445 (both descriptions carry `a=ice-options:ice2`, RFC 8839 §5.6); before
+    /// `set_remote`. The peer is then known to use RFC 5389 STUN.
+    pub fn set_rfc8445(&mut self) {
+        self.rfc8445 = true;
+        self.format = PeerFormat::Rfc5389;
+    }
+
+    /// Whether `remote` is the peer's end of a pair that passed an authenticated check (the
+    /// valid list, RFC 8445 §7.2.5.3.2): media from it is the peer's.
+    pub fn validated(&self, remote: SocketAddr) -> bool {
+        self.pairs.iter().any(|p| {
+            p.state == State::Succeeded
+                && self
+                    .remotes
+                    .get(p.remote)
+                    .is_some_and(|r| r.address == remote)
+        })
+    }
+
+    /// Whether the agent follows RFC 8445.
+    pub fn rfc8445(&self) -> bool {
+        self.rfc8445
+    }
+
+    /// The retransmission timeout of a check: 100 ms (MS-ICE2 design) or RFC 8445 §14.3,
+    /// `max(500 ms, Ta × N × (waiting + in-progress))` with N the number of checks (pairs).
+    fn rto(&self) -> u64 {
+        if !self.rfc8445 {
+            return RTO_MS;
+        }
+        let active = self
+            .pairs
+            .iter()
+            .filter(|p| matches!(p.state, State::Waiting | State::InProgress))
+            .count() as u64;
+        let n = self.pairs.len() as u64;
+        RTO_RFC8445_MIN_MS.max(TA_MS.saturating_mul(n).saturating_mul(active))
+    }
+
+    /// The next consent request: 5 s (MS-ICE2 §3.1.6.5) or, after RFC 7675 §5.1, a random time
+    /// between 0.8 and 1.2 times 5 s.
+    fn consent_interval(&mut self) -> u64 {
+        if !self.rfc8445 {
+            return CONSENT_INTERVAL_MS;
+        }
+        let mut r = [0u8; 2];
+        (self.random)(&mut r);
+        let span = CONSENT_INTERVAL_MS * 2 / 5; // 2000 ms
+        CONSENT_INTERVAL_MS * 4 / 5 + u64::from(u16::from_be_bytes(r)) % (span + 1)
+    }
+
+    /// A role change (RFC 8445 §7.2.5.1, §7.3.1.1): the pair priorities follow the new role.
+    fn switch_role(&mut self) {
+        self.controlling = !self.controlling;
+        let prios: Vec<u64> = self
+            .pairs
+            .iter()
+            .map(
+                |p| match (self.locals.get(p.local), self.remotes.get(p.remote)) {
+                    (Some(l), Some(r)) => self.pair_prio(l, r),
+                    _ => p.priority,
+                },
+            )
+            .collect();
+        for (p, prio) in self.pairs.iter_mut().zip(prios) {
+            p.priority = prio;
         }
     }
 
@@ -286,9 +372,17 @@ impl Agent {
     }
 
     /// Issues #42, #484: no checks towards this host (unless we test on loopback ourselves),
-    /// the local link (unless we use it) or addresses that are never a destination.
+    /// the local link (unless we use it) or addresses that are never a destination. Our own
+    /// addresses are the bases of host-side candidates; a relayed candidate's base is our
+    /// allocation on the TURN server, whose address the peer's allocation shares when both use
+    /// the same server – a destination, not this host.
     fn usable(&self, a: SocketAddr) -> bool {
-        let ours: Vec<IpAddr> = self.locals.iter().map(|l| l.base.ip()).collect();
+        let ours: Vec<IpAddr> = self
+            .locals
+            .iter()
+            .filter(|l| l.kind != Kind::Relayed)
+            .map(|l| l.base.ip())
+            .collect();
         match &self.this_host {
             Some(check) => commscraft_ice::usable_destination(a, &ours, check.as_ref()),
             None => commscraft_ice::usable_peer_address(a, &ours),
@@ -314,12 +408,13 @@ impl Agent {
         let mut s = String::new();
         let _ = writeln!(
             s,
-            "ICE ({}):",
+            "ICE ({}{}):",
             if self.controlling {
                 "controlling"
             } else {
                 "controlled"
-            }
+            },
+            if self.rfc8445 { ", RFC 8445" } else { "" }
         );
         for (i, l) in self.locals.iter().enumerate() {
             let _ = writeln!(
@@ -366,7 +461,13 @@ impl Agent {
         }
         self.form_pairs();
         self.next_check = now;
-        self.check_deadline = Some(now + CHECK_PHASE_MS);
+        self.check_deadline = Some(
+            now + if self.rfc8445 {
+                CHECK_PHASE_RFC8445_MS
+            } else {
+                CHECK_PHASE_MS
+            },
+        );
     }
 
     fn add_remote(&mut self, c: Remote) -> usize {
@@ -554,16 +655,18 @@ impl Agent {
             } else {
                 m.push(stun::ICE_CONTROLLED, self.tie_breaker.to_vec());
             }
-            if purpose != Purpose::Consent {
+            if purpose != Purpose::Consent && !self.rfc8445 {
                 // CANDIDATE-IDENTIFIER: foundation, NUL-padded to 4 octets (§2.2.2.1).
                 let mut v = l.foundation.as_bytes().to_vec();
                 v.resize(v.len().div_ceil(4) * 4, 0);
                 m.push(stun::CANDIDATE_IDENTIFIER, v);
             }
-            m.push(
-                stun::IMPLEMENTATION_VERSION,
-                OUR_IMPLEMENTATION_VERSION.to_be_bytes().to_vec(),
-            );
+            if !self.rfc8445 {
+                m.push(
+                    stun::IMPLEMENTATION_VERSION,
+                    OUR_IMPLEMENTATION_VERSION.to_be_bytes().to_vec(),
+                );
+            }
             wires.push(self.seal(&m, &key)?);
         }
         Some((wires, tid))
@@ -591,6 +694,7 @@ impl Agent {
             });
         }
         self.last_sent = now;
+        let rto = self.rto();
         // Both formats share the 96 low bits; the key is the legacy 128-bit ID.
         self.transactions.insert(
             tid,
@@ -598,7 +702,7 @@ impl Agent {
                 pair,
                 purpose,
                 attempts: 1,
-                next: now + RTO_MS,
+                next: now + rto,
                 wire: wires,
             },
         );
@@ -633,6 +737,7 @@ impl Agent {
             .filter(|(_, t)| now >= t.next)
             .map(|(k, _)| *k)
             .collect();
+        let rto = self.rto();
         for k in due {
             let Some(t) = self.transactions.get_mut(&k) else {
                 continue;
@@ -650,7 +755,7 @@ impl Agent {
                 continue;
             }
             t.attempts += 1;
-            t.next = now + (RTO_MS << t.attempts.min(6));
+            t.next = now + (rto << t.attempts.min(6));
             let (pair, wire) = (t.pair, t.wire.clone());
             if let Some((local, to)) = self.endpoints(pair) {
                 for w in wire {
@@ -836,7 +941,7 @@ impl Agent {
                 return;
             }
             if now >= self.consent_next {
-                self.consent_next = now + CONSENT_INTERVAL_MS;
+                self.consent_next = now + self.consent_interval();
                 self.send_check(rtp, Purpose::Consent, now, out);
             }
         } else if now.saturating_sub(self.last_sent) >= KEEPALIVE_MS {
@@ -917,6 +1022,10 @@ impl Agent {
         if !ours || stun::verify_fingerprint(p).is_err() || self.locals.get(local).is_none() {
             return;
         }
+        // RFC 8445 mode: RFC 5389 STUN only (§7.2.2, RFC 5389); the 2007 format is discarded.
+        if self.rfc8445 && m.format() != stun::Format::Rfc5389 {
+            return;
+        }
         let key = self.integrity_key(false);
         let integrity = match m.format() {
             stun::Format::Rfc5389 => Integrity::Rfc5389(&key),
@@ -981,10 +1090,12 @@ impl Agent {
             let mut e = Message::new(BINDING_ERROR, m.transaction);
             e.push(stun::ERROR_CODE, stun::encode_error(code, reason));
             e.push(stun::USERNAME, user);
-            e.push(
-                stun::IMPLEMENTATION_VERSION,
-                OUR_IMPLEMENTATION_VERSION.to_be_bytes().to_vec(),
-            );
+            if !self.rfc8445 {
+                e.push(
+                    stun::IMPLEMENTATION_VERSION,
+                    OUR_IMPLEMENTATION_VERSION.to_be_bytes().to_vec(),
+                );
+            }
             if let Some(w) = self.seal(&e, &key) {
                 out.push(Transmit {
                     local,
@@ -994,6 +1105,44 @@ impl Agent {
             }
             return;
         }
+        // RFC 8445 §7.3.1.1 (ice-19 §7.2.1.1): a role conflict – both controlling or both
+        // controlled – is resolved by the tie-breaker: the larger one keeps the controlling role.
+        // Either we switch, or the peer gets 487 Role Conflict and switches.
+        let theirs = |a| {
+            m.get(a)
+                .and_then(|v| <[u8; 8]>::try_from(v).ok())
+                .map(u64::from_be_bytes)
+        };
+        let ours_tb = u64::from_be_bytes(self.tie_breaker);
+        let conflict = if self.controlling {
+            theirs(stun::ICE_CONTROLLING).map(|t| ours_tb >= t)
+        } else {
+            theirs(stun::ICE_CONTROLLED).map(|t| ours_tb < t)
+        };
+        match conflict {
+            // We keep our role; the peer must switch.
+            Some(true) => {
+                let mut e = Message::new(BINDING_ERROR, m.transaction);
+                e.push(stun::ERROR_CODE, stun::encode_error(487, "Role Conflict"));
+                e.push(stun::USERNAME, user);
+                if !self.rfc8445 {
+                    e.push(
+                        stun::IMPLEMENTATION_VERSION,
+                        OUR_IMPLEMENTATION_VERSION.to_be_bytes().to_vec(),
+                    );
+                }
+                if let Some(w) = self.seal(&e, &key) {
+                    out.push(Transmit {
+                        local,
+                        to: from,
+                        data: w,
+                    });
+                }
+                return;
+            }
+            Some(false) => self.switch_role(),
+            None => {}
+        }
         self.learn_format(m);
         // §3.1.5.2.3: XOR-MAPPED-ADDRESS (0x0020), USERNAME, MI, IMPLEMENTATION-VERSION; plus
         // FINGERPRINT, which the receiver requires (§3.1.5.3.1, K-IC-2).
@@ -1002,10 +1151,12 @@ impl Agent {
             stun::encode_xor_address(from, &m.transaction),
         );
         r.push(stun::USERNAME, user);
-        r.push(
-            stun::IMPLEMENTATION_VERSION,
-            OUR_IMPLEMENTATION_VERSION.to_be_bytes().to_vec(),
-        );
+        if !self.rfc8445 {
+            r.push(
+                stun::IMPLEMENTATION_VERSION,
+                OUR_IMPLEMENTATION_VERSION.to_be_bytes().to_vec(),
+            );
+        }
         if let Some(w) = self.seal(&r, &key) {
             out.push(Transmit {
                 local,
@@ -1013,7 +1164,7 @@ impl Agent {
                 data: w,
             });
         }
-        if self.check_deadline.is_some() && !self.shortened {
+        if self.check_deadline.is_some() && !self.shortened && !self.rfc8445 {
             // IC-06: after the first request (and response) of the peer, 5 s remain.
             self.shortened = true;
             self.check_deadline = Some(now + CHECK_PHASE_AFTER_PEER_MS);
@@ -1169,11 +1320,16 @@ impl Agent {
                 return;
             }
             match code {
-                // ice-19 §7.1.2.1: role conflict – switch role and retry.
+                // ice-19 §7.1.2.1, RFC 8445 §7.2.5.1: role conflict – switch role (the pair
+                // priorities follow) and retry.
                 487 => {
-                    self.controlling = !self.controlling;
                     pair.state = State::Waiting;
                     self.triggered.push(t.pair);
+                    self.switch_role();
+                    // RFC 8445 §7.2.5.1: "The agent MUST change the tiebreaker value."
+                    let mut tb = [0u8; 8];
+                    (self.random)(&mut tb);
+                    self.tie_breaker = tb;
                 }
                 401 | 430 | 431 | 432 | 500 => {
                     pair.state = State::Waiting;
@@ -1217,7 +1373,7 @@ impl Agent {
                 q.state = State::Waiting;
             }
         }
-        if self.check_deadline.is_some() && !self.shortened {
+        if self.check_deadline.is_some() && !self.shortened && !self.rfc8445 {
             self.shortened = true;
             self.check_deadline = Some(now + CHECK_PHASE_AFTER_PEER_MS);
         }

@@ -71,3 +71,34 @@ Regular mode of [MS-ICE2] §3.1.4.8.1.3.2 (pp. 24–25): no TCP host candidates;
 - Over TCP the Windows client checks only component 1 – RTP and RTCP share the connection (§3.1.4.8.1.3: "MUST multiplex"); a TCP pair therefore carries RTCP without its own nomination. STUN requests on a shared connection name their component in PRIORITY (low byte 256 − component, ice-19 §4.1.2.1); responses are matched by transaction ID.
 - The final offer of a TCP pair names, in `a=remote-candidates`, the peer's end as ICE saw it (for a peer that connected to our passive candidate, its connection's source port), for both components; the Windows client answers it with `m=audio <port> TCP/RTP/SAVP`, its active candidate as `prflx` with that source port and our passive candidate in its remote-candidates. Naming its offered active candidate instead made it end the call with a media connectivity failure; naming only component 1 got a 500.
 - Implemented: `call-media` (`prepare_tcp_only`, the artificial active candidate when no TCP relay exists, component by PRIORITY, final offer), `ice-agent` (shared foundation for peer-reflexive candidates of one address, late RTCP nomination by the controlling agent, RTP-only nomination over TCP), `sdp` (TCP/RTP/SAVP in later offers and answers). Tested offline over loopback (TCP-only against TCP-only; TCP-only and controlling against an artificial active candidate) and in the lab against the Windows client with UDP blocked for it.
+
+## ICE after RFC 8445 at a CommsCraft server (2026-12-22)
+Sources: [RFC 8445] (July 2018) §6.1.2.3, §7.2.5.1, §7.3.1.1, §10, §14.3; [RFC 8839] §5.6;
+[RFC 7675] §5.1.
+
+- **Documented** (RFC 8445 §10, RFC 8839 §5.6): an agent compliant with RFC 8445 announces the
+  ICE option `ice2`, in SDP as `a=ice-options:ice2` at session or media level, a list of tokens.
+- **Inference (design)**: we announce it only when signed in at a CommsCraft server, and use
+  RFC 8445 for a stream only when both descriptions carry it. A Skype for Business peer never
+  sends the option, so every SfB call keeps MS-ICE2 unchanged.
+- **Documented** (RFC 8445 §14.3): the retransmission timeout of a check is
+  `max(500 ms, Ta × N × (Num-Waiting + Num-In-Progress))`. MS-ICE2 mode keeps the 100 ms design
+  value. The 5-attempt limit and the 20 s check phase in RFC 8445 mode are our bounds
+  (inference). The shortened check phase after the peer's first check (IC-06) is an MS-ICE2
+  timer and is not used.
+- **Documented** (RFC 7675 §5.1): consent checks at an interval randomized between 0.8 and
+  1.2 times 5 s; consent expires after 30 s.
+- **Documented** (RFC 8445 §7.3.1.1): role conflicts in incoming requests are resolved by the
+  tie-breaker (the larger keeps the controlling role, else 487 Role Conflict), and pair
+  priorities are recomputed after a role change (§6.1.2.3). After a 487 response the agent
+  switches role, retries the pair as a triggered check and draws a new tie-breaker (§7.2.5.1).
+  ice-19 §7.2.1.1 has the same rule, so it applies in both modes.
+- RFC 8445 mode sends RFC 5389 STUN only, without IMPLEMENTATION-VERSION and
+  CANDIDATE-IDENTIFIER (MS-ICE2 attributes), and discards 2007-format requests.
+- **Open**: ice-lite peers (RFC 8445 §2.5, RFC 8839 §5.3) and IPv6 candidates in `a=candidate`
+  instead of `a=x-candidate-ipv6` follow with the conference server (a selective forwarding
+  unit).
+
+[RFC 8445]: https://www.rfc-editor.org/rfc/rfc8445
+[RFC 8839]: https://www.rfc-editor.org/rfc/rfc8839
+[RFC 7675]: https://www.rfc-editor.org/rfc/rfc7675

@@ -112,7 +112,7 @@ pub fn answer(
     let mut one = local.clone();
     let final_offer = m.attr("remote-candidates").is_some();
     if final_offer {
-        let theirs = ice_of(m).and_then(|i| {
+        let theirs = ice_of(&s, m).and_then(|i| {
             i.candidates
                 .into_iter()
                 .find(|c| c.component == 1)
@@ -167,7 +167,7 @@ pub fn answer(
         out,
         NegotiatedRdp {
             remote_key,
-            remote_ice: ice_of(m),
+            remote_ice: ice_of(&s, m),
             remote_rtp: rtp,
             session_id: None,
             abs_send_time: abs_send_time_of(m).map(|(id, _)| id),
@@ -199,7 +199,7 @@ pub fn answer_to_offer(
     let (rtp, _) = endpoints(&s, m)?;
     Ok(NegotiatedRdp {
         remote_key,
-        remote_ice: ice_of(m),
+        remote_ice: ice_of(&s, m),
         remote_rtp: rtp,
         session_id: None,
         abs_send_time: abs_send_time_of(m).map(|(id, _)| id),

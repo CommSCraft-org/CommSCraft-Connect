@@ -330,6 +330,7 @@ fn tcp_relay_allocation_and_check() {
             kind: sdp::CandidateType::Relay,
             related: None,
         }],
+        ice2: false,
     });
     a.start(&n, true, "a@test", now_ms()).unwrap();
     for _ in 0..50 {
@@ -622,6 +623,7 @@ fn peer_offer() -> sdp::Ice {
             cand(sdp::CandidateType::Host, 7000),
             cand(sdp::CandidateType::Relay, 7100),
         ],
+        ice2: false,
     }
 }
 
@@ -1604,5 +1606,64 @@ fn this_host_is_checked_against_the_interfaces() {
         .filter(|ip| !ip.is_unspecified())
     {
         assert!(on_this_host(ip), "{ip}");
+    }
+}
+
+/// ICE after RFC 8445 between two CommSCraft clients at a CommsCraft server: both descriptions
+/// carry `a=ice-options:ice2`, both agents switch to RFC 8445 and audio flows. When only one side
+/// announces it, both keep MS-ICE2.
+#[test]
+fn loopback_ice_rfc8445() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    for both in [true, false] {
+        let t0 = now_ms();
+        let (mut a, _) = CallMedia::prepare(ip, None, t0).unwrap();
+        let (mut b, _) = CallMedia::prepare(ip, None, t0).unwrap();
+        a.enable_ice2();
+        if both {
+            b.enable_ice2();
+        }
+        let offer = sdp::offer(&a.local_description(), sdp::Encryption::Required);
+        assert!(offer.contains("a=ice-options:ice2\r\n"));
+        let (answer, nb) = sdp::answer(
+            offer.as_bytes(),
+            &b.local_description(),
+            b.key().clone(),
+            sdp::Encryption::Required,
+        )
+        .unwrap();
+        assert_eq!(answer.contains("a=ice-options:ice2"), both);
+        let na = sdp::answer_to_offer(answer.as_bytes(), Some(a.key()), sdp::Encryption::Required)
+            .unwrap();
+        a.start(&na, true, "a@test", t0).unwrap();
+        b.start(&nb, false, "b@test", t0).unwrap();
+        assert_eq!(a.ice.as_ref().unwrap().rfc8445(), both);
+        assert_eq!(b.ice.as_ref().unwrap().rfc8445(), both);
+        let frame: Vec<i16> = (0..320)
+            .map(|i| {
+                (8000.0 * (2.0 * std::f64::consts::PI * 1020.0 * f64::from(i) / 16000.0).sin())
+                    as i16
+            })
+            .collect();
+        let deadline = t0 + 15_000;
+        let mut energy = 0f64;
+        let mut failures = Vec::new();
+        while energy < 1e9 && now_ms() < deadline {
+            let now = now_ms();
+            a.send_frame(&frame, now);
+            for e in a.poll(now).into_iter().chain(b.poll(now)) {
+                if let Event::Failed(f) = e {
+                    failures.push(f);
+                }
+            }
+            energy += b
+                .playout()
+                .iter()
+                .map(|&s| f64::from(s).powi(2))
+                .sum::<f64>();
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+        assert!(energy > 1e9, "audio arrived (both: {both}): {energy}");
     }
 }
