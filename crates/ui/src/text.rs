@@ -952,8 +952,11 @@ texts! {
     sign_in_remember_tip: "Legt das Kennwort nach erfolgreicher Anmeldung im Schlüsselbund des Systems ab (Secret Service). Löschen: Optionen → Persönlich.", "Keeps the password in the system's keyring (Secret Service) after a successful sign-in. Remove it: Options → Personal.";
     sign_in_password_stored: "Kennwort im Schlüsselbund gespeichert – das Feld darf leer bleiben.", "Password kept in the keyring – the field may stay empty.";
     opt_keyring: "Schlüsselbund", "Keyring";
-    opt_forget_password: "Gespeichertes Kennwort löschen", "Remove the stored password";
-    opt_no_password_stored: "Kein Kennwort im Schlüsselbund gespeichert.", "No password kept in the keyring.";
+    opt_forget_password: "Gespeicherte Anmeldedaten löschen", "Remove the stored sign-in data";
+    opt_no_password_stored: "Keine Anmeldedaten im Schlüsselbund gespeichert.", "No sign-in data kept in the keyring.";
+    opt_forgotten: "Gespeicherte Anmeldedaten gelöscht; auch spätere Erneuerungen dieser Sitzung werden nicht mehr gespeichert. Beim Anbieter bleibt die Anmeldung bis zur Abmeldung oder ihrem Ablauf gültig.", "Stored sign-in data removed; later renewals of this session are not stored either. At the provider the sign-in stays valid until you sign out or it expires.";
+    opt_forget_failed: "Die gespeicherten Anmeldedaten konnten nicht gelöscht werden", "The stored sign-in data could not be removed";
+    sign_in_kept: "Anmeldung im Schlüsselbund gespeichert.", "Sign-in kept in the keyring.";
     sign_in_note: "Das Kennwort wird nur gespeichert, wenn Sie es merken lassen – im Schlüsselbund des Systems. Zertifikate werden immer geprüft.", "The password is stored only when you ask for it – in the system's keyring. Certificates are always checked.";
 }
 

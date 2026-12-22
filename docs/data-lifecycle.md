@@ -1,6 +1,6 @@
 # Data kept by CommSCraft: where, how long, and how it goes away
 
-> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-13 · **Change:** new (issue #411)
+> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-22 · **Change:** minor (the identity provider sign-in in the keyring)
 
 CommSCraft keeps its files in the XDG base directories, each time in a folder `CommSCraft`
 (`$XDG_CONFIG_HOME` = `~/.config`, `$XDG_CACHE_HOME` = `~/.cache`, `$XDG_DATA_HOME` =
@@ -19,7 +19,8 @@ conversations not yet saved – is wiped or dropped when the session ends.
 
 | Data | Where | Kept until | Removed by the user |
 |---|---|---|---|
-| Password (only on request) | System keyring (Secret Service or the keyring portal), one item per account (`application=commscraft`, `account=ACCOUNT`) | Removed in the options | *Options › Personal › Remove the stored password*, or the keyring's own tool |
+| Password (only on request) | System keyring (Secret Service or the keyring portal), one item per account (`application=commscraft`, `account=ACCOUNT`) | Removed in the options | *Options › Personal › Remove the stored sign-in data*, or the keyring's own tool |
+| Identity provider sign-in (only on request, SR-84) | System keyring, one item per account (`application=commscraft`, `oidc=ACCOUNT`): refresh token and device key as one secret | Replaced by each refresh while "remember" holds; removed in the options, and from then on no refresh or reconnection of the running session stores it again | *Options › Personal › Remove the stored sign-in data*, or the keyring's own tool; at the provider the sign-in ends at sign-out or expiry (no revocation yet) |
 | Password, session keys, NTLM/Kerberos material | Memory only, wiped when dropped | End of the session | – |
 | User certificate for TLS-DSK (private key and certificate) | `$XDG_DATA_HOME/CommSCraft/tlsdsk/ACCOUNT/` (0700/0600) | Replaced by a new certificate | Delete the folder |
 | Preferences: favourites, options, last sign-in address, conversations to reopen | `$XDG_CONFIG_HOME/CommSCraft/desktop.conf` (0600) – no chat content, presence or password | Changed in the options | Delete the file |
