@@ -289,6 +289,12 @@ pub enum ToWorker {
         session: u32,
         command: commscraft_ui::model::ConfCommand,
     },
+    /// The listener's own volume for one forwarded participant of a meeting.
+    ParticipantVolume {
+        session: u32,
+        user: String,
+        percent: u16,
+    },
     /// How active the user is at keyboard and mouse.
     MachineActivity(pres::MachineActivity),
     /// The speaker and microphone for calls changed without a settings change: a chosen device
@@ -980,6 +986,10 @@ struct Session {
     pending_conf: BTreeMap<u32, u32>,
     /// The audio call of each meeting (conversation → call), for recording it.
     conf_call: BTreeMap<u32, u32>,
+    /// A forwarding unit's participants: per conversation each one's audio SSRC (the roster's
+    /// `src-id`), and the volumes the user set (conversation, lower-case URI → percent).
+    audio_ssrcs: BTreeMap<u32, BTreeMap<String, u32>>,
+    volumes: BTreeMap<(u32, String), u16>,
     /// The own phone state last asked for (I-17).
     phone_state: Option<pres::PhoneActivity>,
     pending_in: BTreeMap<u32, u32>,
@@ -1910,6 +1920,8 @@ fn run(
         pending_out: BTreeMap::new(),
         pending_conf: BTreeMap::new(),
         conf_call: BTreeMap::new(),
+        audio_ssrcs: BTreeMap::new(),
+        volumes: BTreeMap::new(),
         phone_state: None,
         pending_in: BTreeMap::new(),
         pending_transfer: BTreeMap::new(),
@@ -3918,6 +3930,24 @@ impl Session {
                 }
                 Vec::new()
             }
+            ToWorker::ParticipantVolume {
+                session,
+                user,
+                percent,
+            } => {
+                let key = user.to_ascii_lowercase();
+                let percent = percent.min(200);
+                self.volumes.insert((session, key.clone()), percent);
+                let ssrc = self
+                    .audio_ssrcs
+                    .get(&session)
+                    .and_then(|m| m.get(&key))
+                    .copied();
+                if let (Some(ssrc), Some(call)) = (ssrc, self.conf_call.get(&session).copied()) {
+                    self.to_media(call, calls::ToMedia::SourceVolume { ssrc, percent });
+                }
+                Vec::new()
+            }
             ToWorker::ConferenceCommand {
                 session,
                 command: commscraft_ui::model::ConfCommand::Record(recording),
@@ -5731,6 +5761,28 @@ impl Session {
                 participants,
             } => {
                 let own = self.engine.aor().to_string();
+                // A forwarding unit names each participant's audio: volumes follow its SSRC.
+                let known: BTreeMap<String, u32> = participants
+                    .iter()
+                    .filter_map(|p| p.audio_ssrc().map(|s| (p.uri.to_ascii_lowercase(), s)))
+                    .collect();
+                let before = self.audio_ssrcs.insert(conversation, known.clone());
+                if let Some(call) = self.conf_call.get(&conversation).copied() {
+                    for (uri, ssrc) in &known {
+                        let changed = before.as_ref().is_none_or(|b| b.get(uri) != Some(ssrc));
+                        if let (true, Some(&percent)) =
+                            (changed, self.volumes.get(&(conversation, uri.clone())))
+                        {
+                            self.to_media(
+                                call,
+                                calls::ToMedia::SourceVolume {
+                                    ssrc: *ssrc,
+                                    percent,
+                                },
+                            );
+                        }
+                    }
+                }
                 // Our display name as the conference knows it.
                 if let Some(n) = participants
                     .iter()
@@ -5821,6 +5873,12 @@ impl Session {
                             video: p.video_source().is_some(),
                             sharing: p.endpoints.iter().any(|e| e.sharing == Some(true)),
                             recording: p.endpoints.iter().any(|e| e.recording),
+                            volume: p.audio_ssrc().map(|_| {
+                                self.volumes
+                                    .get(&(conversation, p.uri.to_ascii_lowercase()))
+                                    .copied()
+                                    .unwrap_or(100)
+                            }),
                         })
                         .collect(),
                 });

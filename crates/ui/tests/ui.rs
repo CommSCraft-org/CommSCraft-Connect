@@ -1278,6 +1278,7 @@ fn a_presenter_admits_from_the_lobby_and_promotes() {
         video: false,
         sharing: false,
         recording: false,
+        volume: None,
     };
     let c = ui
         .state
@@ -1697,6 +1698,7 @@ fn a_presenter_changes_the_meeting_options() {
         video: false,
         sharing: false,
         recording: false,
+        volume: None,
     }];
     ui.state.apply(AppEvent::MeetingSettings {
         session: 5,
@@ -1964,6 +1966,7 @@ fn ending_the_meeting_asks_first() {
         video: false,
         sharing: false,
         recording: false,
+        volume: None,
     }];
     let mut h = harness(ui, BIG);
     h.run();
@@ -3449,6 +3452,7 @@ fn member(uri: &str, name: &str, waiting: bool) -> commscraft_ui::model::Partici
         video: false,
         sharing: false,
         recording: false,
+        volume: None,
     }
 }
 
@@ -4273,6 +4277,7 @@ fn the_meeting_more_menu_has_the_windows_order() {
         video: false,
         sharing: false,
         recording: false,
+        volume: None,
     }];
     let mut h = harness(ui, BIG);
     h.run();
@@ -4345,4 +4350,59 @@ fn an_attendee_has_the_participant_menu_too_and_pins_a_tile() {
     h.get_by_label("Tim Lange").click_secondary();
     h.run();
     assert!(h.query_by_label("Aus der Galerie lösen").is_some());
+}
+
+/// A participant forwarded by a CommsCraft server's forwarding unit has a volume of its own in
+/// the participant menu (for the listener only); one mixed by the MCU, and we ourselves, not.
+#[test]
+fn a_forwarded_participant_has_a_volume_for_me() {
+    use commscraft_ui::model::{ConvState, Participant};
+    let mut ui = demo_quiet();
+    let me = ui.state.me.uri.clone();
+    let p = |uri: &str, volume| Participant {
+        uri: uri.into(),
+        name: String::new(),
+        presenter: false,
+        waiting: false,
+        muted: Some(false),
+        in_chat: true,
+        video: false,
+        sharing: false,
+        recording: false,
+        volume,
+    };
+    let c = ui
+        .state
+        .conversations
+        .iter_mut()
+        .find(|c| c.title == "Projekt Nord")
+        .unwrap();
+    c.state = ConvState::Open;
+    c.participants = vec![
+        p(&me, Some(100)),
+        p("sip:tim@b.de", Some(100)),
+        p("sip:jana@b.de", None),
+    ];
+    let mut h = harness(ui, BIG);
+    h.run();
+    open_conversation(&mut h, "Projekt Nord");
+    h.get_by_label("Teilnehmer").click();
+    h.run();
+    h.get_by_label_contains("jana@b.de").click_secondary();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Lautstärke für mich").is_none(),
+        "mixed"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.get_by_label_contains("tim@b.de").click_secondary();
+    h.run();
+    let slider = h.get_by_role(egui::accesskit::Role::Slider);
+    slider.focus();
+    h.run();
+    h.key_press(egui::Key::ArrowRight);
+    h.run();
+    assert!(h.state().intents.iter().any(|i| matches!(i,
+        UiIntent::ParticipantVolume { user, percent, .. } if user == "sip:tim@b.de" && *percent > 100)));
 }

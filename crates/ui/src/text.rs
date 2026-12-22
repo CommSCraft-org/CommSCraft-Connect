@@ -132,6 +132,7 @@ texts! {
     make_attendee: "Zum Teilnehmer machen", "Make an attendee";
     mute_user: "Stummschalten", "Mute";
     unmute_user: "Stummschaltung aufheben", "Unmute";
+    participant_volume: "Lautstärke für mich", "Volume for me";
     remove_from_meeting: "Aus der Besprechung entfernen", "Remove from the meeting";
     mute_audience: "Publikum stummschalten", "Mute the audience";
     unmute_audience: "Stummschaltung des Publikums aufheben", "Unmute the audience";

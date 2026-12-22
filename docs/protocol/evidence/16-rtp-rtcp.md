@@ -95,3 +95,8 @@ changes towards Skype for Business, where RT-02 holds unchanged.
 
 `media::Audio` keeps one jitter buffer and decoder per further source and mixes them into the
 playout; `call-media` takes further sources only when the answer took all three terms.
+
+| What | Source | Kind |
+|---|---|---|
+| A roster media element names the SSRC the endpoint generates for the stream it sends in `src-id` | RFC 4575 §5.8.4 | documented |
+| The CommsCraft server learns the SSRC from the client's first authenticated packet and puts it into `main-audio`; the listener's volume per SSRC (0–200 %, at most 256), local only | our design | inference |

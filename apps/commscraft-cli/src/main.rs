@@ -74,7 +74,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /changemeeting ID MINUTES [OPTIONS] SUBJECT – OPTIONS: open|closed|anonymous, promote none|company|everyone,
             locked, presenter sip:URI, attendee sip:URI
           /confvideo [LANGUAGE] (the meeting's audio and video)  /confaudio [LANGUAGE] (join the meeting's audio; announcements in LANGUAGE, default from $LANG)
-          /announcements on|off  /confmute  /confunmute (mute in the meeting)
+          /announcements on|off  /confmute  /confunmute (mute in the meeting)  /volume sip:URI PERCENT (one participant, for yourself)
           presenters: /admit [sip:URI]  /deny sip:URI  /promote sip:URI  /demote sip:URI  /lock  /unlock
           /remove sip:URI  /muteuser sip:URI  /unmuteuser sip:URI  /muteall  /unmuteall
           /options [open|closed|anonymous] [promote none|company|everyone]
@@ -1748,6 +1748,10 @@ fn interactive(
     let mut conf_media: BTreeMap<u32, u32> = BTreeMap::new();
     // The audio call of each meeting (conversation → call), for recording it.
     let mut conf_call: BTreeMap<u32, u32> = BTreeMap::new();
+    // A forwarding unit's participants: per conversation each one's audio SSRC (the roster's
+    // `src-id`) and the volumes the user set (`/volume`), applied again when an SSRC changes.
+    let mut audio_ssrcs: BTreeMap<u32, BTreeMap<String, u32>> = BTreeMap::new();
+    let mut volumes: BTreeMap<(u32, String), u16> = BTreeMap::new();
     let mut media_of_call: BTreeMap<u32, u32> = BTreeMap::new();
     // Media of ended calls whose quality figures are still to come (bounded).
     let mut ended_media: BTreeMap<u32, u32> = BTreeMap::new();
@@ -2525,6 +2529,31 @@ fn interactive(
                                 println!("* [{conversation}] screen sharing ended")
                             }
                             _ => {}
+                        }
+                        // A forwarding unit names each participant's audio: volumes follow it.
+                        let known: BTreeMap<String, u32> = participants
+                            .iter()
+                            .filter_map(|p| p.audio_ssrc().map(|s| (p.uri.to_ascii_lowercase(), s)))
+                            .collect();
+                        let before = audio_ssrcs.insert(conversation, known.clone());
+                        if let Some(h) = conf_call
+                            .get(&conversation)
+                            .and_then(|c| media_of_call.get(c))
+                            .and_then(|m| handles.get(m))
+                        {
+                            for (uri, ssrc) in &known {
+                                let changed = before
+                                    .as_ref()
+                                    .is_none_or(|b| b.get(uri) != Some(ssrc));
+                                if let (true, Some(&percent)) =
+                                    (changed, volumes.get(&(conversation, uri.clone())))
+                                {
+                                    let _ = h.tx.send(calls::ToMedia::SourceVolume {
+                                        ssrc: *ssrc,
+                                        percent,
+                                    });
+                                }
+                            }
                         }
                         // Function 49: the group's members are the history entry's recipients.
                         if let Some(t) = transcripts.get_mut(&conversation) {
@@ -4946,6 +4975,46 @@ fn interactive(
                             static_meeting,
                         })
                     }
+                }
+                "/volume" => {
+                    // `/volume sip:URI PERCENT`: one participant louder or softer, only for
+                    // ourselves (a forwarding unit's participants; 0–200, 100 as sent).
+                    let mut f = arg.split_whitespace();
+                    let target = f
+                        .next()
+                        .filter(|u| u.starts_with("sip:") && u.len() <= 256)
+                        .map(str::to_string);
+                    let percent = f
+                        .next()
+                        .and_then(|p| p.trim_end_matches('%').parse::<u16>().ok());
+                    match (current, target, percent) {
+                        (Some(conversation), Some(uri), Some(p)) if p <= 200 => {
+                            let key = uri.to_ascii_lowercase();
+                            volumes.insert((conversation, key.clone()), p);
+                            let ssrc = audio_ssrcs
+                                .get(&conversation)
+                                .and_then(|m| m.get(&key))
+                                .copied();
+                            let handle = conf_call
+                                .get(&conversation)
+                                .and_then(|c| media_of_call.get(c))
+                                .and_then(|m| handles.get(m));
+                            match (ssrc, handle) {
+                                (Some(ssrc), Some(h)) => {
+                                    let _ = h.tx.send(calls::ToMedia::SourceVolume {
+                                        ssrc,
+                                        percent: p,
+                                    });
+                                    println!("* [{conversation}] {uri} at {p} %");
+                                }
+                                _ => println!(
+                                    "* [{conversation}] {uri} at {p} % once the meeting's audio forwards them (a CommsCraft server's forwarding unit)"
+                                ),
+                            }
+                        }
+                        _ => println!("* usage: /volume sip:URI PERCENT (0-200) in a meeting"),
+                    }
+                    None
                 }
                 "/record" => current.map(|conversation| C::ConferenceRecording {
                     conversation,

@@ -34,6 +34,12 @@ pub enum ToMedia {
     Update(Box<sdp::Negotiated>),
     Dtmf(char),
     Mute(bool),
+    /// The listener's volume (percent, 0–200) for one participant forwarded by a CommsCraft
+    /// server's forwarding unit, by the SSRC the roster names (`src-id`).
+    SourceVolume {
+        ssrc: u32,
+        percent: u16,
+    },
     /// Hold or resume; with music, it goes to the peer instead of the microphone while we
     /// hold (SD-07).
     Hold {
@@ -402,6 +408,14 @@ fn run(
                 }
             }
             Ok(ToMedia::Record(true)) => {}
+            Ok(ToMedia::SourceVolume { ssrc, percent }) => {
+                if !media.set_source_volume(ssrc, percent) {
+                    let _ = events.send(FromMedia::Notice(
+                        id,
+                        "volume not set: too many participants with a volume of their own".into(),
+                    ));
+                }
+            }
             Ok(ToMedia::Devices {
                 speaker,
                 microphone,

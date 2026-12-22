@@ -1251,6 +1251,13 @@ impl CallMedia {
         self.forwarding = true;
     }
 
+    /// The listener's volume for a forwarded source (see `media::Audio::set_source_volume`).
+    pub fn set_source_volume(&mut self, ssrc: u32, percent: u16) -> bool {
+        self.audio
+            .as_mut()
+            .is_some_and(|a| a.set_source_volume(ssrc, percent))
+    }
+
     /// The further sources on the audio stream now (a forwarding unit's participants).
     pub fn audio_sources(&self) -> usize {
         self.audio.as_ref().map_or(0, |a| a.source_ssrcs().len())

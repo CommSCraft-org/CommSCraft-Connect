@@ -134,6 +134,7 @@ pub fn populate(state: &mut AppState, now: u64, lang: Lang) {
                     video: false,
                     sharing: false,
                     recording: false,
+                    volume: None,
                 })
                 .collect(),
             sharer: None,
@@ -436,6 +437,7 @@ pub fn meeting_events(state: &AppState, intent: &UiIntent, now: u64, lang: Lang)
         video: false,
         sharing: false,
         recording: false,
+        volume: None,
     };
     match intent {
         UiIntent::JoinMeeting { .. } | UiIntent::JoinMeetingLink { .. } => {

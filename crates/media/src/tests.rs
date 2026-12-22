@@ -857,3 +857,39 @@ fn the_peer_of_a_forwarding_unit_is_known_by_its_report() {
     b.on_rtp(&unit.on_capture(&tone(320, 16000.0, 320)).unwrap(), 160);
     assert_eq!(b.stats.dropped, 0);
 }
+
+/// The listener's volume per forwarded source: 0 silences it, 200 doubles it, 100 removes the
+/// setting; the peer's own stream is not touched; the number of settings is bounded.
+#[test]
+fn forwarded_sources_have_a_volume_of_their_own() {
+    let level = |volume: Option<u16>| {
+        let (mut a, mut b) = pair(sdp::Codec::G722, 9);
+        let (mut c, _) = pair(sdp::Codec::G722, 9);
+        c.sender = rtp::Sender::new([9; 10]);
+        b.allow_sources();
+        if let Some(v) = volume {
+            assert!(b.set_source_volume(c.sender.ssrc, v));
+        }
+        for f in 0..20 {
+            let pa = a.on_capture(&vec![0i16; 320]).unwrap();
+            let pc = c.on_capture(&tone(320, 16000.0, f * 320)).unwrap();
+            b.on_rtp(&pa, f as u32 * 160);
+            b.on_rtp(&pc, f as u32 * 160);
+        }
+        let played: Vec<Vec<i16>> = (0..20).map(|_| b.playout()).collect();
+        energy(&played[12])
+    };
+    let normal = level(None);
+    assert!(normal > 1e6);
+    assert!(level(Some(0)) < normal / 1000.0, "silenced");
+    let loud = level(Some(200));
+    assert!(loud > 3.0 * normal, "{loud} {normal}");
+    assert!((level(Some(100)) - normal).abs() < normal / 100.0);
+    let (mut a, _) = pair(sdp::Codec::G722, 9);
+    for ssrc in 0..MAX_VOLUMES as u32 {
+        assert!(a.set_source_volume(ssrc, 50));
+    }
+    assert!(!a.set_source_volume(9_999_999, 50), "bounded");
+    assert!(a.set_source_volume(1, 100), "100 removes a setting");
+    assert!(a.set_source_volume(9_999_999, 50));
+}
