@@ -2,7 +2,7 @@
 
 **Version 1.9.0** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (OIDC issuer in the authorization response, RFC 9207; authoritative keyring choice)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (OIDC issuer in the authorization response, RFC 9207; authoritative keyring choice; network deadlines)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-22 | End-to-end network deadlines (SR-87): connecting with the TLS handshake and the WebSocket upgrade, each SIP receive and each send end by one absolute deadline however a peer spreads its octets (a trickled handshake took 241 s before, now 0.4 s), a WebSocket ping flood no longer holds the session loop away from the user's commands, and the browser sign-in's loopback gives each connection 2 s; what was read of an unfinished message is kept |
 | 2026-12-22 | "Remember" is authoritative for the identity provider sign-in: the window and the session worker share one choice, and every store and the deletion take the same lock, so removing the stored sign-in data also holds for later refreshes and reconnections of the running session (no token is written back), a password waiting for the sign-in is dropped, and the window confirms the deletion; after the first browser sign-in with "remember" the window offers to remove it. Forgetting stays local (no revocation at the provider yet). SR-84 extended |
 | 2026-12-22 | OIDC sign-in against mix-up attacks (RFC 9207, RFC 9700 §4.4.2): each authorization request records its issuer and whether the provider promises `iss` in its metadata; a promised `iss` that is missing or names another issuer ends the sign-in, on success and on error answers alike, and the browser sees a failure page. Issuer and endpoints pass the strict `https` URL policy (no IP literal, no user info, no fragment, no query in the issuer). SR-84 extended |
 | 2026-12-21 | DTLS-SRTP for video: where the CommsCraft server announces DTLS-SRTP, video and video-based screen sharing between CommSCraft clients are keyed by their own DTLS handshake on their own path, like audio; nothing flows before the keys. Application sharing over RDP and Skype for Business keep SDES. SR-85 extended |
