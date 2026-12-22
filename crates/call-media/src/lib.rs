@@ -469,6 +469,8 @@ pub struct CallMedia {
     dtls_identity: Option<dtls::Identity>,
     /// ICE after RFC 8445 offered (`a=ice-options:ice2`; only at a CommsCraft server).
     ice2: bool,
+    /// Several sources on the audio stream (a selective forwarding unit, RFC 7667 §3.7).
+    sources: bool,
     dtls: Option<dtls::Session>,
     /// Remote TCP-passive candidates (to know our role on a TCP relay connection).
     remote_passive: Vec<SocketAddr>,
@@ -815,6 +817,7 @@ impl CallMedia {
             remote_key: None,
             dtls_identity: None,
             ice2: false,
+            sources: false,
             dtls: None,
             local_hold: false,
             hold_music: false,
@@ -1103,6 +1106,8 @@ impl CallMedia {
         };
         let rtp = default(1).unwrap_or_else(|| SocketAddr::new(self.local_ip, 9));
         sdp::Local {
+            // A forwarding unit's terms (Cryptex, audio level) when several sources are taken.
+            sfu: self.sources.then_some(sdp::AUDIO_LEVEL_ID),
             // DTLS-SRTP (SR-85): the setup role is set by the offer (actpass) or the answer.
             dtls: self.dtls_identity.as_ref().map(|i| sdp::Dtls {
                 fingerprint: i.fingerprint,
@@ -1228,6 +1233,14 @@ impl CallMedia {
         Ok(())
     }
 
+    /// Offer a selective forwarding unit's terms (Cryptex, audio level; `sdp::Local::sfu`). When
+    /// the answer takes them, the audio stream takes further sources – the participants the
+    /// unit forwards with their own SSRCs – and mixes them; otherwise one source (RT-02). Only
+    /// at a CommsCraft server that announces a forwarding unit.
+    pub fn allow_sources(&mut self) {
+        self.sources = true;
+    }
+
     /// Announce ICE after RFC 8445 (`a=ice-options:ice2`, RFC 8839 §5.6; only at a CommsCraft
     /// server): used when the peer's description carries it too, else MS-ICE2.
     pub fn enable_ice2(&mut self) {
@@ -1321,7 +1334,12 @@ impl CallMedia {
         let mut random = [0u8; 10];
         os_random(&mut random);
         let key = n.remote_key.as_ref().map(|_| &self.key);
-        self.audio = Some(Audio::new(n, key, random, cname).map_err(|e| format!("{e:?}"))?);
+        let mut audio = Audio::new(n, key, random, cname).map_err(|e| format!("{e:?}"))?;
+        // Several sources only from a forwarding unit that took the terms (else RT-02).
+        if self.sources && n.sfu.is_some() {
+            audio.allow_sources();
+        }
+        self.audio = Some(audio);
         self.remote_direction = n.direction;
         self.apply_direction();
         self.remote_key = n.remote_key.clone();

@@ -174,6 +174,109 @@ fn rtp_header_len(p: &[u8]) -> Result<usize, SrtpError> {
     Ok(len)
 }
 
+/// The clear part of a rearranged Cryptex packet: fixed header and extension header.
+const CRYPTEX_CLEAR: usize = 16;
+/// RFC 9335 §5: the "defined by profile" values of the encrypted one- and two-byte forms and
+/// their plain counterparts (RFC 8285 §4.2–4.3; the two-byte form without app bits).
+const CRYPTEX_ONE: u16 = 0xC0DE;
+const CRYPTEX_TWO: u16 = 0xC2DE;
+const PLAIN_ONE: u16 = 0xBEDE;
+const PLAIN_TWO: u16 = 0x1000;
+
+fn csrc_count(p: &[u8]) -> usize {
+    p.first().map_or(0, |b| usize::from(b & 0x0f))
+}
+
+/// RFC 9335 §5.1 for sending: `None` if the packet has neither CSRCs nor an extension
+/// (protected as usual); else the packet with the encrypted profile value, an empty
+/// extension added after CSRCs without one. Other extension forms are refused.
+fn cryptex_mark(p: &[u8]) -> Result<Option<Vec<u8>>, SrtpError> {
+    rtp_header_len(p)?;
+    let first = *p.first().ok_or(SrtpError::MalformedHeader)?;
+    let cc = csrc_count(p);
+    let at = 12 + 4 * cc;
+    if first & 0x10 == 0 {
+        if cc == 0 {
+            return Ok(None);
+        }
+        let mut out = Vec::with_capacity(p.len() + 4);
+        out.push(first | 0x10);
+        out.extend_from_slice(p.get(1..at).ok_or(SrtpError::MalformedHeader)?);
+        out.extend_from_slice(&CRYPTEX_ONE.to_be_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(p.get(at..).ok_or(SrtpError::MalformedHeader)?);
+        return Ok(Some(out));
+    }
+    let marked = match be16(p, at)? {
+        PLAIN_ONE => CRYPTEX_ONE,
+        PLAIN_TWO => CRYPTEX_TWO,
+        _ => return Err(SrtpError::MalformedHeader),
+    };
+    let mut out = p.to_vec();
+    out.get_mut(at..at + 2)
+        .ok_or(SrtpError::MalformedHeader)?
+        .copy_from_slice(&marked.to_be_bytes());
+    Ok(Some(out))
+}
+
+/// RFC 9335 §5.2 for receiving (the mandatory form): true for an encrypted extension; a
+/// packet with CSRCs or an extension in the clear is refused; one with neither is plain.
+fn cryptex_received(p: &[u8]) -> Result<bool, SrtpError> {
+    let first = *p.first().ok_or(SrtpError::MalformedHeader)?;
+    let cc = csrc_count(p);
+    if first & 0x10 == 0 {
+        return if cc == 0 {
+            Ok(false)
+        } else {
+            Err(SrtpError::MalformedHeader)
+        };
+    }
+    match be16(p, 12 + 4 * cc)? {
+        CRYPTEX_ONE | CRYPTEX_TWO => Ok(true),
+        _ => Err(SrtpError::MalformedHeader),
+    }
+}
+
+/// Back to the plain profile value after decryption (§5.2: an empty extension stays).
+fn cryptex_unmark(mut p: Vec<u8>, cc: usize) -> Result<Vec<u8>, SrtpError> {
+    let at = 12 + 4 * cc;
+    let plain = match be16(&p, at)? {
+        CRYPTEX_ONE => PLAIN_ONE,
+        CRYPTEX_TWO => PLAIN_TWO,
+        _ => return Err(SrtpError::MalformedHeader),
+    };
+    p.get_mut(at..at + 2)
+        .ok_or(SrtpError::MalformedHeader)?
+        .copy_from_slice(&plain.to_be_bytes());
+    Ok(p)
+}
+
+/// RFC 9335 §6.2, Figure 2: fixed header ‖ extension header ‖ CSRCs ‖ the rest, so that the
+/// clear part (the AAD) and the encrypted portion are contiguous.
+fn cryptex_swap(p: &[u8], cc: usize) -> Result<Vec<u8>, SrtpError> {
+    let at = 12 + 4 * cc;
+    let mut out = Vec::with_capacity(p.len());
+    out.extend_from_slice(p.get(..12).ok_or(SrtpError::MalformedHeader)?);
+    out.extend_from_slice(p.get(at..at + 4).ok_or(SrtpError::MalformedHeader)?);
+    out.extend_from_slice(p.get(12..at).ok_or(SrtpError::MalformedHeader)?);
+    out.extend_from_slice(p.get(at + 4..).ok_or(SrtpError::MalformedHeader)?);
+    Ok(out)
+}
+
+/// The inverse of [`cryptex_swap`].
+fn cryptex_unswap(q: &[u8], cc: usize) -> Result<Vec<u8>, SrtpError> {
+    let end = CRYPTEX_CLEAR + 4 * cc;
+    let mut out = Vec::with_capacity(q.len());
+    out.extend_from_slice(q.get(..12).ok_or(SrtpError::MalformedHeader)?);
+    out.extend_from_slice(
+        q.get(CRYPTEX_CLEAR..end)
+            .ok_or(SrtpError::MalformedHeader)?,
+    );
+    out.extend_from_slice(q.get(12..CRYPTEX_CLEAR).ok_or(SrtpError::MalformedHeader)?);
+    out.extend_from_slice(q.get(end..).ok_or(SrtpError::MalformedHeader)?);
+    Ok(out)
+}
+
 fn be16(p: &[u8], at: usize) -> Result<u16, SrtpError> {
     let b = p.get(at..at + 2).ok_or(SrtpError::MalformedHeader)?;
     Ok(u16::from_be_bytes(
@@ -217,6 +320,9 @@ pub struct Context {
     rtcp_replay: Replay,
     /// Number of rejected packets (MS-SRTP §3.1.5.1.2: count, do not log each).
     pub failures: u64,
+    /// Cryptex (RFC 9335): CSRCs and header extensions are encrypted too; when receiving,
+    /// a packet with either in the clear is refused (§5.2, the mandatory form).
+    cryptex: bool,
 }
 
 impl std::fmt::Debug for Context {
@@ -251,6 +357,7 @@ impl Context {
             rtcp_exhausted: false,
             rtcp_replay: Replay::default(),
             failures: 0,
+            cryptex: false,
         }
     }
 
@@ -293,6 +400,12 @@ impl Context {
         Self::with_gcm(k(), k())
     }
 
+    /// Encrypts CSRCs and header extensions too (Cryptex, RFC 9335), once negotiated
+    /// (`a=cryptex`, §4): RTP only, RTCP is unchanged.
+    pub fn set_cryptex(&mut self) {
+        self.cryptex = true;
+    }
+
     /// Sets the next SRTCP index of a send context (RFC 3711 §3.4 starts at 0).
     pub fn set_rtcp_index(&mut self, index: u32) {
         self.rtcp_index = index & SRTCP_INDEX_MASK;
@@ -317,6 +430,11 @@ impl Context {
     /// RTP → SRTP (RFC 3711 §3.3): encrypt the payload, append MKI and tag. With AES-GCM
     /// (RFC 7714 §8): the header is the AAD, the payload is encrypted and the tag appended.
     pub fn protect_rtp(&mut self, packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
+        if self.cryptex {
+            if let Some(marked) = cryptex_mark(packet)? {
+                return self.protect_rtp_cryptex(&marked);
+            }
+        }
         let hlen = rtp_header_len(packet)?;
         let seq = be16(packet, 2)?;
         let ssrc = be32(packet, 8)?;
@@ -348,6 +466,39 @@ impl Context {
         Ok(out)
     }
 
+    /// RFC 9335 §6.2: the encrypted portion is CSRCs ‖ header extension data ‖ payload; the
+    /// fixed header and the 4-octet extension header stay clear (the AAD with AES-GCM). The
+    /// packet is rearranged so that the clear part comes first, sealed, and put back.
+    fn protect_rtp_cryptex(&mut self, marked: &[u8]) -> Result<Vec<u8>, SrtpError> {
+        let seq = be16(marked, 2)?;
+        let ssrc = be32(marked, 8)?;
+        let st = self.stream(ssrc, seq)?;
+        let v = st.estimate(seq);
+        st.update(v, seq);
+        let i = index(v, seq);
+        let cc = csrc_count(marked);
+        let mut swapped = cryptex_swap(marked, cc)?;
+        if let Some(g) = self.gcm() {
+            let mut data = swapped.split_off(CRYPTEX_CLEAR);
+            g.0.seal(g.0.nonce(ssrc, v, seq), &swapped, &mut data)?;
+            swapped.extend_from_slice(&data);
+            return cryptex_unswap(&swapped, cc);
+        }
+        let (_, region) = swapped.split_at_mut(CRYPTEX_CLEAR);
+        aes_cm(
+            &self.cm()?.0.encryption,
+            iv(&self.cm()?.0.salt, ssrc, i),
+            region,
+        );
+        let mut out = cryptex_unswap(&swapped, cc)?;
+        let t = tag(&self.cm()?.0.authentication, &[&out, &v.to_be_bytes()])?;
+        if let Some(m) = self.mki {
+            out.push(m);
+        }
+        out.extend_from_slice(&t);
+        Ok(out)
+    }
+
     /// SRTP → RTP: authenticate (constant time), replay check, decrypt, then update ROC/s_l and
     /// the replay list.
     pub fn unprotect_rtp(&mut self, packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
@@ -359,8 +510,9 @@ impl Context {
     }
 
     fn unprotect_rtp_inner(&mut self, packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
+        let cryptex = self.cryptex && cryptex_received(packet)?;
         if self.gcm().is_some() {
-            return self.unprotect_rtp_gcm(packet);
+            return self.unprotect_rtp_gcm(packet, cryptex);
         }
         let body_len = packet
             .len()
@@ -368,6 +520,7 @@ impl Context {
             .ok_or(SrtpError::MalformedHeader)?;
         let (body, trailer) = packet.split_at(body_len);
         let hlen = rtp_header_len(body)?;
+        let cc = csrc_count(body);
         let (mki, received_tag) = trailer.split_at(usize::from(self.mki.is_some()));
         if self.mki.is_some() && mki.first().copied() != self.mki {
             return Err(SrtpError::UnknownMki);
@@ -389,13 +542,25 @@ impl Context {
             &[body, &v.to_be_bytes()],
             received_tag,
         )?;
-        let mut out = body.to_vec();
-        let (_, payload) = out.split_at_mut(hlen);
-        aes_cm(
-            &self.cm()?.0.encryption,
-            iv(&self.cm()?.0.salt, ssrc, i),
-            payload,
-        );
+        let out = if cryptex {
+            let mut swapped = cryptex_swap(body, cc)?;
+            let (_, region) = swapped.split_at_mut(CRYPTEX_CLEAR);
+            aes_cm(
+                &self.cm()?.0.encryption,
+                iv(&self.cm()?.0.salt, ssrc, i),
+                region,
+            );
+            cryptex_unmark(cryptex_unswap(&swapped, cc)?, cc)?
+        } else {
+            let mut out = body.to_vec();
+            let (_, payload) = out.split_at_mut(hlen);
+            aes_cm(
+                &self.cm()?.0.encryption,
+                iv(&self.cm()?.0.salt, ssrc, i),
+                payload,
+            );
+            out
+        };
         let st = self.stream(ssrc, seq)?;
         st.update(v, seq);
         st.replay.add(i);
@@ -404,8 +569,15 @@ impl Context {
 
     /// RFC 7714 §8: authenticate and decrypt in one step (constant time in aws-lc), replay check
     /// before, ROC/s_l and the replay list after.
-    fn unprotect_rtp_gcm(&mut self, packet: &[u8]) -> Result<Vec<u8>, SrtpError> {
-        let hlen = rtp_header_len(packet)?;
+    fn unprotect_rtp_gcm(&mut self, packet: &[u8], cryptex: bool) -> Result<Vec<u8>, SrtpError> {
+        let cc = csrc_count(packet);
+        let swapped;
+        let (packet, hlen) = if cryptex {
+            swapped = cryptex_swap(packet, cc)?;
+            (&swapped[..], CRYPTEX_CLEAR)
+        } else {
+            (packet, rtp_header_len(packet)?)
+        };
         if packet.len() < hlen + GCM_TAG_LEN {
             return Err(SrtpError::MalformedHeader);
         }
@@ -428,6 +600,9 @@ impl Context {
         data.truncate(n);
         let mut out = header.to_vec();
         out.extend_from_slice(&data);
+        if cryptex {
+            out = cryptex_unmark(cryptex_unswap(&out, cc)?, cc)?;
+        }
         let st = self.stream(ssrc, seq)?;
         st.update(v, seq);
         st.replay.add(i);

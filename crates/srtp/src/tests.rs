@@ -426,3 +426,109 @@ fn rfc6188_prf_and_derived_gcm_contexts() {
         assert!(Context::new_gcm(suite, &[0u8; 5], &salt).is_err());
     }
 }
+
+/// The test vectors of RFC 9335 Appendix A (AES-CTR with HMAC-SHA1 A.1, AES-GCM A.2): with
+/// Cryptex every packet encrypts to the published one and decrypts back; one- and two-byte
+/// extensions, CSRCs, an empty extension. Recomputed.
+#[test]
+fn cryptex_test_vectors() {
+    let vectors: [(&str, &str); 12] = [
+    // A.1.1.  RTP Packet with One-Byte Header Extension
+    ("900f1235decafbadcafebabebede000151000200abababababababababababababababab",
+     "900f1235decafbadcafebabec0de0001eb92365251c3e036f8de27e9c27ee3e0b4651d9fbc4218a70244522f34a5"),
+    // A.1.2.  RTP Packet with Two-Byte Header Extension
+    ("900f1236decafbadcafebabe1000000105020002abababababababababababababababab",
+     "900f1236decafbadcafebabec2de00014ed9cc4e6a712b3096c5ca77339d4204ce0d77396cab69585fbce38194a5"),
+    // A.1.3.  RTP Packet with One-Byte Header Extension and CSRC Fields
+    ("920f1238decafbadcafebabe0001e2400000b26ebede000151000200abababababababababababababababab",
+     "920f1238decafbadcafebabe8bb6e12b5cff16ddc0de000192838c8c09e58393e1de3a9a74734d6745671338c3acf11da2df8423bee0"),
+    // A.1.4.  RTP Packet with Two-Byte Header Extension and CSRC Fields
+    ("920f1239decafbadcafebabe0001e2400000b26e1000000105020002abababababababababababababababab",
+     "920f1239decafbadcafebabef70e513eb90b9b25c2de0001bbed4848faa644665f3d7f34125914e9f4d0ae923c6f479b95a0f7b53133"),
+    // A.1.5.  RTP Packet with Empty One-Byte Header Extension and CSRC Fields
+    ("920f123adecafbadcafebabe0001e2400000b26ebede0000abababababababababababababababab",
+     "920f123adecafbadcafebabe7130b6abfe2ab0e3c0de0000e3d9f64b25c9e74cb4cf8e43fb92e3781c2c0ceab6b3a499a14c"),
+    // A.1.6.  RTP Packet with Empty Two-Byte Header Extension and CSRC Fields
+    ("920f123bdecafbadcafebabe0001e2400000b26e10000000abababababababababababababababab",
+     "920f123bdecafbadcafebabecbf24c124330e1c8c2de0000599dd45bc9d687b603e8b59d771fd38e88b170e0cd31e125eabe"),
+    // A.2.1.  RTP Packet with One-Byte Header Extension
+    ("900f1235decafbadcafebabebede000151000200abababababababababababababababab",
+     "900f1235decafbadcafebabec0de000139972dc9572c4d99e8fc355de743fb2e94f9d8ff54e72f4193bbc5c74ffab0fa9fa0fbeb"),
+    // A.2.2.  RTP Packet with Two-Byte Header Extension
+    ("900f1236decafbadcafebabe1000000105020002abababababababababababababababab",
+     "900f1236decafbadcafebabec2de0001bb75a4c545cd1f413bdb7daa2b1e3263de313667c963249081b35a65f5cb6c88b394235f"),
+    // A.2.3.  RTP Packet with One-Byte Header Extension and CSRC Fields
+    ("920f1238decafbadcafebabe0001e2400000b26ebede000151000200abababababababababababababababab",
+     "920f1238decafbadcafebabe63bbccc4a7f695c4c0de00018ad7c71fac70a80c92866b4c6ba98546ef913586e95ffaaffe956885bb0647a8bc094ac8"),
+    // A.2.4.  RTP Packet with Two-Byte Header Extension and CSRC Fields
+    ("920f1239decafbadcafebabe0001e2400000b26e1000000105020002abababababababababababababababab",
+     "920f1239decafbadcafebabe3680524f8d312b00c2de0001c78d120038422bc111a7187a18246f980c059cc6bc9df8b626394eca344e4b05d80fea83"),
+    // A.2.5.  RTP Packet with Empty One-Byte Header Extension and CSRC Fields
+    ("920f123adecafbadcafebabe0001e2400000b26ebede0000abababababababababababababababab",
+     "920f123adecafbadcafebabe15b6bb4337906fffc0de0000b7b964537a2b03ab7ba5389ce93317126b5d974df30c6884dcb651c5e120c1da"),
+    // A.2.6.  RTP Packet with Empty Two-Byte Header Extension and CSRC Fields
+    ("920f123bdecafbadcafebabe0001e2400000b26e10000000abababababababababababababababab",
+     "920f123bdecafbadcafebabedcb38c9e48bf95f4c2de000061ee432cf920317076613258d3ce4236c06ac429681ad08413512dc98b5207d8"),
+    ];
+    let cm = || {
+        let key: [u8; 16] = hex("e1f97a0d3e018be0d64fa32c06de4139").try_into().unwrap();
+        let salt: [u8; 14] = hex("0ec675ad498afeebb6960b3aabe6").try_into().unwrap();
+        let mut c = Context::new(&key, &salt, None);
+        c.set_cryptex();
+        c
+    };
+    let gcm = || {
+        let salt: [u8; 12] = hex("a0a1a2a3a4a5a6a7a8a9aaab").try_into().unwrap();
+        let mut c = Context::new_gcm(
+            AeadSuite::Aes128Gcm,
+            &hex("000102030405060708090a0b0c0d0e0f"),
+            &salt,
+        )
+        .unwrap();
+        c.set_cryptex();
+        c
+    };
+    for (n, (plain, sealed)) in vectors.iter().enumerate() {
+        let (mut tx, mut rx) = if n < 6 { (cm(), cm()) } else { (gcm(), gcm()) };
+        let (plain, sealed) = (hex(plain), hex(sealed));
+        assert_eq!(tx.protect_rtp(&plain).unwrap(), sealed, "vector {n}");
+        assert_eq!(rx.unprotect_rtp(&sealed).unwrap(), plain, "vector {n}");
+    }
+}
+
+/// RFC 9335 §5.1–5.2: CSRCs without an extension get an empty encrypted extension (and keep
+/// it after decryption); a packet without either is protected as before; with Cryptex
+/// negotiated, a received packet with a clear extension or clear CSRCs is refused, and so is
+/// an extension form other than RFC 8285's.
+#[test]
+fn cryptex_marks_and_refuses() {
+    let new = || {
+        let mut c = Context::new(&[3; 16], &[4; 14], Some(1));
+        c.set_cryptex();
+        c
+    };
+    let (mut tx, mut rx) = (new(), new());
+    // CC = 1, no extension.
+    let csrc = hex("810f00010000000a00000001cafebabe0102030405");
+    let sealed = tx.protect_rtp(&csrc).unwrap();
+    assert_eq!(sealed[0], 0x91, "X bit set");
+    assert_eq!(&sealed[16..20], &[0xc0, 0xde, 0, 0]);
+    assert_ne!(&sealed[12..16], &csrc[12..16], "the CSRC is encrypted");
+    let opened = rx.unprotect_rtp(&sealed).unwrap();
+    assert_eq!(&opened[16..20], &[0xbe, 0xde, 0, 0]);
+    assert_eq!(&opened[12..16], &csrc[12..16]);
+    assert_eq!(&opened[20..], &csrc[16..]);
+    // Neither: as plain SRTP, and accepted.
+    let bare = hex("800f00020000001400000001aabbccdd");
+    let mut plain_tx = Context::new(&[3; 16], &[4; 14], Some(1));
+    let sealed = tx.protect_rtp(&bare).unwrap();
+    assert_eq!(sealed, plain_tx.protect_rtp(&bare).unwrap());
+    assert_eq!(rx.unprotect_rtp(&sealed).unwrap(), bare);
+    // A clear extension from a sender without Cryptex is refused.
+    let ext = hex("900f00030000001e00000001bede000110aa0000ddeeff00");
+    let clear = plain_tx.protect_rtp(&ext).unwrap();
+    assert!(rx.unprotect_rtp(&clear).is_err());
+    // Another extension form cannot be sent with Cryptex.
+    let other = hex("900f00040000002800000001abcd000100000000ddeeff00");
+    assert!(tx.protect_rtp(&other).is_err());
+}

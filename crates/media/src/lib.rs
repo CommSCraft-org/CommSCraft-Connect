@@ -247,7 +247,6 @@ pub struct Audio {
     red_previous: Option<(u32, Vec<u8>)>,
     red_clean_reports: u32,
     encoder: Encoder,
-    decoder: Decoder,
     tx_srtp: Option<srtp::Context>,
     rx_srtp: Option<srtp::Context>,
     /// DTLS-SRTP negotiated, keys not yet there (SR-85): nothing is sent or taken in the clear.
@@ -259,13 +258,15 @@ pub struct Audio {
     remote_ssrc: Option<u32>,
     /// Our estimate of the incoming path, reported in every report (RT-28, RT-29).
     estimator: rate::Estimator,
-    /// Jitter buffer: extended sequence → (timestamp, payload).
-    buffer: BTreeMap<u64, Vec<u8>>,
-    next_play: Option<u64>,
-    /// Frames in a row played without a packet.
-    starved: u32,
-    highest: Option<u64>,
-    last_frame: Vec<i16>,
+    /// The peer's stream: jitter buffer and decoder.
+    jitter: Jitter,
+    /// Further sources of a selective forwarding unit, each with its own SSRC, jitter buffer
+    /// and decoder, mixed into the playout (RFC 7667 §3.7); `None`: one source only (RT-02).
+    sources: Option<Vec<Source>>,
+    /// A forwarding unit's terms (`sdp::Negotiated::sfu`): every frame carries its audio level
+    /// under this extension ID (RFC 6464), and SRTP runs with Cryptex (RFC 9335) both ways, so
+    /// the level is not readable on the path (RFC 6464 §5).
+    audio_level: Option<u8>,
     muted: bool,
     /// False while the call is on hold (ours or the peer's): no RTP is sent, RTCP continues.
     sending: bool,
@@ -299,6 +300,181 @@ pub struct Audio {
     q_rtt: Acc,
     sr_sent: [(u32, u64); 4],
     sr_next: usize,
+}
+
+/// Further sources besides the first on one stream (a selective forwarding unit forwards the
+/// loudest few participants; inference: eight leave room for turns of speakers).
+pub const MAX_SOURCES: usize = 8;
+/// The level up to which a frame counts as voice activity (−dBov; inference).
+pub const VAD_DBOV: u8 = 50;
+/// A source silent for this many frames (10 s) gives its place to a new one.
+pub const SOURCE_IDLE_FRAMES: u32 = 500;
+
+/// A jitter buffer with its decoder: the peer's stream, or one further source.
+struct Jitter {
+    decoder: Decoder,
+    /// Extended sequence → payload.
+    buffer: BTreeMap<u64, Vec<u8>>,
+    next_play: Option<u64>,
+    /// Frames in a row played without a packet.
+    starved: u32,
+    highest: Option<u64>,
+    last_frame: Vec<i16>,
+}
+
+/// What became of a packet given to the jitter buffer.
+struct Stored {
+    kept: bool,
+    recovered: u32,
+}
+
+impl Jitter {
+    fn new(decoder: Decoder) -> Self {
+        Jitter {
+            decoder,
+            buffer: BTreeMap::new(),
+            next_play: None,
+            starved: 0,
+            highest: None,
+            last_frame: Vec::new(),
+        }
+    }
+
+    /// Extends a 16-bit sequence number relative to the highest seen.
+    fn extend(&mut self, seq: u16) -> u64 {
+        let ext = match self.highest {
+            None => u64::from(seq) + (1 << 16),
+            Some(h) => {
+                let base = h & !0xffff;
+                let candidates = [base.wrapping_sub(1 << 16), base, base + (1 << 16)];
+                candidates
+                    .iter()
+                    .map(|b| b + u64::from(seq))
+                    .min_by_key(|c| c.abs_diff(h))
+                    .unwrap_or(h)
+            }
+        };
+        if self.highest.is_none_or(|h| ext > h) {
+            self.highest = Some(ext);
+        }
+        ext
+    }
+
+    /// Stores a frame and the redundant older frames that came with it (distance in frames).
+    fn insert(&mut self, seq: u16, primary: Vec<u8>, redundant: Vec<(u64, Vec<u8>)>) -> Stored {
+        let ext = self.extend(seq);
+        let mut recovered = 0;
+        // A frame lost earlier and still to be played comes from the redundant block.
+        for (distance, data) in redundant {
+            let Some(at) = ext.checked_sub(distance) else {
+                continue;
+            };
+            let playable = self.next_play.is_none_or(|n| at >= n);
+            if playable && !self.buffer.contains_key(&at) && self.buffer.len() < MAX_BUFFERED {
+                self.buffer.insert(at, data);
+                recovered += 1;
+            }
+        }
+        let window_ok = match self.next_play {
+            Some(n) => ext >= n && ext < n + MAX_BUFFERED as u64,
+            None => true,
+        };
+        if !window_ok || self.buffer.len() >= MAX_BUFFERED {
+            return Stored {
+                kept: false,
+                recovered,
+            };
+        }
+        self.buffer.insert(ext, primary);
+        Stored {
+            kept: true,
+            recovered,
+        }
+    }
+
+    /// One frame of `n` samples. Silence until the buffer holds the target delay; a missing
+    /// packet is concealed by the previous frame at half level.
+    fn play(&mut self, n: usize, stats: &mut Stats) -> Vec<i16> {
+        let start = match self.next_play {
+            Some(s) => s,
+            None => {
+                let (Some(&first), true) = (
+                    self.buffer.keys().next(),
+                    self.buffer.len() >= JITTER_FRAMES as usize,
+                ) else {
+                    return vec![0; n];
+                };
+                self.next_play = Some(first);
+                first
+            }
+        };
+        self.next_play = Some(start + 1);
+        stats.played += 1;
+        let mut out = Vec::with_capacity(n);
+        match self.buffer.remove(&start) {
+            Some(payload) => {
+                self.starved = 0;
+                let ok = match &mut self.decoder {
+                    Decoder::G722(d) => {
+                        d.decode(&payload, &mut out);
+                        true
+                    }
+                    Decoder::G711(l) => {
+                        l.decode(&payload, &mut out);
+                        true
+                    }
+                    Decoder::External(c) => c.decode(&payload, &mut out),
+                };
+                if ok {
+                    out.resize(n, 0);
+                    self.last_frame.clone_from(&out);
+                } else {
+                    // Undecodable: concealed like a lost frame.
+                    stats.concealed += 1;
+                    out = self.last_frame.iter().map(|s| s / 2).collect();
+                    out.resize(n, 0);
+                    self.last_frame.clone_from(&out);
+                }
+            }
+            None => {
+                stats.concealed += 1;
+                out = self.last_frame.iter().map(|s| s / 2).collect();
+                out.resize(n, 0);
+                self.last_frame.clone_from(&out);
+                self.starved = self.starved.saturating_add(1);
+                if self.starved >= RESYNC_FRAMES && self.buffer.is_empty() {
+                    // Start over: the next packets set the playout position again.
+                    self.next_play = None;
+                    self.starved = 0;
+                }
+            }
+        }
+        // Drop anything that can no longer be played.
+        self.buffer.retain(|k, _| *k > start);
+        out
+    }
+}
+
+/// A further source of a forwarding unit.
+struct Source {
+    ssrc: u32,
+    receiver: rtp::Receiver,
+    jitter: Jitter,
+    /// Frames played since its last packet.
+    idle: u32,
+}
+
+/// A decoder for a further source.
+fn new_decoder(codec: sdp::Codec, device_rate: u32) -> Result<Decoder, Error> {
+    Ok(match codec {
+        sdp::Codec::G722 => Decoder::G722(Box::new(g722::Decoder::new())),
+        sdp::Codec::Pcmu => Decoder::G711(g711::Law::Ulaw),
+        sdp::Codec::Pcma => Decoder::G711(g711::Law::Alaw),
+        sdp::Codec::Opus => {
+            let p = OPUS.get().ok_or(Error::Codec)?;
+            Decoder::External((p.new)(device_rate).map_err(|_| Error::Codec)?)
+        }
+    })
 }
 
 impl std::fmt::Debug for Audio {
@@ -347,10 +523,15 @@ impl Audio {
         }
         // Both sides encrypt or neither (the SDP layer enforces the policy).
         let (tx_srtp, rx_srtp) = match (our_key, negotiated.remote_key.as_ref()) {
-            (Some(o), Some(r)) => (
-                Some(srtp::Context::new(&o.key, &o.salt, o.mki)),
-                Some(srtp::Context::new(&r.key, &r.salt, r.mki)),
-            ),
+            (Some(o), Some(r)) => {
+                let mut tx = srtp::Context::new(&o.key, &o.salt, o.mki);
+                let mut rx = srtp::Context::new(&r.key, &r.salt, r.mki);
+                if negotiated.sfu.is_some() {
+                    tx.set_cryptex();
+                    rx.set_cryptex();
+                }
+                (Some(tx), Some(rx))
+            }
             _ => (None, None),
         };
         Ok(Audio {
@@ -364,7 +545,9 @@ impl Audio {
             red_previous: None,
             red_clean_reports: 0,
             encoder,
-            decoder,
+            jitter: Jitter::new(decoder),
+            sources: None,
+            audio_level: negotiated.sfu,
             tx_srtp,
             rx_srtp,
             awaiting_keys: negotiated.dtls.is_some(),
@@ -373,11 +556,6 @@ impl Audio {
             receiver: rtp::Receiver::default(),
             remote_ssrc: None,
             estimator: rate::Estimator::new(AUDIO_CAPACITY_BPS),
-            buffer: BTreeMap::new(),
-            next_play: None,
-            starved: 0,
-            highest: None,
-            last_frame: Vec::new(),
             muted: false,
             sending: true,
             early: false,
@@ -522,7 +700,11 @@ impl Audio {
     }
 
     /// The SRTP contexts from the DTLS handshake (SR-85): from now on media flows.
-    pub fn set_srtp(&mut self, tx: srtp::Context, rx: srtp::Context) {
+    pub fn set_srtp(&mut self, mut tx: srtp::Context, mut rx: srtp::Context) {
+        if self.audio_level.is_some() {
+            tx.set_cryptex();
+            rx.set_cryptex();
+        }
         self.tx_srtp = Some(tx);
         self.rx_srtp = Some(rx);
         self.awaiting_keys = false;
@@ -589,6 +771,16 @@ impl Audio {
             }
             None => self.sender.packet(self.pt, false, &payload, ticks).ok()?,
         };
+        // RFC 6464 §3: the level of what was coded, voice activity from the level (inference:
+        // above −50 dBov).
+        let p = match self.audio_level {
+            Some(id) => {
+                let level = rtp::level_dbov(input);
+                let vad = level <= VAD_DBOV;
+                rtp::add_extension(&p, id, &[(u8::from(vad) << 7) | level]).ok()?
+            }
+            None => p,
+        };
         self.stats.sent += 1;
         self.protect(p)
     }
@@ -648,11 +840,12 @@ impl Audio {
             return None;
         };
         let h = parsed.header;
-        // The first authenticated SSRC is the peer; others are dropped (RT-02).
+        // The first authenticated SSRC is the peer; others are dropped (RT-02) – except the
+        // further sources of a selective forwarding unit, when allowed.
         match self.remote_ssrc {
             None => self.remote_ssrc = Some(h.ssrc),
             Some(s) if s != h.ssrc => {
-                self.stats.dropped += 1;
+                self.on_source_rtp(&h, parsed.payload, arrival_ticks);
                 return None;
             }
             _ => {}
@@ -709,110 +902,102 @@ impl Audio {
             self.stats.dropped += 1;
             return None;
         };
-        let ext = self.extend(h.sequence);
-        // A frame lost earlier and still to be played comes from the redundant block.
-        for (distance, data) in redundant {
-            let Some(at) = ext.checked_sub(distance) else {
-                continue;
-            };
-            let playable = self.next_play.is_none_or(|n| at >= n);
-            if playable && !self.buffer.contains_key(&at) && self.buffer.len() < MAX_BUFFERED {
-                self.buffer.insert(at, data);
-                self.stats.recovered += 1;
-            }
-        }
-        let window_ok = match self.next_play {
-            Some(n) => ext >= n && ext < n + MAX_BUFFERED as u64,
-            None => true,
-        };
-        if !window_ok || self.buffer.len() >= MAX_BUFFERED {
+        let stored = self.jitter.insert(h.sequence, primary, redundant);
+        self.stats.recovered += u64::from(stored.recovered);
+        if !stored.kept {
             self.stats.dropped += 1;
-            return None;
         }
-        self.buffer.insert(ext, primary);
         None
     }
 
-    /// Extends a 16-bit sequence number relative to the highest seen.
-    fn extend(&mut self, seq: u16) -> u64 {
-        let ext = match self.highest {
-            None => u64::from(seq) + (1 << 16),
-            Some(h) => {
-                let base = h & !0xffff;
-                let candidates = [base.wrapping_sub(1 << 16), base, base + (1 << 16)];
-                candidates
-                    .iter()
-                    .map(|b| b + u64::from(seq))
-                    .min_by_key(|c| c.abs_diff(h))
-                    .unwrap_or(h)
+    /// Allows further sources on this stream (a selective forwarding unit forwards the other
+    /// participants with their own SSRCs, RFC 7667 §3.7): each gets its own jitter buffer and
+    /// decoder, and the playout mixes them. At most [`MAX_SOURCES`] besides the first; a source
+    /// silent for [`SOURCE_IDLE_FRAMES`] frames gives its place up.
+    pub fn allow_sources(&mut self) {
+        if self.sources.is_none() {
+            self.sources = Some(Vec::new());
+        }
+    }
+
+    /// The SSRCs of the further sources (for the roster's `src-id`, RFC 4575 §5.7.1).
+    pub fn source_ssrcs(&self) -> Vec<u32> {
+        self.sources.iter().flatten().map(|s| s.ssrc).collect()
+    }
+
+    fn on_source_rtp(&mut self, h: &rtp::Header, payload: &[u8], arrival_ticks: u32) {
+        // Plain frames of the negotiated codec only (no DTMF or redundancy from a forwarder).
+        if h.payload_type != self.pt {
+            self.stats.dropped += 1;
+            return;
+        }
+        let (codec, rate) = (self.codec, self.device_rate);
+        let Some(sources) = self.sources.as_mut() else {
+            self.stats.dropped += 1;
+            return;
+        };
+        let i = match sources.iter().position(|s| s.ssrc == h.ssrc) {
+            Some(i) => i,
+            None => {
+                // Room for a new source: a free place, or one that has gone silent.
+                if sources.len() >= MAX_SOURCES {
+                    match sources.iter().position(|s| s.idle >= SOURCE_IDLE_FRAMES) {
+                        Some(old) => {
+                            sources.swap_remove(old);
+                        }
+                        None => {
+                            self.stats.dropped += 1;
+                            return;
+                        }
+                    }
+                }
+                let Ok(decoder) = new_decoder(codec, rate) else {
+                    self.stats.dropped += 1;
+                    return;
+                };
+                sources.push(Source {
+                    ssrc: h.ssrc,
+                    receiver: rtp::Receiver::default(),
+                    jitter: Jitter::new(decoder),
+                    idle: 0,
+                });
+                sources.len() - 1
             }
         };
-        if self.highest.is_none_or(|h| ext > h) {
-            self.highest = Some(ext);
+        let Some(src) = sources.get_mut(i) else {
+            return;
+        };
+        if !src.receiver.on_packet(h, arrival_ticks, true) {
+            self.stats.dropped += 1;
+            return;
         }
-        ext
+        self.stats.received += 1;
+        src.idle = 0;
+        if !src
+            .jitter
+            .insert(h.sequence, payload.to_vec(), Vec::new())
+            .kept
+        {
+            self.stats.dropped += 1;
+        }
     }
 
     /// One 20 ms frame for the speaker, called every 20 ms. Silence until the buffer holds the
-    /// target delay; a missing packet is concealed by the previous frame at half level.
+    /// target delay; a missing packet is concealed by the previous frame at half level. Further
+    /// sources (a forwarding unit) are mixed in, each with its own buffer.
     pub fn playout(&mut self) -> Vec<i16> {
         let n = self.frame_samples();
-        let start = match self.next_play {
-            Some(s) => s,
-            None => {
-                let (Some(&first), true) = (
-                    self.buffer.keys().next(),
-                    self.buffer.len() >= JITTER_FRAMES as usize,
-                ) else {
-                    return vec![0; n];
-                };
-                self.next_play = Some(first);
-                first
-            }
-        };
-        self.next_play = Some(start + 1);
-        self.stats.played += 1;
-        let mut out = Vec::with_capacity(n);
-        match self.buffer.remove(&start) {
-            Some(payload) => {
-                self.starved = 0;
-                let ok = match &mut self.decoder {
-                    Decoder::G722(d) => {
-                        d.decode(&payload, &mut out);
-                        true
-                    }
-                    Decoder::G711(l) => {
-                        l.decode(&payload, &mut out);
-                        true
-                    }
-                    Decoder::External(c) => c.decode(&payload, &mut out),
-                };
-                if ok {
-                    out.resize(n, 0);
-                    self.last_frame.clone_from(&out);
-                } else {
-                    // Undecodable: concealed like a lost frame.
-                    self.stats.concealed += 1;
-                    out = self.last_frame.iter().map(|s| s / 2).collect();
-                    out.resize(n, 0);
-                    self.last_frame.clone_from(&out);
-                }
-            }
-            None => {
-                self.stats.concealed += 1;
-                out = self.last_frame.iter().map(|s| s / 2).collect();
-                out.resize(n, 0);
-                self.last_frame.clone_from(&out);
-                self.starved = self.starved.saturating_add(1);
-                if self.starved >= RESYNC_FRAMES && self.buffer.is_empty() {
-                    // Start over: the next packets set the playout position again.
-                    self.next_play = None;
-                    self.starved = 0;
+        let mut out = self.jitter.play(n, &mut self.stats);
+        if let Some(sources) = self.sources.as_mut() {
+            let mut unused = Stats::default();
+            for src in sources.iter_mut() {
+                src.idle = src.idle.saturating_add(1);
+                let frame = src.jitter.play(n, &mut unused);
+                for (o, s) in out.iter_mut().zip(frame) {
+                    *o = o.saturating_add(s);
                 }
             }
         }
-        // Drop anything that can no longer be played.
-        self.buffer.retain(|k, _| *k > start);
         out
     }
 

@@ -10,6 +10,7 @@ fn now_ms() -> u64 {
 fn negotiated_from(other: &CallMedia) -> sdp::Negotiated {
     let d = other.local_description();
     sdp::Negotiated {
+        sfu: None,
         dtls: None,
         codec: sdp::Codec::G722,
         payload_type: 9,
@@ -1665,5 +1666,60 @@ fn loopback_ice_rfc8445() {
         }
         assert!(failures.is_empty(), "{failures:?}");
         assert!(energy > 1e9, "audio arrived (both: {both}): {energy}");
+    }
+}
+
+/// A forwarding unit's terms end to end: both sides take them (the answerer with the offer's
+/// ID), SRTP runs with Cryptex and the audio level travels encrypted; audio arrives. When the
+/// answerer does not take them (a client in a 1:1 call), the offerer stays with one source.
+#[test]
+fn loopback_sfu_terms() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    for both in [true, false] {
+        let t0 = now_ms();
+        let (mut a, _) = CallMedia::prepare(ip, None, t0).unwrap();
+        let (mut b, _) = CallMedia::prepare(ip, None, t0).unwrap();
+        a.allow_sources();
+        if both {
+            b.allow_sources();
+        }
+        let offer = sdp::offer(&a.local_description(), sdp::Encryption::Required);
+        assert!(offer.contains("a=cryptex\r\n"));
+        let (answer, nb) = sdp::answer(
+            offer.as_bytes(),
+            &b.local_description(),
+            b.key().clone(),
+            sdp::Encryption::Required,
+        )
+        .unwrap();
+        let na = sdp::answer_to_offer(answer.as_bytes(), Some(a.key()), sdp::Encryption::Required)
+            .unwrap();
+        assert_eq!(na.sfu.is_some(), both);
+        assert_eq!(nb.sfu.is_some(), both);
+        a.start(&na, true, "a@test", t0).unwrap();
+        b.start(&nb, false, "b@test", t0).unwrap();
+        let frame: Vec<i16> = (0..320)
+            .map(|i| {
+                (8000.0 * (2.0 * std::f64::consts::PI * 1020.0 * f64::from(i) / 16000.0).sin())
+                    as i16
+            })
+            .collect();
+        let deadline = t0 + 15_000;
+        let mut energy = 0f64;
+        while energy < 1e9 && now_ms() < deadline {
+            let now = now_ms();
+            a.send_frame(&frame, now);
+            for e in a.poll(now).into_iter().chain(b.poll(now)) {
+                assert!(!matches!(e, Event::Failed(_)), "{e:?}");
+            }
+            energy += b
+                .playout()
+                .iter()
+                .map(|&s| f64::from(s).powi(2))
+                .sum::<f64>();
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        assert!(energy > 1e9, "audio arrived (both: {both}): {energy}");
+        assert_eq!(b.audio.as_ref().unwrap().stats.dropped, 0);
     }
 }

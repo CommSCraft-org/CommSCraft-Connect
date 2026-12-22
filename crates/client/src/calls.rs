@@ -180,6 +180,11 @@ pub static TURN_RFC8656: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// (MS-ICE2 there).
 pub static ICE_RFC8445: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// A selective forwarding unit for conference audio: set at sign-in when the CommsCraft server
+/// announces `media.sfu`; the offer then carries its terms (Cryptex, audio level), and only an
+/// answer with them takes several sources. Never at a Skype for Business Server.
+pub static SFU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The client's verified TLS configuration for RFC 8656 relays over TLS (SR-86): set at sign-in.
 static RELAY_TLS: std::sync::Mutex<Option<std::sync::Arc<rustls::ClientConfig>>> =
     std::sync::Mutex::new(None);
@@ -258,6 +263,9 @@ fn run(
     }
     if ICE_RFC8445.load(Ordering::Relaxed) {
         media.enable_ice2();
+    }
+    if SFU.load(Ordering::Relaxed) {
+        media.allow_sources();
     }
     media.send_initial(first);
     while !media.gathered(now_ms()) {

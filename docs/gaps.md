@@ -1,6 +1,6 @@
 # Where CommSCraft falls short of the Skype for Business client
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (ICE after RFC 8445 between CommSCraft clients)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (conference audio through a forwarding unit, client side)
 
 The work list, ranked by how much each item blocks the alpha gate in
 [`roadmap.md`](roadmap.md#alpha-gate-core-workflows) (**A** = blocks alpha). Each entry says what is
@@ -85,7 +85,7 @@ refresh tokens in the keyring on request; before the token ends a new connection
 tokens takes the registration over, so running calls go on; the server's address book
 services take the same token; calls between CommSCraft clients keyed with DTLS-SRTP and AES-GCM
 SRTP where the server announces it).
-Missing: application sharing over RDP with DTLS-SRTP (it keeps SDES; video and video-based sharing use DTLS-SRTP); ice-lite peers and IPv6 candidates in `a=candidate` for a conference server (ICE after RFC 8445 itself is there between CommSCraft clients); conferences through a selective forwarding unit with optional
+Missing: application sharing over RDP with DTLS-SRTP (it keeps SDES; video and video-based sharing use DTLS-SRTP); ice-lite peers and IPv6 candidates in `a=candidate` for a conference server (ICE after RFC 8445 itself is there between CommSCraft clients); the forwarding unit in the CommsCraft server (the client side of conference audio is there: Cryptex, audio level, several sources), video through it (simulcast/SVC), optional
 end-to-end encryption (SFrame, MLS); the Windows and macOS ports.
 
 ## Not planned for now

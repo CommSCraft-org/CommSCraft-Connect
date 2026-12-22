@@ -38,6 +38,7 @@ fn local() -> Local {
         ssrtp: false,
         music_on_hold: false,
         dtls: None,
+        sfu: Some(commscraft_sdp::AUDIO_LEVEL_ID),
     }
 }
 

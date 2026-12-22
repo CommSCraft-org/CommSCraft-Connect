@@ -592,3 +592,63 @@ fn red_refuses_hostile_payloads() {
         }
     }
 }
+
+/// RFC 8285 §4.2 one-byte header extensions and the RFC 6464 audio level: built, read back,
+/// the payload unchanged; padding skipped; ID 0 with a length and ID 15 end the walk; another
+/// form or a length beyond the packet give nothing more (hostile input).
+#[test]
+fn one_byte_header_extensions() {
+    let h = Header {
+        marker: false,
+        payload_type: 111,
+        sequence: 7,
+        timestamp: 960,
+        ssrc: 0x1234_5678,
+        csrc: vec![],
+    };
+    let p = build_with_extensions(&h, &[(1, &[0x80 | 42]), (3, &[1, 2, 3])], b"opus").unwrap();
+    assert_eq!(&p[12..14], &[0xBE, 0xDE]);
+    assert_eq!(p.len() % 4, 0);
+    assert_eq!(parse(&p).unwrap().payload, b"opus");
+    assert_eq!(audio_level(&p, 1), Some((true, 42)));
+    assert_eq!(audio_level(&p, 2), None);
+    let want: Vec<(u8, &[u8])> = vec![(1, &[0x80 | 42]), (3, &[1, 2, 3])];
+    assert_eq!(header_extensions(&p), want);
+    // Invalid IDs and lengths are refused when building.
+    assert!(build_with_extensions(&h, &[(15, &[0])], b"").is_err());
+    assert!(build_with_extensions(&h, &[(1, &[])], b"").is_err());
+    assert!(build_with_extensions(&h, &[(1, &[0; 17])], b"").is_err());
+    // Hand-made extensions: padding, then ID 0 with a length ends it.
+    let mut q = build(&h, b"x").unwrap();
+    q[0] |= 0x10;
+    let ext = [0xBE, 0xDE, 0, 2, 0x00, 0x10, 0x05, 0x01, 0x20, 0x07, 0, 0];
+    q.splice(12..12, ext);
+    assert_eq!(header_extensions(&q), vec![(1, &[0x05][..])]);
+    // ID 15 ends it too.
+    q[12 + 4 + 1] = 0xF0;
+    assert_eq!(header_extensions(&q), vec![]);
+    // A two-byte form is not read; a length beyond the packet gives nothing.
+    let mut r = q.clone();
+    r[12] = 0x10;
+    r[13] = 0x00;
+    assert!(header_extensions(&r).is_empty());
+    let mut t = q.clone();
+    t[15] = 200;
+    assert!(header_extensions(&t).is_empty());
+}
+
+/// RFC 6464 §3 levels from samples: silence is 127, a full-scale square wave 0, a sine at
+/// half amplitude about 9 dB below (RMS of a sine: amplitude/√2; −20·log10(0.5/√2) ≈ 9.03).
+#[test]
+fn audio_levels_in_dbov() {
+    assert_eq!(level_dbov(&[]), 127);
+    assert_eq!(level_dbov(&[0; 320]), 127);
+    let square: Vec<i16> = (0..320)
+        .map(|i| if i % 2 == 0 { i16::MAX } else { i16::MIN })
+        .collect();
+    assert_eq!(level_dbov(&square), 0);
+    let sine: Vec<i16> = (0..320)
+        .map(|i| (16384.0 * (2.0 * std::f64::consts::PI * i as f64 / 32.0).sin()) as i16)
+        .collect();
+    assert_eq!(level_dbov(&sine), 9);
+}

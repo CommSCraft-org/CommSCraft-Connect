@@ -312,6 +312,8 @@ pub struct CommsCraftServer {
     pub dtls_srtp: bool,
     /// The server's relay speaks TURN after RFC 8656 (SR-86).
     pub turn_rfc8656: bool,
+    /// The server's conferences forward each participant's audio (a forwarding unit).
+    pub sfu: bool,
 }
 
 impl CommsCraftServer {
@@ -373,11 +375,16 @@ pub fn discover_websocket(
             if turn_rfc8656 {
                 log("well-known: media relay with TURN after RFC 8656");
             }
+            let sfu = d::wellknown::parse_sfu(&resp.body);
+            if sfu {
+                log("well-known: conferences with a selective forwarding unit");
+            }
             Some(CommsCraftServer {
                 target: t,
                 idp,
                 dtls_srtp,
                 turn_rfc8656,
+                sfu,
             })
         }
         Err(e) => {
