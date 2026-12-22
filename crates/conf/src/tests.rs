@@ -1189,3 +1189,25 @@ fn meeting_recording() {
     r.apply(&note(10, ""), FOCUS).unwrap();
     assert!(!r.participants[1].endpoints.iter().any(|e| e.recording));
 }
+
+/// RFC 4575 §5.8.4: a CommsCraft server's forwarding unit names the SSRC of each participant's
+/// audio in `src-id`; a partial update without it keeps it, a value that is no 32-bit number is
+/// ignored.
+#[test]
+fn audio_sources_from_roster() {
+    let focus = "sip:alice@contoso.test;gruu;opaque=app:conf:focus:id:5D3747C";
+    let doc = |state: &str, src: &str| {
+        format!("<conference-info xmlns=\"urn:ietf:params:xml:ns:conference-info\" xmlns:msci=\"{NS_MSCI}\" entity=\"{focus}\" state=\"{state}\" version=\"{}\"><users state=\"{state}\"><user entity=\"sip:bob@contoso.test\" state=\"{state}\"><endpoint entity=\"{{679A}}\" msci:session-type=\"audio-video\"><status>connected</status><media id=\"1\"><type>audio</type><label>main-audio</label>{src}<status>sendrecv</status></media></endpoint></user></users></conference-info>", if state == "full" { 1 } else { 2 })
+    };
+    let mut r = Roster::default();
+    let ssrc = |r: &Roster| r.participants.iter().find_map(Participant::audio_ssrc);
+    r.apply(&doc("full", "<src-id>305419896</src-id>"), focus)
+        .unwrap();
+    assert_eq!(ssrc(&r), Some(0x1234_5678));
+    r.apply(&doc("partial", ""), focus).unwrap();
+    assert_eq!(ssrc(&r), Some(0x1234_5678), "kept by a partial update");
+    let mut bad = Roster::default();
+    bad.apply(&doc("full", "<src-id>x1</src-id>"), focus)
+        .unwrap();
+    assert_eq!(ssrc(&bad), None);
+}

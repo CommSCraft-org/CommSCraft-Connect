@@ -953,6 +953,13 @@ impl DesktopApp {
             UiIntent::ConferenceCommand { key, command } => {
                 session_of(key).map(|session| ToWorker::ConferenceCommand { session, command })
             }
+            UiIntent::ParticipantVolume { key, user, percent } => {
+                session_of(key).map(|session| ToWorker::ParticipantVolume {
+                    session,
+                    user,
+                    percent,
+                })
+            }
             UiIntent::JoinContent { key } => {
                 session_of(key).map(|session| ToWorker::JoinContent { session })
             }

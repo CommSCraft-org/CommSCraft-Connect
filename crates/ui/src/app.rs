@@ -223,6 +223,12 @@ pub enum UiIntent {
         key: ConvKey,
         command: crate::model::ConfCommand,
     },
+    /// The listener's own volume for one participant of the meeting (0–200 percent).
+    ParticipantVolume {
+        key: ConvKey,
+        user: String,
+        percent: u16,
+    },
     RefreshMeetings,
     /// Schedule the own static meeting ("my meeting room").
     CreateStaticMeeting,

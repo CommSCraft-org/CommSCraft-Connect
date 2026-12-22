@@ -1722,6 +1722,24 @@ fn participant_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, p: &Participan
     let t = app.t;
     let user = p.uri.clone();
     let mine = p.uri == app.state.me.uri;
+    // A forwarded participant's volume, for ourselves only (not a Windows client function: a
+    // CommsCraft server's forwarding unit).
+    if let (Some(volume), false) = (p.volume, mine) {
+        let mut v = volume;
+        let r = ui.add(
+            egui::Slider::new(&mut v, 0..=200)
+                .suffix(" %")
+                .text(t.participant_volume),
+        );
+        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+            app.emit(UiIntent::ParticipantVolume {
+                key,
+                user: user.clone(),
+                percent: v,
+            });
+        }
+        ui.separator();
+    }
     if manage {
         let mut cmd = |ui: &mut Ui, label: &str, command: ConfCommand| {
             if ui.button(label).clicked() {

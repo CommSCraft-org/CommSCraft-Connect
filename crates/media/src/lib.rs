@@ -265,6 +265,9 @@ pub struct Audio {
     /// Further sources of a selective forwarding unit, each with its own SSRC, jitter buffer
     /// and decoder, mixed into the playout (RFC 7667 §3.7); `None`: one source only (RT-02).
     sources: Option<Vec<Source>>,
+    /// The listener's volume per source SSRC in percent (0–200; at most [`MAX_VOLUMES`]):
+    /// only for further sources, the peer's own stream stays as it is.
+    volumes: BTreeMap<u32, u16>,
     /// A forwarding unit's terms (`sdp::Negotiated::sfu`): every frame carries its audio level
     /// under this extension ID (RFC 6464), and SRTP runs with Cryptex (RFC 9335) both ways, so
     /// the level is not readable on the path (RFC 6464 §5).
@@ -310,6 +313,8 @@ pub struct Audio {
 /// Further sources besides the first on one stream (a selective forwarding unit forwards the
 /// loudest few participants; inference: eight leave room for turns of speakers).
 pub const MAX_SOURCES: usize = 8;
+/// Sources with a volume of their own (a conference has at most 250 users).
+pub const MAX_VOLUMES: usize = 256;
 /// Packets kept for forwarding between two calls of `take_received` (a frame every 20 ms; the
 /// unit takes them every few ms).
 pub const MAX_KEPT: usize = 16;
@@ -555,6 +560,7 @@ impl Audio {
             encoder,
             jitter: Jitter::new(decoder),
             sources: None,
+            volumes: BTreeMap::new(),
             audio_level: negotiated.sfu,
             kept: None,
             tx_srtp,
@@ -943,6 +949,22 @@ impl Audio {
         }
     }
 
+    /// The listener's volume for one forwarded source (its SSRC, from the roster's `src-id`):
+    /// 0 silences it, 100 is as sent, up to 200. Bounded: beyond [`MAX_VOLUMES`] sources a new
+    /// setting is refused (false); 100 removes the setting.
+    pub fn set_source_volume(&mut self, ssrc: u32, percent: u16) -> bool {
+        let percent = percent.min(200);
+        if percent == 100 {
+            self.volumes.remove(&ssrc);
+            return true;
+        }
+        if !self.volumes.contains_key(&ssrc) && self.volumes.len() >= MAX_VOLUMES {
+            return false;
+        }
+        self.volumes.insert(ssrc, percent);
+        true
+    }
+
     /// A forwarding unit's side of the stream: keep the peer's decrypted packets for
     /// [`Audio::take_received`], to be forwarded to the other participants.
     pub fn keep_received(&mut self) {
@@ -1077,8 +1099,12 @@ impl Audio {
             for src in sources.iter_mut() {
                 src.idle = src.idle.saturating_add(1);
                 let frame = src.jitter.play(n, &mut unused);
+                let pct = i32::from(self.volumes.get(&src.ssrc).copied().unwrap_or(100));
                 for (o, s) in out.iter_mut().zip(frame) {
-                    *o = o.saturating_add(s);
+                    let scaled = (i32::from(s) * pct / 100)
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                        as i16;
+                    *o = o.saturating_add(scaled);
                 }
             }
         }

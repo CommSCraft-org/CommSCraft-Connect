@@ -393,6 +393,9 @@ pub struct Participant {
     pub sharing: bool,
     /// Records the meeting ([MS-CONFBAS] client-recording).
     pub recording: bool,
+    /// The participant's audio comes forwarded (a CommsCraft server's forwarding unit): the
+    /// listener's own volume for it in percent (0–200, 100 as sent); `None` when mixed.
+    pub volume: Option<u16>,
 }
 
 /// Who becomes a presenter on joining a meeting.
@@ -2297,6 +2300,7 @@ impl AppState {
                             video: p.video,
                             sharing: p.sharing,
                             recording: p.recording,
+                            volume: p.volume.map(|v| v.min(200)),
                         })
                         .collect();
                 }
@@ -2751,6 +2755,7 @@ impl AppState {
                         video: false,
                         sharing: false,
                         recording: false,
+                        volume: None,
                     })
                     .collect();
                 if let Some(c) = self.conversation_mut(key) {
