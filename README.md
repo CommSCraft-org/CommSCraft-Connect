@@ -6,7 +6,7 @@ Clean-room, open-source Linux client for Skype for Business Server.
 
 | | |
 |---|---|
-| Version | 1.9.0 |
+| Version | 1.9.1 |
 | Servers | Skype for Business Server 2015, 2019, Subscription Edition; Lync Server 2013 |
 | Platform | Linux, Wayland |
 | Language | Rust |
