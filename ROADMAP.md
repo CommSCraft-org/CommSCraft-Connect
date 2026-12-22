@@ -2,7 +2,7 @@
 
 **Version 1.9.0** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-21 · **Change:** minor (DTLS-SRTP for video, standard TURN over TLS at a CommsCraft server)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (OIDC issuer in the authorization response, RFC 9207)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-22 | OIDC sign-in against mix-up attacks (RFC 9207, RFC 9700 §4.4.2): each authorization request records its issuer and whether the provider promises `iss` in its metadata; a promised `iss` that is missing or names another issuer ends the sign-in, on success and on error answers alike, and the browser sees a failure page. Issuer and endpoints pass the strict `https` URL policy (no IP literal, no user info, no fragment, no query in the issuer). SR-84 extended |
 | 2026-12-21 | DTLS-SRTP for video: where the CommsCraft server announces DTLS-SRTP, video and video-based screen sharing between CommSCraft clients are keyed by their own DTLS handshake on their own path, like audio; nothing flows before the keys. Application sharing over RDP and Skype for Business keep SDES. SR-85 extended |
 | 2026-12-21 | Standard TURN over TLS at a CommsCraft server: where it announces RFC 8656, the relay's TCP port is used with TURN over TLS (RFC 8656 §3.1) instead of the MS-TURN TCP relay, for networks that block UDP. The certificate is checked with the sign-in's trust store against the relay's name; the relayed addresses stay UDP, so the peer side is unchanged. SR-86 extended |
 | 2026-12-21 | Standard TURN at a CommsCraft server (version 1.9.0): where its `/.well-known/commscraft` announces `media.turn_rfc8656`, UDP relays of calls use the RFC 8656 TURN client instead of MS-TURN (channels to the selected peer, permissions, refreshes); Skype for Business and TCP relays keep MS-TURN (SR-86). |

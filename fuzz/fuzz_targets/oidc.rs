@@ -19,13 +19,16 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
         let _ = commscraft_oidc::challenge_error(text);
     }
     let _ = authorize::request_target(rest);
-    if let Ok(m) = metadata::parse(
-        br#"{"issuer":"https://idp.contoso.test","authorization_endpoint":"https://idp.contoso.test/a","token_endpoint":"https://idp.contoso.test/t"}"#,
-        issuer,
-    ) {
+    // Both kinds of provider: one that promises `iss` (RFC 9207) and one that does not.
+    let doc: &[u8] = if sel & 1 == 1 {
+        br#"{"issuer":"https://idp.contoso.test","authorization_endpoint":"https://idp.contoso.test/a","token_endpoint":"https://idp.contoso.test/t","authorization_response_iss_parameter_supported":true}"#
+    } else {
+        br#"{"issuer":"https://idp.contoso.test","authorization_endpoint":"https://idp.contoso.test/a","token_endpoint":"https://idp.contoso.test/t"}"#
+    };
+    if let Ok(m) = metadata::parse(doc, issuer) {
         let p = authorize::start(&m, "c", "openid", 1, "j", Pkce::from_random([sel; 32]), [sel; 16]);
         if let Ok(t) = std::str::from_utf8(rest) {
-            let _ = p.finish(t, issuer);
+            let _ = p.finish(t);
         }
     }
 });
