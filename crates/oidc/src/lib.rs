@@ -23,6 +23,7 @@ pub mod b64;
 pub mod dpop;
 pub mod metadata;
 pub mod pkce;
+mod secret_json;
 pub mod stored;
 pub mod token;
 
@@ -96,12 +97,18 @@ pub fn handshake_headers(
         nonce: None,
     })?;
     Ok([
-        (
-            "authorization",
-            zeroize::Zeroizing::new(format!("DPoP {access_token}")),
-        ),
+        ("authorization", authorization(access_token)),
         ("dpop", zeroize::Zeroizing::new(proof)),
     ])
+}
+
+/// `DPoP <token>` for an `Authorization` header, built in zeroized memory reserved up front
+/// (`format!` may reallocate and leave a copy behind; issue #486).
+pub fn authorization(access_token: &str) -> zeroize::Zeroizing<String> {
+    let mut v = zeroize::Zeroizing::new(String::with_capacity(5 + access_token.len()));
+    v.push_str("DPoP ");
+    v.push_str(access_token);
+    v
 }
 
 /// When to open the next connection with fresh tokens: a fifth of the lifetime before the end,

@@ -192,7 +192,7 @@ impl Session {
             Err(e) => return Err(e),
         };
         // UW-04: the User resource with the token.
-        let user = bearer_get(
+        let mut user = bearer_get(
             tls,
             oauth,
             &token,
@@ -203,7 +203,7 @@ impl Session {
         if user.status != 200 {
             return Err(format!("User resource: HTTP {}", user.status));
         }
-        Ok((token, user.body))
+        Ok((token, user.take_body()))
     }
 
     /// Opens a UCWA application for `aor`.
@@ -550,7 +550,7 @@ impl Session {
                 break;
             }
         }
-        let r = r.ok_or("no photo request")?;
+        let mut r = r.ok_or("no photo request")?;
         match r.status {
             200 => {}
             404 => return Ok(None),
@@ -558,7 +558,7 @@ impl Session {
             s => return Err(format!("photo: HTTP {s}")),
         }
         crate::photos::photo_kind(&r.body).ok_or("the photo is not a JPEG or PNG image")?;
-        Ok(Some(r.body))
+        Ok(Some(r.take_body()))
     }
 }
 

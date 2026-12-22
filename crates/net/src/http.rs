@@ -14,6 +14,7 @@ use std::time::Duration;
 use commscraft_url::HttpsUrl;
 
 use crate::{NetError, TlsClient};
+use zeroize::{Zeroize, Zeroizing};
 
 /// The authorization callback of [`post_with_auth`]: (challenge, server certificate DER) → the
 /// next `Authorization` header value.
@@ -37,13 +38,47 @@ pub struct HttpResponse {
 impl HttpResponse {
     /// The value of a header that must occur at most once.
     pub fn header(&self, name: &str) -> Result<Option<&str>, NetError> {
-        let mut it = self.headers.iter().filter(|(n, _)| n == name);
-        let first = it.next().map(|(_, v)| v.as_str());
-        if it.next().is_some() {
-            return Err(bad("repeated header"));
-        }
-        Ok(first)
+        header_in(&self.headers, name)
     }
+
+    /// Moves the body out (the response is wiped as usual when dropped).
+    pub fn take_body(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.body)
+    }
+}
+
+/// Issue #486: an answer may carry tokens (an identity provider's token endpoint, a UCWA
+/// token), so body and header values are wiped when the response goes.
+impl Drop for HttpResponse {
+    fn drop(&mut self) {
+        self.body.zeroize();
+        for (_, v) in &mut self.headers {
+            v.zeroize();
+        }
+    }
+}
+
+fn header_in<'a>(headers: &'a [(String, String)], name: &str) -> Result<Option<&'a str>, NetError> {
+    let mut it = headers.iter().filter(|(n, _)| n == name);
+    let first = it.next().map(|(_, v)| v.as_str());
+    if it.next().is_some() {
+        return Err(bad("repeated header"));
+    }
+    Ok(first)
+}
+
+/// Appends to a buffer that may hold secrets without leaving copies behind (issue #486): when
+/// it must grow, the octets move to a new allocation and the old one is wiped first – a plain
+/// `Vec` reallocation frees the old memory as it is.
+pub(crate) fn append_wiped(buf: &mut Vec<u8>, more: &[u8]) {
+    let need = buf.len().saturating_add(more.len());
+    if need > buf.capacity() {
+        let mut grown = Vec::with_capacity(need.max(buf.capacity().saturating_mul(2)).max(1024));
+        grown.extend_from_slice(buf);
+        buf.zeroize();
+        *buf = grown;
+    }
+    buf.extend_from_slice(more);
 }
 
 fn bad(what: &str) -> NetError {
@@ -115,14 +150,9 @@ fn frame(data: &[u8], closed: bool, limit: usize) -> Result<Option<HttpResponse>
         }
         headers.push((n.to_ascii_lowercase(), v.trim().to_string()));
     }
-    let resp = HttpResponse {
-        status,
-        headers,
-        body: Vec::new(),
-    };
     let raw_body = data.get(head_end + 4..).unwrap_or_default();
-    let te = resp.header("transfer-encoding")?;
-    let cl = resp.header("content-length")?;
+    let te = header_in(&headers, "transfer-encoding")?;
+    let cl = header_in(&headers, "content-length")?;
     let incomplete = |what| if closed { Err(bad(what)) } else { Ok(None) };
     let body = match (te, cl) {
         (Some(_), Some(_)) => return Err(bad("both Transfer-Encoding and Content-Length")),
@@ -151,7 +181,11 @@ fn frame(data: &[u8], closed: bool, limit: usize) -> Result<Option<HttpResponse>
         (None, None) if closed => raw_body.to_vec(),
         (None, None) => return Ok(None),
     };
-    Ok(Some(HttpResponse { body, ..resp }))
+    Ok(Some(HttpResponse {
+        status,
+        headers,
+        body,
+    }))
 }
 
 /// A Content-Length value: decimal digits only, at most `limit` (the whole response cannot be
@@ -171,7 +205,8 @@ fn content_length(l: &str, limit: usize) -> Result<usize, NetError> {
 /// up to and including the CRLF after the trailer section (trailer fields are read and dropped).
 fn dechunk(all: &[u8], limit: usize) -> Result<Option<(Vec<u8>, usize)>, NetError> {
     let mut data = all;
-    let mut out = Vec::new();
+    // Wiped when an incomplete or broken body is given up (issue #486).
+    let mut out = Zeroizing::new(Vec::new());
     let next_line = |d: &[u8]| -> Result<Option<usize>, NetError> {
         match d.windows(2).position(|w| w == b"\r\n") {
             Some(n) if n > MAX_LINE => Err(bad("line too long")),
@@ -204,7 +239,7 @@ fn dechunk(all: &[u8], limit: usize) -> Result<Option<(Vec<u8>, usize)>, NetErro
                 let field = data.get(..end).unwrap_or_default();
                 data = data.get(end + 2..).ok_or_else(|| bad("trailer"))?;
                 if field.is_empty() {
-                    return Ok(Some((out, all.len() - data.len())));
+                    return Ok(Some((std::mem::take(&mut *out), all.len() - data.len())));
                 }
                 if !field.contains(&b':') || field.iter().any(|&b| b < 0x20 && b != b'\t') {
                     return Err(bad("trailer field"));
@@ -218,7 +253,7 @@ fn dechunk(all: &[u8], limit: usize) -> Result<Option<(Vec<u8>, usize)>, NetErro
         let Some(chunk) = data.get(..size) else {
             return Ok(None);
         };
-        out.extend_from_slice(chunk);
+        append_wiped(&mut out, chunk);
         match data.get(size..size + 2) {
             None if data.len() < size + 2 => return Ok(None),
             Some(b"\r\n") => {}
@@ -288,13 +323,14 @@ fn request(
         .write_all(request.as_bytes())
         .map_err(NetError::Io)?;
     conn.tls.flush().map_err(NetError::Io)?;
-    let mut data = Vec::new();
-    let mut buf = [0u8; 16 * 1024];
+    // Issue #486: the raw answer and the read buffer are wiped when done.
+    let mut data = Zeroizing::new(Vec::new());
+    let mut buf = Zeroizing::new([0u8; 16 * 1024]);
     loop {
-        match conn.read_by(&mut buf, by) {
+        match conn.read_by(&mut *buf, by) {
             Ok(0) => break,
             Ok(n) => {
-                data.extend_from_slice(buf.get(..n).unwrap_or_default());
+                append_wiped(&mut data, buf.get(..n).unwrap_or_default());
                 if data.len() > MAX_RESPONSE {
                     return Err(bad("response too large"));
                 }
@@ -317,8 +353,9 @@ fn read_one(
     limit: usize,
     by: std::time::Instant,
 ) -> Result<HttpResponse, NetError> {
-    let mut data = Vec::new();
-    let mut buf = [0u8; 16 * 1024];
+    // Issue #486: the raw answer and the read buffer are wiped when done.
+    let mut data = Zeroizing::new(Vec::new());
+    let mut buf = Zeroizing::new([0u8; 16 * 1024]);
     let mut progress = Progress::default();
     loop {
         if progress.ready(&data, limit)? {
@@ -326,10 +363,10 @@ fn read_one(
                 return Ok(r);
             }
         }
-        match conn.read_by(&mut buf, by) {
+        match conn.read_by(&mut *buf, by) {
             Ok(0) => return parse_response_within(&data, limit),
             Ok(n) => {
-                data.extend_from_slice(buf.get(..n).unwrap_or_default());
+                append_wiped(&mut data, buf.get(..n).unwrap_or_default());
                 if data.len() > limit {
                     return Err(bad("response too large"));
                 }
@@ -856,5 +893,27 @@ mod tests {
         // A head that never ends is refused.
         let mut p = Progress::default();
         assert!(p.ready(&vec![b'a'; MAX_HEAD + 1], big).is_err());
+    }
+
+    /// Issue #486: a buffer that grows keeps its octets in order (the old allocation is wiped
+    /// before it is freed), and the body can be moved out of a response.
+    #[test]
+    fn wiped_buffers_grow_and_bodies_move() {
+        let mut b = Vec::new();
+        let mut want = Vec::new();
+        for i in 0..5000u32 {
+            let piece = i.to_le_bytes();
+            append_wiped(&mut b, &piece);
+            want.extend_from_slice(&piece);
+        }
+        assert_eq!(b, want);
+        let mut r = parse_response(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+        assert_eq!(r.take_body(), b"ok");
+        assert!(r.body.is_empty());
+        let chunked = parse_response(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n1\r\nc\r\n0\r\n\r\n",
+        )
+        .unwrap();
+        assert_eq!(chunked.body, b"abc");
     }
 }

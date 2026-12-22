@@ -120,6 +120,8 @@ name = "commscraft-oidc"
 version = "1.9.0"
 dependencies = [
  "aws-lc-rs",
+ "commscraft-url",
+ "serde",
  "serde_json",
  "zeroize",
 ]

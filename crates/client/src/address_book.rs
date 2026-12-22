@@ -31,9 +31,9 @@ fn abs_file(
     let full = format!("{}/{name}", base.url.trim_end_matches('/'));
     let url = commscraft_url::parse_https(&full).ok_or("unusable address book URL")?;
     log(&format!("  GET {full}"));
-    let r = get(&url)?;
+    let mut r = get(&url)?;
     match r.status {
-        200 => Ok(Some(r.body)),
+        200 => Ok(Some(r.take_body())),
         404 => Ok(None),
         401 => Err("not authorized (401)".into()),
         s => Err(format!("HTTP {s}")),
