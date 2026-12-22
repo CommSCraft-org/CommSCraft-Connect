@@ -792,6 +792,134 @@ fn kerberos_failure_falls_back_to_ntlm() {
     );
 }
 
+/// A registrar whose policy allows Kerberos only (SR-90).
+fn strict_registrar() -> Registrar<Counter> {
+    let mut cfg = crate::testing::config();
+    cfg.auth = crate::AuthPolicy {
+        sip: crate::Mechanisms::KERBEROS_ONLY,
+        web: crate::Mechanisms::KERBEROS_ONLY,
+    };
+    Registrar::new(cfg, Password::new("Password".into()), Counter(1)).unwrap()
+}
+
+/// SR-90 (issue #488): under a Kerberos-only policy a working Kerberos signs in as before.
+#[test]
+fn kerberos_only_signs_in_with_kerberos() {
+    let mut server = Server::new();
+    server.version = 4;
+    server.key = Some([0; 16]);
+    let mut reg = strict_registrar().with_kerberos(Box::new(FakeKerberos {
+        fail: None,
+        lifetime: Some(36_000),
+    }));
+    let r1 = reg.start(NOW);
+    let events = reg.on_message(&server.challenge_401(&r1), NOW);
+    let Some(Event::Send(r2)) = events.last() else {
+        panic!("{events:?}")
+    };
+    let done = reg.on_message(&kerberos_server(r2, 4, &mut server), NOW);
+    assert!(
+        matches!(done.as_slice(), [Event::Registered(_)]),
+        "{done:?}"
+    );
+}
+
+/// SR-90: under a Kerberos-only policy a failing Kerberos, a server without Kerberos or a
+/// sign-in without Kerberos set up ends the sign-in – no NTLM REGISTER is sent – and says why.
+#[test]
+fn kerberos_only_fails_closed() {
+    let refused = |events: Vec<Event>, why: &str| match events.as_slice() {
+        [Event::Failed(Failure::PolicyRefused(r))] => {
+            assert!(r.contains(why), "{r}");
+            assert!(
+                r.ends_with("the authentication policy allows no NTLM"),
+                "{r}"
+            );
+        }
+        other => panic!("{other:?}"),
+    };
+    let mut server = Server::new();
+    let mut reg = strict_registrar().with_kerberos(Box::new(FakeKerberos {
+        fail: Some("no credentials cache"),
+        lifetime: None,
+    }));
+    let r1 = reg.start(NOW);
+    refused(
+        reg.on_message(&server.handle(&r1), NOW),
+        "no credentials cache",
+    );
+    // The server offers NTLM only.
+    let mut server = Server::new();
+    let mut reg = strict_registrar().with_kerberos(Box::new(FakeKerberos {
+        fail: None,
+        lifetime: None,
+    }));
+    let r1 = reg.start(NOW);
+    let mut ntlm_only = server.handle(&r1);
+    ntlm_only
+        .headers
+        .retain(|h| !(h.name == "WWW-Authenticate" && h.value.starts_with("Kerberos")));
+    refused(
+        reg.on_message(&ntlm_only, NOW),
+        "the server offers no Kerberos",
+    );
+    // No Kerberos provider at all.
+    let mut server = Server::new();
+    let mut reg = strict_registrar();
+    let r1 = reg.start(NOW);
+    refused(
+        reg.on_message(&server.handle(&r1), NOW),
+        "Kerberos is not set up",
+    );
+    // And the web services get no NTLM answer.
+    let mut reg = strict_registrar();
+    assert!(matches!(
+        reg.http_ntlm(b"negotiate", b"challenge", NOW, None),
+        Err(Failure::PolicyRefused(_))
+    ));
+}
+
+/// SR-90: the compatibility policy (the default) keeps the fallback to NTLM, and a policy that
+/// allows NTLM but not Kerberos never asks the Kerberos provider; the web services keep NTLM.
+#[test]
+fn compatibility_policy_keeps_ntlm() {
+    let mut cfg = crate::testing::config();
+    assert_eq!(cfg.auth, crate::AuthPolicy::default());
+    cfg.auth.sip.kerberos = false;
+    let mut server = Server::new();
+    let mut reg = Registrar::new(cfg, Password::new("Password".into()), Counter(1))
+        .unwrap()
+        .with_kerberos(Box::new(FakeKerberos {
+            fail: Some("must not be asked"),
+            lifetime: None,
+        }));
+    let r1 = reg.start(NOW);
+    let events = reg.on_message(&server.handle(&r1), NOW);
+    let Some(Event::Send(r2)) = events.last() else {
+        panic!("{events:?}")
+    };
+    assert!(r2
+        .header_values("Authorization")
+        .next()
+        .unwrap()
+        .starts_with("NTLM "));
+    let r3 = only_send(reg.on_message(&server.handle(r2), NOW));
+    let done = reg.on_message(&server.handle(&r3), NOW);
+    assert!(
+        matches!(done.as_slice(), [Event::Registered(_)]),
+        "{done:?}"
+    );
+    let mut narrowed = crate::AuthPolicy::default();
+    narrowed.web.kerberos = false;
+    assert_eq!(
+        crate::AuthPolicy::default().narrow(narrowed).web,
+        crate::Mechanisms {
+            kerberos: false,
+            ..crate::Mechanisms::ALL
+        }
+    );
+}
+
 /// AE-35: before the ticket ends the client authenticates anew instead of refreshing.
 #[test]
 fn kerberos_context_is_renewed_before_the_ticket_ends() {

@@ -1,0 +1,342 @@
+//! The administrator's authentication policy (issue #488, SR-90): which mechanisms a sign-in
+//! may use, per account and service. One file at a fixed place – not found through an
+//! environment variable, so a user cannot point the client elsewhere – owned by root and
+//! writable by nobody else, in a directory of the same kind:
+//!
+//! ```text
+//! # service  account             mechanisms
+//! sip        *@contoso.test      kerberos
+//! web        *@contoso.test      kerberos
+//! *          alice@contoso.test  kerberos, tls-dsk
+//! ```
+//!
+//! - service: `sip` (the registration), `web` (address book, photos, Exchange, UCWA, the
+//!   certificate and web ticket services) or `*` (both);
+//! - account: `user@domain`, `*@domain` or `*` (case does not matter);
+//! - mechanisms: `kerberos`, `ntlm`, `tls-dsk`, `oauth` (an identity provider token).
+//!
+//! Per service the most specific line wins (an exact account before `*@domain` before `*`, then
+//! a named service before `*`); lines of the same rank allow only what all of them allow. An
+//! account without a line keeps every mechanism (the compatibility behaviour). A file that is
+//! there but unsafe or invalid ends the sign-in: fail closed, never "no policy".
+
+use commscraft_register::{AuthPolicy, Mechanisms};
+use std::path::Path;
+
+/// The policy file.
+pub const SYSTEM_FILE: &str = "/etc/xdg/CommSCraft/auth-policy.conf";
+/// The largest policy read, and the most lines (design: a few lines per domain).
+const MAX_FILE: u64 = 64 * 1024;
+const MAX_LINES: usize = 1000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Service {
+    Sip,
+    Web,
+    Both,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Account {
+    Exact(String),
+    Domain(String),
+    Any,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Rule {
+    service: Service,
+    account: Account,
+    allowed: Mechanisms,
+}
+
+/// The parsed policy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rules(Vec<Rule>);
+
+fn mechanisms(words: &[&str], line: usize) -> Result<Mechanisms, String> {
+    let mut m = Mechanisms::NONE;
+    for w in words
+        .iter()
+        .flat_map(|w| w.split(','))
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+    {
+        match w.to_ascii_lowercase().as_str() {
+            "kerberos" => m.kerberos = true,
+            "ntlm" => m.ntlm = true,
+            "tls-dsk" => m.tls_dsk = true,
+            "oauth" => m.oauth = true,
+            _ => return Err(format!("line {line}: unknown mechanism")),
+        }
+    }
+    if m == Mechanisms::NONE {
+        return Err(format!("line {line}: no mechanism"));
+    }
+    Ok(m)
+}
+
+fn account(word: &str, line: usize) -> Result<Account, String> {
+    let w = word.trim_start_matches("sip:").to_ascii_lowercase();
+    if w == "*" {
+        return Ok(Account::Any);
+    }
+    let bad = || format!("line {line}: account is not user@domain, *@domain or *");
+    let (user, domain) = w.split_once('@').ok_or_else(bad)?;
+    let dns = !domain.is_empty()
+        && domain
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c));
+    if !dns || user.is_empty() || (user.contains('*') && user != "*") || user.contains('@') {
+        return Err(bad());
+    }
+    Ok(if user == "*" {
+        Account::Domain(domain.to_string())
+    } else {
+        Account::Exact(w)
+    })
+}
+
+/// Parses the policy text; any line that is not understood is an error.
+pub fn parse(text: &str) -> Result<Rules, String> {
+    let mut rules = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = i + 1;
+        if line > MAX_LINES {
+            return Err("too many lines".into());
+        }
+        let content = raw.split('#').next().unwrap_or_default().trim();
+        if content.is_empty() {
+            continue;
+        }
+        let words: Vec<&str> = content.split_whitespace().collect();
+        let (Some(service), Some(who), Some(rest)) = (words.first(), words.get(1), words.get(2..))
+        else {
+            return Err(format!(
+                "line {line}: service, account and mechanisms expected"
+            ));
+        };
+        if rest.is_empty() {
+            return Err(format!("line {line}: no mechanism"));
+        }
+        let service = match service.to_ascii_lowercase().as_str() {
+            "sip" => Service::Sip,
+            "web" => Service::Web,
+            "*" => Service::Both,
+            _ => return Err(format!("line {line}: unknown service")),
+        };
+        rules.push(Rule {
+            service,
+            account: account(who, line)?,
+            allowed: mechanisms(rest, line)?,
+        });
+    }
+    Ok(Rules(rules))
+}
+
+impl Rules {
+    /// The mechanisms of one service for `aor`.
+    fn resolve(&self, aor: &str, web: bool) -> Mechanisms {
+        let me = aor.trim_start_matches("sip:").to_ascii_lowercase();
+        let domain = me.rsplit_once('@').map(|(_, d)| d).unwrap_or_default();
+        let rank = |r: &Rule| -> Option<(u8, u8)> {
+            let account = match &r.account {
+                Account::Exact(a) if *a == me => 2,
+                Account::Domain(d) if !domain.is_empty() && d == domain => 1,
+                Account::Any => 0,
+                _ => return None,
+            };
+            let service = match (r.service, web) {
+                (Service::Sip, false) | (Service::Web, true) => 1,
+                (Service::Both, _) => 0,
+                _ => return None,
+            };
+            Some((account, service))
+        };
+        let best = self.0.iter().filter_map(rank).max();
+        let Some(best) = best else {
+            return Mechanisms::ALL;
+        };
+        self.0
+            .iter()
+            .filter(|r| rank(r) == Some(best))
+            .fold(Mechanisms::ALL, |m, r| m.narrow(r.allowed))
+    }
+
+    /// The policy of the account `aor`.
+    pub fn for_account(&self, aor: &str) -> AuthPolicy {
+        AuthPolicy {
+            sip: self.resolve(aor, false),
+            web: self.resolve(aor, true),
+        }
+    }
+}
+
+/// Reads the policy at `path`, which must belong to `owner` (root, 0) and be writable by
+/// nobody else, as must its directory. `Ok(None)` when there is no file.
+pub fn load_from(path: &Path, owner: u32) -> Result<Option<Rules>, String> {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let unsafe_file = |what: &str| format!("the authentication policy {}: {what}", path.display());
+    let dir = path.parent().ok_or_else(|| unsafe_file("no directory"))?;
+    match std::fs::metadata(dir) {
+        Ok(d) => {
+            if d.uid() != owner || d.mode() & 0o022 != 0 {
+                return Err(unsafe_file(
+                    "its directory is not owned by root or is writable by others",
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(unsafe_file(&e.to_string())),
+    }
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(unsafe_file(&e.to_string())),
+    };
+    let meta = file.metadata().map_err(|e| unsafe_file(&e.to_string()))?;
+    if !meta.is_file() {
+        return Err(unsafe_file("not a regular file"));
+    }
+    if meta.uid() != owner || meta.mode() & 0o022 != 0 {
+        return Err(unsafe_file("not owned by root or writable by others"));
+    }
+    if meta.len() > MAX_FILE {
+        return Err(unsafe_file("too large"));
+    }
+    let mut text = String::new();
+    file.take(MAX_FILE + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| unsafe_file(&e.to_string()))?;
+    if text.len() as u64 > MAX_FILE {
+        return Err(unsafe_file("too large"));
+    }
+    parse(&text).map(Some).map_err(|e| unsafe_file(&e))
+}
+
+/// The administrator's policy for `aor` ([`SYSTEM_FILE`]); without the file every mechanism.
+pub fn for_account(aor: &str) -> Result<AuthPolicy, String> {
+    Ok(load_from(Path::new(SYSTEM_FILE), 0)?
+        .map(|r| r.for_account(aor))
+        .unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    const POLICY: &str = "# strict for contoso, Alice may use her certificate too
+sip   *@contoso.test       kerberos
+web   *@Contoso.test       kerberos   # comment
+*     sip:alice@contoso.test  kerberos, tls-dsk
+*     *                    kerberos ntlm tls-dsk oauth
+";
+
+    /// SR-90: the most specific line wins per service; an account without a line keeps all.
+    #[test]
+    fn the_most_specific_line_decides() {
+        let r = parse(POLICY).unwrap();
+        let bob = r.for_account("sip:Bob@contoso.test");
+        assert_eq!(bob.sip, Mechanisms::KERBEROS_ONLY);
+        assert_eq!(bob.web, Mechanisms::KERBEROS_ONLY);
+        let alice = r.for_account("sip:alice@contoso.test");
+        let kt = Mechanisms {
+            kerberos: true,
+            tls_dsk: true,
+            ..Mechanisms::NONE
+        };
+        assert_eq!((alice.sip, alice.web), (kt, kt));
+        assert_eq!(
+            r.for_account("sip:eve@fabrikam.test"),
+            AuthPolicy::default()
+        );
+        // A sub-domain is another domain.
+        assert_eq!(r.for_account("sip:x@eu.contoso.test").sip, Mechanisms::ALL);
+        assert_eq!(
+            parse("").unwrap().for_account("sip:a@b.test"),
+            AuthPolicy::default()
+        );
+        // Lines of the same rank allow only what all of them allow.
+        let two = parse("sip *@c.test kerberos ntlm\nsip *@c.test ntlm tls-dsk\n").unwrap();
+        assert_eq!(
+            two.for_account("sip:a@c.test").sip,
+            Mechanisms {
+                ntlm: true,
+                ..Mechanisms::NONE
+            }
+        );
+    }
+
+    /// SR-90: anything not understood is an error, never an empty policy.
+    #[test]
+    fn invalid_policies_are_refused() {
+        for bad in [
+            "sip *@c.test",
+            "sip *@c.test kerberoz",
+            "smtp *@c.test kerberos",
+            "sip a*@c.test kerberos",
+            "sip c.test kerberos",
+            "sip *@ kerberos",
+            "sip a@b@c.test kerberos",
+            "sip *@c_d.test kerberos",
+            "sip *@c.test ,",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert!(parse(&"# x\n".repeat(MAX_LINES + 1)).is_err());
+    }
+
+    /// SR-90: the file must belong to the owner and be writable by nobody else, as must its
+    /// directory; a link, a directory or an oversized file is refused; no file is no policy.
+    #[test]
+    fn only_a_protected_file_is_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let me = rustix::process::geteuid().as_raw();
+        let base = std::env::temp_dir().join(format!("cc-auth-policy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("CommSCraft");
+        let file = dir.join("auth-policy.conf");
+        assert_eq!(load_from(&file, me), Ok(None), "no directory");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(load_from(&file, me), Ok(None), "no file");
+        std::fs::write(&file, POLICY).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let rules = load_from(&file, me).unwrap().unwrap();
+        assert_eq!(
+            rules.for_account("sip:bob@contoso.test").sip,
+            Mechanisms::KERBEROS_ONLY
+        );
+        // Another owner (as root's file would be for this test user) is refused.
+        assert!(load_from(&file, me.wrapping_add(1)).is_err());
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664)).unwrap();
+        assert!(load_from(&file, me).is_err(), "group-writable file");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(
+            load_from(&file, me).is_err(),
+            "directory writable by others"
+        );
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&file, "sip *@c.test kerberoz\n").unwrap();
+        assert!(load_from(&file, me).is_err(), "invalid content");
+        std::fs::remove_file(&file).unwrap();
+        let elsewhere = base.join("other.conf");
+        std::fs::write(&elsewhere, POLICY).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+        assert!(load_from(&file, me).is_err(), "link");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(load_from(&file, me).is_err(), "directory");
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, "#".repeat(MAX_FILE as usize + 1)).unwrap();
+        assert!(load_from(&file, me).is_err(), "too large");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

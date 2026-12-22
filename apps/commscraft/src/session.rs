@@ -578,6 +578,7 @@ fn final_failure(why: &str) -> bool {
         "NoSupportedChallenge",
         "Ntlm(",
         "Auth(",
+        "PolicyRefused(",
     ]
     .iter()
     .any(|p| why.starts_with(p))
@@ -1687,6 +1688,14 @@ fn run(
     // SR-84: the browser sign-in at the server's identity provider – tokens instead of a password.
     // The token for the server's web services ends with this run.
     let _web_token = commscraft_client::web_token::Guard;
+    // SR-90: the administrator's authentication policy for this account; a policy file that is
+    // there but unsafe or invalid ends the sign-in (fail closed).
+    let auth = commscraft_client::auth_policy::for_account(&aor).map_err(fail)?;
+    if form.browser && !auth.sip.oauth {
+        return Err(fail(
+            "the authentication policy allows no sign-in in the browser".into(),
+        ));
+    }
     let signed_url = if form.browser {
         let no_idp =
             || fail("the server names no identity provider for a sign-in in the browser".into());
@@ -1804,6 +1813,7 @@ fn run(
         subnet: None,
         policy: commscraft_sipae::Policy::default(),
         ntlm_legacy: false,
+        auth,
         transport: if conn.is_websocket() {
             commscraft_register::Transport::Wss
         } else {
@@ -1813,7 +1823,8 @@ fn run(
     // Function 5: the principal (UPN, else the domain field when it is a DNS name, else the SIP
     // domain; see `user_principal`, as in the CLI); the ticket cache is used when it holds a
     // ticket for it, else the password.
-    let kerberos = form.kerberos.then(|| {
+    // A policy without NTLM needs Kerberos: it is used then even if not chosen in the form.
+    let kerberos = (form.kerberos || (!auth.sip.ntlm && auth.sip.kerberos)).then(|| {
         Box::new(commscraft_gssapi::Kerberos::new(
             commscraft_gssapi::Credentials::Password {
                 principal: commscraft_gssapi::user_principal(&user, &form.domain, &user_domain),

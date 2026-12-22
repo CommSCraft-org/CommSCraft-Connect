@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (SR-84: RFC 9207 issuer response, strict URLs, authoritative keyring choice; SR-87 end-to-end network deadlines; SR-84 secret lifetime; SR-88 private files; SR-89 transcript consent)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (SR-84: RFC 9207 issuer response, strict URLs, authoritative keyring choice; SR-87 end-to-end network deadlines; SR-84 secret lifetime; SR-88 private files; SR-89 transcript consent; SR-90 authentication policy)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -111,6 +111,7 @@ kept where and how it is removed).
 | SR-87 | End-to-end network deadlines | A socket timeout bounds one read or write; every operation that spans several of them ends by an absolute monotonic deadline (`net::deadline`, `Instant`): connecting plus the whole TLS handshake and the WebSocket upgrade by the connection timeout; one SIP receive (a message over TLS, or a WebSocket read that keeps getting pings or control frames) by the receive timeout, so the session loop sees the user's commands and sign-out between two receives; each send by the write timeout; the loopback redirect of the browser sign-in by 2 s per connection. Under a deadline each socket call waits at most for what is left of it (the socket timeout is lowered for that call and restored), and past it fails without touching the socket; rustls and tungstenite keep what they read, so a receive cut short goes on where it stopped and no message is lost or split. Message limits (SR-01, the WebSocket message and frame limits) and certificate validation are unchanged; HTTP exchanges and downloads keep their own deadlines (issues #210, #319) | `net`, `client` |
 | SR-88 | Private files through one safe path | The caches of the user (address book files, contact photos and their ETags, photos shown, distribution lists) are opened and replaced only by `client::private_file`, and configuration files (endpoint ID, trusted servers, preferences) are written and their directories made by it – they are read by `setup::read_regular` (no link, bounded; issue #355) without the owner and mode check, since the user may edit them: directories are created 0700, an existing one must be a real directory (no symbolic link) owned by the effective user and is narrowed to 0700; a read opens with `O_NOFOLLOW`, `O_NONBLOCK` and `O_CLOEXEC` and checks the opened file – a regular file, owned by the user, writable by nobody else, within the caller's budget (address book 64 MiB, photo 1 MiB, ETag 1 KiB, group answer 4 MiB) – and never reads past the budget even if the file grows; a write goes to a new 0600 file next to the target (`create_new`, not through a link), is synced and renamed over it, so a reader sees the old or the new content and a link at the target is replaced, not written through. Anything else is a cache miss and the content is fetched again (issue #485; earlier #320, #355, #387, #388) | `client`, app |
 | SR-89 | Transcript consent bound to the request and the person | Every transcript request has its own random tag (8 hex digits, none without system randomness): in a meeting it starts the poll's question, in the chat it is part of the consent – agreeing is "ja TAG"/"yes TAG" and nothing else, so an ordinary "ja", an answer with more words or to an earlier request is no consent, while declining and stopping take the word alone or with the tag. An answer counts only from the sender the server reported (in a meeting a message without one is nobody's; in a two-party conversation the peer). A participant without an identity of one person (`user@host` with a DNS host; not a phone number, an empty or the anonymous entry) can neither agree nor be covered by a poll, so while one is present nothing starts or resumes; poll votes stand for people only for identified participants (issue #481; earlier #380, #381, #383, #386) | `client`, app |
+| SR-90 | Explicit authentication policy (Kerberos only) | The mechanisms a sign-in may use (Kerberos, NTLM, TLS-DSK, identity provider token) are explicit per account and service – the SIP registration and the web services – in `register::AuthPolicy`. An administrator sets them in `/etc/xdg/CommSCraft/auth-policy.conf` (fixed path, not taken from the environment; the file and its directory owned by root and writable by nobody else, a regular file opened without following a link, at most 64 KiB; see [Authentication policy](#authentication-policy-sr-90)); the most specific line per account and service wins, lines of the same rank allow only what all allow, an account without a line keeps all mechanisms (the compatibility behaviour). A file that is there but unsafe or invalid ends the sign-in. A mechanism left out is never tried: without NTLM the sign-in fails when Kerberos cannot complete (`Failure::PolicyRefused` with the reason, no NTLM REGISTER), and `Registrar::http_ntlm` – which makes every NTLM answer to a web service – answers none; without the token the browser sign-in is refused before it starts. `--kerberos-only` narrows the policy, nothing widens it. TLS identity validation and channel binding are unchanged (issue #488) | `register`, `client`, apps |
 | SR-83 | SIP over secure WebSocket only to a CommsCraft server in the SIP domain | `https://<SIP domain>/.well-known/commscraft` (RFC 8615) is read over verified HTTPS only, bounded to 16 KiB and refused unless it is version 1 JSON naming a `wss://` URL with a DNS host name inside the user's SIP domain (no IP literal, no user info, no query); any failure falls back to Autodiscover unchanged, so a Skype for Business deployment is never affected. The WebSocket handshake (RFC 7118 §4.1) needs the `sip` subprotocol in the 101 answer, else the connection is refused; a WebSocket message or frame is at most the SIP message limit and must be exactly one SIP message (§5); keep-alives go as WebSocket Ping, SIP compression (MS-SIPCOMP) is never negotiated over WebSocket; certificate checks are those of SIP over TLS | `discovery`, `net`, `register`, `client` |
 | SR-82 | VP9/AV1 payloads bounded, SfB video unaffected | `video-payload` (no `unsafe`) depacketizes hostile RTP into at most 2 MiB per frame and 4096 packets; leb128 lengths at most 8 octets and below 2^32, every OBU length checked against the packet; a gap, a malformed descriptor or an oversized frame drops the frame and asks for a key frame; nothing reaches the decoder before a key frame. AV1/VP9 are offered only when FFmpeg codes them, before H.264 UC; an SfB answer keeps H.264 UC with its FEC and simulcast unchanged | `video-payload`, `media`, `sdp`, `video-ffmpeg` |
 | SR-80 | No real servers in development | Work happens offline against specification examples and own fixtures; besides the owner's runs, only the owner's isolated lab is used, and nothing about it is published | [`interop-tests.md`](interop-tests.md) |
@@ -144,6 +145,38 @@ Residual copies (documented; this is no guarantee of erasure):
   - serde_json passes an escaped string through its scratch buffer.
 - **Outside the process:** the keyring service (Secret Service or the portal) and the D-Bus transfer to it are outside the process's control.
 - **Not prevented:** memory is not locked (`mlock`), so it can reach swap, and core dumps are not disabled. Use encrypted swap and restrict core dumps on systems with high protection needs.
+
+## Authentication policy (SR-90)
+
+Without a policy CommSCraft keeps its compatibility behaviour: TLS-DSK when it is set up and
+offered, then Kerberos when it is set up and offered, then NTLM, and the web services take
+Kerberos (HTTP Negotiate) where the host accepts it, else NTLM. An administrator who wants
+Kerberos and nothing else writes `/etc/xdg/CommSCraft/auth-policy.conf` (owner root, mode 0644,
+in a directory owned by root that only root may write):
+
+```text
+# service  account            mechanisms
+sip        *@contoso.test     kerberos
+web        *@contoso.test     kerberos
+*          alice@contoso.test kerberos, tls-dsk
+```
+
+- Services: `sip` (registration), `web` (address book, photos, Exchange, UCWA, certificate and
+  web ticket services), `*` (both). Accounts: `user@domain`, `*@domain`, `*`. Mechanisms:
+  `kerberos`, `ntlm`, `tls-dsk`, `oauth`.
+- Effect: a mechanism not listed is never used. When Kerberos is the only one, it is used even if
+  the user did not choose it; when it cannot complete (no ticket and no working password, no KDC,
+  the server does not offer it) the sign-in fails with the reason instead of falling back.
+  A web service that refuses Kerberos then fails too.
+- Migration: a policy without `ntlm` needs working Kerberos for every client of the domain –
+  the SIP service principal, `HTTP/<host>` principals for the web services the users reach, and
+  a KDC the clients find (`KRB5_CONFIG`). Roll it out per domain or per account first; a
+  mistyped file stops every sign-in on that machine rather than silently allowing more.
+- Limits: the policy binds the native packages (deb, rpm, Arch). The Flatpak sandbox does not
+  see the host's `/etc`, so there the file has no effect; a Flatpak user can narrow with
+  `--kerberos-only` on the command line only. Like any client-side policy it binds the installed
+  client, not someone who builds another one – server-side settings stay the enforcement point
+  against such clients.
 
 ## Rules for the next building blocks
 

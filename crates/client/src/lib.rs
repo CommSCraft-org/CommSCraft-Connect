@@ -7,6 +7,7 @@
 //! machines stay in their own crates.
 
 pub mod address_book;
+pub mod auth_policy;
 pub mod backlog;
 pub mod calls;
 pub mod captions;

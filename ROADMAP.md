@@ -2,7 +2,7 @@
 
 **Version 1.9.0** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (OIDC issuer in the authorization response, RFC 9207; authoritative keyring choice; network deadlines; secret lifetime; private files; transcript consent)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (OIDC issuer in the authorization response, RFC 9207; authoritative keyring choice; network deadlines; secret lifetime; private files; transcript consent; authentication policy)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-22 | Explicit authentication policy (SR-90): the mechanisms a sign-in may use are explicit per account and service (registration, web services); an administrator's root-owned `/etc/xdg/CommSCraft/auth-policy.conf` can require Kerberos only, `--kerberos-only` narrows it; when Kerberos cannot complete the sign-in fails with the reason instead of falling back to NTLM, and no NTLM answer goes to a web service; without a policy the compatibility behaviour stays |
 | 2026-12-22 | Transcript consent bound to the request and the person (SR-89): every request carries a random tag and agreeing in the chat is "ja TAG"/"yes TAG", so an ordinary "ja" or an answer to an earlier request is no consent; answers count only from the reported sender; participants without an identity (phone numbers, anonymous or empty entries) keep a transcript from starting or resuming, also against poll counts |
 | 2026-12-22 | Private files through one safe path (SR-88): the address book, photo, ETag and distribution list caches use one module (configuration files are written through it as well) that creates private directories owned by the user, reads only private regular files within a budget (no links, FIFOs or files writable by others) and replaces files atomically, never through a link; anything unexpected is a cache miss |
 | 2026-12-22 | Secret lifetime of the identity provider sign-in (SR-84): token, device and keyring answers are read field by field straight into zeroized memory (an `id_token` is skipped without a copy, a field given twice is refused), the keyring secret is written without plain intermediate copies, HTTP buffers are wiped when they grow and when the exchange ends, and the authorization code and `Authorization` values are built without stray copies; `docs/security.md` lists every secret with its lifetime and the residual copies outside our control |
