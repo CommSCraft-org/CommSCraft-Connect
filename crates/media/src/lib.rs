@@ -142,6 +142,8 @@ pub struct Stats {
     pub recovered: u64,
     /// Packets sent with a redundant block.
     pub sent_redundant: u64,
+    /// Other participants' packets forwarded on this stream (a forwarding unit).
+    pub forwarded: u64,
 }
 
 /// Running average and maximum of a metric.
@@ -267,6 +269,9 @@ pub struct Audio {
     /// under this extension ID (RFC 6464), and SRTP runs with Cryptex (RFC 9335) both ways, so
     /// the level is not readable on the path (RFC 6464 §5).
     audio_level: Option<u8>,
+    /// A forwarding unit's leg: the peer's decrypted packets of the negotiated codec, kept for
+    /// [`Audio::take_received`] (at most [`MAX_KEPT`]).
+    kept: Option<Vec<Vec<u8>>>,
     muted: bool,
     /// False while the call is on hold (ours or the peer's): no RTP is sent, RTCP continues.
     sending: bool,
@@ -305,6 +310,9 @@ pub struct Audio {
 /// Further sources besides the first on one stream (a selective forwarding unit forwards the
 /// loudest few participants; inference: eight leave room for turns of speakers).
 pub const MAX_SOURCES: usize = 8;
+/// Packets kept for forwarding between two calls of `take_received` (a frame every 20 ms; the
+/// unit takes them every few ms).
+pub const MAX_KEPT: usize = 16;
 /// The level up to which a frame counts as voice activity (−dBov; inference).
 pub const VAD_DBOV: u8 = 50;
 /// A source silent for this many frames (10 s) gives its place to a new one.
@@ -548,6 +556,7 @@ impl Audio {
             jitter: Jitter::new(decoder),
             sources: None,
             audio_level: negotiated.sfu,
+            kept: None,
             tx_srtp,
             rx_srtp,
             awaiting_keys: negotiated.dtls.is_some(),
@@ -873,6 +882,13 @@ impl Audio {
             }
             return None;
         }
+        if h.payload_type == self.pt {
+            if let Some(k) = self.kept.as_mut() {
+                if k.len() < MAX_KEPT {
+                    k.push(plain.clone());
+                }
+            }
+        }
         let (primary, redundant) = if Some(h.payload_type) == self.red_pt {
             let Ok(red) = rtp::Red::decode(parsed.payload) else {
                 self.stats.dropped += 1;
@@ -918,6 +934,46 @@ impl Audio {
         if self.sources.is_none() {
             self.sources = Some(Vec::new());
         }
+    }
+
+    /// A forwarding unit's side of the stream: keep the peer's decrypted packets for
+    /// [`Audio::take_received`], to be forwarded to the other participants.
+    pub fn keep_received(&mut self) {
+        if self.kept.is_none() {
+            self.kept = Some(Vec::new());
+        }
+    }
+
+    /// The peer's decrypted packets since the last call (plain RTP with its extension).
+    pub fn take_received(&mut self) -> Vec<Vec<u8>> {
+        self.kept.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// True when the stream runs on a forwarding unit's terms (audio level, Cryptex).
+    pub fn has_audio_level(&self) -> bool {
+        self.audio_level.is_some()
+    }
+
+    /// The audio level of a kept packet (RFC 6464) under this stream's extension ID.
+    pub fn level_of(&self, plain: &[u8]) -> Option<(bool, u8)> {
+        rtp::audio_level(plain, self.audio_level?)
+    }
+
+    /// Another participant's packet (from [`Audio::take_received`] of its leg), protected for
+    /// this stream; its SSRC, sequence and timestamp stay (RFC 7667 §3.7). Only on a forwarding
+    /// unit's terms, while sending, with this stream's payload type and an SSRC other than ours.
+    pub fn forward(&mut self, plain: &[u8]) -> Option<Vec<u8>> {
+        self.audio_level?;
+        if !self.sending || self.early {
+            return None;
+        }
+        let h = rtp::parse(plain).ok()?.header;
+        if h.payload_type != self.pt || h.ssrc == self.sender.ssrc {
+            return None;
+        }
+        let out = self.tx_srtp.as_mut()?.protect_rtp(plain).ok()?;
+        self.stats.forwarded += 1;
+        Some(out)
     }
 
     /// The SSRCs of the further sources (for the roster's `src-id`, RFC 4575 §5.7.1).
