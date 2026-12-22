@@ -53,7 +53,7 @@ impl Stored {
                 .ok_or(Error::Malformed)
         };
         let issuer = s("issuer")?;
-        if !crate::metadata::https_url(issuer) {
+        if !crate::metadata::issuer_url(issuer) {
             return Err(Error::NotHttps);
         }
         let refresh = s("refresh")?;

@@ -18,7 +18,7 @@ use commscraft_discovery::wellknown::IdentityProvider;
 use commscraft_net::TlsClient;
 use commscraft_oidc::{authorize, dpop::DeviceKey, dpop::ProofFor, metadata, token, Error};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -225,7 +225,7 @@ impl Provider {
                 }
                 Err(e) => return Err(format!("loopback: {e}")),
             };
-            match callback(stream, &pending, &self.meta.issuer) {
+            match callback(stream, &pending) {
                 // Another request (a favicon, a stale tab): keep waiting.
                 Ok(None) => {}
                 Ok(Some(c)) => break c,
@@ -324,12 +324,36 @@ const DONE_PAGE: &str =
     "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>CommSCraft</title></head>\
 <body><p>CommSCraft: sign-in finished. You can close this tab.</p></body></html>";
 
+/// The page after a redirect that ends the sign-in with an error (the provider refused, or the
+/// answer named another provider): never "finished".
+const FAILED_PAGE: &str =
+    "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>CommSCraft</title></head>\
+<body><p>CommSCraft: sign-in failed. Close this tab and see CommSCraft.</p></body></html>";
+
+/// Ends the answer without a reset: the rest of the browser's request (its headers) is still
+/// unread, and closing a socket with unread data sends a TCP RST that can make the browser drop
+/// the page (RFC 1122 §4.2.2.13; RFC 9112 §9.6 asks for this half-close). The rest is read and
+/// discarded, at most 64 KiB and 500 ms.
+fn close_gently(s: &mut TcpStream) {
+    let _ = s.flush();
+    let _ = s.shutdown(Shutdown::Write);
+    let _ = s.set_read_timeout(Some(Duration::from_millis(100)));
+    let until = Instant::now() + Duration::from_millis(500);
+    let mut buf = [0u8; 4096];
+    let mut left = 64 * 1024usize;
+    while left > 0 && Instant::now() < until {
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => left = left.saturating_sub(n),
+        }
+    }
+}
+
 /// Reads one request on the loopback listener: `Some(code)` for our redirect, `None` for any
 /// other request (answered 404 or 400), `Err` when the provider refused.
 fn callback(
     mut s: TcpStream,
     pending: &authorize::Pending,
-    issuer: &str,
 ) -> Result<Option<authorize::Code>, Error> {
     let _ = s.set_nonblocking(false);
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
@@ -349,12 +373,13 @@ fn callback(
              Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
+        close_gently(s);
     };
     let Ok(target) = authorize::request_target(&line) else {
         answer(&mut s, "400 Bad Request", "");
         return Ok(None);
     };
-    match pending.finish(&target, issuer) {
+    match pending.finish(&target) {
         Ok(code) => {
             answer(&mut s, "200 OK", DONE_PAGE);
             Ok(Some(code))
@@ -364,7 +389,7 @@ fn callback(
             Ok(None)
         }
         Err(e) => {
-            answer(&mut s, "200 OK", DONE_PAGE);
+            answer(&mut s, "200 OK", FAILED_PAGE);
             Err(e)
         }
     }
@@ -381,6 +406,7 @@ mod tests {
             authorization_endpoint: "https://idp.contoso.test/auth".into(),
             token_endpoint: "https://idp.contoso.test/token".into(),
             device_authorization_endpoint: None,
+            iss_parameter_supported: false,
         };
         let pkce = commscraft_oidc::pkce::Pkce::from_random([7; 32]);
         authorize::start(&meta, "cid", "openid", 1, "jkt", pkce, [1; 16])
@@ -401,7 +427,7 @@ mod tests {
         });
         let (s, _) = l.accept().unwrap();
         let p = pending();
-        let got = callback(s, &p, "https://idp.contoso.test").map(|c| c.map(|c| c.0.to_string()));
+        let got = callback(s, &p).map(|c| c.map(|c| c.0.to_string()));
         (got, browser.join().unwrap())
     }
 
@@ -425,14 +451,16 @@ mod tests {
         assert!(matches!(got, Ok(None)));
         let (got, page) = ask("POST /callback HTTP/1.1\r\n\r\n");
         assert!(matches!(got, Ok(None)) && page.starts_with("HTTP/1.1 400"));
-        let (got, _) = ask(&format!(
+        let (got, page) = ask(&format!(
             "GET /callback?error=access_denied&state={state} HTTP/1.1\r\n\r\n"
         ));
         assert_eq!(got.unwrap_err(), Error::Provider("access_denied".into()));
-        let (got, _) = ask(&format!(
+        assert!(page.contains("sign-in failed") && !page.contains("finished"));
+        let (got, page) = ask(&format!(
             "GET /callback?code=abc&state={state}&iss=https%3A%2F%2Fevil.test HTTP/1.1\r\n\r\n"
         ));
         assert_eq!(got.unwrap_err(), Error::Issuer);
+        assert!(page.contains("sign-in failed") && !page.contains("finished"));
         let (got, _) = ask(&format!(
             "GET /{} HTTP/1.1\r\n\r\n",
             "a".repeat(authorize::MAX_REQUEST_LINE + 10)

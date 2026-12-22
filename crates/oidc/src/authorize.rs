@@ -6,8 +6,15 @@
 //! - PKCE `S256` ([RFC 7636]), a fresh `state` against cross-site request forgery
 //!   (RFC 6749 §10.12; compared exactly), and `dpop_jkt` ([RFC 9449] §10) so the code works only
 //!   with our device key.
-//! - The answer's `iss` ([RFC 9207] §2.4), when present, must be the issuer we asked (mix-up
-//!   attacks); an `error` (RFC 6749 §4.1.2.1) is reported, its text bounded and printable.
+//! - Mix-up attacks ([RFC 9207] §2.4, [RFC 9700] §4.4.2): each request records the issuer it
+//!   goes to and whether that provider promises `iss` (its metadata,
+//!   `authorization_response_iss_parameter_supported`). The answer's `iss` must be exactly that
+//!   issuer (RFC 3986 §6.2.1 simple comparison), on success and on error alike. Where the
+//!   provider promises it, an answer without `iss` is refused; a provider that does not (older
+//!   ones) may leave it out, but an `iss` it sends is still checked. An `error`
+//!   (RFC 6749 §4.1.2.1) is reported only after these checks, its text bounded and printable.
+//!
+//! [RFC 9700]: https://www.rfc-editor.org/rfc/rfc9700
 //!
 //! [RFC 8252]: https://www.rfc-editor.org/rfc/rfc8252
 //! [RFC 7636]: https://www.rfc-editor.org/rfc/rfc7636
@@ -30,6 +37,9 @@ pub struct Pending {
     pub redirect_uri: String,
     state: String,
     pub pkce: Pkce,
+    /// The issuer this request goes to, and whether its answer must name it.
+    issuer: String,
+    iss_required: bool,
 }
 
 /// The loopback redirect URI for a port (RFC 8252 §7.3).
@@ -69,6 +79,8 @@ pub fn start(
         redirect_uri,
         state,
         pkce,
+        issuer: m.issuer.clone(),
+        iss_required: m.iss_parameter_supported,
     }
 }
 
@@ -95,8 +107,13 @@ pub fn request_target(first_line: &[u8]) -> Result<String, Error> {
 }
 
 impl Pending {
+    /// The issuer this request goes to.
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+
     /// Reads the redirect's request target.
-    pub fn finish(&self, target: &str, issuer: &str) -> Result<Code, Error> {
+    pub fn finish(&self, target: &str) -> Result<Code, Error> {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         if path != CALLBACK {
             return Err(Error::Malformed);
@@ -123,10 +140,10 @@ impl Pending {
         if state.as_deref() != Some(self.state.as_str()) {
             return Err(Error::State);
         }
-        if let Some(i) = iss {
-            if i != issuer {
-                return Err(Error::Issuer);
-            }
+        match iss {
+            Some(i) if i != self.issuer => return Err(Error::Issuer),
+            None if self.iss_required => return Err(Error::Issuer),
+            _ => {}
         }
         if let Some(e) = error {
             return Err(Error::Provider(printable(&e)));
@@ -154,11 +171,17 @@ mod tests {
     const ISS: &str = "https://idp.contoso.test/realms/cs";
 
     fn pending() -> Pending {
+        pending_at(false)
+    }
+
+    /// A request to a provider that does (`true`) or does not promise `iss` (RFC 9207 §3).
+    fn pending_at(iss_parameter_supported: bool) -> Pending {
         let m = Metadata {
             issuer: ISS.into(),
             authorization_endpoint: format!("{ISS}/auth"),
             token_endpoint: format!("{ISS}/token"),
             device_authorization_endpoint: None,
+            iss_parameter_supported,
         };
         start(
             &m,
@@ -193,50 +216,106 @@ mod tests {
     fn the_redirect_gives_the_code_only_with_our_state_and_issuer() {
         let p = pending();
         let st = b64::encode(&[7; 16]);
-        let ok = p.finish(&format!("/callback?code=abc%2B1&state={st}&iss=https%3A%2F%2Fidp.contoso.test%2Frealms%2Fcs"), ISS);
+        let ok = p.finish(&format!(
+            "/callback?code=abc%2B1&state={st}&iss=https%3A%2F%2Fidp.contoso.test%2Frealms%2Fcs"
+        ));
         assert_eq!(ok.unwrap().0.as_str(), "abc+1");
         assert!(
-            p.finish(&format!("/callback?code=abc&state={st}"), ISS)
-                .is_ok(),
+            p.finish(&format!("/callback?code=abc&state={st}")).is_ok(),
             "iss optional"
         );
         assert_eq!(
-            p.finish("/callback?code=abc&state=other", ISS).unwrap_err(),
+            p.finish("/callback?code=abc&state=other").unwrap_err(),
             Error::State
         );
+        assert_eq!(p.finish("/callback?code=abc").unwrap_err(), Error::State);
         assert_eq!(
-            p.finish("/callback?code=abc", ISS).unwrap_err(),
-            Error::State
-        );
-        assert_eq!(
-            p.finish(
-                &format!("/callback?code=abc&state={st}&iss=https%3A%2F%2Fevil.test"),
-                ISS
-            )
+            p.finish(&format!(
+                "/callback?code=abc&state={st}&iss=https%3A%2F%2Fevil.test"
+            ))
             .unwrap_err(),
             Error::Issuer
         );
         assert_eq!(
-            p.finish(&format!("/callback?code=a&code=b&state={st}"), ISS)
+            p.finish(&format!("/callback?code=a&code=b&state={st}"))
                 .unwrap_err(),
             Error::Malformed
         );
         assert_eq!(
-            p.finish(
-                &format!("/callback?error=access_denied%0D%0A%3Cx%3E&state={st}"),
-                ISS
-            )
+            p.finish(&format!(
+                "/callback?error=access_denied%0D%0A%3Cx%3E&state={st}"
+            ))
             .unwrap_err(),
             Error::Provider("access_denied<x>".into())
         );
         assert_eq!(
-            p.finish(&format!("/other?code=a&state={st}"), ISS)
-                .unwrap_err(),
+            p.finish(&format!("/other?code=a&state={st}")).unwrap_err(),
             Error::Malformed
         );
         assert_eq!(
-            p.finish(&format!("/callback?state={st}"), ISS).unwrap_err(),
+            p.finish(&format!("/callback?state={st}")).unwrap_err(),
             Error::Malformed
+        );
+    }
+
+    /// RFC 9207 §2.4, RFC 9700 §4.4.2: a provider that promises `iss` must send it, on success
+    /// and on error; the issuer compared is the one recorded with the request.
+    #[test]
+    fn a_provider_that_promises_iss_must_send_it() {
+        let p = pending_at(true);
+        assert_eq!(p.issuer(), ISS);
+        let st = b64::encode(&[7; 16]);
+        let iss = "iss=https%3A%2F%2Fidp.contoso.test%2Frealms%2Fcs";
+        assert_eq!(
+            p.finish(&format!("/callback?code=abc&state={st}&{iss}"))
+                .unwrap()
+                .0
+                .as_str(),
+            "abc"
+        );
+        for bad in [
+            // Missing.
+            format!("/callback?code=abc&state={st}"),
+            // Another provider, a trailing slash, another case, a prefix of ours.
+            format!("/callback?code=abc&state={st}&iss=https%3A%2F%2Fevil.test"),
+            format!("/callback?code=abc&state={st}&{iss}%2F"),
+            format!(
+                "/callback?code=abc&state={st}&iss=https%3A%2F%2FIDP.contoso.test%2Frealms%2Fcs"
+            ),
+            format!("/callback?code=abc&state={st}&iss=https%3A%2F%2Fidp.contoso.test%2Frealms"),
+            format!("/callback?code=abc&state={st}&iss="),
+            // An error answer without iss is not reported as the provider's (mix-up).
+            format!("/callback?error=access_denied&state={st}"),
+        ] {
+            assert_eq!(p.finish(&bad).unwrap_err(), Error::Issuer, "{bad}");
+        }
+        // Twice, even both right: refused.
+        assert_eq!(
+            p.finish(&format!("/callback?code=abc&state={st}&{iss}&{iss}"))
+                .unwrap_err(),
+            Error::Malformed
+        );
+        // An error with the right iss is the provider's.
+        assert_eq!(
+            p.finish(&format!("/callback?error=access_denied&state={st}&{iss}"))
+                .unwrap_err(),
+            Error::Provider("access_denied".into())
+        );
+    }
+
+    /// Older providers (no `authorization_response_iss_parameter_supported`) may leave `iss`
+    /// out, but one they send is still checked, on error too.
+    #[test]
+    fn a_legacy_provider_may_leave_iss_out() {
+        let p = pending_at(false);
+        let st = b64::encode(&[7; 16]);
+        assert!(p.finish(&format!("/callback?code=abc&state={st}")).is_ok());
+        assert_eq!(
+            p.finish(&format!(
+                "/callback?error=access_denied&state={st}&iss=https%3A%2F%2Fevil.test"
+            ))
+            .unwrap_err(),
+            Error::Issuer
         );
     }
 
