@@ -7,6 +7,7 @@
 //! policy; the picture is decoded here, in pure Rust (zune-jpeg, png), only up to
 //! [`MAX_SIDE`] pixels a side, and handed on as a small thumbnail.
 
+use commscraft_client::directory::HttpKerberos;
 use commscraft_client::setup::Trust;
 use commscraft_net::TlsClient;
 use commscraft_provisioning::ServerConfiguration;
@@ -32,8 +33,12 @@ pub enum NtlmAsk {
     /// Kerberos).
     Kerberos {
         host: String,
+        /// The server certificate of the connection the token is for (channel binding).
+        cert: Option<Vec<u8>>,
         reply: Sender<Option<Result<Vec<u8>, String>>>,
     },
+    /// Whether the sign-in uses Kerberos for the web services (else no Kerberos is tried).
+    UsesKerberos { reply: Sender<bool> },
     /// The body of a UCWA password grant (UW-12) for the token service on `host`, in a wiped
     /// buffer; only after the user agreed (issue #350).
     PasswordGrant {
@@ -368,11 +373,16 @@ fn run(
                 .map_err(|_| "signed out".to_string())?;
             answer.recv().map_err(|_| "signed out".to_string())?
         };
-        let mut kerberos = |host: &str| {
+        let uses_kerberos = {
+            let (reply, answer) = mpsc::channel();
+            ntlm_tx.send(NtlmAsk::UsesKerberos { reply }).is_ok() && answer.recv() == Ok(true)
+        };
+        let mut kerberos = |host: &str, cert: Option<&[u8]>| {
             let (reply, answer) = mpsc::channel();
             ntlm_tx
                 .send(NtlmAsk::Kerberos {
                     host: host.to_string(),
+                    cert: cert.map(<[u8]>::to_vec),
                     reply,
                 })
                 .ok()?;
@@ -474,7 +484,7 @@ fn run(
                     &email,
                     &ua,
                     &mut ntlm,
-                    Some(&mut kerberos),
+                    uses_kerberos.then_some(&mut kerberos as &mut HttpKerberos<'_>),
                     &mut log,
                 );
                 let found = match found {
@@ -512,7 +522,7 @@ fn run(
                                 std::time::Duration::from_secs(60),
                                 commscraft_client::address_book::ADDRESS_BOOK_MAX,
                                 &mut ntlm,
-                                Some(&mut kerberos),
+                                uses_kerberos.then_some(&mut kerberos as &mut HttpKerberos<'_>),
                             )
                         };
                         commscraft_client::address_book::fetch(
@@ -723,7 +733,7 @@ fn run(
                 &ua,
                 &mut settings,
                 &mut ntlm,
-                Some(&mut kerberos),
+                uses_kerberos.then_some(&mut kerberos as &mut HttpKerberos<'_>),
                 &mut log,
             );
             if had_exchange && matches!(settings, Some(None)) && hint.is_some() {

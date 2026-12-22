@@ -1123,14 +1123,29 @@ fn run(a: Args) -> Result<(), String> {
                 let dir = tls_dsk_dir
                     .as_deref()
                     .ok_or("no place for the certificate")?;
-                let kerberos = commscraft_client::tlsdsk::service_host(&sts_uri)
-                    .and_then(|h| reg.http_kerberos(&h));
+                // NTLM and Kerberos both take the registrar in turn; Kerberos only for a sign-in
+                // that uses it.
+                let uses_kerberos = reg.uses_http_kerberos();
+                let cell = std::cell::RefCell::new(&mut reg);
                 let mut ntlm = |negotiate: &[u8], challenge: &[u8], cert: Option<&[u8]>| {
-                    reg.http_ntlm(negotiate, challenge, now(), cert)
+                    cell.try_borrow_mut()
+                        .map_err(|_| "credentials busy".to_string())?
+                        .http_ntlm(negotiate, challenge, now(), cert)
                         .map_err(|e| format!("{e:?}"))
                 };
+                let mut kerberos = |host: &str, cert: Option<&[u8]>| {
+                    cell.try_borrow_mut().ok()?.http_kerberos(host, cert)
+                };
                 provision_certificate(
-                    &tls, &trust, &sts_uri, &a.aor, &epid, dir, &mut ntlm, kerberos, a.verbose,
+                    &tls,
+                    &trust,
+                    &sts_uri,
+                    &a.aor,
+                    &epid,
+                    dir,
+                    &mut ntlm,
+                    uses_kerberos.then_some(&mut kerberos as _),
+                    a.verbose,
                 )?;
                 let m = reg.start(now());
                 s.send(&m)?;
@@ -1287,17 +1302,20 @@ fn with_http_auth<T>(
     engine: &mut commscraft_session::Engine<OsRandom>,
     f: impl FnOnce(
         &mut commscraft_client::directory::HttpNtlm<'_>,
-        &mut commscraft_client::directory::HttpKerberos<'_>,
+        Option<&mut commscraft_client::directory::HttpKerberos<'_>>,
     ) -> T,
 ) -> T {
+    // Kerberos only for a sign-in that uses it (no extra connection otherwise).
+    let uses_kerberos = engine.uses_http_kerberos();
     let cell = std::cell::RefCell::new(engine);
     let mut ntlm = |n: &[u8], c: &[u8], cert: Option<&[u8]>| {
         cell.try_borrow_mut()
             .map_err(|_| "credentials busy".to_string())?
             .http_ntlm(n, c, now(), cert)
     };
-    let mut kerberos = |host: &str| cell.try_borrow_mut().ok()?.http_kerberos(host);
-    f(&mut ntlm, &mut kerberos)
+    let mut kerberos =
+        |host: &str, cert: Option<&[u8]>| cell.try_borrow_mut().ok()?.http_kerberos(host, cert);
+    f(&mut ntlm, uses_kerberos.then_some(&mut kerberos as _))
 }
 
 /// Address book search (MS-DLX SearchAbEntry, OB-44).
@@ -1322,7 +1340,7 @@ fn search(
             query,
             &user_agent(),
             ntlm,
-            Some(kerberos),
+            kerberos,
             &mut log,
         )
     })
@@ -1350,7 +1368,7 @@ fn expand(
             group,
             &user_agent(),
             ntlm,
-            Some(kerberos),
+            kerberos,
             &mut log,
         )
     })
@@ -1453,7 +1471,7 @@ fn auth_get(
             timeout,
             limit,
             ntlm,
-            Some(kerberos),
+            kerberos,
         )
     })
 }
@@ -1500,7 +1518,7 @@ fn fetch_photo(
             &user_agent(),
             &mut settings,
             ntlm,
-            Some(kerberos),
+            kerberos,
             &mut log,
         )
     })
@@ -1528,7 +1546,7 @@ fn provision_certificate(
     epid: &str,
     dir: &std::path::Path,
     ntlm: &mut NtlmAnswer<'_>,
-    kerberos: Option<Result<Vec<u8>, String>>,
+    kerberos: Option<&mut commscraft_client::directory::HttpKerberos<'_>>,
     verbose: bool,
 ) -> Result<(), String> {
     let mut log = |l: &str| {
@@ -1819,14 +1837,11 @@ fn interactive(
                             tls_dsk_dir(engine.aor()).ok_or("no place for the certificate")?;
                         let aor = engine.aor().to_string();
                         let epid = engine.epid().to_string();
-                        let kerberos = commscraft_client::tlsdsk::service_host(&sts_uri)
-                            .and_then(|h| engine.http_kerberos(&h));
-                        let mut ntlm = |negotiate: &[u8], challenge: &[u8], cert: Option<&[u8]>| {
-                            engine.http_ntlm(negotiate, challenge, now(), cert)
-                        };
-                        provision_certificate(
-                            tls, trust, &sts_uri, &aor, &epid, &dir, &mut ntlm, kerberos, verbose,
-                        )?;
+                        with_http_auth(&mut engine, |ntlm, kerberos| {
+                            provision_certificate(
+                                tls, trust, &sts_uri, &aor, &epid, &dir, ntlm, kerberos, verbose,
+                            )
+                        })?;
                         deferred.extend(engine.start(now()));
                     }
                     E::Provisioned(c) => {

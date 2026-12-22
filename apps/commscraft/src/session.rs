@@ -2089,8 +2089,11 @@ fn run(
                             .http_ntlm(&negotiate, &challenge, now(), cert.as_deref());
                         let _ = reply.send(r);
                     }
-                    crate::photos::NtlmAsk::Kerberos { host, reply } => {
-                        let _ = reply.send(s.engine.http_kerberos(&host));
+                    crate::photos::NtlmAsk::Kerberos { host, cert, reply } => {
+                        let _ = reply.send(s.engine.http_kerberos(&host, cert.as_deref()));
+                    }
+                    crate::photos::NtlmAsk::UsesKerberos { reply } => {
+                        let _ = reply.send(s.engine.uses_http_kerberos());
                     }
                     // UW-12: the password grant's body, built where the password is kept – only
                     // for a token service the user agreed to (issue #350); else the user is asked.
@@ -4841,7 +4844,9 @@ impl Session {
             }
         }
         let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
-        // NTLM and Kerberos both take the engine, in turn.
+        // NTLM and Kerberos both take the engine, in turn; Kerberos only for a sign-in that
+        // uses it.
+        let uses_kerberos = self.engine.uses_http_kerberos();
         let engine = std::cell::RefCell::new(&mut self.engine);
         let mut ntlm = |n: &[u8], c: &[u8], cert: Option<&[u8]>| {
             engine
@@ -4849,7 +4854,9 @@ impl Session {
                 .map_err(|_| "credentials busy".to_string())?
                 .http_ntlm(n, c, now(), cert)
         };
-        let mut kerberos = |host: &str| engine.try_borrow_mut().ok()?.http_kerberos(host);
+        let mut kerberos = |host: &str, cert: Option<&[u8]>| {
+            engine.try_borrow_mut().ok()?.http_kerberos(host, cert)
+        };
         let mut log = |l: &str| {
             if verbose() {
                 eprintln!("{l}");
@@ -4862,7 +4869,8 @@ impl Session {
             text,
             &ua,
             &mut ntlm,
-            Some(&mut kerberos),
+            uses_kerberos
+                .then_some(&mut kerberos as &mut commscraft_client::directory::HttpKerberos<'_>),
             &mut log,
         ) {
             Ok(found) => {
@@ -5256,11 +5264,17 @@ impl Session {
                 let aor = self.engine.aor().to_string();
                 let epid = self.engine.epid().to_string();
                 let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
-                let kerberos = commscraft_client::tlsdsk::service_host(&sts_uri)
-                    .and_then(|h| self.engine.http_kerberos(&h));
-                let engine = &mut self.engine;
-                let mut ntlm =
-                    |n: &[u8], c: &[u8], cert: Option<&[u8]>| engine.http_ntlm(n, c, now(), cert);
+                let uses_kerberos = self.engine.uses_http_kerberos();
+                let engine = std::cell::RefCell::new(&mut self.engine);
+                let mut ntlm = |n: &[u8], c: &[u8], cert: Option<&[u8]>| {
+                    engine
+                        .try_borrow_mut()
+                        .map_err(|_| "credentials busy".to_string())?
+                        .http_ntlm(n, c, now(), cert)
+                };
+                let mut kerberos = |host: &str, cert: Option<&[u8]>| {
+                    engine.try_borrow_mut().ok()?.http_kerberos(host, cert)
+                };
                 let mut log = |l: &str| {
                     if verbose() {
                         eprintln!("{l}");
@@ -5275,7 +5289,9 @@ impl Session {
                     &dir,
                     &ua,
                     &mut ntlm,
-                    kerberos,
+                    uses_kerberos.then_some(
+                        &mut kerberos as &mut commscraft_client::directory::HttpKerberos<'_>,
+                    ),
                     &mut log,
                 ) {
                     Ok(days) => {

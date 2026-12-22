@@ -656,6 +656,68 @@ impl KerberosProvider for FakeKerberos {
             lifetime: self.lifetime,
         })
     }
+
+    /// The token carries the host and the channel binding it was made with.
+    fn http_token(
+        &mut self,
+        host: &str,
+        channel_binding: Option<&[u8]>,
+    ) -> Result<Vec<u8>, String> {
+        let mut t = format!("HTTP/{host}|").into_bytes();
+        t.extend_from_slice(channel_binding.unwrap_or(b"none"));
+        Ok(t)
+    }
+}
+
+/// The Kerberos token for a web service is bound to the TLS connection it goes over: the
+/// provider gets `tls-server-end-point:` and the hash of that connection's certificate (RFC 5929
+/// §4), as NTLM does; without a certificate, or one RFC 5929 defines no binding for, none. A
+/// sign-in without Kerberos, or a policy without Kerberos for the web services, makes no token.
+#[test]
+fn http_kerberos_is_bound_to_the_connection() {
+    use sha2::Digest;
+    // A synthetic certificate signed with sha256WithRSAEncryption (only the DER shape matters).
+    let der = |tag: u8, body: &[u8]| {
+        let mut v = vec![tag, body.len() as u8];
+        v.extend_from_slice(body);
+        v
+    };
+    let mut alg = der(
+        0x06,
+        &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b],
+    );
+    alg.extend_from_slice(&[5, 0]);
+    let mut body = der(0x30, &der(0x02, &[1]));
+    body.extend(der(0x30, &alg));
+    body.extend(der(0x03, &[0, 1]));
+    let cert = der(0x30, &body);
+
+    let mut reg = registrar().with_kerberos(Box::new(FakeKerberos {
+        fail: None,
+        lifetime: None,
+    }));
+    assert!(reg.uses_http_kerberos());
+    let token = reg
+        .http_kerberos("web.contoso.com", Some(&cert))
+        .unwrap()
+        .unwrap();
+    let mut expect = b"HTTP/web.contoso.com|tls-server-end-point:".to_vec();
+    expect.extend_from_slice(&sha2::Sha256::digest(&cert));
+    assert_eq!(token, expect);
+    // No certificate, or one without a defined binding: no channel binding.
+    let token = reg.http_kerberos("web.contoso.com", None).unwrap().unwrap();
+    assert_eq!(token, b"HTTP/web.contoso.com|none");
+    let token = reg
+        .http_kerberos("web.contoso.com", Some(b"not a certificate"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(token, b"HTTP/web.contoso.com|none");
+    // Without Kerberos nothing is tried.
+    let mut plain = registrar();
+    assert!(!plain.uses_http_kerberos());
+    assert!(plain
+        .http_kerberos("web.contoso.com", Some(&cert))
+        .is_none());
 }
 
 /// The server side of the Kerberos sign-in (MS-SIPAE §4.2/§4.3): checks the AP-REQ and, with
