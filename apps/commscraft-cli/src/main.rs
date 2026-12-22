@@ -108,6 +108,10 @@ im        signs in, opens a 1:1 conversation with --to, sends --text, shows answ
 --kerberos    sign in with Kerberos when the server offers it: the ticket of USER@REALM from the
               ticket cache (kinit), else the password; the realm is the SIP domain in capitals, the
               KDC comes from the system's Kerberos configuration (KRB5_CONFIG). Falls back to NTLM.
+--kerberos-only  Kerberos and nothing else, for the registration and the web services: when
+              Kerberos cannot complete the sign-in fails instead of falling back to NTLM (implies
+              --kerberos). It narrows the administrator's policy in
+              /etc/xdg/CommSCraft/auth-policy.conf, never widens it.
 --tls-dsk     sign in with TLS-DSK when the server offers it: a user certificate from the server's
               certificate provisioning service (asked for once with NTLM, kept in
               ~/.local/share/CommSCraft/tlsdsk/ACCOUNT, key 0600), then a TLS handshake inside the
@@ -147,6 +151,8 @@ struct Args {
     websocket: Option<String>,
     /// Function 5: sign in with Kerberos when the server offers it (else NTLM).
     kerberos: bool,
+    /// SR-90: Kerberos only (narrows the administrator's policy).
+    kerberos_only: bool,
     /// Function 6: sign in with TLS-DSK and a user certificate when the server offers it.
     tls_dsk: bool,
     /// Function 16: publish calendar and out-of-office state from Exchange (interactive).
@@ -213,6 +219,7 @@ fn parse_args() -> Result<Args, String> {
         browser_sign_in: false,
         websocket: None,
         kerberos: false,
+        kerberos_only: false,
         tls_dsk: false,
         calendar: true,
         history: true,
@@ -252,6 +259,10 @@ fn parse_args() -> Result<Args, String> {
             "--websocket" => a.websocket = Some(value()?),
             "--tcp-only" => calls::TCP_ONLY.store(true, std::sync::atomic::Ordering::Relaxed),
             "--kerberos" => a.kerberos = true,
+            "--kerberos-only" => {
+                a.kerberos = true;
+                a.kerberos_only = true;
+            }
             "--tls-dsk" => a.tls_dsk = true,
             "--set-status" => {
                 let v = value()?;
@@ -908,7 +919,23 @@ fn run(a: Args) -> Result<(), String> {
         return Ok(());
     }
     // SR-84: a CommsCraft server with an identity provider – tokens instead of a password.
-    let signed_in = match commscraft.as_ref().and_then(|c| Some((c, c.idp.clone()?))) {
+    // SR-90: the administrator's policy for this account, narrowed by --kerberos-only; a policy
+    // file that is there but unsafe or invalid ends the sign-in.
+    let mut auth = commscraft_client::auth_policy::for_account(&a.aor)?;
+    if a.kerberos_only {
+        auth = auth.narrow(commscraft_register::AuthPolicy {
+            sip: commscraft_register::Mechanisms::KERBEROS_ONLY,
+            web: commscraft_register::Mechanisms::KERBEROS_ONLY,
+        });
+    }
+    if a.browser_sign_in && !auth.sip.oauth {
+        return Err("the authentication policy allows no sign-in in the browser".into());
+    }
+    let signed_in = match commscraft
+        .as_ref()
+        .filter(|_| auth.sip.oauth)
+        .and_then(|c| Some((c, c.idp.clone()?)))
+    {
         Some((server, idp)) => Some((oidc_sign_in(&tls, idp, a.browser_sign_in)?, server.url())),
         None => None,
     };
@@ -992,6 +1019,7 @@ fn run(a: Args) -> Result<(), String> {
         subnet: None,
         policy: Policy::default(),
         ntlm_legacy: a.ntlm_legacy,
+        auth,
         transport: if conn.is_websocket() {
             commscraft_register::Transport::Wss
         } else {
@@ -1001,7 +1029,8 @@ fn run(a: Args) -> Result<(), String> {
     // Function 5: the Kerberos principal (UPN, else the DNS domain given with --domain, else the
     // SIP domain; see `user_principal`); the ticket cache is used when it holds a ticket for it,
     // else the password.
-    let kerberos = a.kerberos.then(|| {
+    // A policy without NTLM needs Kerberos: it is used then even without --kerberos.
+    let kerberos = (a.kerberos || (!auth.sip.ntlm && auth.sip.kerberos)).then(|| {
         Box::new(commscraft_gssapi::Kerberos::new(
             commscraft_gssapi::Credentials::Password {
                 principal: commscraft_gssapi::user_principal(&a.user, &a.domain, &user_domain),

@@ -41,6 +41,7 @@ pub fn config() -> Config {
         subnet: Some("192.0.2.0".into()),
         policy: Policy::default(),
         ntlm_legacy: false,
+        auth: crate::AuthPolicy::default(),
         transport: crate::Transport::Tls,
     }
 }

@@ -165,6 +165,74 @@ impl Transport {
     }
 }
 
+/// The authentication mechanisms one service of a sign-in may use (issue #488, SR-90). An
+/// administrator's policy narrows them per account and service; without one all are allowed
+/// (the compatibility behaviour: TLS-DSK, then Kerberos, then NTLM).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mechanisms {
+    pub kerberos: bool,
+    pub ntlm: bool,
+    pub tls_dsk: bool,
+    /// A token of the server's identity provider (OpenID Connect, SR-84).
+    pub oauth: bool,
+}
+
+impl Mechanisms {
+    pub const ALL: Mechanisms = Mechanisms {
+        kerberos: true,
+        ntlm: true,
+        tls_dsk: true,
+        oauth: true,
+    };
+    pub const NONE: Mechanisms = Mechanisms {
+        kerberos: false,
+        ntlm: false,
+        tls_dsk: false,
+        oauth: false,
+    };
+    pub const KERBEROS_ONLY: Mechanisms = Mechanisms {
+        kerberos: true,
+        ..Mechanisms::NONE
+    };
+
+    /// Only what both allow (a user's choice can narrow an administrator's policy, never widen
+    /// it).
+    pub fn narrow(self, other: Mechanisms) -> Mechanisms {
+        Mechanisms {
+            kerberos: self.kerberos && other.kerberos,
+            ntlm: self.ntlm && other.ntlm,
+            tls_dsk: self.tls_dsk && other.tls_dsk,
+            oauth: self.oauth && other.oauth,
+        }
+    }
+}
+
+/// The mechanisms per service: the SIP registration, and the web services (address book,
+/// photos, Exchange, UCWA, the certificate and web ticket services) over HTTP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthPolicy {
+    pub sip: Mechanisms,
+    pub web: Mechanisms,
+}
+
+impl Default for AuthPolicy {
+    fn default() -> Self {
+        AuthPolicy {
+            sip: Mechanisms::ALL,
+            web: Mechanisms::ALL,
+        }
+    }
+}
+
+impl AuthPolicy {
+    pub fn narrow(self, other: AuthPolicy) -> AuthPolicy {
+        AuthPolicy {
+            sip: self.sip.narrow(other.sip),
+            web: self.web.narrow(other.web),
+        }
+    }
+}
+
 /// Static configuration of one endpoint.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -191,6 +259,9 @@ pub struct Config {
     pub ntlm_legacy: bool,
     /// The transport of the connection (Via and Contact).
     pub transport: Transport,
+    /// The mechanisms allowed for this account (SR-90); a mechanism left out is never used, and
+    /// when no allowed one completes the sign-in fails ([`Failure::PolicyRefused`]).
+    pub auth: AuthPolicy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,6 +295,9 @@ pub enum Failure {
     /// The server's client version policy blocks this client: 403 with `Warning` 310 or 311 from
     /// `lcs.microsoft.com` (RG-50).
     VersionBlocked(u16),
+    /// No mechanism the authentication policy allows could complete (SR-90): the reason, e.g.
+    /// why Kerberos failed. Nothing weaker was tried.
+    PolicyRefused(String),
 }
 
 /// A successful registration (RG-20, RG-21).
@@ -527,7 +601,15 @@ impl<R: Random> Registrar<R> {
     /// A Kerberos token for HTTP Negotiate to the web service on `host`; `None` when the sign-in
     /// does not use Kerberos.
     pub fn http_kerberos(&mut self, host: &str) -> Option<Result<Vec<u8>, String>> {
+        if !self.cfg.auth.web.kerberos {
+            return None;
+        }
         self.kerberos.as_mut().map(|k| k.http_token(host))
+    }
+
+    /// The mechanisms allowed for this sign-in (SR-90).
+    pub fn auth_policy(&self) -> AuthPolicy {
+        self.cfg.auth
     }
 
     /// The `+sip.instance` value derived from the EPID (RE-07).
@@ -567,6 +649,13 @@ impl<R: Random> Registrar<R> {
         now: u64,
         server_certificate: Option<&[u8]>,
     ) -> Result<Vec<u8>, Failure> {
+        // SR-90: every NTLM answer to a web service is made here; a policy without NTLM for the
+        // web services gives none, so no NTLM response leaves the client.
+        if !self.cfg.auth.web.ntlm {
+            return Err(Failure::PolicyRefused(
+                "the authentication policy allows no NTLM for the web services".into(),
+            ));
+        }
         let ch = ntlm::Challenge::parse(challenge).map_err(Failure::Ntlm)?;
         let flags = ntlm::choose_flags_http(ch.flags).map_err(Failure::Ntlm)?;
         let mut client_challenge = [0u8; 8];
@@ -1099,6 +1188,11 @@ impl<R: Random> Registrar<R> {
 
     fn on_first_response(&mut self, msg: &Message, code: u16, now: u64) -> Vec<Event> {
         if self.transport_bound {
+            if !self.cfg.auth.sip.oauth {
+                return self.fail(Failure::PolicyRefused(
+                    "the authentication policy allows no identity provider token".into(),
+                ));
+            }
             return match code {
                 200..=299 => self.registered(msg, now),
                 301 | 302 => self.on_redirect(msg),
@@ -1114,7 +1208,8 @@ impl<R: Random> Registrar<R> {
                         && c.version.is_some_and(|v| v >= self.cfg.policy.min_version)
                 });
                 let mut tls_fallback = self.tls_dsk_failed.take();
-                if self.tls_dsk.is_some() && tls_fallback.is_none() {
+                let allowed = self.cfg.auth.sip;
+                if self.tls_dsk.is_some() && allowed.tls_dsk && tls_fallback.is_none() {
                     match tls_dsk.cloned() {
                         Some(t) => match self.tls_dsk_hello(&t, now) {
                             Ok(events) => return events,
@@ -1128,7 +1223,8 @@ impl<R: Random> Registrar<R> {
                         && c.version.is_some_and(|v| v >= self.cfg.policy.min_version)
                 });
                 let mut fallback = tls_fallback.map(|e| format!("TLS-DSK: {e}"));
-                if let (Some(k), true) = (kerberos.cloned(), self.kerberos.is_some()) {
+                let use_kerberos = self.kerberos.is_some() && allowed.kerberos;
+                if let (Some(k), true) = (kerberos.cloned(), use_kerberos) {
                     match self.kerberos_register(&k, now) {
                         Ok(mut events) => {
                             if let (Some(f), Some(Event::Authentication { fallback, .. })) =
@@ -1145,7 +1241,7 @@ impl<R: Random> Registrar<R> {
                             })
                         }
                     }
-                } else if self.kerberos.is_some() {
+                } else if use_kerberos {
                     fallback = Some(match fallback {
                         Some(f) => format!("{f}; the server offers no Kerberos"),
                         None => "the server offers no Kerberos".into(),
@@ -1159,6 +1255,18 @@ impl<R: Random> Registrar<R> {
                         format!("Kerberos not used ({f})")
                     }
                 });
+                // SR-90: without NTLM in the policy the sign-in ends here, fail closed.
+                if !allowed.ntlm {
+                    let why = match fallback {
+                        Some(f) => f,
+                        None if !allowed.kerberos => "no allowed mechanism".to_string(),
+                        None if self.kerberos.is_none() => "Kerberos is not set up".to_string(),
+                        None => "Kerberos not used".to_string(),
+                    };
+                    return self.fail(Failure::PolicyRefused(format!(
+                        "{why}; the authentication policy allows no NTLM"
+                    )));
+                }
                 let Some(c) = challenges.into_iter().find(|c| c.scheme == Scheme::Ntlm) else {
                     return self.fail(Failure::NoSupportedChallenge);
                 };
