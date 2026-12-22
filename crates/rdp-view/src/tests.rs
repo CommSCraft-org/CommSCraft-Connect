@@ -403,7 +403,7 @@ fn mcu_remotefx_codec_id_rewritten() {
         wire_to_surface(CODEC_MCU_REMOTEFX),
     ]
     .concat();
-    fix_codec_ids(&mut msg);
+    check_and_fix(&mut msg, &mut Surfaces::default()).unwrap();
     let expected = [
         wire_to_surface(CODEC_CAVIDEO),
         solid_fill,
@@ -424,16 +424,16 @@ fn codec_id_walk_bounded() {
         head.extend_from_slice(&bad.to_le_bytes());
         let mut msg = [head, wire_to_surface(CODEC_MCU_REMOTEFX)].concat();
         let before = msg.clone();
-        fix_codec_ids(&mut msg);
+        check_and_fix(&mut msg, &mut Surfaces::default()).unwrap();
         assert_eq!(msg, before, "length {bad}");
     }
     // Too short for a codec ID, truncated header, empty message.
     let mut short = gfx_pdu(CMD_WIRE_TO_SURFACE_1, &[0, 0]);
     let before = short.clone();
-    fix_codec_ids(&mut short);
+    check_and_fix(&mut short, &mut Surfaces::default()).unwrap();
     assert_eq!(short, before);
-    fix_codec_ids(&mut [1, 0, 0]);
-    fix_codec_ids(&mut []);
+    check_and_fix(&mut [1, 0, 0], &mut Surfaces::default()).unwrap();
+    check_and_fix(&mut [], &mut Surfaces::default()).unwrap();
 }
 
 /// The filter in front of the pipeline keeps the pipeline's channel name, and garbage instead
@@ -473,4 +473,248 @@ fn huge_screen_sizes_are_refused() {
     let r = v.on_bytes(&demand);
     assert!(matches!(r, Err(Error::Protocol(_))), "{r:?}");
     assert!(v.image().is_none());
+}
+
+/// One static channel chunk: CHANNEL_PDU_HEADER (`length`, `flags`) and the data.
+fn channel_chunk(length: u32, flags: u32, data: &[u8]) -> Vec<u8> {
+    let mut b = length.to_le_bytes().to_vec();
+    b.extend_from_slice(&flags.to_le_bytes());
+    b.extend_from_slice(data);
+    b
+}
+
+/// A DVC Data First PDU (Cmd 0x02 or 0x06) with a 1-octet channel ID and a `Length` field of
+/// `len_size` octets ([MS-RDPEDYC] §2.2.3.1, p. 23).
+fn data_first(cmd: u8, len_size: u8, total: u64) -> Vec<u8> {
+    let code = match len_size {
+        1 => 0,
+        2 => 1,
+        _ => 2,
+    };
+    let mut b = vec![(cmd << 4) | (code << 2), 7];
+    b.extend_from_slice(&total.to_le_bytes()[..usize::from(len_size)]);
+    b.extend_from_slice(b"data");
+    b
+}
+
+/// SR-91 (issue #489): the lengths a static or dynamic channel message announces are checked
+/// before anything is reassembled; compressed channel data (not offered) is refused; other and
+/// later chunks pass.
+#[test]
+fn channel_lengths_are_checked_before_reassembly() {
+    let first_last = 0x0000_0003;
+    assert!(channel_chunk_ok(&channel_chunk(4, first_last, b"abcd"), false).is_ok());
+    assert!(channel_chunk_ok(&channel_chunk(MAX_CHANNEL_MESSAGE, 1, b"a"), false).is_ok());
+    assert_eq!(
+        channel_chunk_ok(&channel_chunk(MAX_CHANNEL_MESSAGE + 1, 1, b"a"), false),
+        Err(Error::TooLarge)
+    );
+    assert_eq!(
+        channel_chunk_ok(&channel_chunk(u32::MAX, 1, b"a"), true),
+        Err(Error::TooLarge)
+    );
+    // A later chunk carries the same length; the first one was checked.
+    assert!(channel_chunk_ok(&channel_chunk(u32::MAX, 0, b"a"), false).is_ok());
+    assert!(matches!(
+        channel_chunk_ok(&channel_chunk(4, first_last | 0x0020_0000, b"abcd"), false),
+        Err(Error::Protocol(_))
+    ));
+    assert!(matches!(
+        channel_chunk_ok(&[1, 0, 0], false),
+        Err(Error::Protocol(_))
+    ));
+    // Dynamic channel messages: the announced total, in each length field size.
+    for (cmd, size) in [(0x02, 1), (0x02, 2), (0x02, 4), (0x06, 4)] {
+        let max = if size == 1 {
+            255
+        } else if size == 2 {
+            65_535
+        } else {
+            MAX_DVC_MESSAGE
+        };
+        let ok = data_first(cmd, size, max);
+        assert!(
+            channel_chunk_ok(&channel_chunk(ok.len() as u32, first_last, &ok), true).is_ok(),
+            "{cmd} {size}"
+        );
+    }
+    let huge = data_first(0x02, 4, u64::from(u32::MAX));
+    assert_eq!(
+        channel_chunk_ok(&channel_chunk(huge.len() as u32, first_last, &huge), true),
+        Err(Error::TooLarge)
+    );
+    let just_over = data_first(0x06, 4, MAX_DVC_MESSAGE + 1);
+    assert_eq!(
+        channel_chunk_ok(
+            &channel_chunk(just_over.len() as u32, first_last, &just_over),
+            true
+        ),
+        Err(Error::TooLarge)
+    );
+    // The same octets on `encomsp` are no dynamic channel PDU.
+    assert!(channel_chunk_ok(&channel_chunk(huge.len() as u32, first_last, &huge), false).is_ok());
+    // An invalid Len value (3), a cut header; other commands (Data, 0x3) pass.
+    let mut bad = huge.clone();
+    bad[0] |= 0x0c;
+    assert!(matches!(
+        channel_chunk_ok(&channel_chunk(bad.len() as u32, first_last, &bad), true),
+        Err(Error::Protocol(_))
+    ));
+    assert!(matches!(
+        channel_chunk_ok(&channel_chunk(2, first_last, &[0x28, 7]), true),
+        Err(Error::Protocol(_))
+    ));
+    assert!(channel_chunk_ok(&channel_chunk(3, first_last, &[0x30, 7, 1]), true).is_ok());
+    // The header byte as IronRDP writes it: Cmd in the high nibble, Len and cbId below.
+    let pdu = ironrdp_dvc::pdu::DrdynvcDataPdu::DataFirst(ironrdp_dvc::pdu::DataFirstPdu::new(
+        7,
+        u32::MAX,
+        b"x".to_vec(),
+    ));
+    let bytes = ironrdp_core::encode_vec(&pdu).unwrap();
+    assert_eq!(bytes[0] >> 4, 0x02);
+    assert_eq!(
+        channel_chunk_ok(&channel_chunk(bytes.len() as u32, first_last, &bytes), true),
+        Err(Error::TooLarge)
+    );
+}
+
+/// SR-91: through the whole viewer, an oversized dynamic channel message ends the session at
+/// its first chunk; an ordinary multiparty PDU still passes.
+#[test]
+fn an_oversized_channel_message_ends_the_session() {
+    let mut v = active_viewer();
+    let huge = data_first(0x02, 4, u64::from(u32::MAX));
+    let r = v.on_bytes(&indication(DVC, channel_chunk(huge.len() as u32, 3, &huge)));
+    assert_eq!(r, Err(Error::TooLarge));
+    assert!(!v.active());
+    let mut v = active_viewer();
+    let r = v.on_bytes(&indication(
+        ENC,
+        channel_chunk(MAX_CHANNEL_MESSAGE + 1, 1, b"x"),
+    ));
+    assert_eq!(r, Err(Error::TooLarge));
+}
+
+/// RDPGFX_RESET_GRAPHICS_PDU (§2.2.2.14): width, height, no monitors, padded to 340 octets.
+fn reset_graphics(width: u32, height: u32) -> Vec<u8> {
+    let mut body = width.to_le_bytes().to_vec();
+    body.extend_from_slice(&height.to_le_bytes());
+    body.extend_from_slice(&0u32.to_le_bytes());
+    body.resize(332, 0);
+    gfx_pdu(CMD_RESET_GRAPHICS, &body)
+}
+
+/// RDPGFX_CREATE_SURFACE_PDU (§2.2.2.9): surfaceId, width, height, pixelFormat.
+fn create_surface(id: u16, width: u16, height: u16) -> Vec<u8> {
+    let mut body = id.to_le_bytes().to_vec();
+    body.extend_from_slice(&width.to_le_bytes());
+    body.extend_from_slice(&height.to_le_bytes());
+    body.push(0x20);
+    gfx_pdu(CMD_CREATE_SURFACE, &body)
+}
+
+/// SR-91: a reset's output size and every created surface are checked before IronRDP
+/// allocates: within the screen limits, at most [`MAX_SURFACES`] alive and
+/// [`MAX_SURFACE_PIXELS`] together; deleting or a reset frees them.
+#[test]
+fn surfaces_and_resets_are_bounded() {
+    let mut s = Surfaces::default();
+    let ok = |s: &mut Surfaces, m: Vec<u8>| {
+        let mut m = m;
+        check_and_fix(&mut m, s)
+    };
+    // The largest output the format allows would be 4 GiB as RGBA.
+    assert_eq!(
+        ok(&mut s, reset_graphics(32_766, 32_766)),
+        Err(Error::TooLarge)
+    );
+    assert_eq!(ok(&mut s, reset_graphics(1 << 16, 2)), Err(Error::TooLarge));
+    assert_eq!(ok(&mut s, reset_graphics(0, 600)), Err(Error::TooLarge));
+    assert_eq!(ok(&mut s, reset_graphics(3840, 2160)), Ok(()));
+    assert_eq!(
+        ok(&mut s, create_surface(1, 16_384, 16_384)),
+        Err(Error::TooLarge)
+    );
+    assert_eq!(ok(&mut s, create_surface(1, 7680, 2160)), Ok(()));
+    assert_eq!(ok(&mut s, create_surface(2, 7680, 2160)), Ok(()));
+    // A third full one passes the per-surface limit but not the total.
+    assert_eq!(
+        ok(&mut s, create_surface(3, 7680, 2160)),
+        Err(Error::TooLarge)
+    );
+    // Creating an ID again replaces it; deleting frees it.
+    assert_eq!(ok(&mut s, create_surface(2, 7680, 2160)), Ok(()));
+    let mut delete = gfx_pdu(CMD_DELETE_SURFACE, &2u16.to_le_bytes());
+    assert_eq!(check_and_fix(&mut delete, &mut s), Ok(()));
+    assert_eq!(ok(&mut s, create_surface(3, 7680, 2160)), Ok(()));
+    // A reset frees all; then many small ones up to the count.
+    assert_eq!(ok(&mut s, reset_graphics(1920, 1080)), Ok(()));
+    let many: Vec<u8> = (0..MAX_SURFACES as u16)
+        .flat_map(|i| create_surface(i, 64, 64))
+        .collect();
+    assert_eq!(ok(&mut s, many), Ok(()));
+    assert_eq!(
+        ok(&mut s, create_surface(999, 64, 64)),
+        Err(Error::TooLarge)
+    );
+    // Short PDUs are refused, not read past their end.
+    assert!(matches!(
+        ok(&mut s, gfx_pdu(CMD_RESET_GRAPHICS, &[0; 4])),
+        Err(Error::Protocol(_))
+    ));
+    assert!(matches!(
+        ok(&mut s, gfx_pdu(CMD_CREATE_SURFACE, &[0; 3])),
+        Err(Error::Protocol(_))
+    ));
+}
+
+/// SR-91: a multipart graphics message that declares more than [`MAX_GFX_MESSAGE`] is refused
+/// before it is decompressed; a reset beyond the screen limits ends the pipeline's message.
+#[test]
+fn the_graphics_filter_refuses_before_allocating() {
+    let mut f = GfxCodecIds::new(GraphicsPipelineClient::new(Box::new(Gfx), None));
+    assert!(f.start(1).is_ok());
+    let mut multipart = vec![ZGFX_MULTIPART, 1, 0];
+    multipart.extend_from_slice(&u32::MAX.to_le_bytes());
+    multipart.extend_from_slice(&[0; 16]);
+    let Err(e) = f.process(1, &multipart) else {
+        panic!("taken")
+    };
+    assert!(format!("{e:?}").contains("message too large"), "{e:?}");
+    let mut f = GfxCodecIds::new(GraphicsPipelineClient::new(Box::new(Gfx), None));
+    assert!(f.start(1).is_ok());
+    let reset = zgfx::wrap_uncompressed(&reset_graphics(32_766, 32_766));
+    let Err(e) = f.process(1, &reset) else {
+        panic!("taken")
+    };
+    assert!(
+        format!("{e:?}").contains("surface or output too large"),
+        "{e:?}"
+    );
+}
+
+/// SR-91: the fuzzing entry survives pseudo-random input (a short offline run of what the fuzz
+/// target `rdp_graphics` does; seeded, so a failure repeats).
+#[test]
+fn the_fuzzing_entry_survives_random_input() {
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    for round in 0..2000 {
+        let len = (next() % 4096) as usize;
+        let mut data: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+        // Now and then a plausible prefix: a graphics message or a Data First header.
+        let prefix: &[u8] = match round % 4 {
+            0 => &[2, 0x01, 0x00, 0xE0, 0x04],
+            1 => &[0, 0x00, 0x10, 0x03, 0, 0, 0, 1, 0, 0, 0, 0x28, 7],
+            _ => &[],
+        };
+        data.splice(0..0, prefix.iter().copied());
+        fuzz_graphics(&data);
+    }
 }

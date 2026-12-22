@@ -2,7 +2,7 @@
 
 **Version 1.9.0** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (OIDC issuer in the authorization response, RFC 9207; authoritative keyring choice; network deadlines; secret lifetime; private files; transcript consent; authentication policy)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (OIDC issuer in the authorization response, RFC 9207; authoritative keyring choice; network deadlines; secret lifetime; private files; transcript consent; authentication policy; RDP budgets)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **61 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1123 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **61 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1160 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-22 | RDP budgets (SR-91): declared channel, dynamic channel and multipart graphics sizes are checked before reassembly or decompression, compressed channel data is refused, and graphics resets and surfaces stay within the screen limits (at most 64 surfaces, about 127 MiB in all instead of up to 4 GiB); new fuzz target `rdp_graphics` |
 | 2026-12-22 | Explicit authentication policy (SR-90): the mechanisms a sign-in may use are explicit per account and service (registration, web services); an administrator's root-owned `/etc/xdg/CommSCraft/auth-policy.conf` can require Kerberos only, `--kerberos-only` narrows it; when Kerberos cannot complete the sign-in fails with the reason instead of falling back to NTLM, and no NTLM answer goes to a web service; without a policy the compatibility behaviour stays |
 | 2026-12-22 | Transcript consent bound to the request and the person (SR-89): every request carries a random tag and agreeing in the chat is "ja TAG"/"yes TAG", so an ordinary "ja" or an answer to an earlier request is no consent; answers count only from the reported sender; participants without an identity (phone numbers, anonymous or empty entries) keep a transcript from starting or resuming, also against poll counts |
 | 2026-12-22 | Private files through one safe path (SR-88): the address book, photo, ETag and distribution list caches use one module (configuration files are written through it as well) that creates private directories owned by the user, reads only private regular files within a budget (no links, FIFOs or files writable by others) and replaces files atomically, never through a link; anything unexpected is a cache miss |

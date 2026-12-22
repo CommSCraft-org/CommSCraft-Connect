@@ -25,6 +25,7 @@ commscraft-psom = { path = "../crates/psom" }
 commscraft-video-payload = { path = "../crates/video-payload" }
 commscraft-oidc = { path = "../crates/oidc" }
 commscraft-discovery = { path = "../crates/discovery" }
+commscraft-rdp-view = { path = "../crates/rdp-view" }
 
 [[bin]]
 name = "sip"
@@ -78,6 +79,13 @@ bench = false
 [[bin]]
 name = "oidc"
 path = "fuzz_targets/oidc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rdp_graphics"
+path = "fuzz_targets/rdp_graphics.rs"
 test = false
 doc = false
 bench = false

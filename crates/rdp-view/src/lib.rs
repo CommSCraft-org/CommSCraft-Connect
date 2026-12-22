@@ -22,7 +22,12 @@
 //!
 //! Security by design: the input is hostile; PDUs are framed with IronRDP's length check and at
 //! most [`MAX_PDU`] bytes, the input buffer is bounded, every decode error ends the session, the
-//! screen size is bounded ([`MAX_SIDE`], [`MAX_PIXELS`]) before its picture is allocated.
+//! screen size is bounded ([`MAX_SIDE`], [`MAX_PIXELS`]) before its picture is allocated. Every
+//! length a peer announces before we hold the data is checked before IronRDP sees it (issue
+//! #489, SR-91): a static channel message ([`MAX_CHANNEL_MESSAGE`]), a dynamic channel message
+//! ([`MAX_DVC_MESSAGE`]), a graphics message's declared size, the graphics output size of a
+//! reset and the surfaces created (each and together, [`MAX_SURFACES`],
+//! [`MAX_SURFACE_PIXELS`]).
 
 use ironrdp_core::{decode, encode_vec, impl_as_any};
 use ironrdp_dvc::{DrdynvcClient, DvcClientProcessor, DvcMessage, DvcProcessor};
@@ -214,8 +219,95 @@ impl SvcClientProcessor for Encomsp {}
 /// a full 4K frame in 32 bits per pixel and bounds what a hostile peer can make us allocate.
 const MAX_GFX_MESSAGE: usize = 16 * 1024 * 1024;
 
+/// Largest static virtual channel message reassembled (design): `drdynvc` carries one dynamic
+/// channel PDU per message (a chunk of at most 1 600 octets), `encomsp` short PDUs. The header's
+/// `length` is the whole message ([MS-RDPBCGR] 20260309 §2.2.6.1.1, p. 133), up to 4 GiB.
+pub const MAX_CHANNEL_MESSAGE: u32 = 64 * 1024;
+/// Largest dynamic channel message reassembled: a graphics message wrapped uncompressed, and
+/// room for its headers. The Data First PDU's `Length` is the whole message ([MS-RDPEDYC]
+/// 20240423 §2.2.3.1, p. 23; §2.2.3.3, p. 25), up to 4 GiB.
+pub const MAX_DVC_MESSAGE: u64 = MAX_GFX_MESSAGE as u64 + 64 * 1024;
+/// Most graphics surfaces alive at once, and their pixels together (design): one surface per
+/// monitor – at most 16 ([MS-RDPEGFX] 20260511 §2.2.2.14, p. 29) – and some offscreen ones;
+/// together twice [`MAX_PIXELS`] (about 126 MiB as RGBA). IronRDP bounds surfaces and caches
+/// together at 256 MiB on top.
+pub const MAX_SURFACES: usize = 64;
+pub const MAX_SURFACE_PIXELS: u64 = 2 * MAX_PIXELS as u64;
+
+/// CHANNEL_PDU_HEADER flags ([MS-RDPBCGR] 20260309 §2.2.6.1.1, pp. 133–134).
+const CHANNEL_FLAG_FIRST: u32 = 0x0000_0001;
+const CHANNEL_PACKET_COMPRESSED: u32 = 0x0020_0000;
+/// Dynamic channel commands that announce a message's length ([MS-RDPEDYC] 20240423 §2.2.3.1,
+/// p. 23; §2.2.3.3, p. 25).
+const DVC_DATA_FIRST: u8 = 0x02;
+const DVC_DATA_FIRST_COMPRESSED: u8 = 0x06;
+
+/// Checks one chunk of static channel data before it is reassembled (SR-91): the
+/// CHANNEL_PDU_HEADER (`length` u32, `flags` u32), and on `drdynvc` (`dynamic`) the length a
+/// Data First PDU announces. Its header byte: `cbId` (bits 0–1), `Len` (bits 2–3) and `Cmd`
+/// (bits 4–7); `cbId` and `Len` give the size of `ChannelId` and `Length` (1, 2 or 4 octets,
+/// 3 is invalid; [MS-RDPEDYC] §2.2.3.1, p. 23). Bulk compression is not offered (no
+/// INFO_COMPRESSION in the Client Info), so compressed channel data is refused.
+fn channel_chunk_ok(user_data: &[u8], dynamic: bool) -> Result<(), Error> {
+    let u32_at = |b: &[u8], at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+    };
+    let (Some(length), Some(flags)) = (u32_at(user_data, 0), u32_at(user_data, 4)) else {
+        return Err(Error::Protocol("channel data without header".into()));
+    };
+    if flags & CHANNEL_PACKET_COMPRESSED != 0 {
+        return Err(Error::Protocol("compressed channel data".into()));
+    }
+    if flags & CHANNEL_FLAG_FIRST == 0 {
+        return Ok(());
+    }
+    if length > MAX_CHANNEL_MESSAGE {
+        return Err(Error::TooLarge);
+    }
+    if !dynamic {
+        return Ok(());
+    }
+    let dvc = user_data.get(8..).unwrap_or_default();
+    let Some(&b0) = dvc.first() else {
+        return Ok(());
+    };
+    let cmd = b0 >> 4;
+    if cmd != DVC_DATA_FIRST && cmd != DVC_DATA_FIRST_COMPRESSED {
+        return Ok(());
+    }
+    let size = |code: u8| match code {
+        0 => Some(1usize),
+        1 => Some(2),
+        2 => Some(4),
+        _ => None,
+    };
+    let (Some(id_len), Some(len_len)) = (size(b0 & 3), size((b0 >> 2) & 3)) else {
+        return Err(Error::Protocol("dynamic channel header".into()));
+    };
+    let Some(field) = dvc.get(1 + id_len..1 + id_len + len_len) else {
+        return Err(Error::Protocol("dynamic channel header".into()));
+    };
+    let total = field
+        .iter()
+        .rev()
+        .fold(0u64, |v, &b| (v << 8) | u64::from(b));
+    if total > MAX_DVC_MESSAGE {
+        return Err(Error::TooLarge);
+    }
+    Ok(())
+}
+
 /// RDPGFX_CMDID_WIRETOSURFACE_1 ([MS-RDPEGFX] 20260511 §2.2.1.5, p. 17).
 const CMD_WIRE_TO_SURFACE_1: u16 = 0x0001;
+/// RDPGFX_CMDID_CREATESURFACE, _DELETESURFACE, _RESETGRAPHICS (§2.2.1.5, p. 17): surfaceId,
+/// width, height (u16 each) after the header (§2.2.2.9, p. 26); surfaceId (§2.2.2.10, p. 26);
+/// width, height (u32 each, at most 32 766; §2.2.2.14, pp. 28–29).
+const CMD_CREATE_SURFACE: u16 = 0x0009;
+const CMD_DELETE_SURFACE: u16 = 0x000A;
+const CMD_RESET_GRAPHICS: u16 = 0x000E;
+/// RDP_SEGMENTED_DATA descriptor MULTIPART: segmentCount (u16) and uncompressedSize (u32) follow
+/// ([MS-RDPEGFX] 20260511 §2.2.5.1, p. 72).
+const ZGFX_MULTIPART: u8 = 0xE1;
 /// RDPGFX_CODECID_CAVIDEO, RemoteFX ([MS-RDPEGFX] 20260511 §2.2.2.1, p. 19).
 const CODEC_CAVIDEO: u16 = 0x0003;
 /// The codec ID the application sharing MCU puts on RemoteFX tiles: not in the list of
@@ -224,24 +316,85 @@ const CODEC_CAVIDEO: u16 = 0x0003;
 /// p. 20) (observed in the lab, inference from the observed bytes).
 const CODEC_MCU_REMOTEFX: u16 = 0x0005;
 
-/// Rewrites the MCU's RemoteFX codec ID to RDPGFX_CODECID_CAVIDEO in every
-/// RDPGFX_WIRE_TO_SURFACE_PDU_1 of a decompressed graphics message. The message is a sequence
-/// of PDUs, each starting with RDPGFX_HEADER (cmdId, flags, pduLength over the whole PDU;
+/// The graphics surfaces alive, by ID, with their pixels (SR-91).
+#[derive(Debug, Default)]
+struct Surfaces {
+    pixels: std::collections::BTreeMap<u16, u64>,
+}
+
+impl Surfaces {
+    /// One PDU of a decompressed graphics message, before IronRDP allocates for it: the output
+    /// size of a reset within the screen limits ([`screen_size_ok`]), a created surface within
+    /// them as well and within [`MAX_SURFACES`] and [`MAX_SURFACE_PIXELS`] together.
+    fn take(&mut self, cmd: u16, pdu: &[u8]) -> Result<(), Error> {
+        let u16_at = |at: usize| -> Option<u16> {
+            Some(u16::from_le_bytes(pdu.get(at..at + 2)?.try_into().ok()?))
+        };
+        let u32_at = |at: usize| -> Option<u32> {
+            Some(u32::from_le_bytes(pdu.get(at..at + 4)?.try_into().ok()?))
+        };
+        let bad = |what: &str| Error::Protocol(format!("graphics pipeline: {what}"));
+        match cmd {
+            CMD_RESET_GRAPHICS => {
+                let (Some(w), Some(h)) = (u32_at(8), u32_at(12)) else {
+                    return Err(bad("short reset"));
+                };
+                let fits = u16::try_from(w)
+                    .ok()
+                    .zip(u16::try_from(h).ok())
+                    .is_some_and(|(w, h)| screen_size_ok(w, h));
+                if !fits {
+                    return Err(Error::TooLarge);
+                }
+                // IronRDP's client drops every surface on a reset (its allocation is what is
+                // counted here; §3.3.5.14, p. 99 only requires the output to be resized).
+                self.pixels.clear();
+            }
+            CMD_CREATE_SURFACE => {
+                let (Some(id), Some(w), Some(h)) = (u16_at(8), u16_at(10), u16_at(12)) else {
+                    return Err(bad("short surface"));
+                };
+                if !screen_size_ok(w, h) {
+                    return Err(Error::TooLarge);
+                }
+                self.pixels.remove(&id);
+                let total: u64 = self.pixels.values().sum::<u64>() + u64::from(w) * u64::from(h);
+                if self.pixels.len() >= MAX_SURFACES || total > MAX_SURFACE_PIXELS {
+                    return Err(Error::TooLarge);
+                }
+                self.pixels.insert(id, u64::from(w) * u64::from(h));
+            }
+            CMD_DELETE_SURFACE => {
+                if let Some(id) = u16_at(8) {
+                    self.pixels.remove(&id);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Walks a decompressed graphics message before IronRDP takes it: checks what it would
+/// allocate ([`Surfaces::take`]) and rewrites the MCU's RemoteFX codec ID to
+/// RDPGFX_CODECID_CAVIDEO in every RDPGFX_WIRE_TO_SURFACE_PDU_1. The message is a sequence of
+/// PDUs, each starting with RDPGFX_HEADER (cmdId, flags, pduLength over the whole PDU;
 /// [MS-RDPEGFX] §2.2.1.5, p. 16), the codec ID following the surface ID (§2.2.2.1, p. 19). A
 /// malformed length stops the walk; IronRDP's decoder then reports it.
-fn fix_codec_ids(message: &mut [u8]) {
+fn check_and_fix(message: &mut [u8], surfaces: &mut Surfaces) -> Result<(), Error> {
     let mut at = 0usize;
     while let Some(rest) = message.get_mut(at..) {
         let Some(h) = rest.get(..8).and_then(|h| <[u8; 8]>::try_from(h).ok()) else {
-            return;
+            return Ok(());
         };
         let cmd = u16::from_le_bytes([h[0], h[1]]);
         let Ok(len) = usize::try_from(u32::from_le_bytes([h[4], h[5], h[6], h[7]])) else {
-            return;
+            return Ok(());
         };
         if len < 8 || len > rest.len() {
-            return;
+            return Ok(());
         }
+        surfaces.take(cmd, rest.get(..len).unwrap_or_default())?;
         if cmd == CMD_WIRE_TO_SURFACE_1 && len >= 12 {
             if let Some(codec) = rest.get_mut(10..12) {
                 if *codec == CODEC_MCU_REMOTEFX.to_le_bytes() {
@@ -251,6 +404,7 @@ fn fix_codec_ids(message: &mut [u8]) {
         }
         at = at.saturating_add(len);
     }
+    Ok(())
 }
 
 /// The graphics pipeline behind a filter for the MCU's codec ID: decompresses each message
@@ -259,6 +413,7 @@ fn fix_codec_ids(message: &mut [u8]) {
 struct GfxCodecIds {
     inner: GraphicsPipelineClient,
     zgfx: zgfx::Decompressor,
+    surfaces: Surfaces,
 }
 
 impl GfxCodecIds {
@@ -266,6 +421,7 @@ impl GfxCodecIds {
         Self {
             inner,
             zgfx: zgfx::Decompressor::new(),
+            surfaces: Surfaces::default(),
         }
     }
 }
@@ -286,6 +442,20 @@ impl DvcProcessor for GfxCodecIds {
         channel_id: u32,
         payload: &[u8],
     ) -> ironrdp_pdu::PduResult<Vec<DvcMessage>> {
+        // SR-91: a multipart message says its size before it is decompressed; more than we take
+        // is refused at once (IronRDP stops at the declared size, one segment past it at most).
+        if payload.first() == Some(&ZGFX_MULTIPART) {
+            let declared = payload
+                .get(3..7)
+                .and_then(|b| <[u8; 4]>::try_from(b).ok())
+                .map(u32::from_le_bytes);
+            if declared.is_none_or(|n| n as usize > MAX_GFX_MESSAGE) {
+                return Err(ironrdp_pdu::pdu_other_err!(
+                    "graphics pipeline",
+                    "message too large"
+                ));
+            }
+        }
         let mut message = Vec::new();
         self.zgfx
             .decompress(payload, &mut message)
@@ -296,7 +466,16 @@ impl DvcProcessor for GfxCodecIds {
                 "message too large"
             ));
         }
-        fix_codec_ids(&mut message);
+        if let Err(e) = check_and_fix(&mut message, &mut self.surfaces) {
+            return Err(ironrdp_pdu::pdu_other_err!(
+                "graphics pipeline",
+                if matches!(e, Error::TooLarge) {
+                    "surface or output too large"
+                } else {
+                    "malformed command"
+                }
+            ));
+        }
         self.inner
             .process(channel_id, &zgfx::wrap_uncompressed(&message))
     }
@@ -307,6 +486,38 @@ impl DvcProcessor for GfxCodecIds {
 }
 
 impl DvcClientProcessor for GfxCodecIds {}
+
+/// Fuzzing entry (issue #489), not part of the API: hostile bytes through the checks in front
+/// of IronRDP and the graphics pipeline itself – as static channel data (`drdynvc` or
+/// `encomsp`) and as graphics messages, each split off by a two-octet length.
+#[doc(hidden)]
+pub fn fuzz_graphics(data: &[u8]) {
+    let mut gfx = GfxCodecIds::new(GraphicsPipelineClient::new(Box::new(Gfx), None));
+    if gfx.start(1).is_err() {
+        return;
+    }
+    let mut rest = data;
+    while let [kind, a, b, tail @ ..] = rest {
+        let n = (usize::from(*a) << 8 | usize::from(*b)).min(tail.len());
+        let (chunk, after) = tail.split_at(n);
+        match kind % 3 {
+            0 => {
+                let _ = channel_chunk_ok(chunk, true);
+            }
+            1 => {
+                let _ = channel_chunk_ok(chunk, false);
+            }
+            _ => {
+                let mut message = chunk.to_vec();
+                let _ = check_and_fix(&mut message, &mut Surfaces::default());
+                if gfx.process(1, chunk).is_err() {
+                    return;
+                }
+            }
+        }
+        rest = after;
+    }
+}
 
 /// The static channels we ask for: `drdynvc` and `encomsp`.
 const STATIC_CHANNELS: usize = 2;
@@ -983,6 +1194,17 @@ impl Viewer {
         pdu: &[u8],
         out: &mut Vec<Event>,
     ) -> Result<bool, Error> {
+        // SR-91: channel data is checked before IronRDP reassembles it.
+        if action == Action::X224 {
+            if let Ok(X224(mcs::McsMessage::SendDataIndication(d))) =
+                decode::<X224<mcs::McsMessage<'_>>>(pdu)
+            {
+                if self.static_channels.contains(&d.channel_id) {
+                    let dynamic = self.static_channels.first() == Some(&d.channel_id);
+                    channel_chunk_ok(&d.user_data, dynamic)?;
+                }
+            }
+        }
         let Some(image) = self.image.as_mut() else {
             return Err(Error::Protocol("no screen".into()));
         };
