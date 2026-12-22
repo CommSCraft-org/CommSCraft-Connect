@@ -27,6 +27,7 @@ use commscraft_ui::demo;
 use commscraft_ui::model::{AppEvent, Connection, NoticeKind, View};
 use commscraft_ui::text::Lang;
 use eframe::egui;
+use oidc_signin::Credentials as _;
 use session::{ContactChange, ToWorker};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -366,6 +367,9 @@ pub(crate) struct DesktopApp {
     worker_done: bool,
     /// The password to keep in the keyring once the sign-in succeeded (the user asked for it).
     pending_store: Option<(String, zeroize::Zeroizing<String>)>,
+    /// The user's choice to remember the identity provider sign-in of the running session,
+    /// shared with its worker (SR-84): "forget" turns it off there too.
+    retention: Option<oidc_signin::Retention>,
     pub(crate) ctx: Option<egui::Context>,
     ca: Option<Vec<u8>>,
     started: std::time::Instant,
@@ -782,8 +786,11 @@ impl DesktopApp {
             let notes = self.notifier.clone().flatten().map(|n| {
                 notify::WorkerNotes::new(n, self.notes_ui.clone(), self.ui.prefs.lang.texts())
             });
+            let retention = oidc_signin::Retention::keyring(form.remember);
+            self.retention = Some(retention.clone());
             self.worker = Some(session::Worker::start(
                 form,
+                retention,
                 self.ca.clone(),
                 repaint,
                 notes,
@@ -1090,16 +1097,7 @@ impl DesktopApp {
             }
             UiIntent::AnswerTrust(yes) => Some(ToWorker::AnswerTrust(yes)),
             UiIntent::ForgetPassword => {
-                if let Some(account) = self.ui.stored_password_for.take() {
-                    if let Err(e) = vault::forget(&account) {
-                        eprintln!("keyring: {e}");
-                    }
-                    if vault::has_oidc(&account) {
-                        if let Err(e) = vault::forget_oidc(&account) {
-                            eprintln!("keyring: {e}");
-                        }
-                    }
-                }
+                self.forget_credentials();
                 None
             }
             UiIntent::Quit
@@ -1150,6 +1148,44 @@ impl DesktopApp {
         self.worker = None;
     }
 
+    /// "Remove the stored sign-in data" (SR-84): the password and the identity provider sign-in
+    /// leave the keyring, a password still waiting for the sign-in is dropped, and the running
+    /// session stores nothing more; the user sees what happened.
+    fn forget_credentials(&mut self) {
+        let Some(account) = self.ui.stored_password_for.take() else {
+            return;
+        };
+        self.pending_store = None;
+        let mut failed = vault::has(&account)
+            .then(|| vault::forget(&account).err())
+            .flatten();
+        let oidc = match self
+            .retention
+            .as_ref()
+            .filter(|_| self.ui.prefs.last_address == account)
+        {
+            Some(r) => r.forget(&account),
+            None => oidc_signin::Keyring.forget(&account),
+        };
+        failed = failed.or(oidc.err());
+        self.ui.set_sign_in_remember(false);
+        let t = self.ui.t;
+        let notice = match failed {
+            None => (NoticeKind::Info, t.opt_forgotten.to_string()),
+            Some(e) => {
+                // Still there: the button stays, so the user can try again.
+                self.ui.stored_password_for = Some(account);
+                (
+                    NoticeKind::Warning,
+                    format!("{} ({e})", t.opt_forget_failed),
+                )
+            }
+        };
+        self.ui
+            .state
+            .apply(AppEvent::Notice(notice.0, notice.1, now()));
+    }
+
     /// After a successful sign-in: keep the password if asked, remember the address.
     fn after_sign_in(&mut self) {
         if let Some((account, pw)) = self.pending_store.take() {
@@ -1161,6 +1197,21 @@ impl DesktopApp {
                     now(),
                 )),
             }
+        }
+        // The first browser sign-in with "remember": the worker kept it before the sign-in
+        // ended; the window shows it as stored, so it can be removed (SR-84).
+        let address = self.ui.prefs.last_address.clone();
+        if self.ui.stored_password_for.is_none()
+            && self.retention.as_ref().is_some_and(|r| r.remembers())
+            && vault::has_oidc(&address)
+        {
+            self.ui.stored_password_for = Some(address);
+            let t = self.ui.t;
+            self.ui.state.apply(AppEvent::Notice(
+                NoticeKind::Info,
+                t.sign_in_kept.to_string(),
+                now(),
+            ));
         }
         if let Err(e) = prefs::save(&self.ui.prefs) {
             eprintln!("preferences not saved: {e}");
@@ -1791,6 +1842,7 @@ fn main() {
             worker: None,
             worker_done: false,
             pending_store: None,
+            retention: None,
             ctx: Some(cc.egui_ctx.clone()),
             ca,
             started: std::time::Instant::now(),

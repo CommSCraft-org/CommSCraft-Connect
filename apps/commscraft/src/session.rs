@@ -334,9 +334,11 @@ pub struct Worker {
 }
 
 impl Worker {
-    /// Starts signing in. The password moves into the worker.
+    /// Starts signing in. The password moves into the worker; `retention` is the user's choice
+    /// to remember the identity provider sign-in, shared with the window.
     pub fn start(
         form: SignIn,
+        retention: crate::oidc_signin::Retention,
         ca: Option<Vec<u8>>,
         repaint: Box<dyn Fn() + Send>,
         notes: Option<crate::notify::WorkerNotes>,
@@ -376,6 +378,7 @@ impl Worker {
                     &out,
                     &mut carry,
                     &mut oidc,
+                    &retention,
                 );
                 let reached = out.connected.load(std::sync::atomic::Ordering::Relaxed);
                 let (lost, why) = match result {
@@ -541,7 +544,8 @@ struct Renewal {
     target: (String, u16),
     template: RegConfig,
     account: String,
-    remember: bool,
+    /// The user's choice to remember the sign-in, shared with the window (SR-84).
+    retention: crate::oidc_signin::Retention,
 }
 
 /// Redirects followed in a row at most (a loop between pools ends here).
@@ -1570,6 +1574,7 @@ fn wait_for_trust(cmds: &Receiver<ToWorker>) -> bool {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     form: SignIn,
     ca: Option<&[u8]>,
@@ -1578,6 +1583,7 @@ fn run(
     out: &Out,
     carry: &mut OfflineIm,
     oidc: &mut Option<crate::oidc_signin::OidcState>,
+    retention: &crate::oidc_signin::Retention,
 ) -> Result<(), Ended> {
     let fail = |s: String| Ended::Failed(s);
     let aor = form.address.clone();
@@ -1703,7 +1709,7 @@ fn run(
             crate::desktop::open_browser(url)
         };
         let source =
-            crate::oidc_signin::ensure(&tls, &aor, idp, form.remember, oidc, &mut open, &cancelled);
+            crate::oidc_signin::ensure(&tls, &aor, idp, retention, oidc, &mut open, &cancelled);
         if signed_out.get() {
             return Ok(());
         }
@@ -1837,7 +1843,7 @@ fn run(
             target: at.clone(),
             template: reg_template,
             account: aor.clone(),
-            remember: form.remember,
+            retention: retention.clone(),
         }),
         _ => None,
     };
@@ -2318,7 +2324,7 @@ impl Session {
         r: &Renewal,
         oidc: &mut Option<crate::oidc_signin::OidcState>,
     ) -> Result<(), String> {
-        crate::oidc_signin::refresh_only(&self.tls, &r.account, r.remember, oidc)?;
+        crate::oidc_signin::refresh_only(&self.tls, &r.account, &r.retention, oidc)?;
         let o = oidc.as_ref().ok_or("no sign-in")?;
         let make = || o.headers(&r.url);
         let moved = commscraft_client::signin::new_connection(
