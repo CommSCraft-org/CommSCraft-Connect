@@ -154,6 +154,13 @@ pub fn parse_turn_rfc8656(body: &[u8]) -> bool {
     media_flag(body, "turn_rfc8656")
 }
 
+/// Reads `media.sfu`: the server's A/V conferencing unit forwards each participant's audio
+/// with its own SSRC (a selective forwarding unit, RFC 7667 §3.7) to clients that offer it.
+/// Anything but `true` (or an unusable document): no – conferences are mixed as before.
+pub fn parse_sfu(body: &[u8]) -> bool {
+    media_flag(body, "sfu")
+}
+
 fn media_flag(body: &[u8], name: &str) -> bool {
     if body.len() > MAX_BODY {
         return false;
@@ -311,6 +318,21 @@ mod tests {
     }
 
     /// SR-85: DTLS-SRTP only when the server says exactly `true`.
+    #[test]
+    fn sfu_only_when_announced() {
+        assert!(parse_sfu(
+            br#"{"version":1,"media":{"sfu":true,"dtls_srtp":true}}"#
+        ));
+        for no in [
+            &br#"{"media":{"sfu":false}}"#[..],
+            br#"{"media":{"sfu":"true"}}"#,
+            br#"{"sfu":true}"#,
+            br#"{"media":{"dtls_srtp":true}}"#,
+        ] {
+            assert!(!parse_sfu(no));
+        }
+    }
+
     #[test]
     fn dtls_srtp_only_when_announced() {
         assert!(parse_dtls_srtp(

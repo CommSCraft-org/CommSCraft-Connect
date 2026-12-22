@@ -11,6 +11,7 @@ fn pair(codec: sdp::Codec, pt: u8) -> (Audio, Audio) {
 
 fn pair_red(codec: sdp::Codec, pt: u8, red: Option<u8>) -> (Audio, Audio) {
     let n = |remote: u8| sdp::Negotiated {
+        sfu: None,
         dtls: None,
         codec,
         payload_type: pt,
@@ -177,6 +178,7 @@ fn hold_stops_rtp() {
 /// Without keys, to look into the RTCP packets.
 fn plain_pair() -> (Audio, Audio) {
     let n = sdp::Negotiated {
+        sfu: None,
         dtls: None,
         codec: sdp::Codec::Pcmu,
         payload_type: 0,
@@ -428,6 +430,7 @@ fn policy_bandwidth_five_times() {
 fn receives_ssrtp_from_an_mcu() {
     let mcu = key(2);
     let n = sdp::Negotiated {
+        sfu: None,
         dtls: None,
         codec: sdp::Codec::Pcmu,
         payload_type: 0,
@@ -593,7 +596,7 @@ fn redundant_audio_only_when_negotiated() {
     let p = c.protect(p).unwrap();
     let _ = d.on_rtp(&p, 160);
     assert_eq!(
-        (d.stats.dropped, d.stats.recovered, d.buffer.len()),
+        (d.stats.dropped, d.stats.recovered, d.jitter.buffer.len()),
         (1, 0, 1)
     );
 }
@@ -623,6 +626,7 @@ impl AudioCodec for RawCodec {
 #[test]
 fn opus_through_a_registered_coder() {
     let n = sdp::Negotiated {
+        sfu: None,
         dtls: None,
         codec: sdp::Codec::Opus,
         payload_type: 111,
@@ -692,6 +696,7 @@ fn opus_through_a_registered_coder() {
 #[test]
 fn dtls_srtp_waits_for_the_keys() {
     let n = sdp::Negotiated {
+        sfu: None,
         dtls: Some(sdp::Dtls {
             fingerprint: sdp::Fingerprint([1; 32]),
             setup: sdp::Setup::Active,
@@ -729,4 +734,126 @@ fn dtls_srtp_waits_for_the_keys() {
     assert_eq!(p.len(), 12 + 160 + 16, "header + G.722 + GCM tag");
     assert_eq!(b.on_rtp(&p, 0), None);
     assert_eq!(b.stats.received, 1);
+}
+
+/// RFC 7667 §3.7: through a selective forwarding unit several participants arrive on one stream,
+/// each with its own SSRC. Once allowed, every source gets its own jitter buffer and decoder and
+/// the playout mixes them; without it a second SSRC stays dropped (RT-02).
+#[test]
+fn forwarded_sources_are_mixed() {
+    let run = |allow: bool| {
+        let (mut a, mut b) = pair(sdp::Codec::G722, 9);
+        let (mut c, _) = pair(sdp::Codec::G722, 9);
+        c.sender = rtp::Sender::new([9; 10]);
+        if allow {
+            b.allow_sources();
+        }
+        for f in 0..20 {
+            let pa = a.on_capture(&tone(320, 16000.0, f * 320)).unwrap();
+            let pc = c.on_capture(&tone(320, 16000.0, f * 320)).unwrap();
+            b.on_rtp(&pa, f as u32 * 160);
+            b.on_rtp(&pc, f as u32 * 160);
+        }
+        let played: Vec<Vec<i16>> = (0..20).map(|_| b.playout()).collect();
+        (b, energy(&played[12]))
+    };
+    let (single, alone) = run(false);
+    assert_eq!((single.stats.received, single.stats.dropped), (20, 20));
+    assert!(single.source_ssrcs().is_empty());
+    let (mixed, both) = run(true);
+    assert_eq!((mixed.stats.received, mixed.stats.dropped), (40, 0));
+    assert_eq!(mixed.source_ssrcs().len(), 1);
+    // The same tone twice, in phase: about four times the energy of one.
+    assert!(alone > 1e6 && both > 3.0 * alone, "{alone} {both}");
+}
+
+/// The number of further sources is bounded: beyond [`MAX_SOURCES`] a new SSRC is dropped
+/// until a source has been silent for [`SOURCE_IDLE_FRAMES`] frames, which then gives its place
+/// up.
+#[test]
+fn forwarded_sources_are_bounded() {
+    let (mut a, mut b) = pair(sdp::Codec::G722, 9);
+    b.allow_sources();
+    let first = a.on_capture(&tone(320, 16000.0, 0)).unwrap();
+    b.on_rtp(&first, 0);
+    let packet_of = |seed: u8| {
+        let (mut s, _) = pair(sdp::Codec::G722, 9);
+        s.sender = rtp::Sender::new([seed; 10]);
+        s.on_capture(&tone(320, 16000.0, 0)).unwrap()
+    };
+    for seed in 0..MAX_SOURCES as u8 {
+        b.on_rtp(&packet_of(10 + seed), 0);
+    }
+    assert_eq!(b.source_ssrcs().len(), MAX_SOURCES);
+    let dropped = b.stats.dropped;
+    let (mut late, _) = pair(sdp::Codec::G722, 9);
+    late.sender = rtp::Sender::new([99; 10]);
+    b.on_rtp(&late.on_capture(&tone(320, 16000.0, 0)).unwrap(), 0);
+    assert_eq!(b.stats.dropped, dropped + 1, "no place for a ninth source");
+    for _ in 0..SOURCE_IDLE_FRAMES {
+        b.playout();
+    }
+    // A fresh packet (the first one is in the SRTP replay window now).
+    b.on_rtp(&late.on_capture(&tone(320, 16000.0, 320)).unwrap(), 160);
+    assert_eq!(b.source_ssrcs().len(), MAX_SOURCES);
+    assert_eq!(b.stats.dropped, dropped + 1, "a silent source made room");
+}
+
+/// Towards a forwarding unit every frame carries its audio level (RFC 6464 §3) and SRTP runs
+/// with Cryptex (RFC 9335): on the wire the extension is marked encrypted and its level is not
+/// readable; after decryption it is, with voice activity for a tone and silence (127) when
+/// muted.
+#[test]
+fn audio_level_is_sent_encrypted() {
+    let (mut a, mut b) = pair(sdp::Codec::G722, 9);
+    let sfu = |x: &mut Audio| {
+        x.audio_level = Some(3);
+        if let (Some(t), Some(r)) = (x.tx_srtp.as_mut(), x.rx_srtp.as_mut()) {
+            t.set_cryptex();
+            r.set_cryptex();
+        }
+    };
+    sfu(&mut a);
+    sfu(&mut b);
+    let wire = a.on_capture(&tone(320, 16000.0, 0)).unwrap();
+    assert_eq!(wire[0] & 0x10, 0x10);
+    assert_eq!(&wire[12..14], &[0xc0, 0xde]);
+    assert_eq!(rtp::audio_level(&wire, 3), None, "not readable on the path");
+    let plain = b.rx_srtp.as_mut().unwrap().unprotect_rtp(&wire).unwrap();
+    let (vad, level) = rtp::audio_level(&plain, 3).unwrap();
+    assert!(vad && level < 20, "{level}");
+    a.muted = true;
+    let wire = a.on_capture(&tone(320, 16000.0, 320)).unwrap();
+    let plain = b.rx_srtp.as_mut().unwrap().unprotect_rtp(&wire).unwrap();
+    assert_eq!(rtp::audio_level(&plain, 3), Some((false, 127)));
+    // The media path takes the packet with its extension.
+    let wire = a.on_capture(&tone(320, 16000.0, 640)).unwrap();
+    b.on_rtp(&wire, 320);
+    assert_eq!(b.stats.dropped, 0);
+}
+
+/// Through a forwarding unit the first packet may be a forwarded one: the peer is the sender of
+/// the first sender report (the unit forwards no RTCP), and its stream moves from the sources
+/// to the peer's place; reports about other SSRCs stay ignored.
+#[test]
+fn the_peer_of_a_forwarding_unit_is_known_by_its_report() {
+    let (mut unit, mut b) = pair(sdp::Codec::G722, 9);
+    let (mut other, _) = pair(sdp::Codec::G722, 9);
+    other.sender = rtp::Sender::new([9; 10]);
+    b.allow_sources();
+    b.audio_level = Some(1);
+    // The forwarded packet comes first, then the unit's own.
+    b.on_rtp(&other.on_capture(&tone(320, 16000.0, 0)).unwrap(), 0);
+    b.on_rtp(&unit.on_capture(&tone(320, 16000.0, 0)).unwrap(), 0);
+    assert_eq!(b.remote_ssrc, None);
+    assert_eq!(b.source_ssrcs().len(), 2);
+    for p in unit.rtcp_due(0, 1 << 32) {
+        b.on_rtcp(&p, 0);
+    }
+    assert_eq!(b.remote_ssrc, Some(unit.sender.ssrc));
+    assert_eq!(b.source_ssrcs(), vec![other.sender.ssrc]);
+    assert!(b.last_sr.is_some(), "the unit's report is taken");
+    // The unit's stream continues in the peer's place.
+    b.on_rtp(&unit.on_capture(&tone(320, 16000.0, 320)).unwrap(), 160);
+    assert_eq!(b.stats.dropped, 0);
 }

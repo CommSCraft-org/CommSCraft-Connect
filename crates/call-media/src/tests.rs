@@ -10,6 +10,7 @@ fn now_ms() -> u64 {
 fn negotiated_from(other: &CallMedia) -> sdp::Negotiated {
     let d = other.local_description();
     sdp::Negotiated {
+        sfu: None,
         dtls: None,
         codec: sdp::Codec::G722,
         payload_type: 9,
@@ -1666,4 +1667,143 @@ fn loopback_ice_rfc8445() {
         assert!(failures.is_empty(), "{failures:?}");
         assert!(energy > 1e9, "audio arrived (both: {both}): {energy}");
     }
+}
+
+/// A forwarding unit's terms end to end: both sides take them (the answerer with the offer's
+/// ID), SRTP runs with Cryptex and the audio level travels encrypted; audio arrives. When the
+/// answerer does not take them (a client in a 1:1 call), the offerer stays with one source.
+#[test]
+fn loopback_sfu_terms() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    for both in [true, false] {
+        let t0 = now_ms();
+        let (mut a, _) = CallMedia::prepare(ip, None, t0).unwrap();
+        let (mut b, _) = CallMedia::prepare(ip, None, t0).unwrap();
+        a.allow_sources();
+        if both {
+            b.allow_sources();
+        }
+        let offer = sdp::offer(&a.local_description(), sdp::Encryption::Required);
+        assert!(offer.contains("a=cryptex\r\n"));
+        let (answer, nb) = sdp::answer(
+            offer.as_bytes(),
+            &b.local_description(),
+            b.key().clone(),
+            sdp::Encryption::Required,
+        )
+        .unwrap();
+        let na = sdp::answer_to_offer(answer.as_bytes(), Some(a.key()), sdp::Encryption::Required)
+            .unwrap();
+        assert_eq!(na.sfu.is_some(), both);
+        assert_eq!(nb.sfu.is_some(), both);
+        a.start(&na, true, "a@test", t0).unwrap();
+        b.start(&nb, false, "b@test", t0).unwrap();
+        let frame: Vec<i16> = (0..320)
+            .map(|i| {
+                (8000.0 * (2.0 * std::f64::consts::PI * 1020.0 * f64::from(i) / 16000.0).sin())
+                    as i16
+            })
+            .collect();
+        let deadline = t0 + 15_000;
+        let mut energy = 0f64;
+        while energy < 1e9 && now_ms() < deadline {
+            let now = now_ms();
+            a.send_frame(&frame, now);
+            for e in a.poll(now).into_iter().chain(b.poll(now)) {
+                assert!(!matches!(e, Event::Failed(_)), "{e:?}");
+            }
+            energy += b
+                .playout()
+                .iter()
+                .map(|&s| f64::from(s).powi(2))
+                .sum::<f64>();
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        assert!(energy > 1e9, "audio arrived (both: {both}): {energy}");
+        assert_eq!(b.audio.as_ref().unwrap().stats.dropped, 0);
+    }
+}
+
+/// The forwarding unit's side: a server leg answers with the terms and keeps the client's
+/// decrypted packets; another leg forwards one of them to its client, which takes it as a
+/// further source (its own SSRC) and mixes it. A leg without the terms forwards nothing.
+#[test]
+fn loopback_forwarding_unit() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let t0 = now_ms();
+    // Two clients (a, c) each with a server leg (b for a, d for c).
+    let pair = |forward: bool| {
+        let (mut client, _) = CallMedia::prepare(ip, None, t0).unwrap();
+        let (mut leg, _) = CallMedia::prepare(ip, None, t0).unwrap();
+        client.allow_sources();
+        if forward {
+            leg.serve_forwarding();
+        }
+        let offer = sdp::offer(&client.local_description(), sdp::Encryption::Required);
+        let (answer, nl) = sdp::answer(
+            offer.as_bytes(),
+            &leg.local_description(),
+            leg.key().clone(),
+            sdp::Encryption::Required,
+        )
+        .unwrap();
+        let nc = sdp::answer_to_offer(
+            answer.as_bytes(),
+            Some(client.key()),
+            sdp::Encryption::Required,
+        )
+        .unwrap();
+        client.start(&nc, true, "client@test", t0).unwrap();
+        leg.start(&nl, false, "unit@test", t0).unwrap();
+        (client, leg)
+    };
+    let (mut a, mut b) = pair(true);
+    let (mut c, mut d) = pair(true);
+    let (mut e, mut f) = pair(false);
+    assert!(b.forwards() && d.forwards() && !f.forwards());
+    let tone: Vec<i16> = (0..320)
+        .map(|i| {
+            (8000.0 * (2.0 * std::f64::consts::PI * 1020.0 * f64::from(i) / 16000.0).sin()) as i16
+        })
+        .collect();
+    let silence = vec![0i16; 320];
+    let deadline = t0 + 15_000;
+    let mut energy = 0f64;
+    let mut levels = Vec::new();
+    while energy < 1e9 && now_ms() < deadline {
+        let now = now_ms();
+        a.send_frame(&tone, now);
+        // The unit's own stream to c carries silence; a's voice comes forwarded.
+        d.send_frame(&silence, now);
+        for m in [&mut a, &mut b, &mut c, &mut d, &mut e, &mut f] {
+            for ev in m.poll(now) {
+                assert!(!matches!(ev, Event::Failed(_)), "{ev:?}");
+            }
+        }
+        for p in b.take_received() {
+            levels.push(b.level_of(&p));
+            d.forward_rtp(&p, now);
+            f.forward_rtp(&p, now);
+        }
+        b.playout();
+        energy += c
+            .playout()
+            .iter()
+            .map(|&s| f64::from(s).powi(2))
+            .sum::<f64>();
+        e.playout();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    assert!(
+        energy > 1e9,
+        "a's voice reached c through the unit: {energy}"
+    );
+    assert!(levels
+        .iter()
+        .any(|l| l.is_some_and(|(vad, db)| vad && db < 20)));
+    assert!(d.audio.as_ref().unwrap().stats.forwarded > 0);
+    assert_eq!(f.audio.as_ref().unwrap().stats.forwarded, 0);
+    // Until the unit's first sender report its own stream counts as a source too.
+    assert!((1..=2).contains(&c.audio.as_ref().unwrap().source_ssrcs().len()));
+    assert!(f.take_received().is_empty());
 }

@@ -77,3 +77,21 @@ The video stream of a call, sans-I/O: access units through `h264uc` into SRTP pa
 
 ## Peer info for audio (2026-11-21)
 RT-29: the audio stream now sends peer info (type 12) in every report until the peer's positive bandwidth estimate for our stream arrives, as the video stream did; the inbound and outbound link bandwidths are our capacity for the stream (inference: the client knows no link speed). Test: `media::tests::rtcp_profile`.
+
+## Forwarded conference audio (2026-12-22, a CommsCraft server's forwarding unit)
+Only at a CommsCraft server that announces `media.sfu` in `/.well-known/commscraft`; nothing
+changes towards Skype for Business, where RT-02 holds unchanged.
+
+| What | Source | Kind |
+|---|---|---|
+| A selective forwarding middlebox forwards each participant's stream with its own SSRC; receivers keep per-source state | RFC 7667 §3.7 | documented |
+| One-byte header extension: `0xBEDE`, ID 1–14, length − 1 in 4 bits, padding bytes 0; ID 0 with a length and ID 15 end the walk | RFC 8285 §4.2 | documented |
+| Audio level: V bit and level in −dBov 0–127, URI `urn:ietf:params:rtp-hdrext:ssrc-audio-level`, `vad=on` | RFC 6464 §3–4 | documented |
+| Levels are visible on the path under plain SRTP; where that is a concern their confidentiality MUST be protected | RFC 6464 §5 | documented |
+| Cryptex: `a=cryptex`, `0xC0DE`/`0xC2DE`, encrypted portion CSRCs ‖ extension data ‖ payload, AAD fixed header ‖ extension header, an empty extension for CSRCs without one, the mandatory form refuses clear ones | RFC 9335 §4–6 | documented |
+| AES-CM and AES-GCM with Cryptex | RFC 9335 Appendix A (twelve vectors) | recomputed |
+| Level computation (RMS against full scale) | RFC 6465 §4 | documented |
+| `a=x-commscraft-sfu`, extension ID 1, at most 8 further sources, a source silent for 10 s gives its place up, voice activity above −50 dBov, local mixing by saturating sum | our design | inference |
+
+`media::Audio` keeps one jitter buffer and decoder per further source and mixes them into the
+playout; `call-media` takes further sources only when the answer took all three terms.

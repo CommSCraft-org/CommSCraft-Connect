@@ -123,6 +123,133 @@ pub fn build(h: &Header, payload: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(p)
 }
 
+// ----- header extensions (RFC 8285 one-byte form; RFC 6464 audio level) -------------------------
+
+/// The "defined by profile" value of the one-byte form (RFC 8285 §4.2).
+const ONE_BYTE: u16 = 0xBEDE;
+/// Most elements read from one packet (inference: a packet carries a few; a bound for hostile
+/// input).
+const MAX_ELEMENTS: usize = 16;
+
+/// The elements of a one-byte header extension (RFC 8285 §4.2): ID 1–14 and 1–16 data octets;
+/// padding bytes are skipped; ID 0 with a length or ID 15 ends the walk. Another form, a length beyond the packet
+/// or more than [`MAX_ELEMENTS`] elements give what was read so far.
+pub fn header_extensions(p: &[u8]) -> Vec<(u8, &[u8])> {
+    let mut out = Vec::new();
+    let Some(&b0) = p.first() else {
+        return out;
+    };
+    if b0 >> 6 != 2 || b0 & 0x10 == 0 {
+        return out;
+    }
+    let off = 12 + usize::from(b0 & 0x0f) * 4;
+    let (Ok(profile), Ok(words)) = (be16(p, off), be16(p, off + 2)) else {
+        return out;
+    };
+    if profile != ONE_BYTE {
+        return out;
+    }
+    let Some(data) = p.get(off + 4..off + 4 + usize::from(words) * 4) else {
+        return out;
+    };
+    let mut i = 0;
+    while i < data.len() && out.len() < MAX_ELEMENTS {
+        let Some(&b) = data.get(i) else { break };
+        let (id, len) = (b >> 4, usize::from(b & 0x0f) + 1);
+        // A padding byte is 0 (§4.2); ID 0 with a length, or ID 15, ends the walk (§4.2).
+        if b == 0 {
+            i += 1;
+            continue;
+        }
+        if id == 0 || id == 15 {
+            break;
+        }
+        let Some(v) = data.get(i + 1..i + 1 + len) else {
+            break;
+        };
+        out.push((id, v));
+        i += 1 + len;
+    }
+    out
+}
+
+/// The audio level of a packet ([RFC 6464] §3: voice activity flag and the level in −dBov,
+/// 0 loudest … 127 silence) under the negotiated extension ID.
+///
+/// [RFC 6464]: https://www.rfc-editor.org/rfc/rfc6464
+pub fn audio_level(p: &[u8], id: u8) -> Option<(bool, u8)> {
+    header_extensions(p)
+        .into_iter()
+        .find(|(i, _)| *i == id)
+        .and_then(|(_, v)| v.first().copied())
+        .map(|b| (b & 0x80 != 0, b & 0x7f))
+}
+
+/// Builds an RTP packet with a one-byte header extension (RFC 8285 §4.2): elements with ID
+/// 1–14 and 1–16 octets each, padded to whole words.
+pub fn build_with_extensions(
+    h: &Header,
+    elements: &[(u8, &[u8])],
+    payload: &[u8],
+) -> Result<Vec<u8>, Error> {
+    let mut ext = Vec::new();
+    for (id, v) in elements {
+        if !(1..=14).contains(id) || v.is_empty() || v.len() > 16 {
+            return Err(Error::Malformed);
+        }
+        ext.push((id << 4) | (v.len() as u8 - 1));
+        ext.extend_from_slice(v);
+    }
+    if ext.is_empty() {
+        return build(h, payload);
+    }
+    ext.resize(ext.len().div_ceil(4) * 4, 0);
+    let cc = h.csrc.len().min(15);
+    let len = 12 + 4 * cc + 4 + ext.len() + payload.len();
+    if len > MAX_PACKET {
+        return Err(Error::TooLarge);
+    }
+    let mut p = Vec::with_capacity(len);
+    p.push(0x90 | cc as u8);
+    p.push((u8::from(h.marker) << 7) | (h.payload_type & 0x7f));
+    p.extend_from_slice(&h.sequence.to_be_bytes());
+    p.extend_from_slice(&h.timestamp.to_be_bytes());
+    p.extend_from_slice(&h.ssrc.to_be_bytes());
+    for c in h.csrc.iter().take(cc) {
+        p.extend_from_slice(&c.to_be_bytes());
+    }
+    p.extend_from_slice(&ONE_BYTE.to_be_bytes());
+    p.extend_from_slice(&((ext.len() / 4) as u16).to_be_bytes());
+    p.extend_from_slice(&ext);
+    p.extend_from_slice(payload);
+    Ok(p)
+}
+
+/// The packet with a one-byte extension of one element added (the packet has none; a packet
+/// with an extension already is refused).
+pub fn add_extension(packet: &[u8], id: u8, value: &[u8]) -> Result<Vec<u8>, Error> {
+    if packet.first().is_some_and(|b| b & 0x10 != 0) {
+        return Err(Error::Malformed);
+    }
+    let p = parse(packet)?;
+    build_with_extensions(&p.header, &[(id, value)], p.payload)
+}
+
+/// The audio level of a frame in −dBov ([RFC 6464] §3, the definition of RFC 6465 §4: the
+/// RMS of the samples against a full-scale square wave), 0 … 127.
+pub fn level_dbov(samples: &[i16]) -> u8 {
+    if samples.is_empty() {
+        return 127;
+    }
+    let sum: f64 = samples.iter().map(|&s| f64::from(s).powi(2)).sum();
+    let rms = (sum / samples.len() as f64).sqrt() / 32768.0;
+    if rms <= 0.0 {
+        return 127;
+    }
+    let db = -20.0 * rms.log10();
+    db.round().clamp(0.0, 127.0) as u8
+}
+
 // ----- sending side -----------------------------------------------------------------------------
 
 /// The sending side of one RTP stream.

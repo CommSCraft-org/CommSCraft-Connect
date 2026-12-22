@@ -663,6 +663,36 @@ pub struct Local {
     /// at a CommsCraft server; an answer takes it when the offer has it and then carries no
     /// key. The setup role is set by offer (`actpass`) and answer (`active`/`passive`).
     pub dtls: Option<Dtls>,
+    /// Towards a CommsCraft server's selective forwarding unit: `a=x-commscraft-sfu` (our
+    /// own capability, answered only by such a server), `a=cryptex` (RFC 9335 §4) and the
+    /// client-to-mixer audio level extension (RFC 6464 §4) with this ID (1–14, RFC 8285
+    /// §4.2). An answer takes it only when the offer has all three.
+    pub sfu: Option<u8>,
+}
+
+/// Our capability attribute for a selective forwarding unit (a CommsCraft server only; an SfB
+/// peer never sees it, since it is offered only to such a server's A/V conferencing unit).
+pub const SFU_ATTRIBUTE: &str = "x-commscraft-sfu";
+/// The audio level extension's URI (RFC 6464 §4).
+pub const AUDIO_LEVEL_URI: &str = "urn:ietf:params:rtp-hdrext:ssrc-audio-level";
+/// The extension ID we offer for the audio level (any of 1–14; inference).
+pub const AUDIO_LEVEL_ID: u8 = 1;
+
+/// The forwarding unit's terms in a media section: our attribute, Cryptex at media or
+/// session level, and the audio level extension's ID (one-byte form). Only over SRTP.
+fn sfu_of(s: &Session, m: &Media) -> Option<u8> {
+    if !is_savp(&m.proto) || m.attr(SFU_ATTRIBUTE).is_none() {
+        return None;
+    }
+    let cryptex = m.attr("cryptex").is_some() || s.attributes.iter().any(|(n, _)| n == "cryptex");
+    if !cryptex {
+        return None;
+    }
+    m.attrs("extmap").take(16).find_map(|v| {
+        let mut f = v.split_ascii_whitespace();
+        let id = f.next()?.split('/').next()?.parse::<u8>().ok()?;
+        (f.next()? == AUDIO_LEVEL_URI && (1..=14).contains(&id)).then_some(id)
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -786,6 +816,11 @@ fn audio_section(
     let mut s = format!("m=audio {} {proto} {}\r\n", local.rtp_port, fmts.join(" "));
     transport_attributes(local, &mut s);
     s.push_str("a=label:main-audio\r\n");
+    if let Some(id) = local.sfu {
+        s.push_str(&format!(
+            "a={SFU_ATTRIBUTE}\r\na=cryptex\r\na=extmap:{id} {AUDIO_LEVEL_URI} vad=on\r\n"
+        ));
+    }
     if let Some(d) = &local.dtls {
         s.push_str(&format!(
             "a=fingerprint:{}\r\na=setup:{}\r\n",
@@ -891,6 +926,9 @@ pub struct Negotiated {
     /// DTLS-SRTP was negotiated (SR-85): the peer's fingerprint and setup; `remote_key` is
     /// `None` and the SRTP keys come from the DTLS handshake – nothing is sent before them.
     pub dtls: Option<Dtls>,
+    /// A selective forwarding unit with Cryptex and the audio level extension under this ID
+    /// (see [`Local::sfu`]).
+    pub sfu: Option<u8>,
 }
 
 /// `a=cryptoscale:<tag> server <suite> <key-params>`: the server flavor's key (SD-12).
@@ -1030,6 +1068,7 @@ pub fn answer_to_offer(
         music_on_hold: music_on_hold(m),
         ssrtp,
         dtls: dtls.filter(|_| !ours_answered),
+        sfu: sfu_of(&s, m),
     })
 }
 
@@ -1119,6 +1158,8 @@ fn answer_audio(
         Direction::Inactive => Direction::Inactive,
         Direction::SendRecv => local.direction,
     };
+    // The forwarding unit's terms only when offered and we encrypt (with the offer's ID).
+    l.sfu = local.sfu.and(sfu_of(&s, m)).filter(|_| l.key.is_some());
     let dtmf_list: Vec<(u8, u32)> = dtmf.map(|d| (d, codec.clock_rate())).into_iter().collect();
     let sdp = write(&l, proto, &codecs, red, &dtmf_list);
     Ok((
@@ -1136,6 +1177,7 @@ fn answer_audio(
             music_on_hold: music_on_hold(m),
             ssrtp: false,
             dtls: None,
+            sfu: l.sfu,
         },
     ))
 }
@@ -1170,6 +1212,7 @@ fn answer_audio_dtls(
         Direction::Inactive => Direction::Inactive,
         Direction::SendRecv => local.direction,
     };
+    l.sfu = local.sfu.and(sfu_of(s, m));
     let dtmf_list: Vec<(u8, u32)> = dtmf.map(|d| (d, codec.clock_rate())).into_iter().collect();
     let proto = if tcp { "TCP/RTP/SAVP" } else { "RTP/SAVP" };
     let sdp = write(&l, proto, &codecs, red, &dtmf_list);
@@ -1188,6 +1231,7 @@ fn answer_audio_dtls(
             music_on_hold: music_on_hold(m),
             ssrtp: false,
             dtls: Some(theirs),
+            sfu: l.sfu,
         },
     ))
 }

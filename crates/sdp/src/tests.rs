@@ -52,6 +52,7 @@ a=fmtp:101 0-16\r
 
 fn local() -> Local {
     Local {
+        sfu: None,
         dtls: None,
         address: "192.0.2.5".parse().unwrap(),
         rtp_port: 40000,
@@ -1693,4 +1694,78 @@ fn ice2_option_is_written_and_read() {
     // Not a token of its own: no.
     let wrong = plain.replacen("t=0 0\r\n", "t=0 0\r\na=ice-options:ice2x\r\n", 1);
     assert!(!offer_ice(wrong.as_bytes()).unwrap().ice2);
+}
+
+/// The forwarding unit's terms: the offer carries our attribute, `a=cryptex` (RFC 9335 §4)
+/// and the audio level extension (RFC 6464 §4); an answerer with the capability echoes them
+/// with the offer's ID, one without leaves them out, and so does an answer without
+/// encryption; an answer is taken only with all three (Cryptex at session level too).
+#[test]
+fn sfu_terms_are_offered_and_answered() {
+    let mut l = local();
+    assert!(!offer(&l, Encryption::Required).contains(SFU_ATTRIBUTE));
+    l.sfu = Some(AUDIO_LEVEL_ID);
+    let o = offer(&l, Encryption::Required);
+    assert!(o.contains(
+        "a=x-commscraft-sfu\r\na=cryptex\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level vad=on\r\n"
+    ));
+    // The server's side with the capability, the offer's ID 5.
+    let offer5 = o.replace("a=extmap:1 ", "a=extmap:5/sendrecv ");
+    let mut server = local();
+    server.sfu = Some(AUDIO_LEVEL_ID);
+    let (sdp, n) = answer(
+        offer5.as_bytes(),
+        &server,
+        Key::new(9, [3; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert_eq!(n.sfu, Some(5));
+    assert!(sdp.contains("a=cryptex\r\na=extmap:5 urn:ietf:params:rtp-hdrext:ssrc-audio-level"));
+    let back = answer_to_offer(sdp.as_bytes(), l.key.as_ref(), Encryption::Required).unwrap();
+    assert_eq!(back.sfu, Some(5));
+    // Without the capability: nothing echoed, nothing taken.
+    let (plain, n) = answer(
+        o.as_bytes(),
+        &local(),
+        Key::new(9, [3; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert_eq!(n.sfu, None);
+    assert!(!plain.contains("cryptex") && !plain.contains(SFU_ATTRIBUTE));
+    assert_eq!(
+        answer_to_offer(plain.as_bytes(), l.key.as_ref(), Encryption::Required)
+            .unwrap()
+            .sfu,
+        None
+    );
+    // Without encryption: no forwarding unit.
+    let optional = offer(
+        &l,
+        Encryption::Optional {
+            allow_plaintext: true,
+        },
+    );
+    let (clear, n) = answer(
+        optional.as_bytes(),
+        &server,
+        Key::new(9, [3; 30]),
+        Encryption::Off,
+    )
+    .unwrap();
+    assert_eq!(n.sfu, None);
+    assert!(!clear.contains(SFU_ATTRIBUTE));
+    // An answer without Cryptex, or with an ID outside 1–14, is not taken; Cryptex at
+    // session level is.
+    let no_cryptex = sdp.replace("a=cryptex\r\n", "");
+    let taken = |s: &str| {
+        answer_to_offer(s.as_bytes(), l.key.as_ref(), Encryption::Required)
+            .unwrap()
+            .sfu
+    };
+    assert_eq!(taken(&no_cryptex), None);
+    assert_eq!(taken(&sdp.replace("a=extmap:5 ", "a=extmap:15 ")), None);
+    let session = no_cryptex.replacen("t=0 0\r\n", "t=0 0\r\na=cryptex\r\n", 1);
+    assert_eq!(taken(&session), Some(5));
 }
