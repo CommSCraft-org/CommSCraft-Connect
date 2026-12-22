@@ -1446,8 +1446,17 @@ impl<R: Random> Engine<R> {
     }
 
     /// A Kerberos token for HTTP Negotiate to `host` (`None` without Kerberos).
-    pub fn http_kerberos(&mut self, host: &str) -> Option<Result<Vec<u8>, String>> {
-        self.reg.http_kerberos(host)
+    pub fn http_kerberos(
+        &mut self,
+        host: &str,
+        server_certificate: Option<&[u8]>,
+    ) -> Option<Result<Vec<u8>, String>> {
+        self.reg.http_kerberos(host, server_certificate)
+    }
+
+    /// Whether the web services are tried with Kerberos first.
+    pub fn uses_http_kerberos(&self) -> bool {
+        self.reg.uses_http_kerberos()
     }
 
     /// The AUTHENTICATE_MESSAGE for NTLM over HTTP (web services); the password stays in the

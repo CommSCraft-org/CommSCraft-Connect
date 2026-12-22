@@ -63,9 +63,16 @@ pub trait KerberosProvider: Send {
     fn context(&mut self, target: &str) -> Result<KerberosContext, String>;
 
     /// The first token of HTTP Negotiate authentication ([RFC 4559] §4.2) for the web service on
-    /// `host` (service principal `HTTP/<host>`); an error is a reason to use NTLM.
-    fn http_token(&mut self, host: &str) -> Result<Vec<u8>, String> {
-        let _ = host;
+    /// `host` (service principal `HTTP/<host>`), bound to the TLS connection by
+    /// `channel_binding` – the application data of the channel bindings (RFC 4121 §4.1.1.2), here
+    /// `tls-server-end-point:` and the certificate hash (RFC 5929 §4) – when there is one. An
+    /// error is a reason to use NTLM.
+    fn http_token(
+        &mut self,
+        host: &str,
+        channel_binding: Option<&[u8]>,
+    ) -> Result<Vec<u8>, String> {
+        let _ = (host, channel_binding);
         Err("Kerberos for HTTP is not available".into())
     }
 }
@@ -598,13 +605,29 @@ impl<R: Random> Registrar<R> {
         self
     }
 
-    /// A Kerberos token for HTTP Negotiate to the web service on `host`; `None` when the sign-in
-    /// does not use Kerberos.
-    pub fn http_kerberos(&mut self, host: &str) -> Option<Result<Vec<u8>, String>> {
-        if !self.cfg.auth.web.kerberos {
+    /// Whether HTTP Negotiate with Kerberos is to be tried: the sign-in uses Kerberos and the
+    /// policy allows it for the web services.
+    pub fn uses_http_kerberos(&self) -> bool {
+        self.cfg.auth.web.kerberos && self.kerberos.is_some()
+    }
+
+    /// A Kerberos token for HTTP Negotiate to the web service on `host`, bound to the TLS
+    /// connection whose server certificate is `server_certificate` (the `tls-server-end-point`
+    /// channel binding of RFC 5929 §4, as for NTLM; none where RFC 5929 defines no binding for
+    /// the certificate); `None` when the sign-in does not use Kerberos.
+    pub fn http_kerberos(
+        &mut self,
+        host: &str,
+        server_certificate: Option<&[u8]>,
+    ) -> Option<Result<Vec<u8>, String>> {
+        if !self.uses_http_kerberos() {
             return None;
         }
-        self.kerberos.as_mut().map(|k| k.http_token(host))
+        let binding =
+            server_certificate.and_then(commscraft_ntlm::channel_binding::tls_server_end_point);
+        self.kerberos
+            .as_mut()
+            .map(|k| k.http_token(host, binding.as_deref()))
     }
 
     /// The mechanisms allowed for this sign-in (SR-90).

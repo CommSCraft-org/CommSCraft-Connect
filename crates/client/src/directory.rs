@@ -18,7 +18,7 @@ pub type HttpNtlm<'a> = dyn FnMut(&[u8], &[u8], Option<&[u8]>) -> Result<Vec<u8>
 
 /// A Kerberos token for HTTP Negotiate to the web service on a host (`HTTP/<host>`); `None` when
 /// the sign-in does not use Kerberos.
-pub type HttpKerberos<'a> = dyn FnMut(&str) -> Option<Result<Vec<u8>, String>> + 'a;
+pub type HttpKerberos<'a> = dyn FnMut(&str, Option<&[u8]>) -> Option<Result<Vec<u8>, String>> + 'a;
 
 /// Hosts that refused HTTP Negotiate in this process: asked with NTLM only from then on.
 static KERBEROS_REFUSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -55,21 +55,36 @@ pub fn try_kerberos(
     if kerberos_refused(&url.host) {
         return None;
     }
-    let token = match kerberos(&url.host)? {
-        Ok(t) => t,
-        Err(e) => {
-            log(&format!("  Kerberos not used ({e}); NTLM"));
-            return None;
-        }
-    };
-    let mut auth = |challenge: Option<&str>, _cert: Option<&[u8]>| match challenge {
-        None => Ok(format!("Negotiate {}", base64::encode(&token))),
+    // The token is made for the connection the request goes over: its server certificate gives
+    // the channel binding (RFC 5929 `tls-server-end-point`, as for NTLM).
+    let mut failed: Option<String> = None;
+    let host = url.host.clone();
+    let mut auth = |challenge: Option<&str>, cert: Option<&[u8]>| match challenge {
+        None => match kerberos(&host, cert) {
+            Some(Ok(token)) => Ok(format!("Negotiate {}", base64::encode(&token))),
+            Some(Err(e)) => {
+                failed = Some(e.clone());
+                Err(commscraft_net::NetError::Io(std::io::Error::other(e)))
+            }
+            None => {
+                failed = Some("the sign-in does not use Kerberos".into());
+                Err(commscraft_net::NetError::Io(std::io::Error::other(
+                    "no Kerberos",
+                )))
+            }
+        },
         // A further leg is not part of a Kerberos exchange: stop here.
         Some(_) => Err(commscraft_net::NetError::Io(std::io::Error::other(
             "Negotiate needs another leg",
         ))),
     };
-    match send(&mut auth) {
+    let sent = send(&mut auth);
+    // A failure to make the token is not the host's refusal.
+    if let Some(e) = failed {
+        log(&format!("  Kerberos not used ({e}); NTLM"));
+        return None;
+    }
+    match sent {
         Ok(r) if r.status != 401 => {
             log("  authentication: Kerberos (HTTP Negotiate)");
             Some(r)
@@ -361,7 +376,8 @@ mod tests {
         let url = commscraft_url::parse_https(&format!("https://{host}/abs/handler")).unwrap();
         let mut seen = None;
         let mut send = |auth: &mut Authorize<'_>| -> Result<HttpResponse, NetError> {
-            seen = Some(auth(None, None)?);
+            // The connection's server certificate goes to the token (channel binding).
+            seen = Some(auth(None, Some(b"CERT"))?);
             if status == 401 {
                 // A Negotiate continuation is refused: Kerberos has one leg only.
                 assert!(auth(Some("Negotiate abc"), None).is_err());
@@ -374,7 +390,10 @@ mod tests {
 
     #[test]
     fn kerberos_goes_first_and_a_refusing_host_gets_ntlm_from_then_on() {
-        let mut k = |h: &str| Some(Ok(format!("ticket for {h}").into_bytes()));
+        let mut k = |h: &str, cert: Option<&[u8]>| {
+            assert_eq!(cert, Some(&b"CERT"[..]), "made for the connection");
+            Some(Ok(format!("ticket for {h}").into_bytes()))
+        };
         let (r, seen) = run("dlx.kerberos.invalid", Some(&mut k), 200);
         assert_eq!(r.map(|r| r.status), Some(200));
         assert_eq!(
@@ -392,10 +411,10 @@ mod tests {
     fn without_a_kerberos_sign_in_nothing_is_sent() {
         let (r, seen) = run("ntlm.only.invalid", None, 200);
         assert!(r.is_none() && seen.is_none());
-        let mut none = |_: &str| None;
+        let mut none = |_: &str, _: Option<&[u8]>| None;
         let (r, seen) = run("ntlm.only.invalid", Some(&mut none), 200);
         assert!(r.is_none() && seen.is_none());
-        let mut failing = |_: &str| Some(Err("no ticket".to_string()));
+        let mut failing = |_: &str, _: Option<&[u8]>| Some(Err("no ticket".to_string()));
         let (r, seen) = run("ntlm.only.invalid", Some(&mut failing), 200);
         assert!(r.is_none() && seen.is_none());
     }

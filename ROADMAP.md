@@ -2,7 +2,7 @@
 
 **Version 1.9.0** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (OIDC issuer in the authorization response, RFC 9207; authoritative keyring choice; network deadlines; secret lifetime; private files; transcript consent; authentication policy; RDP budgets; trust scopes and Flatpak permissions; ICE destinations and file offers)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (OIDC issuer in the authorization response, RFC 9207; authoritative keyring choice; network deadlines; secret lifetime; private files; transcript consent; authentication policy; RDP budgets; trust scopes and Flatpak permissions; ICE destinations and file offers; Kerberos channel binding)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **61 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1163 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **61 crates + 2 apps** (`commscraft-cli`, the desktop client `commscraft`), **1164 tests** (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-22 | Kerberos over HTTP Negotiate bound to the TLS connection (SR-92): the token for a web service (address book, group expansion, photos, certificate provisioning) is made for the connection it goes over, with the `tls-server-end-point` channel binding of RFC 5929 as for NTLM, so web services with Extended Protection take Kerberos too |
 | 2026-12-22 | ICE destinations and file offers (SR-44, SR-79): a peer's addresses are judged after normalisation (IPv4-mapped, IPv4-compatible, NAT64, discard, reserved); a candidate on this host – checked against all interfaces, not only the gathered address – is used only in a loopback test; private and global addresses stay allowed. Before a file offer is accepted only ICE runs on its data stream: file data then ends the transfer. Since the Windows sender cancels an offer without an answer after about 25 s, the data stream is still answered at once; the constraints and a relay-only option are documented |
 | 2026-12-22 | Web-service trust scopes and Flatpak permissions (SR-92): one table in `docs/security.md` names, per web service, the credential, who may receive it, its purpose and binding, and the remaining exceptions; the Flatpak's permissions are on an allow list with their reasons and narrower alternatives, and the new CI check `scripts/check_flatpak_permissions.py` fails when the manifest differs from it or asks for a permission that is never allowed |
 | 2026-12-22 | RDP budgets (SR-91): declared channel, dynamic channel and multipart graphics sizes are checked before reassembly or decompression, compressed channel data is refused, and graphics resets and surfaces stay within the screen limits (at most 64 surfaces, about 127 MiB in all instead of up to 4 GiB); new fuzz target `rdp_graphics` |

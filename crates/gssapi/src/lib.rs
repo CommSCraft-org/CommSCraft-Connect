@@ -158,13 +158,20 @@ impl KerberosProvider for Kerberos {
     /// GSSAPI acceptors take a Kerberos token without SPNEGO wrapping; the client falls back to
     /// NTLM when the service does not accept it). One leg only: TLS protects the exchange, the
     /// server's mutual-authentication token is not needed.
-    fn http_token(&mut self, host: &str) -> Result<Vec<u8>, String> {
+    fn http_token(
+        &mut self,
+        host: &str,
+        channel_binding: Option<&[u8]>,
+    ) -> Result<Vec<u8>, String> {
         let spn = http_service_principal(host).ok_or("unusable web service host name")?;
         let cred = self.credential()?;
         let name =
             Name::new(spn.as_bytes(), Some(GSS_NT_KRB5_PRINCIPAL)).map_err(|e| e.to_string())?;
         let mut ctx = ClientCtx::new(Some(cred), name, CtxFlags::empty(), Some(GSS_MECH_KRB5));
-        ctx.step(None, None)
+        // The channel bindings' application data (address types unused); GSSAPI puts their hash
+        // into the authenticator's checksum (RFC 4121 §4.1.1.2), which an acceptor with
+        // Extended Protection compares with its own TLS connection.
+        ctx.step(None, channel_binding)
             .map_err(|e| format!("no Kerberos ticket for {spn} ({e})"))?
             .map(|b| b.to_vec())
             .ok_or_else(|| "Kerberos gave no token".to_string())

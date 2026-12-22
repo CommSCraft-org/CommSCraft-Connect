@@ -57,10 +57,9 @@ pub fn provision_certificate(
     dir: &std::path::Path,
     user_agent: &str,
     ntlm: &mut HttpNtlm<'_>,
-    kerberos: Option<Result<Vec<u8>, String>>,
+    kerberos: Option<&mut crate::directory::HttpKerberos<'_>>,
     log: &mut dyn FnMut(&str),
 ) -> Result<u64, String> {
-    use commscraft_sipae::base64;
     let url = commscraft_url::parse_https(sts_uri).ok_or("unusable certificate service URL")?;
     let domain = aor.rsplit('@').next().unwrap_or_default();
     if !commscraft_url::in_domain(&url.host, domain) && !trust.trusts(&url.host) {
@@ -97,9 +96,11 @@ pub fn provision_certificate(
     ];
     // A Kerberos sign-in tries HTTP Negotiate with Kerberos first (a service without NTLM, e.g.
     // under BSI rules); any refusal falls back to NTLM, as before.
-    let mut answer = None;
-    if let Some(kerberos) = kerberos {
-        match kerberos.and_then(|token| {
+    // The token is bound to the TLS connection (channel binding, as for the directory services).
+    let answer = crate::directory::try_kerberos(
+        &url,
+        kerberos,
+        &mut |auth| {
             commscraft_net::http::post_with_auth(
                 tls,
                 &url,
@@ -107,24 +108,11 @@ pub fn provision_certificate(
                 body.as_bytes(),
                 user_agent,
                 Duration::from_secs(30),
-                &mut |challenge, _| match challenge {
-                    None => Ok(format!("Negotiate {}", base64::encode(&token))),
-                    // A further leg is not part of a Kerberos exchange: stop here.
-                    Some(_) => Err(commscraft_net::NetError::Io(std::io::Error::other(
-                        "Negotiate needs another leg",
-                    ))),
-                },
+                auth,
             )
-            .map_err(|e| e.to_string())
-        }) {
-            Ok(r) if r.status != 401 => {
-                log("  authentication: Kerberos (HTTP Negotiate)");
-                answer = Some(r);
-            }
-            Ok(_) => log("  Kerberos not accepted (401); NTLM"),
-            Err(e) => log(&format!("  Kerberos not used ({e}); NTLM")),
-        }
-    }
+        },
+        log,
+    );
     let r = match answer {
         Some(r) => r,
         None => ntlm_post(tls, &url, &headers, &body, user_agent, ntlm)?,
