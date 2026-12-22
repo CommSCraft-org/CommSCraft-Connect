@@ -61,8 +61,8 @@ landlock = "=0.4.8"
 # Its system call filter (seccomp-BPF, pure Rust, no libseccomp) and the system call numbers.
 seccompiler = "=0.5.0"
 libc = "0.2"
-# Free space of the download folder (statvfs) before a file is received.
-rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std"] }
+# Free space of the download folder (statvfs); the effective user for private files.
+rustix = { version = "=1.1.6", default-features = false, features = ["fs", "process", "std"] }
 zeroize.workspace = true
 
 [lints]

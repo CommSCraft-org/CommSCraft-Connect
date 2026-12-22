@@ -2,7 +2,7 @@
 
 **Version 1.9.0** · **Stage: M0 to M7 done** · M1 to M7 closed · the graphical interface: all four phases done (screens, session adapter, UX, QA), more functions in it follow
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (OIDC issuer in the authorization response, RFC 9207; authoritative keyring choice; network deadlines; secret lifetime)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (OIDC issuer in the authorization response, RFC 9207; authoritative keyring choice; network deadlines; secret lifetime; private files)
 
 CommSCraft aims at parity with the Skype for Business desktop client for Windows when connected to
 an on-premises Skype for Business Server. This page is the summary; the assessment is
@@ -54,6 +54,7 @@ Hours are not estimated.
 
 | Date | Change |
 |---|---|
+| 2026-12-22 | Private files through one safe path (SR-88): the address book, photo, ETag and distribution list caches use one module (configuration files are written through it as well) that creates private directories owned by the user, reads only private regular files within a budget (no links, FIFOs or files writable by others) and replaces files atomically, never through a link; anything unexpected is a cache miss |
 | 2026-12-22 | Secret lifetime of the identity provider sign-in (SR-84): token, device and keyring answers are read field by field straight into zeroized memory (an `id_token` is skipped without a copy, a field given twice is refused), the keyring secret is written without plain intermediate copies, HTTP buffers are wiped when they grow and when the exchange ends, and the authorization code and `Authorization` values are built without stray copies; `docs/security.md` lists every secret with its lifetime and the residual copies outside our control |
 | 2026-12-22 | End-to-end network deadlines (SR-87): connecting with the TLS handshake and the WebSocket upgrade, each SIP receive and each send end by one absolute deadline however a peer spreads its octets (a trickled handshake took 241 s before, now 0.4 s), a WebSocket ping flood no longer holds the session loop away from the user's commands, and the browser sign-in's loopback gives each connection 2 s; what was read of an unfinished message is kept |
 | 2026-12-22 | "Remember" is authoritative for the identity provider sign-in: the window and the session worker share one choice, and every store and the deletion take the same lock, so removing the stored sign-in data also holds for later refreshes and reconnections of the running session (no token is written back), a password waiting for the sign-in is dropped, and the window confirms the deletion; after the first browser sign-in with "remember" the window offers to remove it. Forgetting stays local (no revocation at the provider yet). SR-84 extended |

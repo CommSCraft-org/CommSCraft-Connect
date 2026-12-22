@@ -20,6 +20,7 @@ pub mod meeting_content;
 pub mod models;
 pub mod opus;
 pub mod photos;
+pub mod private_file;
 pub mod quality;
 pub mod rdp_call;
 pub mod rdp_share_call;

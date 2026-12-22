@@ -8,7 +8,6 @@
 
 use crate::photos::{cache_name, legacy_cache_name};
 use crate::setup::Trust;
-use std::io::Write;
 use std::path::PathBuf;
 
 /// How many days back the newest full address book file is looked for (design: the server
@@ -50,7 +49,6 @@ pub fn abs_cache_path(
     account: &str,
     base: &commscraft_provisioning::ServiceUrl,
 ) -> Option<PathBuf> {
-    use std::os::unix::fs::DirBuilderExt;
     let (dir, file) = abs_cache_names(account, base)?;
     let root = crate::xdg::dir(crate::xdg::Kind::Cache)?.join("abs");
     let _ = std::fs::remove_file(root.join(format!("{}.lsabs", base.host)));
@@ -59,11 +57,7 @@ pub fn abs_cache_path(
         let _ = std::fs::remove_dir_all(root.join(legacy));
     }
     let dir = root.join(dir);
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)
-        .ok()?;
+    crate::private_file::ensure_dir(&dir).ok()?;
     Some(dir.join(file))
 }
 
@@ -93,19 +87,18 @@ pub fn abs_cache_names(
     ))
 }
 
-/// Keeps a downloaded full file (compressed, as the server sent it; mode 0600).
+/// Keeps a downloaded full file (compressed, as the server sent it; mode 0600, replaced
+/// atomically: a reader never sees half a file, SR-88).
 fn abs_cache_store(path: &std::path::Path, file: &[u8], log: &mut dyn FnMut(&str)) {
-    use std::os::unix::fs::OpenOptionsExt;
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .and_then(|mut f| f.write_all(file));
-    if let Err(e) = written {
+    if let Err(e) = crate::private_file::replace(path, file) {
         log(&format!("address book not cached: {e}"));
     }
+}
+
+/// The kept full file of a service: a private regular file of at most [`ADDRESS_BOOK_MAX`]
+/// octets (SR-88).
+fn abs_cache_read(path: &std::path::Path) -> Option<Vec<u8>> {
+    crate::private_file::read(path, ADDRESS_BOOK_MAX as u64)
 }
 
 /// The offline address book (function 13; [MS-ABS] AB-01, AB-10) from the provisioned address
@@ -149,7 +142,7 @@ pub fn fetch(
         let cache = use_cache.then(|| abs_cache_path(account, base)).flatten();
         let cached = cache
             .as_deref()
-            .and_then(|p| std::fs::read(p).ok())
+            .and_then(abs_cache_read)
             .and_then(|f| decompress(&f).ok())
             .and_then(|raw| AddressBook::parse(&raw).ok())
             .filter(|b| b.created <= today);
@@ -272,8 +265,53 @@ pub fn cached(
         .into_iter()
         .filter(|b| b.in_user_domain || trust.trusts(&b.host))
         .find_map(|b| {
-            let file = std::fs::read(abs_cache_path(account, b)?).ok()?;
+            let file = abs_cache_read(&abs_cache_path(account, b)?)?;
             let raw = decompress(&file).ok()?;
             AddressBook::parse(&raw).ok().filter(|b| b.created <= today)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// SR-88: a kept full file is 0600 and replaced whole by a refresh; a symbolic link, a
+    /// FIFO or a file writable by others in its place is no kept book (a cache miss).
+    #[test]
+    fn kept_books_are_private_regular_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("commscraft-abs-{}", std::process::id()));
+        let path = base.join("me@contoso.test").join("abs.lsabs");
+        let mut log = |_: &str| {};
+        abs_cache_store(&path, b"F-0001", &mut log);
+        abs_cache_store(&path, b"F-0002", &mut log);
+        assert_eq!(abs_cache_read(&path).unwrap(), b"F-0002");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let other = base.join("other.lsabs");
+        std::fs::write(&other, b"F-9999").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&other, &path).unwrap();
+        assert!(abs_cache_read(&path).is_none(), "not through a link");
+        // A refresh replaces the link; the file it pointed to stays as it was.
+        abs_cache_store(&path, b"F-0003", &mut log);
+        assert_eq!(std::fs::read(&other).unwrap(), b"F-9999");
+        assert_eq!(abs_cache_read(&path).unwrap(), b"F-0003");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+        assert!(abs_cache_read(&path).is_none(), "not writable by others");
+        std::fs::remove_file(&path).unwrap();
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &path,
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::from_raw_mode(0o600),
+            0,
+        )
+        .unwrap();
+        assert!(abs_cache_read(&path).is_none(), "no FIFO");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

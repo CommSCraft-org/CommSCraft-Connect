@@ -13,7 +13,6 @@ use crate::directory::{ntlm_post, try_kerberos, HttpKerberos, HttpNtlm};
 use crate::setup::Trust;
 use commscraft_net::TlsClient;
 use commscraft_provisioning::{PhotoUsage, ServerConfiguration};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -151,24 +150,18 @@ pub fn photos_dir() -> Option<PathBuf> {
     crate::xdg::dir(crate::xdg::Kind::Cache).map(|d| d.join("photos"))
 }
 
-/// Writes a file only the user can read (folders 0700, file 0600).
+/// The largest kept ETag read (design: an entity tag is a short quoted string).
+const ETAG_MAX: u64 = 1024;
+
+/// Writes a file only the user can read (folders 0700, file 0600), replaced atomically and
+/// never through a symbolic link (SR-88).
 pub fn write_private(path: &Path, data: &[u8]) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    if let Some(dir) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(|e| e.to_string())?;
-    }
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-        .and_then(|mut f| f.write_all(data))
-        .map_err(|e| e.to_string())
+    crate::private_file::replace(path, data).map_err(|e| e.to_string())
+}
+
+/// Whether `path` is a kept photo this client would read (private, regular, bounded; SR-88).
+fn kept_photo(path: &Path) -> bool {
+    crate::private_file::exists(path, PHOTO_MAX as u64)
 }
 
 /// The user's Exchange web services (EX-08): Autodiscover GetUserSettings at the endpoints of
@@ -373,10 +366,10 @@ pub fn exchange_photo(
     let cached = ["jpg", "png"]
         .iter()
         .map(|ext| dir.join(format!("exchange-{key}.{ext}")))
-        .find(|p| p.is_file());
+        .find(|p| kept_photo(p));
     let etag = cached
         .as_ref()
-        .and_then(|_| std::fs::read_to_string(&etag_file).ok());
+        .and_then(|_| crate::private_file::read_text(&etag_file, ETAG_MAX));
     let mut headers = vec![("Accept", "image/*")];
     if let Some(t) = etag.as_deref() {
         headers.push(("If-None-Match", t.trim()));
@@ -504,7 +497,7 @@ pub fn fetch(
     if photo.hash.is_some() {
         for ext in ["jpg", "png"] {
             let cached = dir.join(format!("{key}.{ext}"));
-            if cached.is_file() {
+            if kept_photo(&cached) {
                 return Ok(cached);
             }
         }
