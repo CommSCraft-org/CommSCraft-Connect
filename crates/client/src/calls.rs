@@ -175,6 +175,11 @@ pub static DTLS_SRTP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// it in `/.well-known/commscraft`; never at a Skype for Business Server (MS-TURN there).
 pub static TURN_RFC8656: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// ICE after RFC 8445 (`a=ice-options:ice2`): set at sign-in at a CommsCraft server; used for a
+/// stream when the peer's description announces it too. Never at a Skype for Business Server
+/// (MS-ICE2 there).
+pub static ICE_RFC8445: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The client's verified TLS configuration for RFC 8656 relays over TLS (SR-86): set at sign-in.
 static RELAY_TLS: std::sync::Mutex<Option<std::sync::Arc<rustls::ClientConfig>>> =
     std::sync::Mutex::new(None);
@@ -250,6 +255,9 @@ fn run(
                 eprintln!("DTLS-SRTP unavailable: {e}");
             }
         }
+    }
+    if ICE_RFC8445.load(Ordering::Relaxed) {
+        media.enable_ice2();
     }
     media.send_initial(first);
     while !media.gathered(now_ms()) {

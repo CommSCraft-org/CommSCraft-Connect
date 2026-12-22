@@ -31,6 +31,7 @@ fn local() -> Local {
                 kind: CandidateType::Host,
                 related: None,
             }],
+            ice2: true,
         }),
         direction: Direction::SendRecv,
         remote_candidates: Vec::new(),

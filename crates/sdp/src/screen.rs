@@ -41,7 +41,7 @@ pub fn offered_rdp(offer: &[u8]) -> bool {
 /// The ICE candidates of the offer's screen video line.
 pub fn offer_ice(offer: &[u8]) -> Option<Ice> {
     let s = parse(offer).ok()?;
-    ice_of(screen_line(&s)?)
+    ice_of(&s, screen_line(&s)?)
 }
 
 /// Our answer as viewer: the screen video line taken (receive only), everything else rejected.
@@ -263,7 +263,7 @@ pub fn answer_rdp(
     // becomes connected and its receiver takes RTP (observed in the lab).
     let final_offer = m.attr("remote-candidates").is_some();
     if final_offer {
-        let theirs = ice_of(m).and_then(|i| {
+        let theirs = ice_of(&s, m).and_then(|i| {
             i.candidates
                 .into_iter()
                 .find(|c| c.component == 1)
@@ -328,7 +328,7 @@ pub fn answer_rdp(
         out,
         NegotiatedRdp {
             remote_key,
-            remote_ice: ice_of(m),
+            remote_ice: ice_of(&s, m),
             remote_rtp: rtp,
             session_id,
             abs_send_time: abs_send_time.map(|(id, _)| id),
@@ -520,7 +520,8 @@ pub fn switch_answer(
     let (one, mut section) = rdp_section(local, policy, true)?;
     // The viewer's candidate as remote candidate when ICE gave us none yet.
     if one.remote_candidates.is_empty() {
-        if let Some(c) = ice_of(m).and_then(|i| i.candidates.into_iter().find(|c| c.component == 1))
+        if let Some(c) =
+            ice_of(&s, m).and_then(|i| i.candidates.into_iter().find(|c| c.component == 1))
         {
             let mut with = one.clone();
             let a = std::net::SocketAddr::new(c.address, c.port);
@@ -554,7 +555,7 @@ pub fn switch_answer(
         out,
         NegotiatedRdp {
             remote_key,
-            remote_ice: ice_of(m),
+            remote_ice: ice_of(&s, m),
             remote_rtp: rtp,
             session_id,
             abs_send_time: abs_send_time_of(m).map(|(id, _)| id),
@@ -621,7 +622,7 @@ fn rdp_answer_in_role(
         .map(str::to_string);
     Ok(NegotiatedRdp {
         remote_key,
-        remote_ice: ice_of(m),
+        remote_ice: ice_of(&s, m),
         remote_rtp: rtp,
         session_id,
         abs_send_time: abs_send_time_of(m).map(|(id, _)| id),

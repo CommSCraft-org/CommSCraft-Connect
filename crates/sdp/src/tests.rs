@@ -70,6 +70,7 @@ fn local() -> Local {
                 kind: CandidateType::Host,
                 related: None,
             }],
+            ice2: false,
         }),
         direction: Direction::SendRecv,
         remote_candidates: Vec::new(),
@@ -91,7 +92,7 @@ fn parses_the_specification_offer() {
     assert_eq!(codec_of(m, 117), None, "G.722 stereo is not offered by us");
     assert_eq!(codec_of(m, 8), Some(Codec::Pcma));
     assert_eq!(dtmf_pt(m, Codec::G722), Some(101));
-    let ice = ice_of(m).unwrap();
+    let ice = ice_of(&s, m).unwrap();
     assert_eq!((ice.ufrag.as_str(), ice.candidates.len()), ("6nxO", 10));
     assert_eq!(ice.candidates[2].transport, Transport::TcpPassive);
     assert_eq!(ice.candidates[2].kind, CandidateType::Relay);
@@ -1434,7 +1435,7 @@ fn ipv6_candidates_use_the_extension_attribute() {
     assert!(!o.contains("a=candidate:2 "), "{o}");
     // Read back: both candidates, IPv6 from the extension.
     let s = parse(o.as_bytes()).unwrap();
-    let ice = ice_of(&s.media[0]).unwrap();
+    let ice = ice_of(&s, &s.media[0]).unwrap();
     assert_eq!(ice.candidates.len(), 2);
     assert!(ice.candidates[1].address.is_ipv6());
     // An x-candidate-ipv6 with an IPv4 address is syntactically wrong and ignored.
@@ -1443,7 +1444,7 @@ fn ipv6_candidates_use_the_extension_attribute() {
         "a=x-candidate-ipv6:2 1 UDP 16515327 198.51.100.9",
     );
     let s = parse(bad.as_bytes()).unwrap();
-    assert_eq!(ice_of(&s.media[0]).unwrap().candidates.len(), 1);
+    assert_eq!(ice_of(&s, &s.media[0]).unwrap().candidates.len(), 1);
 }
 
 /// SR-85: DTLS-SRTP between CommSCraft clients – the offer carries fingerprint and actpass
@@ -1672,4 +1673,24 @@ fn video_dtls_srtp_offer_and_answer() {
         Encryption::Required
     )
     .is_err());
+}
+
+/// RFC 8839 §5.6: `a=ice-options:ice2` is written when we announce RFC 8445 and read at media
+/// or session level, as one token of a list; anything else is MS-ICE2.
+#[test]
+fn ice2_option_is_written_and_read() {
+    let mut l = local();
+    assert!(!offer(&l, Encryption::Required).contains("ice-options"));
+    l.ice.as_mut().unwrap().ice2 = true;
+    let o = offer(&l, Encryption::Required);
+    assert!(o.contains("a=ice-options:ice2\r\n"));
+    assert!(offer_ice(o.as_bytes()).unwrap().ice2);
+    let plain = offer(&local(), Encryption::Required);
+    assert!(!offer_ice(plain.as_bytes()).unwrap().ice2);
+    // Session level, in a list.
+    let session = plain.replacen("t=0 0\r\n", "t=0 0\r\na=ice-options:trickle ice2\r\n", 1);
+    assert!(offer_ice(session.as_bytes()).unwrap().ice2);
+    // Not a token of its own: no.
+    let wrong = plain.replacen("t=0 0\r\n", "t=0 0\r\na=ice-options:ice2x\r\n", 1);
+    assert!(!offer_ice(wrong.as_bytes()).unwrap().ice2);
 }

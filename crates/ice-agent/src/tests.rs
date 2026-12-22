@@ -559,3 +559,222 @@ fn candidates_on_this_host_are_not_paired() {
     );
     assert_eq!(t.remotes.len(), 2);
 }
+
+/// Two agents with the given roles; `rfc8445` per agent is set before the candidates arrive.
+fn agents_with(roles: (bool, bool), rfc8445: (bool, bool)) -> (Agent, Agent) {
+    let mut a = Agent::new(
+        roles.0,
+        "AUFR".into(),
+        "apassword-0123456789abcdef".into(),
+        rng(1),
+    );
+    let mut b = Agent::new(
+        roles.1,
+        "BUFR".into(),
+        "bpassword-0123456789abcdef".into(),
+        rng(2),
+    );
+    if rfc8445.0 {
+        a.set_rfc8445();
+    }
+    if rfc8445.1 {
+        b.set_rfc8445();
+    }
+    a.add_local(host("1", 1, "10.0.0.1:5000"));
+    a.add_local(host("1", 2, "10.0.0.1:5001"));
+    b.add_local(host("7", 1, "10.0.0.2:6000"));
+    b.add_local(host("7", 2, "10.0.0.2:6001"));
+    let (ra, rb): (Vec<Remote>, Vec<Remote>) = (
+        a.locals().iter().map(remote_of).collect(),
+        b.locals().iter().map(remote_of).collect(),
+    );
+    a.set_remote("BUFR", "bpassword-0123456789abcdef", rb, 0);
+    b.set_remote("AUFR", "apassword-0123456789abcdef", ra, 0);
+    (a, b)
+}
+
+fn selected(events: &[Event]) -> bool {
+    events.iter().any(|e| matches!(e, Event::Selected { .. }))
+}
+
+/// RFC 8445 mode (both sides announced `ice2`): every check, response and consent request is
+/// RFC 5389 STUN without the MS-ICE2 attributes (IMPLEMENTATION-VERSION, CANDIDATE-IDENTIFIER),
+/// and the agents still select a pair for both components.
+#[test]
+fn rfc8445_checks_are_plain_rfc5389() {
+    let (mut a, mut b) = agents_with((true, false), (true, true));
+    let seen = std::cell::RefCell::new(Vec::new());
+    let (ea, eb) = run(&mut a, &mut b, 12_000, &|t| {
+        seen.borrow_mut().push(t.data.clone());
+        false
+    });
+    assert!(selected(&ea) && selected(&eb), "{ea:?} {eb:?}");
+    let seen = seen.into_inner();
+    assert!(!seen.is_empty());
+    for p in &seen {
+        let m = Message::decode(p).unwrap();
+        assert_eq!(m.format(), stun::Format::Rfc5389);
+        assert!(m.get(stun::IMPLEMENTATION_VERSION).is_none());
+        assert!(m.get(stun::CANDIDATE_IDENTIFIER).is_none());
+    }
+    assert!(a.rfc8445() && a.diagnosis().contains("RFC 8445"));
+}
+
+/// RFC 8445 mode discards the 2007 STUN format: towards a peer that still sends both formats,
+/// only the RFC 5389 copies are answered, and the call connects over them.
+#[test]
+fn rfc8445_ignores_the_legacy_format() {
+    let (mut a, mut b) = agents_with((true, false), (false, true));
+    let (ea, eb) = run(&mut a, &mut b, 12_000, &|_| false);
+    assert!(selected(&ea) && selected(&eb), "{ea:?} {eb:?}");
+    // A legacy request straight to b is not answered.
+    let (mut c, _) = agents_with((true, false), (false, false));
+    let (out, _) = c.on_tick(0);
+    let legacy: Vec<&Transmit> = out
+        .iter()
+        .filter(|t| Message::decode(&t.data).unwrap().format() == stun::Format::Legacy)
+        .collect();
+    assert!(!legacy.is_empty());
+    let (_, mut d) = agents_with((true, false), (true, true));
+    let src = c.locals()[legacy[0].local].base;
+    let i = d
+        .locals()
+        .iter()
+        .position(|l| l.base == legacy[0].to)
+        .unwrap();
+    let (o, _) = d.on_stun(i, src, &legacy[0].data, 0);
+    assert!(o.is_empty(), "a legacy request is discarded");
+    // The RFC 5389 copy of the same check is answered.
+    let modern = out
+        .iter()
+        .find(|t| {
+            t.to == legacy[0].to
+                && Message::decode(&t.data).unwrap().format() == stun::Format::Rfc5389
+        })
+        .unwrap();
+    let (o, _) = d.on_stun(i, src, &modern.data, 0);
+    assert!(!o.is_empty());
+}
+
+/// RFC 8445 §7.3.1.1: two agents in the same role resolve the conflict by the tie-breaker – one
+/// switches (by 487 or by itself), the pair priorities follow the new role, and a pair is
+/// selected. Both controlling and both controlled, in both modes.
+#[test]
+fn role_conflicts_are_resolved() {
+    for roles in [(true, true), (false, false)] {
+        for mode in [(false, false), (true, true)] {
+            let (mut a, mut b) = agents_with(roles, mode);
+            let (ea, eb) = run(&mut a, &mut b, 15_000, &|_| false);
+            assert_ne!(a.controlling, b.controlling, "{roles:?} {mode:?}");
+            assert!(selected(&ea) && selected(&eb), "{roles:?} {mode:?}");
+            for agent in [&a, &b] {
+                for p in &agent.pairs {
+                    let (l, r) = (&agent.locals[p.local], &agent.remotes[p.remote]);
+                    assert_eq!(
+                        p.priority,
+                        agent.pair_prio(l, r),
+                        "priorities follow the role"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// RFC 8445 §14.3: a check is retransmitted no sooner than 500 ms (MS-ICE2 design: 100 ms), and
+/// the check phase is not shortened to 5 s.
+#[test]
+fn rfc8445_retransmission_timeout() {
+    for (mode, rto) in [(false, RTO_MS), (true, RTO_RFC8445_MIN_MS)] {
+        let (mut a, _) = agents_with((true, false), (mode, mode));
+        let mut first: HashMap<Vec<u8>, u64> = HashMap::new();
+        let mut gap = u64::MAX;
+        let mut now = 0;
+        while now <= 3_000 {
+            let (out, _) = a.on_tick(now);
+            for t in out {
+                let m = Message::decode(&t.data).unwrap();
+                let key = m.transaction.to_vec();
+                match first.get(&key) {
+                    Some(t0) => gap = gap.min(now - t0),
+                    None => {
+                        first.insert(key, now);
+                    }
+                }
+            }
+            now += 10;
+        }
+        assert!(gap >= rto && gap < rto + 20, "mode {mode}: first gap {gap}");
+    }
+}
+
+/// Both peers relay through the same TURN server: the peer's relayed candidate has the address
+/// of our own allocation (another port). It is a destination like any other, not this host, so
+/// the relayed pair is formed (a regression of the this-host rule found in the lab).
+#[test]
+fn a_relay_on_the_same_turn_server_is_paired() {
+    let mut a = Agent::new(
+        true,
+        "AUFR".into(),
+        "apassword-0123456789abcdef".into(),
+        rng(1),
+    );
+    a.set_this_host(Arc::new(|ip: IpAddr| {
+        ip == "10.0.0.1".parse::<IpAddr>().unwrap()
+    }));
+    a.add_local(host("1", 1, "10.0.0.1:5000"));
+    let relay: SocketAddr = "203.0.113.5:40000".parse().unwrap();
+    a.add_local(Local {
+        foundation: "3".into(),
+        component: 1,
+        transport: Transport::Udp,
+        kind: Kind::Relayed,
+        address: relay,
+        base: relay,
+        priority: commscraft_ice::candidate_priority(0, 0xffff, 1),
+    });
+    let peer_relay: SocketAddr = "203.0.113.5:40002".parse().unwrap();
+    a.set_remote(
+        "BUFR",
+        "bpassword-0123456789abcdef",
+        vec![
+            Remote {
+                foundation: "9".into(),
+                component: 1,
+                kind: Kind::Relayed,
+                transport: Transport::Udp,
+                address: peer_relay,
+                priority: 5,
+            },
+            // A host candidate of this host stays refused.
+            Remote {
+                foundation: "8".into(),
+                component: 1,
+                kind: Kind::Host,
+                transport: Transport::Udp,
+                address: "10.0.0.1:6000".parse().unwrap(),
+                priority: 6,
+            },
+        ],
+        0,
+    );
+    assert!(!a.pairs.is_empty(), "the relayed candidate is paired");
+    assert!(a
+        .pairs
+        .iter()
+        .all(|p| a.remotes[p.remote].address == peer_relay));
+}
+
+/// Media is taken from the peer's end of any pair that passed an authenticated check: before
+/// the nomination each side may send on its own first valid pair. An address no check validated
+/// is not the peer's.
+#[test]
+fn validated_addresses_are_the_peers() {
+    let (mut a, mut b) = agents_with((true, false), (true, true));
+    assert!(!a.validated("10.0.0.2:6000".parse().unwrap()));
+    let (ea, _) = run(&mut a, &mut b, 12_000, &|_| false);
+    assert!(selected(&ea));
+    assert!(a.validated("10.0.0.2:6000".parse().unwrap()));
+    assert!(!a.validated("10.0.0.2:7000".parse().unwrap()));
+    assert!(!a.validated("192.0.2.9:6000".parse().unwrap()));
+}

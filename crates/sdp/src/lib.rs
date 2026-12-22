@@ -476,9 +476,16 @@ pub struct Ice {
     pub ufrag: String,
     pub pwd: String,
     pub candidates: Vec<Candidate>,
+    /// `a=ice-options:ice2` ([RFC 8839] §5.6; the option of RFC 8445 §10): the agent follows
+    /// RFC 8445. Ours only at
+    /// a CommsCraft server; ICE after RFC 8445 is used when both descriptions carry it, else
+    /// MS-ICE2 as before (a Skype for Business peer never sends the option).
+    ///
+    /// [RFC 8839]: https://www.rfc-editor.org/rfc/rfc8839
+    pub ice2: bool,
 }
 
-fn ice_of(m: &Media) -> Option<Ice> {
+fn ice_of(s: &Session, m: &Media) -> Option<Ice> {
     let ok = |s: &str, min: usize| {
         (min..=256).contains(&s.len())
             && s.chars()
@@ -497,10 +504,22 @@ fn ice_of(m: &Media) -> Option<Ice> {
         .chain(ipv6)
         .take(MAX_CANDIDATES)
         .collect();
+    // RFC 8839 §5.6: `ice-options` at session or media level, a list of tokens.
+    let ice2 = m
+        .attrs("ice-options")
+        .chain(
+            s.attributes
+                .iter()
+                .filter(|(n, _)| n == "ice-options")
+                .map(|(_, v)| v.as_str()),
+        )
+        .take(4)
+        .any(|v| v.split_ascii_whitespace().take(16).any(|t| t == "ice2"));
     Some(Ice {
         ufrag,
         pwd,
         candidates,
+        ice2,
     })
 }
 
@@ -710,6 +729,9 @@ fn transport_attributes(local: &Local, s: &mut String) {
             "a=ice-ufrag:{}\r\na=ice-pwd:{}\r\n",
             ice.ufrag, ice.pwd
         ));
+        if ice.ice2 {
+            s.push_str("a=ice-options:ice2\r\n");
+        }
         // An a=candidate address MUST be IPv4 for older peers; IPv6 candidates go into
         // `a=x-candidate-ipv6` when the peer's IPv6 support is unknown (SD-42, [MS-SDPEXT]
         // 20250520 §3.1.5.20.5, §3.1.5.21.1, pp. 34–35). Inference: we always use the extension, since a peer
@@ -892,7 +914,7 @@ fn music_on_hold(m: &Media) -> bool {
 /// [MS-ICE2BWM] §3.1.4.2), through the bounded parser.
 pub fn offer_ice(offer: &[u8]) -> Option<Ice> {
     let s = parse(offer).ok()?;
-    ice_of(audio(&s).ok()?)
+    ice_of(&s, audio(&s).ok()?)
 }
 
 fn audio(s: &Session) -> Result<&Media, Error> {
@@ -1003,7 +1025,7 @@ pub fn answer_to_offer(
         remote_rtp: rtp,
         remote_rtcp: rtcp,
         remote_key,
-        remote_ice: ice_of(m),
+        remote_ice: ice_of(&s, m),
         direction: Direction::of(m),
         music_on_hold: music_on_hold(m),
         ssrtp,
@@ -1109,7 +1131,7 @@ fn answer_audio(
             remote_rtp: rtp,
             remote_rtcp: rtcp,
             remote_key,
-            remote_ice: ice_of(m),
+            remote_ice: ice_of(&s, m),
             direction: remote_direction,
             music_on_hold: music_on_hold(m),
             ssrtp: false,
@@ -1161,7 +1183,7 @@ fn answer_audio_dtls(
             remote_rtp: rtp,
             remote_rtcp: rtcp,
             remote_key: None,
-            remote_ice: ice_of(m),
+            remote_ice: ice_of(s, m),
             direction: remote_direction,
             music_on_hold: music_on_hold(m),
             ssrtp: false,

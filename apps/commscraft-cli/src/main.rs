@@ -910,6 +910,8 @@ fn run(a: Args) -> Result<(), String> {
         commscraft.as_ref().is_some_and(|c| c.turn_rfc8656),
         std::sync::atomic::Ordering::Relaxed,
     );
+    // ICE after RFC 8445 at a CommsCraft server (MS-ICE2 at Skype for Business).
+    calls::ICE_RFC8445.store(commscraft.is_some(), std::sync::atomic::Ordering::Relaxed);
     calls::set_relay_tls(&tls);
     if a.discover_only {
         println!("discovery result (in order):");
