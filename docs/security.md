@@ -1,6 +1,6 @@
 # Security by design
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (SR-84: RFC 9207 issuer response, strict URLs, authoritative keyring choice; SR-87 end-to-end network deadlines; SR-84 secret lifetime; SR-88 private files; SR-89 transcript consent; SR-90 authentication policy; SR-91 RDP budgets)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (SR-84: RFC 9207 issuer response, strict URLs, authoritative keyring choice; SR-87 end-to-end network deadlines; SR-84 secret lifetime; SR-88 private files; SR-89 transcript consent; SR-90 authentication policy; SR-91 RDP budgets; SR-92 trust scopes and Flatpak permissions)
 
 CommSCraft handles passwords, Kerberos tickets, NTLM session keys and SRTP keys. It talks to
 servers and peers it cannot trust. Security is part of every design decision, not a later review.
@@ -113,6 +113,7 @@ kept where and how it is removed).
 | SR-89 | Transcript consent bound to the request and the person | Every transcript request has its own random tag (8 hex digits, none without system randomness): in a meeting it starts the poll's question, in the chat it is part of the consent – agreeing is "ja TAG"/"yes TAG" and nothing else, so an ordinary "ja", an answer with more words or to an earlier request is no consent, while declining and stopping take the word alone or with the tag. An answer counts only from the sender the server reported (in a meeting a message without one is nobody's; in a two-party conversation the peer). A participant without an identity of one person (`user@host` with a DNS host; not a phone number, an empty or the anonymous entry) can neither agree nor be covered by a poll, so while one is present nothing starts or resumes; poll votes stand for people only for identified participants (issue #481; earlier #380, #381, #383, #386) | `client`, app |
 | SR-90 | Explicit authentication policy (Kerberos only) | The mechanisms a sign-in may use (Kerberos, NTLM, TLS-DSK, identity provider token) are explicit per account and service – the SIP registration and the web services – in `register::AuthPolicy`. An administrator sets them in `/etc/xdg/CommSCraft/auth-policy.conf` (fixed path, not taken from the environment; the file and its directory owned by root and writable by nobody else, a regular file opened without following a link, at most 64 KiB; see [Authentication policy](#authentication-policy-sr-90)); the most specific line per account and service wins, lines of the same rank allow only what all allow, an account without a line keeps all mechanisms (the compatibility behaviour). A file that is there but unsafe or invalid ends the sign-in. A mechanism left out is never tried: without NTLM the sign-in fails when Kerberos cannot complete (`Failure::PolicyRefused` with the reason, no NTLM REGISTER), and `Registrar::http_ntlm` – which makes every NTLM answer to a web service – answers none; without the token the browser sign-in is refused before it starts. `--kerberos-only` narrows the policy, nothing widens it. TLS identity validation and channel binding are unchanged (issue #488) | `register`, `client`, apps |
 | SR-91 | RDP decompression and graphics budgets | Every declared size in the sharer's RDP is checked before IronRDP reassembles or allocates for it ([MS-RDPBCGR] 20260309 §2.2.6.1.1, pp. 133–134; [MS-RDPEDYC] 20240423 §2.2.3.1 p. 23, §2.2.3.3 p. 25; [MS-RDPEGFX] 20260511 §2.2.1.5 p. 17, §2.2.5.1 p. 72): a static channel message may announce at most 64 KiB, a dynamic channel message at most 16 MiB + 64 KiB, and compressed channel data (never negotiated: we send no INFO_COMPRESSION) ends the session. A multipart ZGFX graphics message that declares more than 16 MiB is refused before its segments are decompressed. ResetGraphics and CreateSurface are checked against the screen limits of SR-58 before the pipeline sees them, at most 64 surfaces at a time and 2 × the screen area in all (about 127 MiB instead of up to 4 GiB for one 32766 × 32766 reset). A reset drops all surfaces. Anything over a limit ends the session, not the client. The filter has its own fuzz target (`rdp_graphics`). Residual: one ZGFX segment can still briefly reach IronRDP's own limit of 64 MiB, and its caches stay within its aggregate limit of 256 MiB (issue #489) | `crates/rdp-view`, `fuzz/fuzz_targets/rdp_graphics.rs` |
+| SR-92 | Web-service trust scopes | Each credential goes only to the services and hosts listed in [Web-service trust scopes](#web-service-trust-scopes-sr-92): the SIP domain or a server the user trusts for this account (exact host). Where an authenticated answer names the endpoints – UCWA's User resource, the identity provider's metadata – only those are used. A CommsCraft server's DPoP token goes only to hosts of the SIP domain. TLS is always verified, NTLM is bound to the TLS connection, and the authentication policy narrows the mechanisms (SR-90). The Flatpak's permissions are on an allow list that CI checks against the manifest ([Sandbox permissions](#sandbox-permissions-flatpak)); the keyring goes through the Secret portal first (issue #490) | `client`, `ucwa`, `register`, `packaging/flatpak`, `scripts/check_flatpak_permissions.py` |
 | SR-83 | SIP over secure WebSocket only to a CommsCraft server in the SIP domain | `https://<SIP domain>/.well-known/commscraft` (RFC 8615) is read over verified HTTPS only, bounded to 16 KiB and refused unless it is version 1 JSON naming a `wss://` URL with a DNS host name inside the user's SIP domain (no IP literal, no user info, no query); any failure falls back to Autodiscover unchanged, so a Skype for Business deployment is never affected. The WebSocket handshake (RFC 7118 §4.1) needs the `sip` subprotocol in the 101 answer, else the connection is refused; a WebSocket message or frame is at most the SIP message limit and must be exactly one SIP message (§5); keep-alives go as WebSocket Ping, SIP compression (MS-SIPCOMP) is never negotiated over WebSocket; certificate checks are those of SIP over TLS | `discovery`, `net`, `register`, `client` |
 | SR-82 | VP9/AV1 payloads bounded, SfB video unaffected | `video-payload` (no `unsafe`) depacketizes hostile RTP into at most 2 MiB per frame and 4096 packets; leb128 lengths at most 8 octets and below 2^32, every OBU length checked against the packet; a gap, a malformed descriptor or an oversized frame drops the frame and asks for a key frame; nothing reaches the decoder before a key frame. AV1/VP9 are offered only when FFmpeg codes them, before H.264 UC; an SfB answer keeps H.264 UC with its FEC and simulcast unchanged | `video-payload`, `media`, `sdp`, `video-ffmpeg` |
 | SR-80 | No real servers in development | Work happens offline against specification examples and own fixtures; besides the owner's runs, only the owner's isolated lab is used, and nothing about it is published | [`interop-tests.md`](interop-tests.md) |
@@ -178,6 +179,67 @@ web        *@contoso.test     kerberos
   `--kerberos-only` on the command line only. Like any client-side policy it binds the installed
   client, not someone who builds another one – server-side settings stay the enforcement point
   against such clients.
+
+## Web-service trust scopes (SR-92)
+
+Which credential goes to which service, and for what (issue #490). "SIP domain" means the user's
+SIP domain or a host below it; "trusted server" means a server outside it that the user agreed
+to for this account. That agreement covers the exact host, never its parent or a sibling (SR-15).
+Every row runs over verified TLS (SR-30). No row falls back to plain HTTP or to an unverified
+certificate.
+
+| Service | Credential | Who may receive it | Purpose and binding |
+|---|---|---|---|
+| Autodiscover (`lyncdiscover`) | none | the SIP domain's Autodiscover hosts, redirects only to HTTPS | finds the registrar and the web services; carries no secret (SR-16) |
+| SIP registrar | Kerberos, NTLM or TLS-DSK, as the authentication policy allows (SR-90) | the registrar on a host of the SIP domain or a trusted server (DNS SRV only as a hint, SR-17) | the sign-in; the security association signs every later SIP message ([MS-SIPAE]) |
+| Certificate provisioning (TLS-DSK) | Kerberos or NTLM | the provisioning service on a host of the SIP domain or a trusted server | gets the user certificate for TLS-DSK ([MS-OCAUTHWS]); the issued certificate must carry the new key, and key and certificate are stored as private files (0700/0600) |
+| Address book search, group expansion, address book files, directory photos | Kerberos (`HTTP/<host>`, one leg) first, else NTLM | provisioned HTTPS URLs on a host of the SIP domain or a trusted server (SR-36, SR-64, SR-78) | NTLM is made by the registrar and bound to the TLS connection with `tls-server-end-point` channel bindings; a host that refuses Kerberos gets no Kerberos token again in the run |
+| Exchange Autodiscover and EWS (calendar, contact list in Exchange, photos) | NTLM | hosts of the user's mail domain or a trusted domain, at most three HTTPS redirects (SR-63) | NTLM bound to the TLS connection as above |
+| UCWA (photos) | OAuth bearer token, issued per pool | only UCWA services named by the authenticated User resource: the issuing host first, otherwise hosts of the SIP domain; a trusted server outside the domain only when it is the issuing host (SR-62, issue #351) | photos only; a redirect to another pool gets a new token, and the old one is never sent there |
+| UCWA token service, password grant | the password | the token service the OAuth challenge names, on a host of the SIP domain or a trusted server, only after the user agreed for this account and token service | only where the Windows grant fails (SR-62) |
+| CommsCraft server identity provider | authorization code with PKCE, refresh token | the issuer from `/.well-known/commscraft` in the SIP domain, its endpoints on that issuer's origin (SR-84) | the sign-in at a CommsCraft server; the issuer is checked in the response (RFC 9207) |
+| CommsCraft server web services | DPoP-bound access token | hosts of the SIP domain only, never a trusted server outside it | a fresh proof per request binds the token to the method and URL ([RFC 9449] §4.2), so a host that sees it cannot use it for another URL without the device key |
+
+Exact origins: where a service names its own endpoints in an authenticated answer (the UCWA
+User resource, the identity provider's metadata), only those origins are used. Elsewhere the
+boundary is the SIP domain plus the servers the user trusts. Skype for Business Server
+deployments put pools, web services and Exchange on different hosts of the domain, and
+Autodiscover and provisioning do not name every one of them in advance (inference from the
+documented topology). The authentication policy (SR-90) narrows the mechanisms per service.
+
+Remaining exceptions:
+
+- Kerberos over HTTP Negotiate carries no channel bindings yet. The token is bound to the
+  service name `HTTP/<host>` and sent only inside the verified TLS connection. Sending the
+  bindings is a planned follow-up.
+- The UCWA bearer token is not bound to a key. It stays within the hosts named above, is wiped
+  from memory and is never logged (SR-25).
+
+## Sandbox permissions (Flatpak)
+
+The Flatpak's `finish-args`, each with its reason. `scripts/check_flatpak_permissions.py` runs in
+CI and fails when the manifest and this table differ, or when the manifest asks for a permission
+that is never allowed: home or host files, all devices, the whole session or system bus, a bus
+name of our own, X11 without Wayland first. Portals need no entry: the Secret, Camera,
+ScreenCast, RemoteDesktop, Settings and file chooser portals ask the desktop, and the desktop
+asks the user.
+
+| Permission | Why | Narrower alternative, or why none |
+|---|---|---|
+| `--share=network` | SIP, media and the web services | none |
+| `--share=ipc` | shared memory for the X11 fallback only | needed while `fallback-x11` is there; unused under Wayland |
+| `--socket=wayland` | the window | none |
+| `--socket=fallback-x11` | the window on desktops without Wayland | used only when there is no Wayland |
+| `--socket=pulseaudio` | sound in and out | none |
+| `--filesystem=xdg-run/pipewire-0` | sound devices by their real names, a call's sound only to the chosen device | no portal offers audio device choice; the camera is not reached this way (Camera portal, SR-27) |
+| `--device=dri` | the GPU for VA-API video decoding | already the narrowest device permission (issue #257) |
+| `--talk-name=org.freedesktop.secrets` | the host keyring, only as fallback | `oo7` uses the Secret portal first, which gives the app its own encrypted store and no access to other secrets; the host Secret Service is used only where the desktop has no Secret portal, so that the password can still be kept there |
+| `--talk-name=org.freedesktop.Notifications` | desktop notifications with actions and closing (SR-19) | the Notification portal has no signal for a notification the user dismissed, which the client acts on; only fixed action IDs are acted on |
+| `--talk-name=org.kde.StatusNotifierWatcher` | the notification area icon (SR-26) | no portal; no bus name of our own is owned |
+| `--filesystem=xdg-videos/CommSCraft:create` | meeting recordings | only this folder, not the whole videos folder |
+| `--talk-name=org.gnome.Mutter.IdleMonitor` | idle time for the automatic status (GNOME) | no portal tells the idle time; read-only call |
+| `--talk-name=org.freedesktop.ScreenSaver` | idle time for the automatic status (other desktops) | as above |
+| `--talk-name=org.a11y.Bus` | whether a screen reader is on (AT-SPI) | the bridge itself uses Flatpak's proxy of the accessibility bus |
 
 ## Rules for the next building blocks
 

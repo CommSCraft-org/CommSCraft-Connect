@@ -80,6 +80,8 @@ jobs:
         run: python3 -I scripts/check_workflows.py
       - name: Native interfaces and unsafe exceptions are listed (docs/native-boundaries.md)
         run: python3 -I scripts/check_native_boundaries.py
+      - name: Flatpak permissions match their allow list (docs/security.md)
+        run: python3 -I scripts/check_flatpak_permissions.py
       - name: Every security rule is mapped to existing tests (docs/security-tests.md)
         run: python3 -I scripts/check_security_tests.py
       - name: No specification documents or captures committed
