@@ -8,7 +8,6 @@
 use commscraft_discovery as d;
 use commscraft_net::{OsRandom, TlsClient};
 use commscraft_register::Random;
-use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -18,22 +17,7 @@ pub fn config_dir() -> Option<PathBuf> {
 }
 
 pub(crate) fn private_dir(dir: &std::path::Path) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(|e| e.to_string())?;
-    // Not followed: a symbolic link in place of the directory is refused (issue #320).
-    let meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
-    if !meta.is_dir() {
-        return Err(format!("{} is not a directory", dir.display()));
-    }
-    if meta.permissions().mode() & 0o077 != 0 {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    crate::private_file::ensure_dir(dir)
 }
 
 /// The largest configuration file read (design: endpoint ID and trusted servers take a few
@@ -65,32 +49,7 @@ pub fn read_regular(path: &std::path::Path) -> Option<String> {
 /// Writes `data` to a new 0600 file next to `path` and renames it over `path`: an existing
 /// symbolic link there is replaced, never written through (issue #320).
 pub fn replace_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let dir = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("no directory"))?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| std::io::Error::other("no file name"))?;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    let tmp = dir.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()));
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .and_then(|mut f| {
-            f.write_all(data)?;
-            f.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&tmp, path));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
+    crate::private_file::replace(path, data)
 }
 
 /// Persistent EPID (RE-02): 64 random bits, stored with mode 0600 under the user's config dir.

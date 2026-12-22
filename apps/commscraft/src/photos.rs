@@ -69,12 +69,11 @@ fn kept(aor: &str, uri: &str) -> Option<(Vec<u8>, bool)> {
 }
 
 fn kept_at(path: &std::path::Path) -> Option<(Vec<u8>, bool)> {
-    let path = path.to_path_buf();
-    let meta = std::fs::metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() > commscraft_client::photos::PHOTO_MAX as u64 {
-        return None;
-    }
-    let bytes = std::fs::read(&path).ok()?;
+    // A private regular file within the photo budget, never through a link (SR-88).
+    let (bytes, meta) = commscraft_client::private_file::read_with_meta(
+        path,
+        commscraft_client::photos::PHOTO_MAX as u64,
+    )?;
     commscraft_client::photos::photo_kind(&bytes)?;
     let fresh = meta
         .modified()
@@ -734,9 +733,12 @@ fn run(
             got
         };
         let outcome = match got {
-            Ok(path) => match std::fs::read(&path) {
-                Ok(b) => Outcome::Photo(b),
-                Err(_) => Outcome::Failed,
+            Ok(path) => match commscraft_client::private_file::read(
+                &path,
+                commscraft_client::photos::PHOTO_MAX as u64,
+            ) {
+                Some(b) => Outcome::Photo(b),
+                None => Outcome::Failed,
             },
             Err(e) => {
                 log(&format!("  {e}"));
@@ -1017,7 +1019,26 @@ mod kept_tests {
         assert!(kept_at(&a).is_none(), "only JPEG and PNG");
         let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
         commscraft_client::photos::write_private(&a, &png).unwrap();
-        assert_eq!(kept_at(&a), Some((png, true)));
+        assert_eq!(kept_at(&a), Some((png.clone(), true)));
+        // SR-88: a refreshed photo replaces the old one; a link, a file writable by others or
+        // a file over the photo budget at the same place is no kept photo.
+        let jpg = b"\xff\xd8\xffnew".to_vec();
+        commscraft_client::photos::write_private(&a, &jpg).unwrap();
+        assert_eq!(kept_at(&a), Some((jpg, true)));
+        let elsewhere = base.join("elsewhere.png");
+        commscraft_client::photos::write_private(&elsewhere, &png).unwrap();
+        std::fs::remove_file(&a).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &a).unwrap();
+        assert!(kept_at(&a).is_none(), "not through a link");
+        std::fs::remove_file(&a).unwrap();
+        std::fs::write(&a, &png).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(kept_at(&a).is_none(), "not writable by others");
+        let mut big = png.clone();
+        big.resize(commscraft_client::photos::PHOTO_MAX + 1, 0);
+        commscraft_client::photos::write_private(&a, &big).unwrap();
+        assert!(kept_at(&a).is_none(), "within the photo budget");
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(retry_wait(1), RETRY_FIRST);
         assert_eq!(retry_wait(2), RETRY_FIRST * 2);

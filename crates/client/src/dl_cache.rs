@@ -41,21 +41,7 @@ pub fn load(account: &str, group: &str) -> Option<String> {
 }
 
 fn load_in(root: &Path, account: &str, group: &str) -> Option<String> {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let path = file(root, account, group)?;
-    let f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
-    let meta = f.metadata().ok()?;
-    if !meta.is_file() || meta.len() > MAX_ANSWER {
-        return None;
-    }
-    let mut text = String::new();
-    f.take(MAX_ANSWER + 1).read_to_string(&mut text).ok()?;
-    (text.len() as u64 <= MAX_ANSWER).then_some(text)
+    crate::private_file::read_text(&file(root, account, group)?, MAX_ANSWER)
 }
 
 /// Keeps the answer for `group`; at most [`MAX_GROUPS`] groups per account (the oldest are
@@ -73,10 +59,9 @@ fn store_in(root: &Path, account: &str, group: &str, answer: &str) {
     let (Some(dir), Some(path)) = (dir(root, account), file(root, account, group)) else {
         return;
     };
-    if crate::setup::private_dir(&dir).is_err() {
+    if crate::private_file::replace(&path, answer.as_bytes()).is_err() {
         return;
     }
-    let _ = crate::setup::replace_private(&path, answer.as_bytes());
     prune(&dir);
 }
 
@@ -159,6 +144,31 @@ mod tests {
             ),
             None
         );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// SR-88: a refreshed answer replaces the kept one; an answer over the budget is neither
+    /// kept nor read, and a directory or a file writable by others in its place is no answer.
+    #[test]
+    fn kept_answers_are_bounded_and_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("commscraft-dl2-{}", std::process::id()));
+        let (me, g) = ("sip:mara@beispiel.invalid", "vl@beispiel.invalid");
+        store_in(&base, me, g, "<old/>");
+        store_in(&base, me, g, "<new/>");
+        assert_eq!(load_in(&base, me, g).as_deref(), Some("<new/>"));
+        let path = file(&base, me, g).unwrap();
+        let big = "x".repeat(MAX_ANSWER as usize + 1);
+        store_in(&base, me, g, &big);
+        assert_eq!(load_in(&base, me, g).as_deref(), Some("<new/>"));
+        std::fs::write(&path, &big).unwrap();
+        assert_eq!(load_in(&base, me, g), None);
+        std::fs::write(&path, "<a/>").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o622)).unwrap();
+        assert_eq!(load_in(&base, me, g), None);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(load_in(&base, me, g), None);
         let _ = std::fs::remove_dir_all(&base);
     }
 }
