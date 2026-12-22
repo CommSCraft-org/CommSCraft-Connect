@@ -351,15 +351,29 @@ fn close_gently(s: &mut TcpStream) {
 
 /// Reads one request on the loopback listener: `Some(code)` for our redirect, `None` for any
 /// other request (answered 404 or 400), `Err` when the provider refused.
-fn callback(
+fn callback(s: TcpStream, pending: &authorize::Pending) -> Result<Option<authorize::Code>, Error> {
+    callback_within(s, pending, CALLBACK_BUDGET)
+}
+
+/// How long one connection to the loopback port may take to send its request line, in total
+/// (SR-87): a browser sends it at once; a local process that trickles octets cannot hold the
+/// wait – and with it the user's cancel – any longer.
+const CALLBACK_BUDGET: Duration = Duration::from_secs(2);
+
+fn callback_within(
     mut s: TcpStream,
     pending: &authorize::Pending,
+    budget: Duration,
 ) -> Result<Option<authorize::Code>, Error> {
     let _ = s.set_nonblocking(false);
-    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let until = Instant::now() + budget;
     let mut line = Vec::new();
     let mut b = [0u8; 1];
     while line.len() <= authorize::MAX_REQUEST_LINE {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || s.set_read_timeout(Some(left)).is_err() {
+            return Ok(None);
+        }
         match s.read(&mut b) {
             Ok(1) if b[0] == b'\n' => break,
             Ok(1) => line.push(b[0]),
@@ -466,5 +480,30 @@ mod tests {
             "a".repeat(authorize::MAX_REQUEST_LINE + 10)
         ));
         assert!(matches!(got, Ok(None)));
+    }
+
+    /// SR-87: a local process that trickles its request line (one octet every 50 ms, faster
+    /// than any per-read timeout) is cut off by the connection's budget, not served for ever.
+    #[test]
+    fn a_trickling_loopback_client_is_cut_off() {
+        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = l.local_addr().unwrap();
+        let slow = std::thread::spawn(move || {
+            let mut c = TcpStream::connect(addr).unwrap();
+            for _ in 0..200 {
+                if c.write_all(b"G").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let (s, _) = l.accept().unwrap();
+        let p = pending();
+        let started = Instant::now();
+        let got = callback_within(s, &p, Duration::from_millis(300));
+        assert!(matches!(got, Ok(None)));
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(2), "took {took:?}");
+        slow.join().unwrap();
     }
 }

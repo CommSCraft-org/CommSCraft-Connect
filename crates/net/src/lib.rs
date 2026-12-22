@@ -14,6 +14,7 @@
 //! - random numbers come from the OS CSPRNG; if it fails, the process aborts instead of continuing
 //!   with predictable values.
 
+pub mod deadline;
 pub mod dns;
 pub mod download;
 pub mod http;
@@ -27,6 +28,8 @@ use commscraft_sip_msg::{Limits, Message, StreamDecoder};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+
+use deadline::Sock;
 
 #[derive(Debug)]
 pub enum NetError {
@@ -171,8 +174,10 @@ impl TlsClient {
         server_name: &str,
         timeout: Duration,
     ) -> Result<SipConnection, NetError> {
+        let mut tls = self.handshake(addr, server_name, timeout)?;
+        tls.sock.set_deadline(None);
         Ok(SipConnection {
-            tls: Wire::Tls(Box::new(self.handshake(addr, server_name, timeout)?)),
+            tls: Wire::Tls(Box::new(tls)),
             decoder: StreamDecoder::new(Limits::default()),
             compression: None,
         })
@@ -274,7 +279,10 @@ impl TlsClient {
         let mut last = None;
         for addr in addrs {
             match self.handshake(addr, certificate_name, timeout) {
-                Ok(tls) => return Ok(TlsStream { tls }),
+                Ok(mut tls) => {
+                    tls.sock.set_deadline(None);
+                    return Ok(TlsStream { tls });
+                }
                 Err(e @ NetError::Connect(_)) => last = Some(e),
                 Err(e) => return Err(e),
             }
@@ -287,20 +295,35 @@ impl TlsClient {
         addr: SocketAddr,
         server_name: &str,
         timeout: Duration,
-    ) -> Result<StreamOwned<ClientConnection, TcpStream>, NetError> {
+    ) -> Result<Tls, NetError> {
         let name = commscraft_url::dns_host(server_name).ok_or(NetError::BadHostName)?;
         let name = ServerName::try_from(name).map_err(|_| NetError::BadHostName)?;
+        // SR-87: connecting and the whole TLS handshake end by one deadline, however the
+        // server spreads its octets over the socket timeouts.
+        let deadline = deadline::after(Some(timeout));
         let tcp = TcpStream::connect_timeout(&addr, timeout).map_err(NetError::Connect)?;
         tcp.set_read_timeout(Some(timeout)).map_err(NetError::Io)?;
         tcp.set_write_timeout(Some(timeout)).map_err(NetError::Io)?;
         tcp.set_nodelay(true).map_err(NetError::Io)?;
         let conn = ClientConnection::new(self.config.clone(), name)
             .map_err(|e| NetError::Tls(std::io::Error::other(e)))?;
-        let mut tls = StreamOwned::new(conn, tcp);
+        let mut sock = Sock::new(tcp);
+        sock.set_deadline(deadline);
+        let mut tls = StreamOwned::new(conn, sock);
         // Complete the handshake now, so certificate errors surface here.
         while tls.conn.is_handshaking() {
-            tls.conn.complete_io(&mut tls.sock).map_err(NetError::Tls)?;
+            tls.conn.complete_io(&mut tls.sock).map_err(|e| {
+                if e.kind() == ErrorKind::TimedOut {
+                    NetError::Io(std::io::Error::new(
+                        ErrorKind::TimedOut,
+                        "the TLS handshake took longer than allowed",
+                    ))
+                } else {
+                    NetError::Tls(e)
+                }
+            })?;
         }
+        // The deadline stays for the WebSocket upgrade; the caller clears it.
         Ok(tls)
     }
 }
@@ -337,7 +360,8 @@ fn ws_handshake(
     let config = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(limit))
         .max_frame_size(Some(limit));
-    let (ws, resp) =
+    // SR-87: the upgrade ends by the deadline of the TLS handshake (still set on the socket).
+    let (mut ws, resp) =
         tungstenite::client::client_with_config(req, tls, Some(config)).map_err(|e| match e {
             tungstenite::HandshakeError::Failure(e) => ws_error(e),
             tungstenite::HandshakeError::Interrupted(_) => NetError::Io(std::io::Error::new(
@@ -357,6 +381,7 @@ fn ws_handshake(
             "the server did not accept the sip WebSocket subprotocol",
         )));
     }
+    ws.get_mut().sock.set_deadline(None);
     Ok(SipConnection {
         tls: Wire::Ws(Box::new(ws)),
         decoder: StreamDecoder::new(Limits::default()),
@@ -416,20 +441,33 @@ fn is_keepalive(bytes: &[u8]) -> bool {
 
 /// A TLS connection carrying raw bytes (blocking).
 pub struct TlsStream {
-    tls: StreamOwned<ClientConnection, TcpStream>,
+    tls: Tls,
 }
 
 impl TlsStream {
+    /// Sends all of `bytes` within the socket's write timeout in total (SR-87).
     pub fn send(&mut self, bytes: &[u8]) -> Result<(), NetError> {
         use std::io::Write;
-        self.tls.write_all(bytes).map_err(NetError::Io)?;
-        self.tls.flush().map_err(NetError::Io)
+        let by = deadline::after(self.tls.sock.write_timeout().map_err(NetError::Io)?);
+        self.tls.sock.set_deadline(by);
+        let r = self
+            .tls
+            .write_all(bytes)
+            .and_then(|()| self.tls.flush())
+            .map_err(NetError::Io);
+        self.tls.sock.set_deadline(None);
+        r
     }
 
-    /// Reads what is there into `buf`: `Ok(0)` when the peer closed, `Ok(None)` on a timeout.
+    /// Reads what is there into `buf`: `Ok(0)` when the peer closed, `Ok(None)` when nothing
+    /// came within the socket timeout (in total, SR-87).
     pub fn recv(&mut self, buf: &mut [u8]) -> Result<Option<usize>, NetError> {
         use std::io::Read;
-        match self.tls.read(buf) {
+        let by = deadline::after(self.tls.sock.read_timeout().map_err(NetError::Io)?);
+        self.tls.sock.set_deadline(by);
+        let r = self.tls.read(buf);
+        self.tls.sock.set_deadline(None);
+        match r {
             Ok(n) => Ok(Some(n)),
             Err(e)
                 if matches!(
@@ -451,7 +489,7 @@ impl TlsStream {
     }
 }
 
-type Tls = StreamOwned<ClientConnection, TcpStream>;
+type Tls = StreamOwned<ClientConnection, Sock>;
 
 /// How SIP travels on the connection.
 enum Wire {
@@ -474,6 +512,13 @@ impl Wire {
 
     fn sock(&self) -> &TcpStream {
         &self.stream().sock
+    }
+
+    fn set_deadline(&mut self, by: Option<std::time::Instant>) {
+        match self {
+            Wire::Tls(t) => t.sock.set_deadline(by),
+            Wire::Ws(w) => w.get_mut().sock.set_deadline(by),
+        }
     }
 }
 
@@ -617,7 +662,17 @@ impl SipConnection {
         self.send_raw(&bytes)
     }
 
+    /// Sends within the socket's write timeout in total (SR-87): a peer that reads slowly
+    /// cannot hold the sender longer.
     pub fn send_raw(&mut self, bytes: &[u8]) -> Result<(), NetError> {
+        let by = deadline::after(self.tls.sock().write_timeout().map_err(NetError::Io)?);
+        self.tls.set_deadline(by);
+        let r = self.send_bounded(bytes);
+        self.tls.set_deadline(None);
+        r
+    }
+
+    fn send_bounded(&mut self, bytes: &[u8]) -> Result<(), NetError> {
         if let Wire::Ws(ws) = &mut self.tls {
             let m = if is_keepalive(bytes) {
                 tungstenite::Message::Ping(Vec::new().into())
@@ -733,8 +788,24 @@ impl SipConnection {
         })
     }
 
-    /// Waits up to the socket timeout for the next complete message; `Ok(None)` on timeout.
+    /// Waits up to the socket timeout – in total, however the octets arrive (SR-87) – for the
+    /// next complete message; `Ok(None)` on timeout. What arrived of an unfinished message is
+    /// kept for the next call.
     pub fn recv(&mut self) -> Result<Option<Message>, NetError> {
+        // A deadline set by the caller (`read_by`) is kept; otherwise the socket timeout.
+        let own = self.tls.stream().sock.deadline();
+        if own.is_none() {
+            let by = deadline::after(self.tls.sock().read_timeout().map_err(NetError::Io)?);
+            self.tls.set_deadline(by);
+        }
+        let r = self.recv_bounded();
+        if own.is_none() {
+            self.tls.set_deadline(None);
+        }
+        r
+    }
+
+    fn recv_bounded(&mut self) -> Result<Option<Message>, NetError> {
         if let Wire::Ws(ws) = &mut self.tls {
             loop {
                 let m = match ws.read() {

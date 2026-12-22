@@ -691,3 +691,216 @@ fn websocket_handshake_with_a_token() {
     assert!(conn.is_websocket());
     assert_eq!(handle.join().unwrap(), Some(("DPoP good".to_string(), 1)));
 }
+
+fn server_config(dir: &Path) -> Arc<rustls::ServerConfig> {
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(dir.join("leaf.pem"))
+        .unwrap()
+        .map(|c| c.unwrap())
+        .collect();
+    let key = PrivateKeyDer::from_pem_file(dir.join("leaf.key")).unwrap();
+    Arc::new(
+        rustls::ServerConfig::builder_with_provider(Arc::new(commscraft_net::crypto_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap(),
+    )
+}
+
+/// Sends `bytes` one octet at a time, `every` apart, until done or the peer is gone.
+fn trickle(w: &mut impl Write, bytes: &[u8], every: Duration) {
+    for b in bytes {
+        std::thread::sleep(every);
+        if w.write_all(&[*b]).and_then(|()| w.flush()).is_err() {
+            return;
+        }
+    }
+}
+
+/// SR-87: a server that spreads its TLS handshake over many socket timeouts (one octet every
+/// 100 ms against a 400 ms timeout) is cut off by the handshake's deadline.
+#[test]
+fn a_trickled_tls_handshake_ends_by_the_deadline() {
+    let Some(dir) = make_certs("slow-hs") else {
+        eprintln!("openssl not available; skipping");
+        return;
+    };
+    let config = server_config(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut tcp, _) = listener.accept().unwrap();
+        let mut conn = rustls::ServerConnection::new(config).unwrap();
+        // Take the ClientHello, then send the whole answer octet by octet.
+        while !conn.wants_write() {
+            if conn.read_tls(&mut tcp).unwrap_or(0) == 0 {
+                return;
+            }
+            if conn.process_new_packets().is_err() {
+                return;
+            }
+        }
+        let mut flight = Vec::new();
+        while conn.wants_write() {
+            conn.write_tls(&mut flight).unwrap();
+        }
+        trickle(&mut tcp, &flight, Duration::from_millis(100));
+    });
+    let client = TlsClient::with_roots(roots(&dir)).unwrap();
+    let started = std::time::Instant::now();
+    let r = client.connect_addr(addr, NAME, Duration::from_millis(400));
+    let took = started.elapsed();
+    assert!(r.is_err());
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+}
+
+/// SR-87: the WebSocket upgrade ends by the same deadline, however slowly the 101 comes.
+#[test]
+fn a_trickled_websocket_upgrade_ends_by_the_deadline() {
+    let Some(dir) = make_certs("slow-ws") else {
+        eprintln!("openssl not available; skipping");
+        return;
+    };
+    let config = server_config(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        let conn = rustls::ServerConnection::new(config).unwrap();
+        let mut tls = rustls::StreamOwned::new(conn, tcp);
+        let mut req = Vec::new();
+        let mut b = [0u8; 1];
+        while !req.ends_with(b"\r\n\r\n") {
+            if tls.read_exact(&mut b).is_err() {
+                return;
+            }
+            req.push(b[0]);
+        }
+        let answer = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                       Connection: Upgrade\r\nSec-WebSocket-Protocol: sip\r\n\r\n";
+        trickle(&mut tls, answer, Duration::from_millis(100));
+    });
+    let client = TlsClient::with_roots(roots(&dir)).unwrap();
+    let started = std::time::Instant::now();
+    let r = client.connect_addr_ws(addr, NAME, "/sip", Duration::from_millis(400));
+    let took = started.elapsed();
+    assert!(r.is_err());
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+}
+
+/// SR-87: a SIP message trickled over TLS (one octet every 20 ms against a 200 ms receive
+/// timeout) does not hold the receiver: each receive returns by its timeout, and what arrived
+/// is kept, so the message is complete in the end.
+#[test]
+fn a_trickled_sip_message_does_not_hold_the_receiver() {
+    let Some(dir) = make_certs("slow-sip") else {
+        eprintln!("openssl not available; skipping");
+        return;
+    };
+    let config = server_config(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut ok = Message::response(200, "OK");
+    ok.push_header("Call-ID", "slow");
+    let bytes = ok.to_bytes().unwrap();
+    let server = std::thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        let conn = rustls::ServerConnection::new(config).unwrap();
+        let mut tls = rustls::StreamOwned::new(conn, tcp);
+        // Finish the handshake first (the client sends nothing after it).
+        while tls.conn.is_handshaking() {
+            if tls.conn.complete_io(&mut tls.sock).is_err() {
+                return;
+            }
+        }
+        trickle(&mut tls, &bytes, Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(500));
+    });
+    let client = TlsClient::with_roots(roots(&dir)).unwrap();
+    let mut conn = client
+        .connect_addr(addr, NAME, Duration::from_secs(5))
+        .unwrap();
+    conn.set_timeout(Duration::from_millis(200)).unwrap();
+    let mut empty = 0;
+    let got = loop {
+        let started = std::time::Instant::now();
+        let r = conn.recv().unwrap();
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_millis(700),
+            "one receive took {took:?}"
+        );
+        match r {
+            Some(m) => break m,
+            None => empty += 1,
+        }
+        assert!(empty < 100, "the message never completed");
+    };
+    assert!(empty >= 2, "{empty}");
+    assert_eq!(got.status_code(), Some(200));
+    assert_eq!(got.call_id().unwrap(), Some("slow"));
+    server.join().unwrap();
+}
+
+/// SR-87: a WebSocket peer that keeps sending pings (every 20 ms) does not hold the receiver
+/// past its timeout; the SIP message after the pings still arrives.
+#[test]
+fn a_ping_flood_does_not_hold_the_websocket_receiver() {
+    use tungstenite::handshake::server::{Request, Response};
+    let Some(dir) = make_certs("ws-pings") else {
+        eprintln!("openssl not available; skipping");
+        return;
+    };
+    let config = server_config(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        let conn = rustls::ServerConnection::new(config).unwrap();
+        let tls = rustls::StreamOwned::new(conn, tcp);
+        let check = |_: &Request, mut resp: Response| {
+            resp.headers_mut()
+                .insert("sec-websocket-protocol", "sip".parse().unwrap());
+            Ok(resp)
+        };
+        let mut ws = tungstenite::accept_hdr(tls, check).unwrap();
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_millis(20));
+            if ws
+                .send(tungstenite::Message::Ping(Vec::new().into()))
+                .is_err()
+            {
+                return;
+            }
+        }
+        let mut ok = Message::response(200, "OK");
+        ok.push_header("Call-ID", "after-pings");
+        let text = String::from_utf8(ok.to_bytes().unwrap()).unwrap();
+        let _ = ws.send(tungstenite::Message::Text(text.into()));
+        std::thread::sleep(Duration::from_millis(500));
+    });
+    let client = TlsClient::with_roots(roots(&dir)).unwrap();
+    let mut conn = client
+        .connect_addr_ws(addr, NAME, "/sip", Duration::from_secs(5))
+        .unwrap();
+    conn.set_timeout(Duration::from_millis(200)).unwrap();
+    let mut empty = 0;
+    let got = loop {
+        let started = std::time::Instant::now();
+        let r = conn.recv().unwrap();
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_millis(700),
+            "one receive took {took:?}"
+        );
+        match r {
+            Some(m) => break m,
+            None => empty += 1,
+        }
+        assert!(empty < 100, "the message never came");
+    };
+    assert!(empty >= 2, "{empty}");
+    assert_eq!(got.call_id().unwrap(), Some("after-pings"));
+    server.join().unwrap();
+}
