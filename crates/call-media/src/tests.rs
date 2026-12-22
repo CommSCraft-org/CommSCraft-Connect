@@ -1803,6 +1803,7 @@ fn loopback_forwarding_unit() {
         .any(|l| l.is_some_and(|(vad, db)| vad && db < 20)));
     assert!(d.audio.as_ref().unwrap().stats.forwarded > 0);
     assert_eq!(f.audio.as_ref().unwrap().stats.forwarded, 0);
-    assert_eq!(c.audio.as_ref().unwrap().source_ssrcs().len(), 1);
+    // Until the unit's first sender report its own stream counts as a source too.
+    assert!((1..=2).contains(&c.audio.as_ref().unwrap().source_ssrcs().len()));
     assert!(f.take_received().is_empty());
 }

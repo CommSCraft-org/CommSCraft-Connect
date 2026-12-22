@@ -831,3 +831,29 @@ fn audio_level_is_sent_encrypted() {
     b.on_rtp(&wire, 320);
     assert_eq!(b.stats.dropped, 0);
 }
+
+/// Through a forwarding unit the first packet may be a forwarded one: the peer is the sender of
+/// the first sender report (the unit forwards no RTCP), and its stream moves from the sources
+/// to the peer's place; reports about other SSRCs stay ignored.
+#[test]
+fn the_peer_of_a_forwarding_unit_is_known_by_its_report() {
+    let (mut unit, mut b) = pair(sdp::Codec::G722, 9);
+    let (mut other, _) = pair(sdp::Codec::G722, 9);
+    other.sender = rtp::Sender::new([9; 10]);
+    b.allow_sources();
+    b.audio_level = Some(1);
+    // The forwarded packet comes first, then the unit's own.
+    b.on_rtp(&other.on_capture(&tone(320, 16000.0, 0)).unwrap(), 0);
+    b.on_rtp(&unit.on_capture(&tone(320, 16000.0, 0)).unwrap(), 0);
+    assert_eq!(b.remote_ssrc, None);
+    assert_eq!(b.source_ssrcs().len(), 2);
+    for p in unit.rtcp_due(0, 1 << 32) {
+        b.on_rtcp(&p, 0);
+    }
+    assert_eq!(b.remote_ssrc, Some(unit.sender.ssrc));
+    assert_eq!(b.source_ssrcs(), vec![other.sender.ssrc]);
+    assert!(b.last_sr.is_some(), "the unit's report is taken");
+    // The unit's stream continues in the peer's place.
+    b.on_rtp(&unit.on_capture(&tone(320, 16000.0, 320)).unwrap(), 160);
+    assert_eq!(b.stats.dropped, 0);
+}

@@ -851,7 +851,14 @@ impl Audio {
         let h = parsed.header;
         // The first authenticated SSRC is the peer; others are dropped (RT-02) – except the
         // further sources of a selective forwarding unit, when allowed.
+        // Through a forwarding unit the peer is the unit, known from its first sender report
+        // (it forwards RTP only, never the participants' RTCP); until then every packet is a
+        // source.
         match self.remote_ssrc {
+            None if self.peer_by_report() => {
+                self.on_source_rtp(&h, parsed.payload, arrival_ticks);
+                return None;
+            }
             None => self.remote_ssrc = Some(h.ssrc),
             Some(s) if s != h.ssrc => {
                 self.on_source_rtp(&h, parsed.payload, arrival_ticks);
@@ -981,9 +988,30 @@ impl Audio {
         self.sources.iter().flatten().map(|s| s.ssrc).collect()
     }
 
+    /// On a forwarding unit's terms with sources allowed, the peer is taken from its first
+    /// sender report, not from the first packet (which may be a forwarded one).
+    fn peer_by_report(&self) -> bool {
+        self.sources.is_some() && self.audio_level.is_some()
+    }
+
+    /// The sender of the first report is the peer: a source with its SSRC becomes the peer's
+    /// stream (its buffer and reception state move over).
+    fn adopt_peer(&mut self, ssrc: u32) {
+        self.remote_ssrc = Some(ssrc);
+        let Some(sources) = self.sources.as_mut() else {
+            return;
+        };
+        if let Some(i) = sources.iter().position(|s| s.ssrc == ssrc) {
+            let mut src = sources.swap_remove(i);
+            std::mem::swap(&mut self.jitter, &mut src.jitter);
+            std::mem::swap(&mut self.receiver, &mut src.receiver);
+        }
+    }
+
     fn on_source_rtp(&mut self, h: &rtp::Header, payload: &[u8], arrival_ticks: u32) {
-        // Plain frames of the negotiated codec only (no DTMF or redundancy from a forwarder).
-        if h.payload_type != self.pt {
+        // Plain frames of the negotiated codec only (no DTMF or redundancy from a forwarder),
+        // never under our own SSRC (a collision, RFC 3550 §8.2).
+        if h.payload_type != self.pt || h.ssrc == self.sender.ssrc {
             self.stats.dropped += 1;
             return;
         }
@@ -1232,6 +1260,14 @@ impl Audio {
         let Ok(items) = rtp::parse_rtcp(&plain) else {
             return false;
         };
+        if self.remote_ssrc.is_none() && self.peer_by_report() {
+            if let Some(ssrc) = items.iter().find_map(|i| match i {
+                rtp::Rtcp::SenderReport { ssrc, .. } => Some(*ssrc),
+                _ => None,
+            }) {
+                self.adopt_peer(ssrc);
+            }
+        }
         let mut bye = false;
         for i in &items {
             let from_peer = |s: &u32| self.remote_ssrc.is_none_or(|r| r == *s);

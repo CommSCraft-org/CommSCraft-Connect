@@ -1251,6 +1251,11 @@ impl CallMedia {
         self.forwarding = true;
     }
 
+    /// The further sources on the audio stream now (a forwarding unit's participants).
+    pub fn audio_sources(&self) -> usize {
+        self.audio.as_ref().map_or(0, |a| a.source_ssrcs().len())
+    }
+
     /// True when the negotiation took a forwarding unit's terms on this leg.
     pub fn forwards(&self) -> bool {
         self.audio.as_ref().is_some_and(Audio::has_audio_level)
