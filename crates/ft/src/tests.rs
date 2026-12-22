@@ -247,9 +247,12 @@ fn declines_and_oversized_data_end_the_transfer() {
         reason: Some(CANCELLED.into()),
     });
     assert_eq!(s.outcome(), &Outcome::Cancelled);
-    // Data before acceptance is ignored; more than offered fails.
+    // Data before acceptance ends the transfer (issue #484); more than offered fails.
+    let mut early = Receiver::new(file.clone(), 1);
+    assert!(early.on_frame(frame::Event::Start(2)).0.is_empty());
+    assert!(matches!(early.outcome(), Outcome::Failed(_)));
+    assert!(early.accept().is_empty(), "no acceptance after the failure");
     let mut r = Receiver::new(file, 1);
-    assert!(r.on_frame(frame::Event::Data(vec![0; 5])).0.is_empty());
     r.accept();
     r.on_frame(frame::Event::Start(2));
     r.on_frame(frame::Event::Data(vec![0; 8]));

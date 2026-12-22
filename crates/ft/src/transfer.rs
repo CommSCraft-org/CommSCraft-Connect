@@ -252,7 +252,13 @@ impl Receiver {
     /// A frame of the data stream: the file octets to write, and the messages to send (the
     /// progress report once the whole file arrived).
     pub fn on_frame(&mut self, e: frame::Event) -> (Vec<u8>, Vec<Message>) {
-        if !self.accepted || self.outcome != Outcome::Running {
+        if self.outcome != Outcome::Running {
+            return (Vec::new(), Vec::new());
+        }
+        // Issue #484: before the user's yes only connectivity checks may come over the data
+        // stream; file data then ends the transfer.
+        if !self.accepted {
+            self.outcome = Outcome::Failed("data before the acceptance".into());
             return (Vec::new(), Vec::new());
         }
         match e {

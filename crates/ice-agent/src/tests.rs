@@ -512,3 +512,50 @@ fn bandwidth_policy_275() {
     assert!(!codes.borrow().contains(&274));
     assert!(a.pairs.iter().all(|p| p.state == State::Failed));
 }
+
+/// Issue #484: a peer candidate on this host – one of our own addresses or one the adapter's
+/// interface check names – is never paired, unless we test on loopback ourselves.
+#[test]
+fn candidates_on_this_host_are_not_paired() {
+    let mut a = Agent::new(
+        true,
+        "AUFR".into(),
+        "apassword-0123456789abcdef".into(),
+        rng(1),
+    );
+    a.add_local(host("1", 1, "10.0.0.1:5000"));
+    let here: std::net::IpAddr = "10.0.0.9".parse().unwrap();
+    a.set_this_host(std::sync::Arc::new(move |ip| ip == here));
+    let peer = |f: &str, addr: &str| remote_of(&host(f, 1, addr));
+    a.set_remote(
+        "BUFR",
+        "bpassword-0123456789abcdef",
+        vec![
+            peer("2", "10.0.0.9:7000"),
+            peer("3", "[::ffff:10.0.0.9]:7000"),
+            peer("4", "10.0.0.1:7001"),
+            peer("5", "127.0.0.1:7002"),
+            peer("6", "10.0.0.2:6000"),
+        ],
+        0,
+    );
+    let kept: Vec<SocketAddr> = a.remotes.iter().map(|r| r.address).collect();
+    assert_eq!(kept, vec!["10.0.0.2:6000".parse::<SocketAddr>().unwrap()]);
+
+    // A local test on loopback keeps them.
+    let mut t = Agent::new(
+        true,
+        "AUFR".into(),
+        "apassword-0123456789abcdef".into(),
+        rng(1),
+    );
+    t.add_local(host("1", 1, "127.0.0.1:5000"));
+    t.set_this_host(std::sync::Arc::new(move |ip| ip == here));
+    t.set_remote(
+        "BUFR",
+        "bpassword-0123456789abcdef",
+        vec![peer("2", "10.0.0.9:7000"), peer("5", "127.0.0.1:7002")],
+        0,
+    );
+    assert_eq!(t.remotes.len(), 2);
+}
