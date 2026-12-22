@@ -2008,7 +2008,16 @@ impl DesktopApp {
 
     fn names(&self, uris: &std::collections::BTreeSet<String>) -> Vec<String> {
         uris.iter()
-            .map(|u| self.ui.state.name_of(&format!("sip:{u}")))
+            .map(|u| {
+                if commscraft_client::transcript::identified(u) {
+                    self.ui.state.name_of(&format!("sip:{u}"))
+                } else if u.is_empty() {
+                    // A participant without an address (they can never agree; issue #481).
+                    "?".to_string()
+                } else {
+                    u.clone()
+                }
+            })
             .collect()
     }
 
@@ -2037,6 +2046,11 @@ impl DesktopApp {
             return;
         }
         let me = self.ui.state.name_of(&self.ui.state.me.uri.clone());
+        // The request's random tag: it finds the poll again (issue #381) and every chat consent
+        // carries it (issue #481); without randomness nothing is asked.
+        let Some(tag) = commscraft_client::transcript::request_tag() else {
+            return;
+        };
         // In a meeting a poll asks everyone (I-23); a two-party call has no polls, there the
         // chat asks.
         let meeting = self
@@ -2045,12 +2059,7 @@ impl DesktopApp {
             .conversation(key)
             .is_some_and(|c| c.focus.is_some());
         let poll = if meeting {
-            use commscraft_client::transcript::{poll_choices, poll_note, poll_question, poll_tag};
-            // The request's random tag finds its poll again (issue #381); without randomness
-            // nothing is asked.
-            let Some(tag) = poll_tag() else {
-                return;
-            };
+            use commscraft_client::transcript::{poll_choices, poll_note, poll_question};
             let question = poll_question(&me, &tag);
             self.handle(UiIntent::CreateContent {
                 key,
@@ -2063,15 +2072,15 @@ impl DesktopApp {
                 key,
                 text: poll_note(&me),
             });
-            Some((tag, None))
+            Some((tag.clone(), None))
         } else {
             self.handle(UiIntent::SendMessage {
                 key,
-                text: request_text(&me),
+                text: request_text(&me, &tag),
             });
             None
         };
-        let consent = Consent::new(others.iter().map(String::as_str));
+        let consent = Consent::new(&tag, others.iter().map(String::as_str));
         let captions_were_off = !commscraft_client::captions::enabled();
         commscraft_client::captions::set_enabled(true);
         self.transcripts.insert(
@@ -2091,7 +2100,7 @@ impl DesktopApp {
     /// A meeting without web conferencing has no polls: when the consent poll has not appeared
     /// after a while, the chat asks instead (its answers count anyway; I-23).
     fn transcript_poll_fallback(&mut self) {
-        let late: Vec<(u32, commscraft_ui::model::ConvKey)> = self
+        let late: Vec<(u32, commscraft_ui::model::ConvKey, String)> = self
             .transcripts
             .iter()
             .filter(|(_, t)| {
@@ -2099,16 +2108,16 @@ impl DesktopApp {
                     && matches!(t.poll, Some((_, None)))
                     && t.poll_asked.elapsed() >= std::time::Duration::from_secs(15)
             })
-            .map(|(c, t)| (*c, t.key))
+            .map(|(c, t)| (*c, t.key, t.consent.tag().to_string()))
             .collect();
-        for (call, key) in late {
+        for (call, key, tag) in late {
             if let Some(t) = self.transcripts.get_mut(&call) {
                 t.poll = None;
             }
             let me = self.ui.state.name_of(&self.ui.state.me.uri.clone());
             self.handle(UiIntent::SendMessage {
                 key,
-                text: commscraft_client::transcript::request_text(&me),
+                text: commscraft_client::transcript::request_text(&me, &tag),
             });
         }
     }
@@ -2224,8 +2233,12 @@ impl DesktopApp {
                 ..
             } => {
                 let key = self.ui.state.key_of_session(*session);
+                // The sender the server reported; only a two-party conversation has one
+                // possible sender, the peer. In a meeting a message without a sender is nobody's
+                // answer (issue #481).
                 let from = sender.clone().or_else(|| {
                     key.and_then(|k| self.ui.state.conversation(k))
+                        .filter(|c| c.focus.is_none())
                         .and_then(|c| c.peer.clone())
                 });
                 for (call, t) in self.transcripts.iter_mut() {
