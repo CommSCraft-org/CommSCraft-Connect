@@ -445,7 +445,11 @@ fn receives_ssrtp_from_an_mcu() {
         ssrtp: true,
     };
     let mut b = Audio::new(&n, Some(&key(1)), [2; 10], "b@client").unwrap();
-    let keys = srtp::SessionKeys::derive(&mcu.key, &mcu.salt, false);
+    let keys = srtp::SessionKeys::derive(
+        mcu.master_key().try_into().unwrap(),
+        mcu.master_salt().try_into().unwrap(),
+        false,
+    );
     let header = [0x80, 0, 0, 7, 0, 0, 0, 160, 0xAB, 0xCD, 0, 1];
     let payload = vec![0xffu8; 160];
     let p = srtp::ssrtp_protect(&keys, &header, &payload, 0x0100_0000_0001, 0).unwrap();
@@ -457,7 +461,11 @@ fn receives_ssrtp_from_an_mcu() {
     b.on_rtp(&wire, 0);
     assert_eq!(b.stats.received, 1);
     // SRTP format with the same key: not SSRTP, refused.
-    let mut srtp_tx = srtp::Context::new(&mcu.key, &mcu.salt, Some(1));
+    let mut srtp_tx = srtp::Context::new(
+        mcu.master_key().try_into().unwrap(),
+        mcu.master_salt().try_into().unwrap(),
+        Some(1),
+    );
     let mut plain = header.to_vec();
     plain[3] = 8;
     plain.extend(&payload);

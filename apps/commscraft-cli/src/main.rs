@@ -902,6 +902,10 @@ fn run(a: Args) -> Result<(), String> {
             }
         }
     };
+    calls::SRTP_GCM.store(
+        commscraft.as_ref().is_some_and(|c| c.srtp_gcm),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     calls::DTLS_SRTP.store(
         commscraft.as_ref().is_some_and(|c| c.dtls_srtp),
         std::sync::atomic::Ordering::Relaxed,

@@ -685,6 +685,21 @@ pub enum QualityHint {
     Unencrypted,
 }
 
+/// How a call's media keys were agreed, so the user can tell hop-by-hop protection from keys
+/// between the devices (BSI Mindeststandard Videokonferenzdienste VK.2.5.01 b; footnote 23:
+/// keys known to a server are not end to end).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Keying {
+    #[default]
+    Unknown,
+    /// A meeting: the conference server decrypts and re-encrypts the media (hop by hop).
+    ThroughServer,
+    /// SDES: the key travels in the SIP signalling, over TLS from server to server.
+    Signalled,
+    /// DTLS-SRTP: the key is agreed between the two devices (SR-85).
+    BetweenDevices,
+}
+
 /// The latest figures of a running call (loss in ppm, times in ms).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CallQuality {
@@ -701,6 +716,9 @@ pub struct CallQuality {
     pub relayed: bool,
     pub tcp: bool,
     pub encrypted: bool,
+    /// The SRTP transform, e.g. `AES-256-GCM` (SR-96).
+    pub cipher: Option<String>,
+    pub keying: Keying,
     pub level: QualityLevel,
     pub hints: Vec<QualityHint>,
 }
@@ -2571,6 +2589,7 @@ impl AppState {
                         id,
                         CallQuality {
                             codec,
+                            cipher: quality.cipher.as_deref().map(label),
                             hints: quality.hints.into_iter().take(8).collect(),
                             ..quality
                         },

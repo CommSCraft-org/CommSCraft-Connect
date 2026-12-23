@@ -2426,6 +2426,8 @@ fn the_call_window_shows_the_connection_quality() {
             relayed: true,
             tcp: false,
             encrypted: true,
+            cipher: Some("AES-256-GCM".into()),
+            keying: commscraft_ui::model::Keying::ThroughServer,
             level: QualityLevel::Fair,
             hints: vec![QualityHint::Loss],
         },
@@ -2447,6 +2449,12 @@ fn the_call_window_shows_the_connection_quality() {
     assert!(h.query_by_label_contains("4.5 % / 0.0 %").is_some());
     assert!(h
         .query_by_label_contains("über das Relay (Edge), UDP, verschlüsselt")
+        .is_some());
+    // SR-96, BSI MST VK.2.5.01 b: the transform and that a meeting is protected hop by hop.
+    assert!(h
+        .query_by_label_contains(
+            "AES-256-GCM · abschnittsweise – der Konferenzserver entschlüsselt die Medien"
+        )
         .is_some());
     assert!(h.query_by_label_contains("120 ms").is_some());
     // The call ends: its figures go.

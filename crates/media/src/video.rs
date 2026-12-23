@@ -192,10 +192,10 @@ impl Video {
         cname: &str,
     ) -> Result<Video, Error> {
         let (tx_srtp, rx_srtp) = match (our_key, negotiated.remote_key.as_ref()) {
-            (Some(o), Some(r)) => (
-                Some(srtp::Context::new(&o.key, &o.salt, o.mki)),
-                Some(srtp::Context::new(&r.key, &r.salt, r.mki)),
-            ),
+            (Some(o), Some(r)) => {
+                let (tx, rx) = crate::srtp_pair(o, r)?;
+                (Some(tx), Some(rx))
+            }
             (None, None) => (None, None),
             _ => return Err(Error::Video("only one side encrypts")),
         };

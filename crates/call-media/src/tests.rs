@@ -1235,6 +1235,104 @@ fn loopback_dtls_srtp() {
     b.stop(now_ms());
 }
 
+/// SR-96: with both sides on AEAD_AES_256_GCM over SDES (a CommsCraft server that announces
+/// it) the offer lists the GCM key first, the answer takes it alone, and the audio arrives
+/// encrypted with AES-256-GCM; a peer without GCM (Skype for Business) answers with AES_CM.
+#[test]
+fn loopback_srtp_gcm_over_sdes() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let t0 = now_ms();
+    let (mut a, _) = CallMedia::prepare(ip, None, t0).unwrap();
+    let (mut b, _) = CallMedia::prepare(ip, None, t0).unwrap();
+    a.enable_gcm();
+    b.enable_gcm();
+    let la = a.local_description();
+    let offer = sdp::offer(&la, sdp::Encryption::Required);
+    let gcm_at = offer.find(" AEAD_AES_256_GCM inline:").unwrap();
+    let cm_at = offer.find(" AES_CM_128_HMAC_SHA1_80 inline:").unwrap();
+    assert!(gcm_at < cm_at, "GCM offered first");
+    // A peer without GCM keeps AES_CM.
+    let (sfb, _) = CallMedia::prepare(ip, None, t0).unwrap();
+    let (old, n_old) = sdp::answer(
+        offer.as_bytes(),
+        &sfb.local_description(),
+        sfb.key().clone(),
+        sdp::Encryption::Required,
+    )
+    .unwrap();
+    assert!(old.contains("AES_CM_128_HMAC_SHA1_80") && !old.contains("AEAD_AES_256_GCM"));
+    assert_eq!(
+        n_old.remote_key.as_ref().map(|k| k.suite),
+        Some(sdp::Suite::AesCm128HmacSha1_80)
+    );
+    // Both with GCM: the answer has the GCM key alone, under the offer's tag.
+    let lb = b.local_description();
+    let (answer, nb) = sdp::answer(
+        offer.as_bytes(),
+        &lb,
+        b.key().clone(),
+        sdp::Encryption::Required,
+    )
+    .unwrap();
+    assert!(
+        answer.contains("a=crypto:3 AEAD_AES_256_GCM inline:"),
+        "{answer}"
+    );
+    assert!(!answer.contains("AES_CM_128_HMAC_SHA1_80"));
+    let na = sdp::answer_to_offer_keys(
+        answer.as_bytes(),
+        la.key.as_ref(),
+        la.gcm.as_ref(),
+        sdp::Encryption::Required,
+    )
+    .unwrap();
+    assert_eq!(
+        na.remote_key.as_ref().map(|k| k.suite),
+        Some(sdp::Suite::AeadAes256Gcm)
+    );
+    assert_eq!(
+        nb.remote_key.as_ref().map(|k| k.suite),
+        Some(sdp::Suite::AeadAes256Gcm)
+    );
+    // Without our GCM key the answer's GCM line is not ours: refused.
+    assert!(sdp::answer_to_offer(
+        answer.as_bytes(),
+        la.key.as_ref(),
+        sdp::Encryption::Required
+    )
+    .is_err());
+    a.start(&na, true, "a@test", t0).unwrap();
+    b.start(&nb, false, "b@test", t0).unwrap();
+    let frame: Vec<i16> = (0..320)
+        .map(|i| {
+            (8000.0 * (2.0 * std::f64::consts::PI * 1020.0 * f64::from(i) / 16000.0).sin()) as i16
+        })
+        .collect();
+    let deadline = t0 + 15_000;
+    let mut energy = 0f64;
+    let mut failures = Vec::new();
+    while energy < 1e9 && now_ms() < deadline {
+        let now = now_ms();
+        a.send_frame(&frame, now);
+        for e in a.poll(now).into_iter().chain(b.poll(now)) {
+            if let Event::Failed(f) = e {
+                failures.push(f);
+            }
+        }
+        energy += b
+            .playout()
+            .iter()
+            .map(|&s| f64::from(s).powi(2))
+            .sum::<f64>();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+    assert!(energy > 1e9, "GCM-encrypted audio arrived: {energy}");
+    assert!(a.quality().is_none_or(|q| q.encrypted && !q.dtls_srtp));
+    a.stop(now_ms());
+    b.stop(now_ms());
+}
+
 /// SR-86: UDP relays use RFC 8656 TURN only when the CommsCraft server announced it; otherwise
 /// (and always at Skype for Business) the first Allocate is MS-TURN.
 #[test]

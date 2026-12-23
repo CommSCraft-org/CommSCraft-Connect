@@ -47,6 +47,8 @@ pub struct QualitySnapshot {
     pub encrypted: bool,
     /// The SRTP keys came from a DTLS-SRTP handshake with the peer (SR-85), not from SIP.
     pub dtls_srtp: bool,
+    /// The SRTP transform in use (SR-96), for the user to see how the media are protected.
+    pub cipher: Option<&'static str>,
     /// The selected local candidate is a relay (TURN) – the media goes through the A/V Edge.
     pub relayed: bool,
 }
@@ -451,6 +453,9 @@ pub struct CallMedia {
     ufrag: String,
     pwd: String,
     key: sdp::Key,
+    /// Our AEAD_AES_256_GCM key (RFC 7714 §14.1), offered before `key` at a CommsCraft server
+    /// that announces `media.srtp_gcm` (see [`CallMedia::enable_gcm`]).
+    gcm_key: Option<sdp::Key>,
     ice: Option<Agent>,
     audio: Option<Audio>,
     /// The video core when this is the video stream of a call (function 28).
@@ -807,6 +812,7 @@ impl CallMedia {
             ufrag: random_token(8),
             pwd: random_token(24),
             key: sdp::Key::new(1, raw),
+            gcm_key: None,
             ice: None,
             audio: None,
             video: None,
@@ -1120,6 +1126,7 @@ impl CallMedia {
             rtp_port: rtp.port(),
             rtcp_port: default(2).map_or(rtp.port().saturating_add(1), |a| a.port()),
             key: Some(self.key.clone()),
+            gcm: self.gcm_key.clone(),
             ice: Some(sdp::Ice {
                 ufrag: self.ufrag.clone(),
                 pwd: self.pwd.clone(),
@@ -1234,6 +1241,25 @@ impl CallMedia {
     pub fn enable_dtls(&mut self) -> Result<(), String> {
         self.dtls_identity = Some(dtls::Identity::new()?);
         Ok(())
+    }
+
+    /// Offer and accept AEAD_AES_256_GCM over SDES (RFC 7714 §14.1) beside AES_CM (only towards
+    /// CommsCraft servers that announce `media.srtp_gcm`): a fresh 256-bit key and 96-bit salt
+    /// under tag 3 (1 is the AES_CM key, 2 its cryptoscale line, SD-12). The key travels in the
+    /// SIP signalling, over TLS with a hybrid post-quantum key exchange.
+    pub fn enable_gcm(&mut self) {
+        let mut raw = [0u8; 44];
+        os_random(&mut raw);
+        self.gcm_key = Some(sdp::Key::new_gcm(3, raw));
+        zeroize::Zeroize::zeroize(&mut raw);
+    }
+
+    /// Our key of the suite the peer's key has (AES_CM unless both have GCM).
+    fn key_for(&self, theirs: &sdp::Key) -> &sdp::Key {
+        match (&self.gcm_key, theirs.suite) {
+            (Some(g), sdp::Suite::AeadAes256Gcm) => g,
+            _ => &self.key,
+        }
     }
 
     /// Offer a selective forwarding unit's terms (Cryptex, audio level; `sdp::Local::sfu`). When
@@ -1389,7 +1415,7 @@ impl CallMedia {
     ) -> Result<(), String> {
         let mut random = [0u8; 10];
         os_random(&mut random);
-        let key = n.remote_key.as_ref().map(|_| &self.key);
+        let key = n.remote_key.as_ref().map(|r| self.key_for(r));
         let mut audio = Audio::new(n, key, random, cname).map_err(|e| format!("{e:?}"))?;
         // Several sources only from a forwarding unit that took the terms (else RT-02).
         if self.sources && n.sfu.is_some() {
@@ -1419,7 +1445,7 @@ impl CallMedia {
     ) -> Result<(), String> {
         let mut random = [0u8; 10];
         os_random(&mut random);
-        let key = n.remote_key.as_ref().map(|_| &self.key);
+        let key = n.remote_key.as_ref().map(|r| self.key_for(r));
         let mut video = media::Video::new(n, key, our_range, layout, random, cname)
             .map_err(|e| format!("{e:?}"))?;
         // A forwarding unit's terms on the video line: further sources in slots.
@@ -1448,7 +1474,7 @@ impl CallMedia {
     ) -> Result<(), String> {
         let mut random = [0u8; 10];
         os_random(&mut random);
-        let key = remote_key.map(|_| &self.key);
+        let key = remote_key.map(|r| self.key_for(r));
         self.data =
             Some(media::data::Data::new(key, remote_key, random).map_err(|e| format!("{e:?}"))?);
         self.remote_key = remote_key.cloned();
@@ -1853,7 +1879,7 @@ impl CallMedia {
         if !same_key || self.audio.as_ref().map(Audio::codec) != Some(n.codec) {
             let mut random = [0u8; 10];
             os_random(&mut random);
-            let key = n.remote_key.as_ref().map(|_| &self.key);
+            let key = n.remote_key.as_ref().map(|r| self.key_for(r));
             let mut audio = Audio::new(n, key, random, cname).map_err(|e| format!("{e:?}"))?;
             // DTLS-SRTP: the association goes on, the new core gets fresh contexts of its keys.
             if let Some(Ok((tx, rx))) = self.dtls.as_ref().and_then(dtls::Session::contexts) {
@@ -2226,6 +2252,14 @@ impl CallMedia {
             tcp,
             encrypted: self.remote_key.is_some() || dtls_srtp,
             dtls_srtp,
+            cipher: match (&self.dtls, &self.remote_key) {
+                (Some(d), _) if dtls_srtp => d.cipher(),
+                (_, Some(k)) => Some(match k.suite {
+                    sdp::Suite::AeadAes256Gcm => "AES-256-GCM",
+                    sdp::Suite::AesCm128HmacSha1_80 => "AES-128-CM/HMAC-SHA1-80",
+                }),
+                _ => None,
+            },
             relayed,
         })
     }

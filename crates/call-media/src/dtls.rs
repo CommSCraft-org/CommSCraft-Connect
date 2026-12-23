@@ -233,6 +233,15 @@ impl Session {
     pub fn keyed(&self) -> bool {
         self.material.is_some()
     }
+
+    /// The negotiated SRTP transform, for the call's figures (never the key).
+    pub fn cipher(&self) -> Option<&'static str> {
+        self.material.as_ref().map(|(_, p)| match *p {
+            SrtpProfile::AEAD_AES_256_GCM => "AES-256-GCM",
+            SrtpProfile::AEAD_AES_128_GCM => "AES-128-GCM",
+            _ => "AES-128-CM/HMAC-SHA1-80",
+        })
+    }
 }
 
 /// RFC 5764 §4.2: the material into the two directions' master keys and salts.

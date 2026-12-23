@@ -177,6 +177,27 @@ pub static TCP_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// `/.well-known/commscraft`; never at a Skype for Business Server.
 pub static DTLS_SRTP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// AEAD_AES_256_GCM over SDES (SR-96): set at sign-in when the CommsCraft server announces
+/// `media.srtp_gcm`; never at a Skype for Business Server. It takes precedence over DTLS-SRTP,
+/// whose key exchange is classical ECDHE: the SDES key travels over TLS with a hybrid
+/// post-quantum key exchange (SecP384r1MLKEM1024 first), the strongest we have.
+pub static SRTP_GCM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Media keys for a stream (SR-85, SR-96): AES-256-GCM over SDES where announced, else
+/// DTLS-SRTP where announced, else the SDES AES_CM key alone.
+pub fn choose_keying(media: &mut commscraft_call_media::CallMedia, what: &str) {
+    if SRTP_GCM.load(Ordering::Relaxed) {
+        media.enable_gcm();
+    } else if DTLS_SRTP.load(Ordering::Relaxed) {
+        // Without a certificate the call keeps SDES (the offer simply has no fingerprint).
+        if let Err(e) = media.enable_dtls() {
+            if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+                eprintln!("DTLS-SRTP unavailable for {what}: {e}");
+            }
+        }
+    }
+}
+
 /// TURN after RFC 8656 for UDP relays (SR-86): set at sign-in when the CommsCraft server announces
 /// it in `/.well-known/commscraft`; never at a Skype for Business Server (MS-TURN there).
 pub static TURN_RFC8656: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -259,14 +280,7 @@ fn run(
     if let Some(cfg) = bwm {
         media.enable_bandwidth_management(cfg);
     }
-    if DTLS_SRTP.load(Ordering::Relaxed) {
-        // Without a certificate the call keeps SDES (the offer simply has no fingerprint).
-        if let Err(e) = media.enable_dtls() {
-            if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
-                eprintln!("DTLS-SRTP unavailable: {e}");
-            }
-        }
-    }
+    choose_keying(&mut media, "audio");
     if ICE_RFC8445.load(Ordering::Relaxed) {
         media.enable_ice2();
     }

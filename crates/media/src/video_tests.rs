@@ -886,7 +886,13 @@ fn video_dtls_srtp_waits_for_the_keys() {
     assert!(v.rtcp_due(10_000, 0).is_empty());
     assert!(v.bye().is_none());
     let key = sdp::Key::new(1, [9; 30]);
-    let ctx = || srtp::Context::new(&key.key, &key.salt, None);
+    let ctx = || {
+        srtp::Context::new(
+            key.master_key().try_into().unwrap(),
+            key.master_salt().try_into().unwrap(),
+            None,
+        )
+    };
     v.set_srtp(ctx(), ctx());
     assert!(!v.awaiting_keys());
     let out = v.on_access_unit(&au, 3000);

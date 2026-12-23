@@ -540,15 +540,9 @@ fn run(
     if let Some(cfg) = bwm {
         media.enable_bandwidth_management(cfg);
     }
-    // SR-85: DTLS-SRTP for video and video-based sharing too, where the CommsCraft server
-    // announces it; its own certificate and association on this stream's path.
-    if crate::calls::DTLS_SRTP.load(std::sync::atomic::Ordering::Relaxed) {
-        if let Err(e) = media.enable_dtls() {
-            if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
-                eprintln!("DTLS-SRTP unavailable for video: {e}");
-            }
-        }
-    }
+    // SR-85/SR-96: the same keying for video and video-based sharing (DTLS-SRTP with its own
+    // certificate and association on this stream's path).
+    crate::calls::choose_keying(&mut media, "video");
     if crate::calls::ICE_RFC8445.load(std::sync::atomic::Ordering::Relaxed) {
         media.enable_ice2();
     }

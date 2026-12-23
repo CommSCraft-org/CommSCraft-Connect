@@ -88,6 +88,34 @@ pub enum Error {
     Video(&'static str),
 }
 
+/// The SRTP contexts of one stream from our key and the peer's (SDES, SD-10; RFC 7714 §14.1):
+/// both keys must be of one suite, AES_CM_128_HMAC_SHA1_80 or AEAD_AES_256_GCM.
+pub fn srtp_pair(
+    ours: &sdp::Key,
+    theirs: &sdp::Key,
+) -> Result<(srtp::Context, srtp::Context), Error> {
+    if ours.suite != theirs.suite {
+        return Err(Error::Video("the keys are of two suites"));
+    }
+    Ok((srtp_context(ours)?, srtp_context(theirs)?))
+}
+
+fn srtp_context(k: &sdp::Key) -> Result<srtp::Context, Error> {
+    const BAD: Error = Error::Video("SRTP key");
+    match k.suite {
+        sdp::Suite::AesCm128HmacSha1_80 => {
+            let key: &[u8; 16] = k.master_key().try_into().map_err(|_| BAD)?;
+            let salt: &[u8; 14] = k.master_salt().try_into().map_err(|_| BAD)?;
+            Ok(srtp::Context::new(key, salt, k.mki))
+        }
+        sdp::Suite::AeadAes256Gcm => {
+            let salt: &[u8; 12] = k.master_salt().try_into().map_err(|_| BAD)?;
+            srtp::Context::new_gcm(srtp::AeadSuite::Aes256Gcm, k.master_key(), salt)
+                .map_err(|_| BAD)
+        }
+    }
+}
+
 /// A codec implemented outside this crate (Opus through a system library): 20 ms of mono
 /// samples at the coder's rate to one payload and back. Errors are reported as `false`; the
 /// frame is then not sent, or concealed like a lost one.
@@ -537,8 +565,7 @@ impl Audio {
         // Both sides encrypt or neither (the SDP layer enforces the policy).
         let (tx_srtp, rx_srtp) = match (our_key, negotiated.remote_key.as_ref()) {
             (Some(o), Some(r)) => {
-                let mut tx = srtp::Context::new(&o.key, &o.salt, o.mki);
-                let mut rx = srtp::Context::new(&r.key, &r.salt, r.mki);
+                let (mut tx, mut rx) = srtp_pair(o, r)?;
                 if negotiated.sfu.is_some() {
                     tx.set_cryptex();
                     rx.set_cryptex();
