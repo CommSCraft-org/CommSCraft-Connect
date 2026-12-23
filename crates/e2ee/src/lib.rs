@@ -3,6 +3,7 @@
 //! - [`wire`]: the messages between client and Core (credential request, delivery service);
 //! - [`ds`]: the Core's delivery service for one conference, sans I/O;
 //! - [`engine`]: the client's MLS group and SFrame keys, sans I/O;
+//! - [`media`]: SFrame on the media path, fed with the keys of each epoch;
 //! - [`service`]: the Core's answer to a credential request;
 //! - [`store`]: what a member keeps between sessions.
 //!
@@ -11,6 +12,7 @@
 
 pub mod ds;
 pub mod engine;
+pub mod media;
 pub mod service;
 pub mod store;
 pub mod wire;

@@ -218,6 +218,11 @@ pub enum UiIntent {
     ViewMeetingScreen {
         key: ConvKey,
     },
+    /// The user compared the safety number with this member and accepts its new key.
+    AcceptE2eeKey {
+        key: ConvKey,
+        uri: String,
+    },
     /// A presenter's command in the meeting of this conversation.
     ConferenceCommand {
         key: ConvKey,

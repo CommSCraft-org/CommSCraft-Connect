@@ -34,6 +34,7 @@ fn pair(seq_zero: bool) -> (Video, Video) {
     let kb = sdp::Key::new(1, [2; 30]);
     let neg = |range, key: &sdp::Key| sdp::video::NegotiatedVideo {
         sfu: false,
+        sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
@@ -138,6 +139,7 @@ fn foreign_packets_dropped() {
     // Plaintext RTP with an SSRC outside the range, to a core without SRTP.
     let neg = sdp::video::NegotiatedVideo {
         sfu: false,
+        sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
@@ -218,6 +220,7 @@ fn feedback_loop() {
 fn plain_neg(range: (u32, u32)) -> sdp::video::NegotiatedVideo {
     sdp::video::NegotiatedVideo {
         sfu: false,
+        sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
@@ -359,6 +362,7 @@ fn packet_loss_notification() {
 fn picture_update_without_pli() {
     let neg = |range, pli| sdp::video::NegotiatedVideo {
         sfu: false,
+        sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
@@ -421,6 +425,7 @@ fn fec_recovers_a_lost_packet() {
     let kb = sdp::Key::new(1, [2; 30]);
     let neg = |range, key: &sdp::Key, fec| sdp::video::NegotiatedVideo {
         sfu: false,
+        sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
@@ -743,6 +748,7 @@ fn codec_pair(codec: sdp::video::VideoCodec) -> (Video, Video) {
     let kb = sdp::Key::new(1, [2; 30]);
     let neg = |range, key: &sdp::Key| sdp::video::NegotiatedVideo {
         sfu: false,
+        sframe: false,
         codec,
         payload_type: codec.payload_type(),
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),

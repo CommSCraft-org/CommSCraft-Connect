@@ -480,6 +480,9 @@ pub struct CallMedia {
     sources: bool,
     /// The forwarding unit's side: its terms are answered, the peer's packets kept.
     forwarding: bool,
+    /// End to end (SR-104): the SFrame keys of the conference's last epochs (at most two),
+    /// applied to every audio core of this stream; `None`: not end to end.
+    e2ee: Option<Vec<commscraft_sframe::media::EpochKey>>,
     dtls: Option<dtls::Session>,
     /// Remote TCP-passive candidates (to know our role on a TCP relay connection).
     remote_passive: Vec<SocketAddr>,
@@ -829,6 +832,7 @@ impl CallMedia {
             ice2: false,
             sources: false,
             forwarding: false,
+            e2ee: None,
             dtls: None,
             local_hold: false,
             hold_music: false,
@@ -1119,6 +1123,8 @@ impl CallMedia {
         sdp::Local {
             // A forwarding unit's terms (Cryptex, audio level) when several sources are taken.
             sfu: (self.sources || self.forwarding).then_some(sdp::AUDIO_LEVEL_ID),
+            // End to end (SR-104): SFrame on every frame of this stream.
+            sframe: self.e2ee.is_some(),
             // DTLS-SRTP (SR-85): the setup role is set by the offer (actpass) or the answer.
             dtls: self.dtls_identity.as_ref().map(|i| sdp::Dtls {
                 fingerprint: i.fingerprint,
@@ -1272,6 +1278,49 @@ impl CallMedia {
         self.sources = true;
     }
 
+    /// End to end (SR-104): offer `a=sframe` and SFrame every frame of this stream with the
+    /// conference group's keys ([`CallMedia::add_e2ee_key`]). An answer without `a=sframe`
+    /// fails the stream: nothing is sent and nothing taken (draft-ietf-avtcore-rtp-sframe-03
+    /// §6, no fallback to plaintext).
+    pub fn enable_e2ee(&mut self) {
+        if self.e2ee.is_none() {
+            self.e2ee = Some(Vec::new());
+        }
+    }
+
+    /// Whether this stream is end to end.
+    pub fn e2ee(&self) -> bool {
+        self.e2ee.is_some()
+    }
+
+    /// The SFrame keys of a new epoch of the conference's group.
+    pub fn add_e2ee_key(&mut self, key: &commscraft_sframe::media::EpochKey) {
+        let Some(keys) = self.e2ee.as_mut() else {
+            return;
+        };
+        if keys.len() >= 2 {
+            keys.remove(0);
+        }
+        keys.push(key.clone());
+        if let Some(a) = self.audio.as_mut() {
+            let _ = a.add_e2ee_key(key);
+        }
+    }
+
+    fn arm_e2ee(&self, audio: &mut Audio, n: &sdp::Negotiated) -> Result<(), String> {
+        let Some(keys) = &self.e2ee else {
+            return Ok(());
+        };
+        if !n.sframe {
+            return Err("the conference unit does not take end-to-end encryption".into());
+        }
+        audio.enable_e2ee().map_err(|e| e.to_string())?;
+        for k in keys {
+            audio.add_e2ee_key(k).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     /// The forwarding unit's side of a leg (a CommSCraft Core): answer an offer with the
     /// unit's terms and, once taken, keep the client's decrypted packets for
     /// [`CallMedia::take_received`]. The leg itself takes one source only.
@@ -1419,6 +1468,7 @@ impl CallMedia {
         os_random(&mut random);
         let key = n.remote_key.as_ref().map(|r| self.key_for(r));
         let mut audio = Audio::new(n, key, random, cname).map_err(|e| format!("{e:?}"))?;
+        self.arm_e2ee(&mut audio, n)?;
         // Several sources only from a forwarding unit that took the terms (else RT-02).
         if self.sources && n.sfu.is_some() {
             audio.allow_sources();
@@ -1883,6 +1933,7 @@ impl CallMedia {
             os_random(&mut random);
             let key = n.remote_key.as_ref().map(|r| self.key_for(r));
             let mut audio = Audio::new(n, key, random, cname).map_err(|e| format!("{e:?}"))?;
+            self.arm_e2ee(&mut audio, n)?;
             // DTLS-SRTP: the association goes on, the new core gets fresh contexts of its keys.
             if let Some(Ok((tx, rx))) = self.dtls.as_ref().and_then(dtls::Session::contexts) {
                 audio.set_srtp(tx, rx);

@@ -2917,6 +2917,12 @@ fn interactive(
                         println!("* not sent to {room} ({status})")
                     }
                     E::Notice(n) => println!("* {n}"),
+                    // End-to-end meetings need the stored member, which only the desktop app keeps.
+                    E::E2eeMemberChanged(_) | E::E2eeKeys { .. } => {}
+                    E::E2ee {
+                        conversation,
+                        state,
+                    } => println!("* [{conversation}] end-to-end: {state:?}"),
                 },
             }
         }

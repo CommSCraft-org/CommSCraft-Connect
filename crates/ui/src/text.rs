@@ -775,6 +775,14 @@ texts! {
     not_now: "Nicht jetzt", "Not now";
     shares_screen: "gibt frei", "is sharing";
     view_shared: "Anzeigen", "View";
+    e2ee_on: "🔒 Ende-zu-Ende verschlüsselt", "🔒 End-to-end encrypted";
+    e2ee_joining: "Ende-zu-Ende-Verschlüsselung wird eingerichtet …", "Setting up end-to-end encryption …";
+    e2ee_full: "Nicht Ende-zu-Ende verschlüsselt: Ende-zu-Ende-Besprechungen haben höchstens 32 Teilnehmer", "Not end-to-end encrypted: end-to-end meetings take at most 32 participants";
+    e2ee_failed: "Ende-zu-Ende-Verschlüsselung ist für diese Besprechung nicht möglich", "End-to-end encryption is not possible for this meeting";
+    e2ee_numbers: "Sicherheitsnummern", "Safety numbers";
+    e2ee_numbers_tip: "Vergleichen Sie die Nummer mit der Person, etwa am Telefon: Stimmt sie überein, hört niemand sonst mit.", "Compare the number with the person, for example by phone: if it matches, nobody else is listening.";
+    e2ee_changed: "Schlüssel geändert – Nummer erneut vergleichen", "Key changed – compare the number again";
+    e2ee_accept: "Neuen Schlüssel annehmen", "Accept the new key";
     join_meeting_video: "Der Besprechung mit Video beitreten", "Join the meeting with video";
     join_meeting_audio: "Audio der Besprechung beitreten", "Join the meeting audio";
     meet_now_tip: "Öffnet eine Gruppenunterhaltung, in die Personen eingeladen werden können", "Opens a group conversation people can be invited to";

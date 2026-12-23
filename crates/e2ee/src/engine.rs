@@ -2,31 +2,22 @@
 //! the SFrame keys of each epoch (RFC 9605 §5.2), driven by the delivery service's messages.
 //!
 //! Sans I/O: [`Engine::handle`] takes a message from the CommSCraft Core's focus and returns the
-//! messages to send back. Media frames go through [`Engine::encrypt`] and [`Engine::decrypt`]
-//! per stream; each stream has its own KID context, so no two streams share a key or nonce
-//! (draft-ietf-avtcore-rtp-sframe-03 §9.5), and the stream is bound as SFrame metadata.
+//! messages to send back. Each new epoch's SFrame key is queued for the media path
+//! ([`Engine::take_keys`], [`crate::media::MediaKeys`]); [`Engine::encrypt`] and
+//! [`Engine::decrypt`] use the same keys in-process.
 
 use commscraft_mls_suite::credential::MemberCredential;
-use commscraft_sframe::mls::{MlsSframe, EXPORTER_CONTEXT, EXPORTER_LABEL, EXPORTER_LEN};
+use commscraft_sframe::mls::{EXPORTER_CONTEXT, EXPORTER_LABEL, EXPORTER_LEN};
 use mls_rs::client_builder::MlsConfig;
 use mls_rs::group::ReceivedMessage;
 use mls_rs::identity::Credential;
 use mls_rs::mls_rs_codec::{MlsDecode, MlsEncode};
 use mls_rs::{Client, Group, MlsMessage};
 
+pub use crate::media::Stream;
+use crate::media::{EpochKey, MediaKeys};
 use crate::wire::DsMessage;
 use crate::Error;
-
-/// Low epoch bits in the KID: 16 epochs can be in flight at once.
-pub const EPOCH_BITS: u32 = 4;
-
-/// A media stream of a member.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stream {
-    Audio = 0,
-    Video = 1,
-    Screen = 2,
-}
 
 /// A member of the group as the client shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +37,9 @@ pub struct Engine<C: MlsConfig> {
     client: Client<C>,
     sip_uri: String,
     group: Option<Group<C>>,
-    sframe: MlsSframe,
+    media: MediaKeys,
+    /// Keys of new epochs, not yet taken by the media path (bounded: at most the last few).
+    keys: Vec<EpochKey>,
     committer: bool,
     pending: Option<Pending>,
     adds: Vec<(String, Vec<u8>)>,
@@ -82,7 +75,8 @@ impl<C: MlsConfig> Engine<C> {
             client,
             sip_uri: sip_uri.to_owned(),
             group: None,
-            sframe: MlsSframe::new(EPOCH_BITS).map_err(Error::SFrame)?,
+            media: MediaKeys::new().map_err(Error::SFrame)?,
+            keys: Vec::new(),
             committer: false,
             pending: None,
             adds: Vec::new(),
@@ -141,14 +135,23 @@ impl<C: MlsConfig> Engine<C> {
             .map(|m| m.index + 1)
             .max()
             .ok_or(Error::State)?;
-        self.sframe
-            .add_epoch(
-                g.current_epoch(),
-                base.as_bytes(),
-                leaves,
-                g.current_member_index(),
-            )
-            .map_err(Error::SFrame)
+        let key = EpochKey {
+            epoch: g.current_epoch(),
+            base_key: zeroize::Zeroizing::new(base.as_bytes().to_vec()),
+            group_size: leaves,
+            own_index: g.current_member_index(),
+        };
+        self.media.add(&key).map_err(Error::SFrame)?;
+        if self.keys.len() >= 2 {
+            self.keys.remove(0);
+        }
+        self.keys.push(key);
+        Ok(())
+    }
+
+    /// The SFrame keys of the epochs reached since the last call, oldest first (at most two).
+    pub fn take_keys(&mut self) -> Vec<EpochKey> {
+        std::mem::take(&mut self.keys)
     }
 
     /// Handles a message from the delivery service; returns the messages to send to it.
@@ -323,15 +326,73 @@ impl<C: MlsConfig> Engine<C> {
 
     /// Encrypts one media frame of `stream` for the group.
     pub fn encrypt(&mut self, stream: Stream, frame: &[u8]) -> Result<Vec<u8>, Error> {
-        self.sframe
-            .encrypt(stream as u64, &[stream as u8], frame)
-            .map_err(Error::SFrame)
+        self.media.encrypt(stream, frame).map_err(Error::SFrame)
     }
 
     /// Decrypts one SFrame ciphertext of `stream` from another member.
     pub fn decrypt(&mut self, stream: Stream, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
-        self.sframe
-            .decrypt(&[stream as u8], ciphertext)
+        self.media
+            .decrypt(stream, ciphertext)
             .map_err(Error::SFrame)
     }
+}
+
+/// One member's conference, without the `mls-rs` configuration type (for the session).
+pub trait Conference: std::fmt::Debug + Send {
+    fn join(&mut self) -> Result<DsMessage, Error>;
+    fn handle(&mut self, message: DsMessage) -> Result<Vec<DsMessage>, Error>;
+    fn epoch(&self) -> Option<u64>;
+    fn is_committer(&self) -> bool;
+    fn members(&self) -> Vec<Member>;
+    fn take_keys(&mut self) -> Vec<EpochKey>;
+}
+
+impl<C: MlsConfig + Send> Conference for Engine<C>
+where
+    Group<C>: Send,
+{
+    fn join(&mut self) -> Result<DsMessage, Error> {
+        Engine::join(self)
+    }
+    fn handle(&mut self, message: DsMessage) -> Result<Vec<DsMessage>, Error> {
+        Engine::handle(self, message)
+    }
+    fn epoch(&self) -> Option<u64> {
+        Engine::epoch(self)
+    }
+    fn is_committer(&self) -> bool {
+        Engine::is_committer(self)
+    }
+    fn members(&self) -> Vec<Member> {
+        Engine::members(self)
+    }
+    fn take_keys(&mut self) -> Vec<EpochKey> {
+        Engine::take_keys(self)
+    }
+}
+
+/// The conference of the stored `member`, signed in as `sip_uri`: its credential and key, the
+/// Core keys it trusts. Refused without a credential valid now for this URI.
+pub fn conference(
+    member: &crate::store::Member,
+    sip_uri: &str,
+    now: u64,
+) -> Result<Box<dyn Conference>, Error> {
+    use commscraft_mls_suite::credential::{signing_identity, CoreIdentityProvider};
+    use commscraft_mls_suite::provider::{SuiteCryptoProvider, CIPHER_SUITE};
+    if !member.credential_valid(sip_uri, now, now) {
+        return Err(Error::Proof);
+    }
+    let provider = CoreIdentityProvider::new(member.core_keys.iter().map(Vec::as_slice))
+        .map_err(|_| Error::Proof)?;
+    let client = Client::builder()
+        .identity_provider(provider)
+        .crypto_provider(SuiteCryptoProvider)
+        .signing_identity(
+            signing_identity(member.credential.clone(), member.public.clone()),
+            member.secret.to_vec().into(),
+            CIPHER_SUITE,
+        )
+        .build();
+    Ok(Box::new(Engine::new(client, sip_uri)?))
 }

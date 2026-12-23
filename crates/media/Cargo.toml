@@ -13,6 +13,8 @@ commscraft-g722 = { path = "../g722" }
 commscraft-h264uc = { path = "../h264uc" }
 commscraft-video-payload = { path = "../video-payload" }
 commscraft-rtp = { path = "../rtp" }
+commscraft-sframe = { path = "../sframe" }
+zeroize.workspace = true
 commscraft-sdp = { path = "../sdp" }
 commscraft-srtp = { path = "../srtp" }
 

@@ -54,6 +54,7 @@ fn local() -> Local {
     Local {
         gcm: None,
         sfu: None,
+        sframe: false,
         dtls: None,
         address: "192.0.2.5".parse().unwrap(),
         rtp_port: 40000,
@@ -1894,4 +1895,52 @@ fn gcm_keys_over_sdes() {
         Encryption::Required
     )
     .is_err());
+}
+
+/// SR-104 (draft-ietf-avtcore-rtp-sframe-03 §6): `a=sframe` at media level, offered only
+/// with encryption, answered only when offered, taken by both sides; a plaintext section with
+/// the attribute does not count.
+#[test]
+fn sframe_is_offered_and_taken_only_both_ways() {
+    let mut l = local();
+    assert!(!offer(&l, Encryption::Required).contains("a=sframe"));
+    l.sframe = true;
+    let o = offer(&l, Encryption::Required);
+    assert_eq!(o.matches("a=sframe\r\n").count(), 1);
+    let mut server = local();
+    server.sframe = true;
+    let (sdp, n) = answer(
+        o.as_bytes(),
+        &server,
+        Key::new(9, [3; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(n.sframe && sdp.contains("a=sframe\r\n"));
+    let back = answer_to_offer(sdp.as_bytes(), l.key.as_ref(), Encryption::Required).unwrap();
+    assert!(back.sframe);
+    // An answerer without it leaves it out, and the offerer sees that.
+    let (plain, n) = answer(
+        o.as_bytes(),
+        &local(),
+        Key::new(9, [3; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(!n.sframe && !plain.contains("sframe"));
+    let back = answer_to_offer(plain.as_bytes(), l.key.as_ref(), Encryption::Required).unwrap();
+    assert!(!back.sframe);
+    // Not offered: an answerer with it does not add it.
+    let (none, n) = answer(
+        offer(&local(), Encryption::Required).as_bytes(),
+        &server,
+        Key::new(9, [3; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(!n.sframe && !none.contains("sframe"));
+    // Without a key no attribute is written.
+    let mut clear = l.clone();
+    clear.key = None;
+    assert!(!offer(&clear, Encryption::Off).contains("sframe"));
 }

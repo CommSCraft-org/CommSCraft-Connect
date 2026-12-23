@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (issuing and keeping member credentials; delivery service and SFrame over RTP for end-to-end meetings; member credentials for end-to-end meetings; SFrame keyed by MLS for end-to-end encrypted meetings; the post-quantum MLS suite for end-to-end encrypted meetings; simulcast streams taken apart for a forwarding unit; DTLS-SRTP with a hybrid post-quantum key exchange; AES-256-GCM media keys over post-quantum TLS; video of several participants through a forwarding unit)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (end-to-end meetings in the client; issuing and keeping member credentials; delivery service and SFrame over RTP for end-to-end meetings; member credentials for end-to-end meetings; SFrame keyed by MLS for end-to-end encrypted meetings; the post-quantum MLS suite for end-to-end encrypted meetings; simulcast streams taken apart for a forwarding unit; DTLS-SRTP with a hybrid post-quantum key exchange; AES-256-GCM media keys over post-quantum TLS; video of several participants through a forwarding unit)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](./ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -57,7 +57,7 @@ with a hybrid post-quantum key exchange and composite ML-DSA-87/ECDSA P-384 sign
 crate `sframe`) exist, and so do the member credentials the CommSCraft Core signs, checked by
 every member and pinned per contact with a safety number (SR-100), and the delivery service the
 CommSCraft Core runs per conference with the client's engine and SFrame over RTP (SR-101, crate
-`e2ee`), and the issuing and keeping of the credentials (SR-102); their use at the Core, SFrame on the client's media path and the display follow. The ports for Windows and macOS follow.
+`e2ee`), and the issuing and keeping of the credentials (SR-102). The client uses them: its session joins a meeting's group through the focus, the meeting audio is SFrame only and the meeting window shows the state and the safety numbers (SR-103, SR-104); video and shared screens in such meetings, and the CommSCraft Core's side (issuing, delivery, forwarding), follow. The ports for Windows and macOS follow.
 
 ## Milestones
 

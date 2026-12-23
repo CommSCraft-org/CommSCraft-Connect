@@ -1,0 +1,356 @@
+//! End-to-end encrypted meetings at a CommSCraft Core (SR-103): the member credential by SIP
+//! SERVICE, the MLS group by INFO in the focus dialog, the SFrame keys of each epoch to the
+//! media path, and the contacts' keys checked against the pins (SR-100).
+//!
+//! Only when the app hands over the member and the Core key fingerprints announced in
+//! `/.well-known/commscraft` ([`Command::E2eeSetup`]): a Skype for Business server announces
+//! none, so nothing here runs there.
+
+use commscraft_e2ee::engine::conference;
+use commscraft_e2ee::store::Member;
+use commscraft_e2ee::wire::{
+    CredentialRequest, CredentialResponse, DsMessage, CREDENTIAL_REQUEST_TYPE,
+    CREDENTIAL_RESPONSE_TYPE, DS_TYPE, MAX_DS_MESSAGE,
+};
+use commscraft_mls_suite::credential::{fingerprint, safety_number, Pin, FINGERPRINT_LEN};
+use commscraft_register::Random;
+use commscraft_sip_msg::Message;
+use zeroize::Zeroizing;
+
+use crate::{header_token, response_to, ConversationId, Engine, Event, Output, Purpose};
+
+/// A credential is renewed when it runs out within a day.
+pub const RENEW_AHEAD_SECS: u64 = 24 * 3600;
+
+/// Secret bytes in commands and events: never printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(pub Zeroizing<Vec<u8>>);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Secret({} bytes)", self.0.len())
+    }
+}
+
+/// The SFrame base key of one epoch, for the media path of a conference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct E2eeKey {
+    pub epoch: u64,
+    pub base_key: Secret,
+    pub group_size: u32,
+    pub own_index: u32,
+}
+
+impl E2eeKey {
+    pub fn to_epoch_key(&self) -> commscraft_e2ee::media::EpochKey {
+        commscraft_e2ee::media::EpochKey {
+            epoch: self.epoch,
+            base_key: self.base_key.0.clone(),
+            group_size: self.group_size,
+            own_index: self.own_index,
+        }
+    }
+}
+
+/// A member of an end-to-end encrypted conference, as the UI shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct E2eeMember {
+    pub sip_uri: String,
+    /// The 60-digit safety number of this member and us (empty for us).
+    pub safety_number: String,
+    /// Its key differs from the one pinned before: shown as a warning.
+    pub key_changed: bool,
+}
+
+/// The state of a conference's end-to-end encryption.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum E2eeState {
+    /// Waiting for the group (the welcome or our own group).
+    Joining,
+    /// Every frame is encrypted for these members.
+    Encrypted {
+        epoch: u64,
+        members: Vec<E2eeMember>,
+    },
+    /// The group has its maximum of members: this conference is not end to end for us.
+    Full,
+    /// The group could not be used (an unusable message, a refused commit).
+    Failed,
+}
+
+pub(crate) struct E2ee {
+    member: Member,
+    announced: Vec<[u8; FINGERPRINT_LEN]>,
+    requested: bool,
+}
+
+impl std::fmt::Debug for E2ee {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("E2ee")
+            .field("member", &self.member)
+            .field("announced", &self.announced.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R: Random> Engine<R> {
+    /// [`Command::E2eeSetup`]: the stored member and the announced fingerprints.
+    pub(crate) fn e2ee_setup(
+        &mut self,
+        member: &Secret,
+        announced: Vec<[u8; FINGERPRINT_LEN]>,
+        now: u64,
+        out: &mut Vec<Output>,
+    ) {
+        let Ok(member) = Member::decode(&member.0) else {
+            out.push(Output::Event(Event::Notice(
+                "end-to-end encryption: the stored key is not usable".into(),
+            )));
+            return;
+        };
+        // Core keys of an earlier answer are kept only while they are still announced.
+        let mut member = member;
+        member
+            .core_keys
+            .retain(|k| announced.contains(&fingerprint(k)));
+        self.e2ee = (!announced.is_empty()).then(|| {
+            Box::new(E2ee {
+                member,
+                announced,
+                requested: false,
+            })
+        });
+        self.e2ee_renew(now, out);
+    }
+
+    /// Requests a credential if there is none valid for at least [`RENEW_AHEAD_SECS`].
+    pub(crate) fn e2ee_renew(&mut self, now: u64, out: &mut Vec<Output>) {
+        let aor = self.cfg.aor.clone();
+        let Some(e) = self.e2ee.as_mut() else { return };
+        if e.requested
+            || e.member
+                .credential_valid(&aor, now, now.saturating_add(RENEW_AHEAD_SECS))
+        {
+            return;
+        }
+        let Ok(req) = CredentialRequest::new(&aor, &e.member.secret, &e.member.public) else {
+            return;
+        };
+        e.requested = true;
+        let mut m = self.request("SERVICE", &aor, &aor);
+        m.push_header("Content-Type", CREDENTIAL_REQUEST_TYPE);
+        m.push_header("Accept", CREDENTIAL_RESPONSE_TYPE);
+        m.body = req.encode();
+        self.send_request(m, Purpose::E2eeCredential, now, out);
+    }
+
+    pub(crate) fn on_e2ee_credential(&mut self, resp: &Message, now: u64, out: &mut Vec<Output>) {
+        let aor = self.cfg.aor.clone();
+        let Some(e) = self.e2ee.as_mut() else { return };
+        e.requested = false;
+        let accepted = (header_token(resp, "Content-Type").as_deref()
+            == Some(CREDENTIAL_RESPONSE_TYPE))
+        .then(|| CredentialResponse::decode(&resp.body).ok())
+        .flatten()
+        .and_then(|r| r.accept(&e.announced, &aor, &e.member.public, now).ok());
+        match accepted {
+            Some((credential, core_keys)) => {
+                e.member.credential = credential;
+                e.member.core_keys = core_keys;
+                out.push(Output::Event(Event::E2eeMemberChanged(Secret(
+                    e.member.encode(),
+                ))));
+            }
+            None => out.push(Output::Event(Event::Notice(
+                "end-to-end encryption: the server's credential is not usable".into(),
+            ))),
+        }
+    }
+
+    pub(crate) fn on_e2ee_credential_failed(&mut self, code: u16, out: &mut Vec<Output>) {
+        if let Some(e) = self.e2ee.as_mut() {
+            e.requested = false;
+        }
+        out.push(Output::Event(Event::Notice(format!(
+            "end-to-end encryption: no credential ({code})"
+        ))));
+    }
+
+    /// After the focus accepted us: join the conference's MLS group, if this is a CommSCraft
+    /// Core with end-to-end meetings and we hold a valid credential.
+    pub(crate) fn e2ee_join(&mut self, id: ConversationId, now: u64, out: &mut Vec<Output>) {
+        let aor = self.cfg.aor.clone();
+        let Some(e) = self.e2ee.as_ref() else { return };
+        let Ok(mut c) = conference(&e.member, &aor, now) else {
+            self.e2ee_renew(now, out);
+            return;
+        };
+        let Ok(join) = c.join() else { return };
+        self.e2ee_confs.insert(id, c);
+        out.push(Output::Event(Event::E2ee {
+            conversation: id,
+            state: E2eeState::Joining,
+        }));
+        self.send_ds(id, &join, now, out);
+    }
+
+    pub(crate) fn e2ee_leave(&mut self, id: ConversationId) {
+        self.e2ee_confs.remove(&id);
+    }
+
+    fn send_ds(&mut self, id: ConversationId, msg: &DsMessage, now: u64, out: &mut Vec<Output>) {
+        let body = msg.encode();
+        if body.len() > MAX_DS_MESSAGE {
+            return;
+        }
+        let Some(g) = self.convs.get_mut(&id).and_then(|c| c.group.as_deref_mut()) else {
+            return;
+        };
+        let Some(mut d) = g.focus_dialog.take() else {
+            return;
+        };
+        let mut m = d.request("INFO");
+        g.focus_dialog = Some(d);
+        self.complete(&mut m);
+        m.push_header("Content-Type", DS_TYPE);
+        m.body = body;
+        self.send_request(m, Purpose::E2eeDs(id), now, out);
+    }
+
+    /// An INFO of the focus with a delivery-service message; true if it was one.
+    pub(crate) fn on_focus_ds(
+        &mut self,
+        id: ConversationId,
+        req: &Message,
+        now: u64,
+        out: &mut Vec<Output>,
+    ) -> bool {
+        if header_token(req, "Content-Type").as_deref() != Some(DS_TYPE) {
+            return false;
+        }
+        let msg = DsMessage::decode(&req.body);
+        if !self.e2ee_confs.contains_key(&id) {
+            let r = response_to(req, 488, "Not Acceptable Here");
+            self.send_plain(r, now, out);
+            return true;
+        }
+        let r = response_to(req, 200, "OK");
+        self.send_plain(r, now, out);
+        let full = msg == Ok(DsMessage::Full);
+        let replies = match self.e2ee_confs.get_mut(&id) {
+            Some(c) => msg.and_then(|m| c.handle(m)),
+            None => return true,
+        };
+        let state = match replies {
+            _ if full => Some(E2eeState::Full),
+            Ok(replies) => {
+                for m in replies {
+                    self.send_ds(id, &m, now, out);
+                }
+                None
+            }
+            Err(_) => Some(E2eeState::Failed),
+        };
+        if let Some(state) = state {
+            self.e2ee_confs.remove(&id);
+            out.push(Output::Event(Event::E2ee {
+                conversation: id,
+                state,
+            }));
+            return true;
+        }
+        self.e2ee_report(id, out);
+        true
+    }
+
+    /// New keys to the media path, the members to the UI, new contacts pinned.
+    fn e2ee_report(&mut self, id: ConversationId, out: &mut Vec<Output>) {
+        let aor = self.cfg.aor.clone();
+        let Some(c) = self.e2ee_confs.get_mut(&id) else {
+            return;
+        };
+        let keys: Vec<E2eeKey> = c
+            .take_keys()
+            .into_iter()
+            .map(|k| E2eeKey {
+                epoch: k.epoch,
+                base_key: Secret(k.base_key),
+                group_size: k.group_size,
+                own_index: k.own_index,
+            })
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let (Some(epoch), roster) = (c.epoch(), c.members()) else {
+            return;
+        };
+        out.push(Output::Event(Event::E2eeKeys {
+            conversation: id,
+            keys,
+        }));
+        let Some(e) = self.e2ee.as_mut() else { return };
+        let own = e.member.public.clone();
+        let mut pinned = false;
+        let members = roster
+            .into_iter()
+            .map(|m| {
+                let me = m.sip_uri.eq_ignore_ascii_case(&aor) && m.key == own;
+                let pin = if me {
+                    Pin::Same
+                } else {
+                    e.member.pins.observe(&m.sip_uri, &m.key)
+                };
+                pinned |= pin == Pin::New;
+                E2eeMember {
+                    safety_number: if me {
+                        String::new()
+                    } else {
+                        safety_number(&aor, &own, &m.sip_uri, &m.key)
+                    },
+                    key_changed: pin == Pin::Changed,
+                    sip_uri: m.sip_uri,
+                }
+            })
+            .collect();
+        if pinned {
+            out.push(Output::Event(Event::E2eeMemberChanged(Secret(
+                e.member.encode(),
+            ))));
+        }
+        out.push(Output::Event(Event::E2ee {
+            conversation: id,
+            state: E2eeState::Encrypted { epoch, members },
+        }));
+    }
+
+    /// The user compared the safety number and accepts the contact's new key.
+    pub(crate) fn e2ee_accept_key(
+        &mut self,
+        id: ConversationId,
+        sip_uri: &str,
+        out: &mut Vec<Output>,
+    ) {
+        let key = self
+            .e2ee_confs
+            .get(&id)
+            .and_then(|c| c.members().into_iter().find(|m| m.sip_uri == sip_uri))
+            .map(|m| m.key);
+        let (Some(key), Some(e)) = (key, self.e2ee.as_mut()) else {
+            return;
+        };
+        e.member.pins.accept(sip_uri, &key);
+        out.push(Output::Event(Event::E2eeMemberChanged(Secret(
+            e.member.encode(),
+        ))));
+    }
+}
+
+/// The call path asks whether a conference's media is SFrame.
+impl<R: Random> Engine<R> {
+    /// True from our join of the group on (also while waiting for it): the conference's
+    /// media is then SFrame only.
+    pub fn conference_e2ee(&self, id: ConversationId) -> bool {
+        self.e2ee_confs.contains_key(&id)
+    }
+}

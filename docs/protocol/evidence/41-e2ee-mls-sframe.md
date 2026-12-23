@@ -45,6 +45,10 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
 | E2-29 | Credentials can expire; applications should keep all credentials of a group valid; a member whose credential expires (or will soon) should replace it by an Update or Commit | RFC 9420 §5.3.2 |
 | E2-30 | HKDF is a recommended key derivation (Table B.1) | BSI TR-02102-1 §B.1.1 |
 | E2-31 | Crypto keys protected throughout their life cycle: generation, transport, safekeeping, archive, destruction | ENS op.exp.10.1 |
+| E2-32 | `a=sframe` at media level: media of the section SFrame in both directions; an offerer whose answer lacks it MUST NOT send, MUST NOT fall back to unencrypted RTP and MUST discard RTP received; a re-offer keeps it | draft-ietf-avtcore-rtp-sframe-03 §6 |
+| E2-33 | Per-frame sending: the SFrame ciphertext of the media frame, marker and timestamp of the packetizer's output, origin raw (T = 0) | draft-ietf-avtcore-rtp-sframe-03 §5.1.1 |
+| E2-34 | SFrame protects the payload only; RTP header, header extensions, CSRCs, descriptor and RTCP need hop-by-hop SRTP and Cryptex; the unit sees headers, sizes and audio levels | draft-ietf-avtcore-rtp-sframe-03 §9.1, §9.4 |
+| E2-35 | SDP can be stripped of `a=sframe` by the signalling operator, often the SFU operator; applications that require end-to-end encryption enforce it by their own policy | draft-ietf-avtcore-rtp-sframe-03 §9.6 |
 | E2-23 | Unauthorised participation MUST be prevented, at least by confidential access data, removal by moderators or waiting rooms with identification | MST VK.2.5.04 |
 
 ## Implementation (2026-12-23)
@@ -104,6 +108,14 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
   Core runs out soon). The answer carries the Core keys; the client takes them only if their
   SHA-384 fingerprints are announced in `/.well-known/commscraft`. The member's key, credential,
   Core keys and pins are one file, 0600, read only if private (E2-31).
+
+- In the client (E2-32 … E2-35): the session asks for the credential by SERVICE, joins the
+  meeting's group by INFO in the focus dialog, pins the members' keys and shows safety numbers.
+  Whether a meeting is end to end follows from the group, not from SDP (E2-35): from the join
+  on, the meeting's audio offers `a=sframe`; an answer without it fails the stream (E2-32).
+  Every audio frame is one SFrame packet (E2-33) under SRTP with Cryptex; nothing is sent
+  before the keys, no telephone events, no redundancy; a frame that does not decrypt is dropped.
+  Video and shared screens are not SFrame yet, so an end-to-end meeting stays audio only.
 
 **Recomputed:** the keys and ciphertexts of the ten vectors of concrete-hybrid-kems-04 Appendix
 B.3, and their shared secrets with the draft's combiner (kept in the tests only);

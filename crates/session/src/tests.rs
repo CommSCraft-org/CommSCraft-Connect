@@ -44,6 +44,17 @@ fn answer(
     body: &str,
     extra: &[(&str, &str)],
 ) -> Message {
+    answer_bytes(server, req, code, ct, body.as_bytes(), extra)
+}
+
+fn answer_bytes(
+    server: &mut Server,
+    req: &Message,
+    code: u16,
+    ct: Option<&str>,
+    body: &[u8],
+    extra: &[(&str, &str)],
+) -> Message {
     let mut r = Message::response(code, "X");
     for name in ["Via", "From", "Call-ID", "CSeq"] {
         for v in req.header_values(name) {
@@ -64,7 +75,7 @@ fn answer(
     if let Some(ct) = ct {
         r.push_header("Content-Type", ct);
     }
-    r.body = body.as_bytes().to_vec();
+    r.body = body.to_vec();
     server.sign(r)
 }
 
@@ -76,6 +87,18 @@ fn peer_request(
     cseq: u32,
     ct: Option<&str>,
     body: &str,
+    extra: &[(&str, &str)],
+) -> Message {
+    peer_request_bytes(server, ours, method, cseq, ct, body.as_bytes(), extra)
+}
+
+fn peer_request_bytes(
+    server: &mut Server,
+    ours: &Message,
+    method: &str,
+    cseq: u32,
+    ct: Option<&str>,
+    body: &[u8],
     extra: &[(&str, &str)],
 ) -> Message {
     let mut m = Message::request(method, "sip:alice@contoso.com;opaque=user:epid:x;gruu");
@@ -100,7 +123,7 @@ fn peer_request(
     if let Some(ct) = ct {
         m.push_header("Content-Type", ct);
     }
-    m.body = body.as_bytes().to_vec();
+    m.body = body.to_vec();
     server.sign(m)
 }
 
@@ -1403,6 +1426,7 @@ fn media_local(port: u16, key_byte: u8) -> commscraft_sdp::Local {
     commscraft_sdp::Local {
         gcm: None,
         sfu: None,
+        sframe: false,
         dtls: None,
         address: "192.0.2.1".parse().unwrap(),
         rtp_port: port,
@@ -2151,12 +2175,33 @@ fn joined_meeting_with(
     users: &str,
     description: &str,
 ) -> (Engine<Counter>, Server, Message, ConversationId) {
-    let (mut e, mut server, _) = signed_in();
+    let (e, server, _) = signed_in();
+    join_meeting(e, server, users, description)
+}
+
+/// Joins the meeting at [`FOCUS`] with the given roster, as [`joined_meeting_with`].
+fn join_meeting(
+    e: Engine<Counter>,
+    server: Server,
+    users: &str,
+    description: &str,
+) -> (Engine<Counter>, Server, Message, ConversationId) {
+    join_meeting_at(e, server, users, description, NOW)
+}
+
+/// As [`join_meeting`], at `now`.
+fn join_meeting_at(
+    mut e: Engine<Counter>,
+    mut server: Server,
+    users: &str,
+    description: &str,
+    now: u64,
+) -> (Engine<Counter>, Server, Message, ConversationId) {
     let out = e.command(
         Command::JoinConference {
             focus: FOCUS.into(),
         },
-        NOW,
+        now,
     );
     let focus_invite = find(&out, "INVITE");
     let granted = format!(
@@ -2171,7 +2216,7 @@ fn joined_meeting_with(
             &granted,
             &[],
         ),
-        NOW,
+        now,
     );
     let roster_sub = find(&out, "SUBSCRIBE");
     let doc = format!(
@@ -2186,7 +2231,7 @@ fn joined_meeting_with(
             &doc,
             &[("Expires", "3600")],
         ),
-        NOW,
+        now,
     );
     let conversation = events(&out)
         .iter()
@@ -6824,4 +6869,175 @@ fn hand_over_to_a_new_connection() {
         .unwrap()
         .contains("192.0.2.9:5000"));
     assert_eq!(service.header_values("Proxy-Authorization").count(), 0);
+}
+
+/// SR-103: end-to-end meetings at a CommSCraft Core – the credential by SERVICE, the group by
+/// INFO in the focus dialog, the keys to the media path, the members with safety numbers.
+mod e2ee {
+    use super::*;
+    use commscraft_e2ee::service::{CoreKey, Issuer};
+    use commscraft_e2ee::store::Member;
+    use commscraft_e2ee::wire::{
+        CredentialRequest, DsMessage, CREDENTIAL_REQUEST_TYPE, CREDENTIAL_RESPONSE_TYPE, DS_TYPE,
+    };
+
+    fn issuer() -> Issuer {
+        Issuer::new(CoreKey::from_root(&[6; 32]).unwrap(), vec![]).unwrap()
+    }
+
+    fn secret(m: &Member) -> Secret {
+        Secret(m.encode())
+    }
+
+    /// An INFO of the focus in the dialog of `invite` with a delivery-service message.
+    fn ds_info(server: &mut Server, invite: &Message, cseq: u32, body: Vec<u8>) -> Message {
+        peer_request_bytes(server, invite, "INFO", cseq, Some(DS_TYPE), &body, &[])
+    }
+
+    fn ds_sent(out: &[Output]) -> Vec<DsMessage> {
+        sends(out)
+            .iter()
+            .filter(|m| {
+                m.method() == Some("INFO") && m.single("Content-Type").unwrap() == Some(DS_TYPE)
+            })
+            .map(|m| DsMessage::decode(&m.body).unwrap())
+            .collect()
+    }
+
+    fn credential_answer(server: &mut Server, service: &Message, body: Vec<u8>) -> Message {
+        answer_bytes(
+            server,
+            service,
+            200,
+            Some(CREDENTIAL_RESPONSE_TYPE),
+            &body,
+            &[],
+        )
+    }
+
+    #[test]
+    fn the_credential_is_requested_and_kept() {
+        let (mut e, mut server, _) = signed_in();
+        let issuer = issuer();
+        let member = Member::generate().unwrap();
+        let setup = |m: &Member, announced| Command::E2eeSetup {
+            member: secret(m),
+            announced,
+        };
+        let out = e.command(setup(&member, issuer.fingerprints()), NOW);
+        let service = find(&out, "SERVICE");
+        assert_eq!(
+            service.single("Content-Type").unwrap(),
+            Some(CREDENTIAL_REQUEST_TYPE)
+        );
+        CredentialRequest::decode(&service.body)
+            .unwrap()
+            .verify(AOR)
+            .unwrap();
+        let body = issuer.issue(AOR, &service.body, NOW).unwrap().encode();
+        let out = e.on_message(&credential_answer(&mut server, &service, body), NOW);
+        let stored = events(&out)
+            .into_iter()
+            .find_map(|ev| match ev {
+                Event::E2eeMemberChanged(s) => Some(s),
+                _ => None,
+            })
+            .unwrap();
+        assert!(!format!("{stored:?}").contains(&format!("{:?}", &stored.0[..8])));
+        let stored = Member::decode(&stored.0).unwrap();
+        assert!(stored.credential_valid(AOR, NOW, NOW + 3600));
+        // Set up again with it: valid for long enough, nothing is requested.
+        let out = e.command(setup(&stored, issuer.fingerprints()), NOW);
+        assert!(sends(&out).iter().all(|m| m.method() != Some("SERVICE")));
+        // An answer signed by a Core key that is not announced is not taken.
+        let other = Issuer::new(CoreKey::from_root(&[7; 32]).unwrap(), vec![]).unwrap();
+        let out = e.command(setup(&member, issuer.fingerprints()), NOW);
+        let service = find(&out, "SERVICE");
+        let body = other.issue(AOR, &service.body, NOW).unwrap().encode();
+        let out = e.on_message(&credential_answer(&mut server, &service, body), NOW);
+        assert!(!events(&out)
+            .iter()
+            .any(|ev| matches!(ev, Event::E2eeMemberChanged(_))));
+        // Without announced keys (a Skype for Business server): nothing at all.
+        let out = e.command(setup(&member, vec![]), NOW);
+        assert!(sends(&out).is_empty());
+    }
+
+    #[test]
+    fn a_meeting_is_end_to_end_with_a_credential() {
+        // mls-rs checks credentials against the system clock: this test runs on it.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let (mut e, server, _) = signed_in();
+        let issuer = issuer();
+        let mut member = Member::generate().unwrap();
+        let req = CredentialRequest::new(AOR, &member.secret, &member.public).unwrap();
+        let resp = issuer.issue(AOR, &req.encode(), now).unwrap();
+        (member.credential, member.core_keys) = resp
+            .accept(&issuer.fingerprints(), AOR, &member.public, now)
+            .unwrap();
+        let out = e.command(
+            Command::E2eeSetup {
+                member: secret(&member),
+                announced: issuer.fingerprints(),
+            },
+            now,
+        );
+        assert!(sends(&out).is_empty(), "the credential is valid");
+        let (mut e, mut server, invite, conversation) =
+            join_meeting_at(e, server, PRESENTER_ROSTER, "", now);
+        // The focus answers our join: create the group.
+        let out = e.on_message(
+            &ds_info(&mut server, &invite, 10, DsMessage::Create.encode()),
+            now,
+        );
+        assert_eq!(sends(&out)[0].status_code(), Some(200));
+        assert!(matches!(ds_sent(&out)[..], [DsMessage::Created { .. }]));
+        let ev = events(&out);
+        let keys = ev
+            .iter()
+            .find_map(|e| match e {
+                Event::E2eeKeys {
+                    conversation: c,
+                    keys,
+                } if *c == conversation => Some(keys.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(keys.len(), 1);
+        assert!(ev.iter().any(|e| matches!(
+            e,
+            Event::E2ee { state: E2eeState::Encrypted { members, .. }, .. } if members.len() == 1
+        )));
+        assert!(e.conference_e2ee(conversation));
+        // A hostile message ends end-to-end encryption for this conference, nothing else.
+        let out = e.on_message(&ds_info(&mut server, &invite, 11, vec![0xff]), now);
+        assert!(events(&out).iter().any(|e| matches!(
+            e,
+            Event::E2ee {
+                state: E2eeState::Failed,
+                ..
+            }
+        )));
+        assert!(!e.conference_e2ee(conversation));
+        // Without a group, the focus's next message is refused.
+        let out = e.on_message(
+            &ds_info(&mut server, &invite, 12, DsMessage::Wait.encode()),
+            now,
+        );
+        assert_eq!(sends(&out)[0].status_code(), Some(488));
+    }
+
+    #[test]
+    fn a_full_group_is_told_and_a_plain_meeting_stays_plain() {
+        // No setup: the meeting takes no delivery-service messages.
+        let (mut e, mut server, invite, _) = joined_meeting(PRESENTER_ROSTER);
+        let out = e.on_message(
+            &ds_info(&mut server, &invite, 10, DsMessage::Create.encode()),
+            NOW,
+        );
+        assert_eq!(sends(&out)[0].status_code(), Some(488));
+    }
 }

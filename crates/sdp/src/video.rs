@@ -124,6 +124,8 @@ pub struct NegotiatedVideo {
     /// A CommSCraft Core forwarding unit's terms on the video line (`a=x-commscraft-sfu` over
     /// SRTP): further sources come in slots (our design).
     pub sfu: bool,
+    /// `a=sframe` on the peer's video section (draft-ietf-avtcore-rtp-sframe-03 §6).
+    pub sframe: bool,
 }
 
 fn valid_range((a, b): (u32, u32)) -> bool {
@@ -273,6 +275,9 @@ fn codec_section(
     // A CommSCraft Core forwarding unit's terms: only on the main video over SRTP.
     if l.sfu.is_some() && proto.eq_ignore_ascii_case("RTP/SAVP") && label == MAIN_VIDEO_LABEL {
         s.push_str(&format!("a={}\r\n", crate::SFU_ATTRIBUTE));
+    }
+    if l.sframe && (l.key.is_some() || l.dtls.is_some()) {
+        s.push_str(&format!("a={}\r\n", crate::SFRAME_ATTRIBUTE));
     }
     transport_attributes(l, &mut s);
     if let Some(d) = &l.dtls {
@@ -555,6 +560,7 @@ pub fn video_answer_to_offer_keys(
         feedback: feedback_of(m),
         dtls,
         sfu: video_sfu(m) && secure,
+        sframe: crate::sframe_of(m),
     }))
 }
 
@@ -701,6 +707,7 @@ pub(crate) fn answer_labelled_video_line(
         .media
         .sfu
         .filter(|_| video_sfu(m) && proto == "RTP/SAVP" && label == MAIN_VIDEO_LABEL);
+    v.media.sframe = ours.media.sframe && crate::sframe_of(m);
     v.media.key = my_key;
     // One key in an answer: the accepted suite's (RFC 4568 §7.1.2).
     v.media.gcm = None;
@@ -729,6 +736,7 @@ pub(crate) fn answer_labelled_video_line(
             feedback: feedback_of(m),
             dtls: my_dtls.map(|(theirs, _)| theirs),
             sfu: v.media.sfu.is_some(),
+            sframe: v.media.sframe,
         },
     ))
 }

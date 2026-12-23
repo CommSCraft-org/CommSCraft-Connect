@@ -12,6 +12,7 @@ fn pair(codec: sdp::Codec, pt: u8) -> (Audio, Audio) {
 fn pair_red(codec: sdp::Codec, pt: u8, red: Option<u8>) -> (Audio, Audio) {
     let n = |remote: u8| sdp::Negotiated {
         sfu: None,
+        sframe: false,
         dtls: None,
         codec,
         payload_type: pt,
@@ -179,6 +180,7 @@ fn hold_stops_rtp() {
 fn plain_pair() -> (Audio, Audio) {
     let n = sdp::Negotiated {
         sfu: None,
+        sframe: false,
         dtls: None,
         codec: sdp::Codec::Pcmu,
         payload_type: 0,
@@ -431,6 +433,7 @@ fn receives_ssrtp_from_an_mcu() {
     let mcu = key(2);
     let n = sdp::Negotiated {
         sfu: None,
+        sframe: false,
         dtls: None,
         codec: sdp::Codec::Pcmu,
         payload_type: 0,
@@ -635,6 +638,7 @@ impl AudioCodec for RawCodec {
 fn opus_through_a_registered_coder() {
     let n = sdp::Negotiated {
         sfu: None,
+        sframe: false,
         dtls: None,
         codec: sdp::Codec::Opus,
         payload_type: 111,
@@ -705,6 +709,7 @@ fn opus_through_a_registered_coder() {
 fn dtls_srtp_waits_for_the_keys() {
     let n = sdp::Negotiated {
         sfu: None,
+        sframe: false,
         dtls: Some(sdp::Dtls {
             fingerprint: sdp::Fingerprint([1; 32]),
             setup: sdp::Setup::Active,
@@ -900,4 +905,58 @@ fn forwarded_sources_have_a_volume_of_their_own() {
     assert!(!a.set_source_volume(9_999_999, 50), "bounded");
     assert!(a.set_source_volume(1, 100), "100 removes a setting");
     assert!(a.set_source_volume(9_999_999, 50));
+}
+
+/// SR-104: end to end, every frame is SFrame; nothing before the keys, no DTMF, nothing
+/// plaintext or under another key is played.
+#[test]
+fn e2ee_audio_is_sframe_only() {
+    use commscraft_sframe::media::EpochKey;
+    let epoch_key = |base: u8, index: u32| EpochKey {
+        epoch: 1,
+        base_key: zeroize::Zeroizing::new(vec![base; 32]),
+        group_size: 2,
+        own_index: index,
+    };
+    let (mut a, mut b) = pair(sdp::Codec::G722, 9);
+    a.enable_e2ee().unwrap();
+    b.enable_e2ee().unwrap();
+    assert_eq!(a.e2ee_epoch(), Some(None));
+    // No keys yet: nothing is sent.
+    assert!(a.on_capture(&tone(320, 16000.0, 0)).is_none());
+    a.add_e2ee_key(&epoch_key(5, 0)).unwrap();
+    b.add_e2ee_key(&epoch_key(5, 1)).unwrap();
+    assert!(!a.send_dtmf('5'));
+    let mut packets = Vec::new();
+    for f in 0..20 {
+        packets.push(a.on_capture(&tone(320, 16000.0, f * 320)).unwrap());
+    }
+    // Header, descriptor, SFrame header (KID and CTR), G.722, AES-GCM tag, MKI, SRTP tag.
+    assert!(packets.iter().all(|p| p.len() > 12 + 160 + 1 + 10 + 16));
+    for (i, p) in packets.iter().enumerate() {
+        assert_eq!(b.on_rtp(p, i as u32 * 160), None);
+    }
+    let mut played = Vec::new();
+    for _ in 0..20 {
+        played.push(b.playout());
+    }
+    assert!(energy(&played[12]) > 1e6, "the tone arrives decrypted");
+    assert_eq!(b.stats.received, 20);
+    // A replay, a plaintext stream and a stream under another group's key are dropped.
+    let dropped = b.stats.dropped;
+    assert_eq!(b.on_rtp(&packets[3], 0), None);
+    let (mut plain, _) = pair(sdp::Codec::G722, 9);
+    let (mut other, _) = pair(sdp::Codec::G722, 9);
+    other.enable_e2ee().unwrap();
+    other.add_e2ee_key(&epoch_key(6, 0)).unwrap();
+    for f in 0..3 {
+        let p = plain.on_capture(&tone(320, 16000.0, f * 320)).unwrap();
+        let o = other.on_capture(&tone(320, 16000.0, f * 320)).unwrap();
+        b.on_rtp(&p, 0);
+        b.on_rtp(&o, 0);
+    }
+    assert_eq!(b.stats.received, 20);
+    assert!(b.stats.dropped > dropped);
+    // A stream without end-to-end encryption cannot take keys.
+    assert!(plain.add_e2ee_key(&epoch_key(5, 0)).is_err());
 }

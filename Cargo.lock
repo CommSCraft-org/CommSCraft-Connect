@@ -1124,6 +1124,7 @@ dependencies = [
  "commscraft-media",
  "commscraft-rtp",
  "commscraft-sdp",
+ "commscraft-sframe",
  "commscraft-srtp",
  "commscraft-stun",
  "commscraft-turn",
@@ -1227,6 +1228,7 @@ dependencies = [
  "commscraft-conf",
  "commscraft-discovery",
  "commscraft-dlx",
+ "commscraft-e2ee",
  "commscraft-ews",
  "commscraft-gssapi",
  "commscraft-im",
@@ -1442,8 +1444,10 @@ dependencies = [
  "commscraft-h264uc",
  "commscraft-rtp",
  "commscraft-sdp",
+ "commscraft-sframe",
  "commscraft-srtp",
  "commscraft-video-payload",
+ "zeroize",
 ]
 
 [[package]]
@@ -1616,8 +1620,10 @@ version = "1.9.9"
 dependencies = [
  "commscraft-avedgea",
  "commscraft-conf",
+ "commscraft-e2ee",
  "commscraft-ft",
  "commscraft-im",
+ "commscraft-mls-suite",
  "commscraft-ocer",
  "commscraft-presence",
  "commscraft-provisioning",
@@ -1627,6 +1633,7 @@ dependencies = [
  "commscraft-sip-msg",
  "commscraft-xccos",
  "commscraft-xml",
+ "zeroize",
 ]
 
 [[package]]
