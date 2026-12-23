@@ -20,6 +20,7 @@ use zeroize::Zeroizing;
 
 pub mod header;
 pub mod mls;
+pub mod rtp;
 
 pub use header::Header;
 

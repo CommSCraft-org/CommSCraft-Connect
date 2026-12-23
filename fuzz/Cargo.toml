@@ -28,6 +28,7 @@ commscraft-discovery = { path = "../crates/discovery" }
 commscraft-rdp-view = { path = "../crates/rdp-view" }
 commscraft-mls-suite = { path = "../crates/mls-suite" }
 commscraft-sframe = { path = "../crates/sframe" }
+commscraft-e2ee = { path = "../crates/e2ee" }
 mls-rs-core = "0.27.0"
 mls-rs-crypto-traits = "0.22.1"
 
@@ -104,6 +105,13 @@ bench = false
 [[bin]]
 name = "sframe"
 path = "fuzz_targets/sframe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "e2ee"
+path = "fuzz_targets/e2ee.rs"
 test = false
 doc = false
 bench = false

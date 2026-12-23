@@ -8,7 +8,7 @@ nothing in the client uses either.
 
 Sources: RFC 9420 (MLS), RFC 9180 (HPKE), draft-ietf-hpke-hpke-06, draft-ietf-hpke-pq-05,
 draft-irtf-cfrg-hybrid-kems-12, draft-irtf-cfrg-concrete-hybrid-kems-04,
-draft-ietf-mls-pq-ciphersuites-09, draft-ietf-lamps-pq-composite-sigs-19 (approved, with the
+draft-ietf-mls-pq-ciphersuites-09, draft-ietf-avtcore-rtp-sframe-03, draft-ietf-lamps-pq-composite-sigs-19 (approved, with the
 RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 800-227 (September 2025), NIST SP
 800-56C Rev. 2, BSI TR-02102-1 (2026-01), CCN-STIC 807 (November 2026). The drafts are listed in
 [`../sources-ietf.tsv`](../sources-ietf.tsv).
@@ -37,6 +37,11 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
 | E2-20 | The application's Authentication Service validates every new credential (KeyPackage for an Add, GroupInfo on joining, Add, Update, Commit with a new leaf credential, external senders): its presented identifiers belong to the leaf's `signature_key` and match the reference identifiers; a replacing credential must be a valid successor | RFC 9420 §5.3.1 |
 | E2-21 | Credentials can expire or be revoked; all credentials in a group should be valid at all times; members SHOULD accept Updates and Commits of members with expired credentials if the new credential is valid | RFC 9420 §5.3.2 |
 | E2-22 | Credential types 0xF000–0xFFFF are "Reserved for Private Use" | RFC 9420 §17.5 |
+| E2-24 | RTP payload: first byte the descriptor `S E T` and five zero bits; S on the first, E on the last fragment of an SFrame ciphertext; T = 0 for a raw media frame, 1 for a packetized payload, the same in all fragments; SSRC, timestamp, marker and CSRCs as the media packetization's | draft-ietf-avtcore-rtp-sframe-03 §4, §5.1 |
+| E2-25 | Depacketization: consecutive sequence numbers from an S to an E fragment, the same T bit and payload type, else the frame is discarded; metadata empty by default | draft-ietf-avtcore-rtp-sframe-03 §5.2, §5.3 |
+| E2-26 | S, E, T and the payload type are not authenticated; a flipped T bit leads authentic data into the other processing; decoders must take decrypted data as hostile | draft-ietf-avtcore-rtp-sframe-03 §9.2, §9.3 |
+| E2-27 | Streams sharing a key and KID with their own counters reuse nonces; without per-SSRC keys, each stream needs a distinct KID; SDP alone cannot enforce SFrame (the signalling operator may be the SFU operator); buffered fragments must be bounded | draft-ietf-avtcore-rtp-sframe-03 §9.5, §9.6, §9.7 |
+| E2-28 | Conflicting commits for one epoch MUST be resolved by the application; generating a commit MUST NOT change the client's state; a welcome MUST NOT reach a joiner before its commit is accepted | RFC 9420 §14 |
 | E2-23 | Unauthorised participation MUST be prevented, at least by confidential access data, removal by moderators or waiting rooms with identification | MST VK.2.5.04 |
 
 ## Implementation (2026-12-23)
@@ -75,6 +80,20 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
   could sign a false key, clients pin each contact's key (trust on first use, a warning on a
   change) and show a 60-digit safety number to compare (**inference:** this keeps keys away
   from the provider in the sense of MST VK.2.2.01 footnote 23).
+
+- `commscraft-sframe::rtp` (E2-24 … E2-27): per-frame SFrame only (T = 0); fragments with
+  T = 1 are refused, so a flipped T bit cannot lead a frame into a depacketizer (E2-26);
+  reassembly after §5.2 with at most 512 fragments and 4 MiB, everything older than a
+  completed frame dropped (E2-27).
+- `commscraft-e2ee` (E2-27, E2-28): the delivery service the CommSCraft Core runs per conference
+  (sans I/O): a commit only on the current epoch, the first wins, the others are told the
+  epoch and wait (E2-28); the welcome goes out only with the accepted commit and only to
+  participants that asked to join; the earliest member commits joins and leaves, the next one
+  takes over when it leaves; at most 32 members (**recomputed:** with the suite a welcome
+  grows by about 18 KB per member, 915 KB at 50, against the 1 MiB SIP message bound). The
+  client engine builds a commit as pending and applies it only when the service accepts it
+  (E2-28); KeyPackages the group refuses are dropped; each media stream has its own KID
+  context and is bound as SFrame metadata (E2-27).
 
 **Recomputed:** the keys and ciphertexts of the ten vectors of concrete-hybrid-kems-04 Appendix
 B.3, and their shared secrets with the draft's combiner (kept in the tests only);
