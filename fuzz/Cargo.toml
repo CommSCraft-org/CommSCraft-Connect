@@ -27,6 +27,7 @@ commscraft-oidc = { path = "../crates/oidc" }
 commscraft-discovery = { path = "../crates/discovery" }
 commscraft-rdp-view = { path = "../crates/rdp-view" }
 commscraft-mls-suite = { path = "../crates/mls-suite" }
+commscraft-sframe = { path = "../crates/sframe" }
 mls-rs-core = "0.27.0"
 mls-rs-crypto-traits = "0.22.1"
 
@@ -96,6 +97,13 @@ bench = false
 [[bin]]
 name = "mls_suite"
 path = "fuzz_targets/mls_suite.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sframe"
+path = "fuzz_targets/sframe.rs"
 test = false
 doc = false
 bench = false

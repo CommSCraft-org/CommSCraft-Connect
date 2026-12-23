@@ -1,0 +1,19 @@
+[package]
+name = "commscraft-sframe"
+description = "SFrame (RFC 9605) end-to-end media encryption with AES_256_GCM_SHA512_128, keyed by MLS (RFC 9605 §5.2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs = "1.20.0"
+zeroize.workspace = true
+
+[dev-dependencies]
+commscraft-mls-suite = { path = "../mls-suite" }
+mls-rs = { version = "0.58.2", default-features = false, features = ["std", "rfc_compliant", "fast_serialize", "tree_index"] }
+
+[lints]
+workspace = true

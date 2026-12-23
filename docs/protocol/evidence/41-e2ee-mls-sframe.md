@@ -1,14 +1,15 @@
-# Evidence: end-to-end encrypted conferences – the post-quantum MLS suite
+# Evidence: end-to-end encrypted conferences – the post-quantum MLS suite and SFrame
 
-Status: 2026-12-23. Building block 1 of end-to-end encrypted media between CommSCraft Connect
-clients: an MLS cipher suite whose key exchange and authentication are hybrid post-quantum
-(crate `commscraft-mls-suite`). SFrame (RFC 9605), the delivery of MLS messages and the media
-path follow; until then nothing in the client uses the suite.
+Status: 2026-12-23. Building blocks 1 and 2 of end-to-end encrypted media between CommSCraft
+Connect clients: an MLS cipher suite whose key exchange and authentication are hybrid
+post-quantum (crate `commscraft-mls-suite`), and SFrame (RFC 9605) keyed by that MLS group
+(crate `commscraft-sframe`). The delivery of MLS messages and the media path follow; until then
+nothing in the client uses either.
 
 Sources: RFC 9420 (MLS), RFC 9180 (HPKE), draft-ietf-hpke-hpke-06, draft-ietf-hpke-pq-05,
 draft-irtf-cfrg-hybrid-kems-12, draft-irtf-cfrg-concrete-hybrid-kems-04,
 draft-ietf-mls-pq-ciphersuites-09, draft-ietf-lamps-pq-composite-sigs-19 (approved, with the
-RFC Editor; no RFC number yet), FIPS 203, FIPS 204, NIST SP 800-227 (September 2025), NIST SP
+RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 800-227 (September 2025), NIST SP
 800-56C Rev. 2, BSI TR-02102-1 (2026-01), CCN-STIC 807 (November 2026). The drafts are listed in
 [`../sources-ietf.tsv`](../sources-ietf.tsv).
 
@@ -25,6 +26,14 @@ RFC Editor; no RFC number yet), FIPS 203, FIPS 204, NIST SP 800-227 (September 2
 | E2-09 | Composite `id-MLDSA87-ECDSA-P384-SHA512`: `M' = "CompositeAlgorithmSignatures2025" ‖ Label ‖ len(ctx) ‖ ctx ‖ SHA-512(M)`, label `COMPSIG-MLDSA87-ECDSA-P384-SHA512`; ML-DSA-87 signs `M'` with the label as its context, ECDSA P-384 with SHA-384 signs `M'`; valid only if both verify; public key `mldsaPK ‖ tradPK` (uncompressed point), private key `seed ‖ ECPrivateKey` (RFC 5915, without `publicKey`), signature `mldsaSig ‖ Ecdsa-Sig-Value` | draft-ietf-lamps-pq-composite-sigs-19 §2.2, §3.2, §3.3, §4, §6 |
 | E2-10 | HPKE for hybrid KEMs: `DeriveKeyPair(ikm) = KEM.DeriveKeyPair(SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", 32))`, keys serialised as they are, `suite_id = "KEM" ‖ I2OSP(kem_id, 2)`; `LabeledDerive(ikm, label, context, L) = Derive(ikm ‖ "HPKE-v1" ‖ suite_id ‖ lengthPrefixed(label) ‖ I2OSP(L, 2) ‖ context, L)` | draft-ietf-hpke-pq-05 §4; draft-ietf-hpke-hpke-06 §4.4 |
 | E2-11 | The HPKE KEM registry lists no private-use range (inference from the registry tables) | RFC 9180 §7.1, §11.1; draft-ietf-hpke-hpke-06 §7.1, §11.2 |
+| E2-12 | SFrame header: config byte `X K Y C`; values 0–7 in K or C, larger ones "with the minimum number of bytes required" after it, KID first; each (KID, CTR) used for exactly one encryption | RFC 9605 §4.3 |
+| E2-13 | `sframe_secret = HKDF-Extract("", base_key)`; key and salt by HKDF-Expand with the labels `"SFrame 1.0 Secret key " ‖ KID ‖ cipher_suite` and `"SFrame 1.0 Secret salt " ‖ KID ‖ cipher_suite` (KID 8 bytes, suite 2 bytes, big-endian); nonce = salt XOR CTR; AAD = header ‖ metadata | RFC 9605 §4.4.2, §4.4.3 |
+| E2-14 | A base key is used by one sender only; each key marked for encryption or decryption, never both; a frame that fails for a reason other than a missing key MUST be discarded, in the same time as a valid one (SHOULD) | RFC 9605 §4.4.1, §4.4.4 |
+| E2-15 | `AES_256_GCM_SHA512_128` = 0x0005: Nh 64, Nk 32, Nn 12, Nt 16; the AES-CTR suites have tags of 80, 64 and 32 bits | RFC 9605 §4.5, Table 1; §8.1, Table 2 |
+| E2-16 | MLS keying: `base_key = MLS-Exporter("SFrame 1.0 Base Key", "", AEAD.Nk)` per epoch; `KID = (context << (S + E)) + (sender_index << E) + (epoch % (1 << E))`, S the smallest value with `group_size <= 1 << S`; an old epoch MUST be removed when a new one with the same low E bits comes | RFC 9605 §5.2, Figures 8 and 9 |
+| E2-17 | Senders MUST refuse to encrypt twice with the same key and nonce; anti-replay at the receiver MAY follow RFC 3711 §3.3.2 with CTR as the counter; keys SHOULD change when members join or leave; no per-sender authentication; KID and CTR are not confidential | RFC 9605 §7.1–§7.4, §9.1, §9.3 |
+| E2-18 | GCM: 96-bit IVs; a key changed after at most 2^32 calls of the authenticated encryption; deterministic IVs must provably never repeat over a key's life; tags of at least 96 bits, short GCM tags "dringend" advised against | BSI TR-02102-1 §3.1.2, §5.2 |
+| E2-19 | GCM with AES-256 and HKDF (RFC 5869) are "R" | CCN-STIC 807 §3.8, Table 3-12; §3.9, Table 3-13 |
 
 ## Implementation (2026-12-23)
 
@@ -43,15 +52,31 @@ RFC Editor; no RFC number yet), FIPS 203, FIPS 204, NIST SP 800-227 (September 2
   **Inference:** 0x0014 (E2-02) with the combiner of E2-04 and the composite signature of E2-09,
   so that authentication is post-quantum too.
 
+- `commscraft-sframe` (E2-12 … E2-19): only `AES_256_GCM_SHA512_128` (E2-15); the header
+  parser takes the minimal encoding only (E2-12), so a frame has one header; keys per KID for
+  encryption or decryption only (E2-14); the counter of an encryption key advances before the
+  frame leaves and stops at 2^32 (E2-17, E2-18; **inference:** the nonce is salt XOR counter, so
+  under one key it repeats only if the counter does); a replay window of 128 counters per
+  decryption key, a counter recorded only after authentication (E2-17); MLS keying as E2-16,
+  frames with this member's own index refused (its keys are for encryption), a key for another
+  member kept only after a frame under it authenticates, at most 4096 per epoch (**inference:**
+  frames with invented KIDs leave no state). Authentication failures return one error; the
+  AEAD comparison is aws-lc's.
+
 **Recomputed:** the keys and ciphertexts of the ten vectors of concrete-hybrid-kems-04 Appendix
 B.3, and their shared secrets with the draft's combiner (kept in the tests only);
 draft-ietf-hpke-pq-05 Appendix A.6 in full with that KEM (key derivation, encapsulation, ten
 encryptions both ways, five exports); the composite test case `id-MLDSA87-ECDSA-P384-SHA512` of
 draft-ietf-lamps-pq-composite-sigs-19 Appendix E (both published signatures, the public key from
 the private key, a new signature). The suite's combiner is checked against HKDF written out
-with HMAC-SHA384.
+with HMAC-SHA384. RFC 9605 Appendix C.1 (all 289 headers, both directions, every truncation
+refused) and C.3 for `AES_256_GCM_SHA512_128` (labels, `sframe_secret` with HMAC-SHA512,
+key, salt, nonce, ciphertext, decryption); the KIDs of §5.2 Figure 9. SFrame keyed by a
+three-member group of the suite through `mls-rs` 0.58.2, and closed to a removed member.
 
-**Open:** identity of the members (credentials and who vouches for them); SFrame keying from
-the MLS exporter (RFC 9605 §5.2); the RTP payload format of SFrame; the delivery of MLS messages
+**Open:** identity of the members (credentials and who vouches for them); the size of the group
+as the KID layout sees it (the leaf count of the ratchet tree, to be fixed with the delivery);
+when a member starts sending under a new epoch (§4.4.1: after the others have its keys);
+the RTP payload format of SFrame; the delivery of MLS messages
 through the CommSCraft Core; group sizes. ML-DSA with a context string needs aws-lc-rs's
 `unstable` feature, and the FIPS build of aws-lc refuses non-empty contexts.

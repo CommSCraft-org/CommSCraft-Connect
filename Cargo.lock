@@ -1619,6 +1619,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "commscraft-sframe"
+version = "1.9.9"
+dependencies = [
+ "aws-lc-rs",
+ "commscraft-mls-suite",
+ "mls-rs",
+ "zeroize",
+]
+
+[[package]]
 name = "commscraft-sip-identity"
 version = "1.9.9"
 dependencies = [

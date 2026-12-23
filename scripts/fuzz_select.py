@@ -25,6 +25,7 @@ TARGETS = {
     "oidc": "commscraft-oidc",
     "rdp_graphics": "commscraft-rdp-view",
     "mls_suite": "commscraft-mls-suite",
+    "sframe": "commscraft-sframe",
 }
 SHARED = ("fuzz/", ".github/workflows/fuzz.yml", "scripts/fuzz_select.py",
           "Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml")
