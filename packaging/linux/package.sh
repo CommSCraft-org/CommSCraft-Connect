@@ -58,7 +58,7 @@ Description: $summary
  Includes commscraft-connect-cli, the command-line client.
 EOF
     install -Dm644 "$root/LICENSE-MIT" "$stage/usr/share/doc/commscraft-connect/copyright"
-    dpkg-deb --root-owner-group --build "$stage" "$out/commscraft-$version-$distro-$arch.deb"
+    dpkg-deb --root-owner-group --build "$stage" "$out/commscraft-connect-$version-$distro-$arch.deb"
     ;;
 rpm)
     # RPM: Version 0.91.1, Release 0.1.beta – sorts before the final 0.91.1-1.
@@ -73,7 +73,7 @@ rpm)
         -e "s|@DICTS@|$dicts|" -e "s|@STAGE@|$stage|" \
         "$root/packaging/linux/commscraft-connect.spec.in" > "$work/rpm/SPECS/commscraft-connect.spec"
     rpmbuild --define "_topdir $work/rpm" -bb "$work/rpm/SPECS/commscraft-connect.spec"
-    find "$work/rpm/RPMS" -name '*.rpm' -exec cp {} "$out/commscraft-$version-$distro-$arch.rpm" \;
+    find "$work/rpm/RPMS" -name '*.rpm' -exec cp {} "$out/commscraft-connect-$version-$distro-$arch.rpm" \;
     ;;
 arch)
     # Arch: 0.91.1beta sorts before 0.91.1 (vercmp); makepkg runs as an ordinary user.
@@ -90,7 +90,7 @@ arch)
         -e "s|@STAGE@|$stage|" "$root/packaging/linux/PKGBUILD.in" > "$work/pkg/PKGBUILD"
     chmod -R a+rwX "$work"
     su builder -c "cd '$work/pkg' && PKGEXT=.pkg.tar.zst makepkg --nodeps --noconfirm"
-    find "$work/pkg" -name '*.pkg.tar.zst' -exec cp {} "$out/commscraft-$version-$distro-$arch.pkg.tar.zst" \;
+    find "$work/pkg" -name '*.pkg.tar.zst' -exec cp {} "$out/commscraft-connect-$version-$distro-$arch.pkg.tar.zst" \;
     ;;
 *)
     echo "unknown format $format" >&2

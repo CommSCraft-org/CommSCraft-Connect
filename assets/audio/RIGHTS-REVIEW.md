@@ -48,4 +48,4 @@ Suggested notice once the actual file is bundled:
 4. Archive a dated copy of both licensing pages, download the authorized original files, note SHA-256 checksums and modification history, and include an attribution/provenance file in binary/source distributions. A dated source link is recorded here, but no source snapshot is archived.
 5. Do **not** characterize either sound as “certified GEMA-free” or close its integration issue on this research alone.
 
-Related: [#82](https://github.com/NelvinBHV/CommSCraft/issues/82) (full-length Starlight music-on-hold: separate and more demanding clearance), [#83](https://github.com/NelvinBHV/CommSCraft/issues/83), [#84](https://github.com/NelvinBHV/CommSCraft/issues/84).
+Related: [#82](https://github.com/CommSCraft-org/CommSCraft-Connect/issues/82) (full-length Starlight music-on-hold: separate and more demanding clearance), [#83](https://github.com/CommSCraft-org/CommSCraft-Connect/issues/83), [#84](https://github.com/CommSCraft-org/CommSCraft-Connect/issues/84).
