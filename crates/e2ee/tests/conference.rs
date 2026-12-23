@@ -94,27 +94,10 @@ impl<C: MlsConfig> Focus<C> {
             if let Some((from, m)) = self.up.pop_front() {
                 // Through the wire format, as over SIP.
                 let m = DsMessage::decode(&m.encode()).unwrap();
-                let (reply, outs) = match m {
-                    DsMessage::Join { key_package } => self.ds.join(&from, key_package),
-                    DsMessage::Created { epoch } => {
-                        let outs = self.ds.created(&from, epoch);
-                        for o in outs {
-                            self.down.push_back((o.to, o.message));
-                        }
-                        continue;
-                    }
-                    DsMessage::Commit {
-                        epoch,
-                        commit,
-                        added,
-                        removed,
-                        welcome,
-                    } => self
-                        .ds
-                        .commit(&from, epoch, commit, added, removed, welcome),
-                    other => panic!("not for the service: {other:?}"),
-                };
-                self.down.push_back((from, reply));
+                let outs = self
+                    .ds
+                    .receive(&from, m)
+                    .expect("a message for the service");
                 for o in outs {
                     self.down.push_back((o.to, o.message));
                 }
