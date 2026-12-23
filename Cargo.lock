@@ -1345,6 +1345,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "commscraft-e2ee"
+version = "1.9.9"
+dependencies = [
+ "commscraft-mls-suite",
+ "commscraft-sframe",
+ "mls-rs",
+ "zeroize",
+]
+
+[[package]]
 name = "commscraft-ews"
 version = "1.9.9"
 dependencies = [
