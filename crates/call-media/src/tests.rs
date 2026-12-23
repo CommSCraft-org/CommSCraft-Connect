@@ -11,6 +11,7 @@ fn negotiated_from(other: &CallMedia) -> sdp::Negotiated {
     let d = other.local_description();
     sdp::Negotiated {
         sfu: None,
+        sframe: false,
         dtls: None,
         codec: sdp::Codec::G722,
         payload_type: 9,
@@ -723,6 +724,7 @@ fn video_negotiated_from(other: &CallMedia, range: (u32, u32)) -> sdp::video::Ne
     let d = other.local_description();
     sdp::video::NegotiatedVideo {
         sfu: false,
+        sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: (d.address, d.rtp_port),
@@ -846,6 +848,7 @@ fn video_stream_bandwidth_reservation() {
     let d = m.local_description();
     let n = sdp::video::NegotiatedVideo {
         sfu: false,
+        sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("198.51.100.7".parse().unwrap(), 7000),

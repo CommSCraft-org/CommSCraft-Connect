@@ -56,7 +56,17 @@ pub enum ToMedia {
         speaker: String,
         microphone: String,
     },
+    /// End to end (SR-104): the SFrame keys of a new epoch of the meeting's MLS group.
+    E2eeKey(Box<commscraft_e2ee::media::EpochKey>),
     Stop,
+}
+
+/// How a call's media thread starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallOptions {
+    /// A CommSCraft Core's end-to-end meeting (SR-104): `a=sframe`, every frame SFrame with
+    /// the keys sent as [`ToMedia::E2eeKey`]; nothing is sent before them and no plaintext.
+    pub e2ee: bool,
 }
 
 /// Reports of a media thread (with its local media id).
@@ -250,11 +260,34 @@ pub fn spawn(
     device: alsa::Config,
     events: Sender<FromMedia>,
 ) -> MediaHandle {
+    spawn_with(
+        id,
+        local_ip,
+        relay,
+        bwm,
+        device,
+        events,
+        CallOptions::default(),
+    )
+}
+
+/// As [`spawn`], with options.
+pub fn spawn_with(
+    id: u32,
+    local_ip: IpAddr,
+    relay: Option<cm::Relay>,
+    bwm: Option<cm::BwmConfig>,
+    device: alsa::Config,
+    events: Sender<FromMedia>,
+    options: CallOptions,
+) -> MediaHandle {
     let (tx, rx) = mpsc::channel::<ToMedia>();
-    std::thread::spawn(move || run(id, local_ip, relay, bwm, device, rx, events));
+    std::thread::spawn(move || run(id, local_ip, relay, bwm, device, rx, events, options));
     MediaHandle { tx }
 }
 
+// The thread's whole input, as `spawn_with` gets it.
+#[allow(clippy::too_many_arguments)]
 fn run(
     id: u32,
     local_ip: IpAddr,
@@ -263,6 +296,7 @@ fn run(
     mut device: alsa::Config,
     rx: Receiver<ToMedia>,
     events: Sender<FromMedia>,
+    options: CallOptions,
 ) {
     let t0 = now_ms();
     // Opus before the first description is written (offers list it when it can be coded).
@@ -289,6 +323,9 @@ fn run(
     }
     if SFU.load(Ordering::Relaxed) {
         media.allow_sources();
+    }
+    if options.e2ee {
+        media.enable_e2ee();
     }
     media.send_initial(first);
     while !media.gathered(now_ms()) {
@@ -318,6 +355,7 @@ fn run(
                 media.stop(now_ms());
                 return;
             }
+            Ok(ToMedia::E2eeKey(k)) => media.add_e2ee_key(&k),
             Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {
                 media.poll(now_ms());
             }
@@ -425,6 +463,7 @@ fn run(
                 }
             }
             Ok(ToMedia::Record(true)) => {}
+            Ok(ToMedia::E2eeKey(k)) => media.add_e2ee_key(&k),
             Ok(ToMedia::SourceVolume { ssrc, percent }) => {
                 if !media.set_source_volume(ssrc, percent) {
                     let _ = events.send(FromMedia::Notice(

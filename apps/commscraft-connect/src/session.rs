@@ -269,6 +269,11 @@ pub enum ToWorker {
     ViewMeetingScreen {
         session: u32,
     },
+    /// Accept a meeting member's new end-to-end key after comparing the safety number.
+    AcceptE2eeKey {
+        session: u32,
+        uri: String,
+    },
     ScheduleMeeting {
         subject: String,
         minutes: u64,
@@ -1097,6 +1102,11 @@ struct Session {
     grant_waiting: Vec<(String, GrantReply)>,
     grant_asking: Option<String>,
     grant_declined: Vec<String>,
+    /// End-to-end meetings (SR-102, SR-103): the Core key fingerprints the server announced
+    /// (empty at Skype for Business), and the SFrame keys of each meeting's last epochs, for
+    /// audio streams started later.
+    e2ee_announced: Vec<[u8; 48]>,
+    e2ee_keys: BTreeMap<u32, Vec<commscraft_session::E2eeKey>>,
 }
 
 /// A contact list change asked for by the interface.
@@ -2004,6 +2014,11 @@ fn run(
         grant_waiting: Vec::new(),
         grant_asking: None,
         grant_declined: Vec::new(),
+        e2ee_announced: commscraft
+            .as_ref()
+            .map(|c| c.e2ee.clone())
+            .unwrap_or_default(),
+        e2ee_keys: BTreeMap::new(),
     };
     let started = Instant::now();
     let mut outputs = s.engine.start(now());
@@ -2410,11 +2425,68 @@ impl Session {
         self.spawn_media_with_video(peer, offer_call).0
     }
 
+    /// SR-102: at a CommSCraft Core with end-to-end meetings, the stored member (or a new
+    /// one) goes to the engine, which asks for a credential if needed.
+    fn e2ee_setup(&mut self, t: u64, out: &Out, more: &mut Vec<Output>) {
+        if self.e2ee_announced.is_empty() {
+            return;
+        }
+        let aor = self.engine.aor().to_string();
+        let member = commscraft_client::e2ee_member::dir()
+            .ok_or_else(|| "no data directory".to_string())
+            .and_then(|d| {
+                commscraft_client::e2ee_member::load_or_create(
+                    &commscraft_client::e2ee_member::path_in(&d, &aor),
+                )
+            });
+        match member {
+            Ok(m) => more.extend(self.engine.command(
+                C::E2eeSetup {
+                    member: commscraft_session::Secret(m.encode()),
+                    announced: self.e2ee_announced.clone(),
+                },
+                t,
+            )),
+            Err(e) => out.notice(
+                NoticeKind::Info,
+                format!("end-to-end encryption is not available ({e})"),
+            ),
+        }
+    }
+
+    /// The audio stream of a meeting: SFrame only when the meeting is end to end (SR-104),
+    /// with the keys known so far.
+    fn spawn_meeting_media(
+        &mut self,
+        session: u32,
+    ) -> (u32, Option<commscraft_call_media::BwmConfig>) {
+        let e2ee = self.engine.conference_e2ee(session);
+        let (id, bwm) = self.spawn_media_options(None, None, calls::CallOptions { e2ee });
+        if e2ee {
+            if let Some(h) = self.media.get(&id) {
+                for k in self.e2ee_keys.get(&session).into_iter().flatten() {
+                    let _ =
+                        h.tx.send(calls::ToMedia::E2eeKey(Box::new(k.to_epoch_key())));
+                }
+            }
+        }
+        (id, bwm)
+    }
+
     /// The audio stream of a call, and the bandwidth settings for its video stream.
     fn spawn_media_with_video(
         &mut self,
         peer: Option<&str>,
         offer_call: Option<u32>,
+    ) -> (u32, Option<commscraft_call_media::BwmConfig>) {
+        self.spawn_media_options(peer, offer_call, calls::CallOptions::default())
+    }
+
+    fn spawn_media_options(
+        &mut self,
+        peer: Option<&str>,
+        offer_call: Option<u32>,
+        options: calls::CallOptions,
     ) -> (u32, Option<commscraft_call_media::BwmConfig>) {
         let id = self.next_media;
         self.next_media = self.next_media.wrapping_add(1).max(1);
@@ -2438,13 +2510,14 @@ impl Session {
             bwm.as_ref(),
             offer_call.and_then(|c| self.engine.incoming_offer(c).map(|(_, o)| o)),
         );
-        let h = calls::spawn(
+        let h = calls::spawn_with(
             id,
             self.local_ip,
             relay,
             bwm,
             self.audio_config(),
             self.media_tx.clone(),
+            options,
         );
         self.media.insert(id, h);
         (id, video_bwm)
@@ -4383,6 +4456,21 @@ impl Session {
                 }
                 Vec::new()
             }
+            ToWorker::AcceptE2eeKey { session, uri } => self.engine.command(
+                C::E2eeAcceptKey {
+                    conversation: session,
+                    sip_uri: uri,
+                },
+                now(),
+            ),
+            ToWorker::ViewMeetingScreen { session } if self.engine.conference_e2ee(session) => {
+                // SR-104: shared screens are not SFrame yet.
+                out.notice(
+                    NoticeKind::Info,
+                    "This meeting is end-to-end encrypted: viewing shared screens is not available yet",
+                );
+                Vec::new()
+            }
             ToWorker::ViewMeetingScreen { session } => {
                 if self.v.sharing.contains(&session) && !self.v.screen_source.contains_key(&session)
                 {
@@ -4407,14 +4495,23 @@ impl Session {
                 Vec::new()
             }
             ToWorker::JoinMeetingVideo { session } => {
-                let (aid, bwm) = self.spawn_media_with_video(None, None);
+                let (aid, bwm) = self.spawn_meeting_media(session);
                 self.pending_conf.insert(aid, session);
-                let vid = self.spawn_video(bwm, true, true);
-                self.v.for_audio.insert(aid, vid);
+                if self.engine.conference_e2ee(session) {
+                    // SR-104: video is not SFrame yet; an end-to-end meeting stays audio only
+                    // rather than send video the unit can read.
+                    out.notice(
+                        NoticeKind::Info,
+                        "This meeting is end-to-end encrypted: video is not available yet, joining with audio only",
+                    );
+                } else {
+                    let vid = self.spawn_video(bwm, true, true);
+                    self.v.for_audio.insert(aid, vid);
+                }
                 Vec::new()
             }
             ToWorker::JoinMeetingAudio { session } => {
-                let id = self.spawn_media(None, None);
+                let (id, _) = self.spawn_meeting_media(session);
                 self.pending_conf.insert(id, session);
                 Vec::new()
             }
@@ -5302,6 +5399,7 @@ impl Session {
             E::Registered(_) => {
                 if !self.signed_in {
                     self.signed_in = true;
+                    self.e2ee_setup(t, out, more);
                     let aor = self.engine.aor().to_string();
                     let name = aor
                         .trim_start_matches("sip:")
@@ -6551,6 +6649,59 @@ impl Session {
                 }
             }
             E::Notice(n) => out.notice(NoticeKind::Info, n),
+            E::E2eeMemberChanged(m) => {
+                let aor = self.engine.aor().to_string();
+                let saved = commscraft_e2ee::store::Member::decode(&m.0)
+                    .map_err(|e| e.to_string())
+                    .and_then(|member| {
+                        let dir = commscraft_client::e2ee_member::dir()
+                            .ok_or_else(|| "no data directory".to_string())?;
+                        commscraft_client::e2ee_member::save(
+                            &commscraft_client::e2ee_member::path_in(&dir, &aor),
+                            &member,
+                        )
+                    });
+                if let Err(e) = saved {
+                    out.notice(
+                        NoticeKind::Info,
+                        format!("end-to-end encryption: the key could not be stored ({e})"),
+                    );
+                }
+            }
+            E::E2eeKeys { conversation, keys } => {
+                let kept = self.e2ee_keys.entry(conversation).or_default();
+                for k in keys {
+                    if let Some(media) = self
+                        .conf_call
+                        .get(&conversation)
+                        .and_then(|c| self.media_of_call.get(c))
+                        .and_then(|m| self.media.get(m))
+                    {
+                        let _ = media
+                            .tx
+                            .send(calls::ToMedia::E2eeKey(Box::new(k.to_epoch_key())));
+                    }
+                    if kept.len() >= 2 {
+                        kept.remove(0);
+                    }
+                    kept.push(k);
+                }
+            }
+            E::E2ee {
+                conversation,
+                state,
+            } => {
+                if matches!(
+                    state,
+                    commscraft_session::E2eeState::Full | commscraft_session::E2eeState::Failed
+                ) {
+                    self.e2ee_keys.remove(&conversation);
+                }
+                out.event(AppEvent::MeetingE2ee {
+                    session: conversation,
+                    state: e2ee_view(state),
+                });
+            }
             // Not shown by the desktop interface yet.
             _ => {}
         }
@@ -6651,6 +6802,27 @@ fn getrandom_fill(buf: &mut [u8]) -> bool {
             true
         }
         Err(_) => false,
+    }
+}
+
+/// The interface's view of a meeting's end-to-end encryption.
+fn e2ee_view(state: commscraft_session::E2eeState) -> commscraft_ui::model::MeetingE2ee {
+    use commscraft_session::E2eeState as S;
+    use commscraft_ui::model::{E2eeMemberView, MeetingE2ee as V};
+    match state {
+        S::Joining => V::Joining,
+        S::Encrypted { members, .. } => V::Encrypted {
+            members: members
+                .into_iter()
+                .map(|m| E2eeMemberView {
+                    uri: m.sip_uri,
+                    safety_number: m.safety_number,
+                    key_changed: m.key_changed,
+                })
+                .collect(),
+        },
+        S::Full => V::Full,
+        S::Failed => V::Failed,
     }
 }
 

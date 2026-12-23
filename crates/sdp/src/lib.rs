@@ -735,7 +735,14 @@ pub struct Local {
     /// by an answer when the offer has a GCM key too (only at a CommSCraft Core that
     /// announces `media.srtp_gcm`; never towards Skype for Business).
     pub gcm: Option<Key>,
+    /// End-to-end encryption with SFrame (draft-ietf-avtcore-rtp-sframe-03 §6): `a=sframe` in
+    /// the media section, only over SRTP and only in a CommSCraft Core's end-to-end meeting.
+    /// An answer takes it only when the offer has it.
+    pub sframe: bool,
 }
+
+/// The SFrame attribute (draft-ietf-avtcore-rtp-sframe-03 §6, media level only).
+pub const SFRAME_ATTRIBUTE: &str = "sframe";
 
 /// Our capability attribute for a selective forwarding unit (a CommSCraft Core only; an SfB
 /// peer never sees it, since it is offered only to such a server's A/V conferencing unit).
@@ -888,6 +895,9 @@ fn audio_section(
             "a={SFU_ATTRIBUTE}\r\na=cryptex\r\na=extmap:{id} {AUDIO_LEVEL_URI} vad=on\r\n"
         ));
     }
+    if local.sframe && (local.key.is_some() || local.dtls.is_some()) {
+        s.push_str(&format!("a={SFRAME_ATTRIBUTE}\r\n"));
+    }
     if let Some(d) = &local.dtls {
         s.push_str(&format!(
             "a=fingerprint:{}\r\na=setup:{}\r\n",
@@ -1000,6 +1010,15 @@ pub struct Negotiated {
     /// A selective forwarding unit with Cryptex and the audio level extension under this ID
     /// (see [`Local::sfu`]).
     pub sfu: Option<u8>,
+    /// The peer's section carries `a=sframe` (over SRTP): media in both directions is SFrame.
+    /// An offerer of SFrame whose answer lacks it MUST NOT send and MUST discard what it gets
+    /// (draft-ietf-avtcore-rtp-sframe-03 §6).
+    pub sframe: bool,
+}
+
+/// `a=sframe` in a secure media section (never at session level, §6).
+pub(crate) fn sframe_of(m: &Media) -> bool {
+    is_savp(&m.proto) && m.attr(SFRAME_ATTRIBUTE).is_some()
 }
 
 /// `a=cryptoscale:<tag> server <suite> <key-params>`: the server flavor's key (SD-12).
@@ -1193,6 +1212,7 @@ pub fn answer_to_offer_keys(
         ssrtp,
         dtls: dtls.filter(|_| !ours_answered),
         sfu: sfu_of(&s, m),
+        sframe: sframe_of(m),
     })
 }
 
@@ -1285,6 +1305,7 @@ fn answer_audio(
     };
     // The forwarding unit's terms only when offered and we encrypt (with the offer's ID).
     l.sfu = local.sfu.and(sfu_of(&s, m)).filter(|_| l.key.is_some());
+    l.sframe = local.sframe && sframe_of(m) && l.key.is_some();
     let dtmf_list: Vec<(u8, u32)> = dtmf.map(|d| (d, codec.clock_rate())).into_iter().collect();
     let sdp = write(&l, proto, &codecs, red, &dtmf_list);
     Ok((
@@ -1303,6 +1324,7 @@ fn answer_audio(
             ssrtp: false,
             dtls: None,
             sfu: l.sfu,
+            sframe: l.sframe,
         },
     ))
 }
@@ -1339,6 +1361,7 @@ fn answer_audio_dtls(
         Direction::SendRecv => local.direction,
     };
     l.sfu = local.sfu.and(sfu_of(s, m));
+    l.sframe = local.sframe && sframe_of(m);
     let dtmf_list: Vec<(u8, u32)> = dtmf.map(|d| (d, codec.clock_rate())).into_iter().collect();
     let proto = if tcp { "TCP/RTP/SAVP" } else { "RTP/SAVP" };
     let sdp = write(&l, proto, &codecs, red, &dtmf_list);
@@ -1358,6 +1381,7 @@ fn answer_audio_dtls(
             ssrtp: false,
             dtls: Some(theirs),
             sfu: l.sfu,
+            sframe: l.sframe,
         },
     ))
 }

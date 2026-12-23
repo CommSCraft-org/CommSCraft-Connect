@@ -407,6 +407,29 @@ pub enum Presenters {
     Everyone,
 }
 
+/// The end-to-end encryption of a meeting at a CommSCraft Core (SR-103).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MeetingE2ee {
+    /// Being set up: nothing is sent until the keys are there.
+    Joining,
+    /// Every audio frame is encrypted for these members.
+    Encrypted { members: Vec<E2eeMemberView> },
+    /// More than the 32 members end-to-end meetings take.
+    Full,
+    /// Not usable for this meeting.
+    Failed,
+}
+
+/// A member of an end-to-end encrypted meeting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct E2eeMemberView {
+    pub uri: String,
+    /// The safety number with this member (empty for us).
+    pub safety_number: String,
+    /// Its key changed since it was seen before.
+    pub key_changed: bool,
+}
+
 /// A meeting's options as its focus reports them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MeetingView {
@@ -527,6 +550,8 @@ pub struct Conversation {
     pub content: Option<crate::content::MeetingContent>,
     /// The contact is signed out: messages go as a missed-conversation mail.
     pub offline: bool,
+    /// A meeting's end-to-end encryption, at a CommSCraft Core that offers it.
+    pub e2ee: Option<MeetingE2ee>,
 }
 
 /// A persistent chat room (function 20): a room of the chat server, not an ad-hoc group.
@@ -1264,6 +1289,11 @@ pub enum AppEvent {
         id: u32,
         session: u32,
     },
+    /// A meeting's end-to-end encryption changed.
+    MeetingE2ee {
+        session: u32,
+        state: MeetingE2ee,
+    },
     /// One meeting's details (subject, expiry, link) into its entry of the list.
     MeetingDetails(Meeting),
     MeetingCancelled(String),
@@ -1822,6 +1852,7 @@ impl AppState {
             room: None,
             content: None,
             offline: false,
+            e2ee: None,
         });
         key
     }
@@ -2754,6 +2785,24 @@ impl AppState {
             AppEvent::ConferenceSharing { session, sharer } => {
                 if let Some(c) = self.by_session(session) {
                     c.sharer = sharer.map(|s| label(&s));
+                }
+            }
+            AppEvent::MeetingE2ee { session, state } => {
+                if let Some(c) = self.by_session(session) {
+                    c.e2ee = Some(match state {
+                        MeetingE2ee::Encrypted { members } => MeetingE2ee::Encrypted {
+                            members: members
+                                .into_iter()
+                                .take(64)
+                                .map(|m| E2eeMemberView {
+                                    uri: label(&m.uri),
+                                    safety_number: label(&m.safety_number),
+                                    key_changed: m.key_changed,
+                                })
+                                .collect(),
+                        },
+                        other => other,
+                    });
                 }
             }
             AppEvent::ConferenceCall { id, session } => {

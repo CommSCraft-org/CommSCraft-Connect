@@ -19,6 +19,7 @@ use aws_lc_rs::hkdf;
 use zeroize::Zeroizing;
 
 pub mod header;
+pub mod media;
 pub mod mls;
 pub mod rtp;
 

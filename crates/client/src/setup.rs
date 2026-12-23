@@ -316,6 +316,9 @@ pub struct CommSCraftCore {
     pub srtp_gcm: bool,
     /// The server's conferences forward each participant's audio (a forwarding unit).
     pub sfu: bool,
+    /// End-to-end meetings (SR-102): the fingerprints of the Core keys that sign member
+    /// credentials; empty: none at this server.
+    pub e2ee: Vec<[u8; 48]>,
 }
 
 impl CommSCraftCore {
@@ -385,6 +388,10 @@ pub fn discover_websocket(
             if sfu {
                 log("well-known: conferences with a selective forwarding unit");
             }
+            let e2ee = d::wellknown::parse_e2ee(&resp.body).unwrap_or_default();
+            if !e2ee.is_empty() {
+                log("well-known: end-to-end encrypted meetings");
+            }
             Some(CommSCraftCore {
                 target: t,
                 idp,
@@ -392,6 +399,7 @@ pub fn discover_websocket(
                 srtp_gcm,
                 turn_rfc8656,
                 sfu,
+                e2ee,
             })
         }
         Err(e) => {

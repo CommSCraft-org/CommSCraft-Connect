@@ -142,6 +142,18 @@ pub enum ConferenceAction {
 /// What the user asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// End-to-end encrypted meetings at a CommSCraft Core (SR-103): the stored member
+    /// (`commscraft_e2ee::store::Member`, encoded) and the Core key fingerprints announced in
+    /// `/.well-known/commscraft`. A credential is requested if none is valid for a day.
+    E2eeSetup {
+        member: Secret,
+        announced: Vec<[u8; 48]>,
+    },
+    /// The user compared the safety number with this member and accepts its new key.
+    E2eeAcceptKey {
+        conversation: ConversationId,
+        sip_uri: String,
+    },
     SetStatus(pres::UserStatus),
     /// Back to the state the server works out from machine and calendar (removes the manual
     /// state).
@@ -517,6 +529,18 @@ pub enum Command {
 /// What the UI is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    /// The member (encoded) changed: a new credential, a new pin. Store it (0600).
+    E2eeMemberChanged(Secret),
+    /// A conference's end-to-end encryption changed.
+    E2ee {
+        conversation: ConversationId,
+        state: E2eeState,
+    },
+    /// SFrame keys of new epochs of a conference, for its media path (oldest first).
+    E2eeKeys {
+        conversation: ConversationId,
+        keys: Vec<E2eeKey>,
+    },
     Registered(Registration),
     SignedOut,
     /// The registration ended without the user asking (deregistered by the server, lost, failed).
@@ -863,6 +887,10 @@ enum Purpose {
     Roster(ConversationId),
     /// A C3P command to a meeting's focus.
     C3p(ConversationId),
+    /// The credential request of end-to-end meetings (SERVICE to our own AOR).
+    E2eeCredential,
+    /// A delivery-service message to a meeting's focus.
+    E2eeDs(ConversationId),
     /// CI-30: our invitation INVITE to an invitee.
     ConfInvitation,
     /// The INVITE to the persistent chat pool or channel server.
@@ -977,6 +1005,11 @@ pub struct Engine<R: Random> {
     /// The persistent chat pool from provisioning (function 20), when enabled.
     persistent_chat_pool: Option<String>,
     rooms: Option<Box<rooms::Rooms>>,
+    /// End-to-end meetings: the member, once the app handed it over.
+    e2ee: Option<Box<e2ee::E2ee>>,
+    /// The MLS groups of end-to-end conferences.
+    e2ee_confs:
+        std::collections::BTreeMap<ConversationId, Box<dyn commscraft_e2ee::engine::Conference>>,
     /// QoE URI from provisioning (qosUri, QE-01) and the dialog data of recent calls.
     qos_uri: Option<String>,
     quality_calls: Vec<(CallId, qoe::Kept)>,
@@ -1110,6 +1143,8 @@ impl<R: Random> Engine<R> {
             focus_factory: None,
             persistent_chat_pool: None,
             rooms: None,
+            e2ee: None,
+            e2ee_confs: std::collections::BTreeMap::new(),
             qos_uri: None,
             quality_calls: Vec::new(),
             c3p_request: 0,
@@ -2676,6 +2711,13 @@ impl<R: Random> Engine<R> {
                 self.invite_participant(conversation, &to, now, &mut out)
             }
             Command::JoinConference { focus } => self.join_conference(&focus, now, &mut out),
+            Command::E2eeSetup { member, announced } => {
+                self.e2ee_setup(&member, announced, now, &mut out)
+            }
+            Command::E2eeAcceptKey {
+                conversation,
+                sip_uri,
+            } => self.e2ee_accept_key(conversation, &sip_uri, &mut out),
             Command::ScheduleMeeting {
                 subject,
                 minutes,
@@ -3507,6 +3549,8 @@ impl<R: Random> Engine<R> {
                 }
             }
             Purpose::JoinFocus(id) => self.on_focus_joined(id, &p.request, resp, now, out),
+            Purpose::E2eeCredential => self.on_e2ee_credential(resp, now, out),
+            Purpose::E2eeDs(_) => {}
             Purpose::Roster(id) => self.on_roster_subscribed(id, &p.request, resp, now, out),
             Purpose::C3p(id) => {
                 if resp.status_code() == Some(200) && !resp.body.is_empty() {
@@ -3642,6 +3686,15 @@ impl<R: Random> Engine<R> {
             Purpose::C3p(id) => out.push(Output::Event(Event::Notice(format!(
                 "[{id}] conference command failed ({code})"
             )))),
+            Purpose::E2eeCredential => self.on_e2ee_credential_failed(code, out),
+            Purpose::E2eeDs(id) => {
+                if self.e2ee_confs.remove(&id).is_some() {
+                    out.push(Output::Event(Event::E2ee {
+                        conversation: id,
+                        state: E2eeState::Failed,
+                    }));
+                }
+            }
             Purpose::Schedule(_) => out.push(Output::Event(Event::Notice(format!(
                 "meeting request failed ({code})"
             )))),
@@ -3856,6 +3909,8 @@ impl<R: Random> Engine<R> {
 
 mod call;
 mod contacts;
+mod e2ee;
+pub use e2ee::{E2eeKey, E2eeMember, E2eeState, Secret};
 mod file;
 mod group;
 pub mod media_control;

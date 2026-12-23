@@ -274,6 +274,7 @@ impl<R: Random> Engine<R> {
     }
 
     fn fail_group(&mut self, id: ConversationId, status: u16, out: &mut Vec<Output>) {
+        self.e2ee_leave(id);
         self.convs.remove(&id);
         out.push(Output::Event(Event::ConversationFailed {
             conversation: id,
@@ -388,6 +389,7 @@ impl<R: Random> Engine<R> {
         m.push_header("Proxy-Require", "ms-benotify");
         m.push_header("Supported", "ms-piggyback-first-notify");
         self.send_request(m, Purpose::Roster(id), now, out);
+        self.e2ee_join(id, now, out);
     }
 
     pub(crate) fn on_roster_subscribed(
@@ -662,6 +664,7 @@ impl<R: Random> Engine<R> {
         let method = req.method().unwrap_or("").to_ascii_uppercase();
         match method.as_str() {
             "ACK" => {}
+            "INFO" if self.on_focus_ds(id, req, now, out) => {}
             "INFO" => {
                 let r = response_to(req, 200, "OK");
                 self.send_plain(r, now, out);
@@ -693,6 +696,7 @@ impl<R: Random> Engine<R> {
         out: &mut Vec<Output>,
         by_us: bool,
     ) {
+        self.e2ee_leave(id);
         let Some(c) = self.convs.remove(&id) else {
             return;
         };

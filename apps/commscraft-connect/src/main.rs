@@ -922,6 +922,9 @@ impl DesktopApp {
             UiIntent::JoinMeetingVideo { key } => {
                 session_of(key).map(|session| ToWorker::JoinMeetingVideo { session })
             }
+            UiIntent::AcceptE2eeKey { key, uri } => {
+                session_of(key).map(|session| ToWorker::AcceptE2eeKey { session, uri })
+            }
             UiIntent::ViewMeetingScreen { key } => {
                 session_of(key).map(|session| ToWorker::ViewMeetingScreen { session })
             }

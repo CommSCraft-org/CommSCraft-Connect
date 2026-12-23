@@ -163,6 +163,30 @@ impl Ds {
         outs
     }
 
+    /// A message of the participant the Core authenticated as `uri`, as it came over SIP: the
+    /// messages to send, the reply to `uri` first. `None` for a message that is not for the
+    /// service (the focus refuses it).
+    pub fn receive(&mut self, uri: &str, message: DsMessage) -> Option<Vec<Out>> {
+        let (reply, outs) = match message {
+            DsMessage::Join { key_package } => self.join(uri, key_package),
+            DsMessage::Created { epoch } => return Some(self.created(uri, epoch)),
+            DsMessage::Commit {
+                epoch,
+                commit,
+                added,
+                removed,
+                welcome,
+            } => self.commit(uri, epoch, commit, added, removed, welcome),
+            _ => return None,
+        };
+        let mut all = vec![Out {
+            to: uri.to_string(),
+            message: reply,
+        }];
+        all.extend(outs);
+        Some(all)
+    }
+
     /// A member sends a commit. Returns the reply and the messages for the others.
     pub fn commit(
         &mut self,
@@ -234,6 +258,32 @@ mod tests {
 
     fn s(x: &str) -> String {
         format!("sip:{x}@example.com")
+    }
+
+    /// Only the members' messages reach the service; the reply comes first.
+    #[test]
+    fn only_members_messages_are_received() {
+        let mut ds = Ds::new();
+        assert!(ds
+            .receive(&s("a"), DsMessage::Welcome { welcome: vec![1] })
+            .is_none());
+        assert!(ds.receive(&s("a"), DsMessage::Committer).is_none());
+        assert!(ds.receive(&s("a"), DsMessage::Full).is_none());
+        let outs = ds
+            .receive(
+                &s("a"),
+                DsMessage::Join {
+                    key_package: vec![1],
+                },
+            )
+            .unwrap();
+        assert_eq!(outs[0].to, s("a"));
+        assert_eq!(outs[0].message, DsMessage::Create);
+        let outs = ds
+            .receive(&s("a"), DsMessage::Created { epoch: 0 })
+            .unwrap();
+        assert!(outs.is_empty());
+        assert_eq!(ds.committer(), Some(s("a").as_str()));
     }
 
     #[test]

@@ -94,27 +94,10 @@ impl<C: MlsConfig> Focus<C> {
             if let Some((from, m)) = self.up.pop_front() {
                 // Through the wire format, as over SIP.
                 let m = DsMessage::decode(&m.encode()).unwrap();
-                let (reply, outs) = match m {
-                    DsMessage::Join { key_package } => self.ds.join(&from, key_package),
-                    DsMessage::Created { epoch } => {
-                        let outs = self.ds.created(&from, epoch);
-                        for o in outs {
-                            self.down.push_back((o.to, o.message));
-                        }
-                        continue;
-                    }
-                    DsMessage::Commit {
-                        epoch,
-                        commit,
-                        added,
-                        removed,
-                        welcome,
-                    } => self
-                        .ds
-                        .commit(&from, epoch, commit, added, removed, welcome),
-                    other => panic!("not for the service: {other:?}"),
-                };
-                self.down.push_back((from, reply));
+                let outs = self
+                    .ds
+                    .receive(&from, m)
+                    .expect("a message for the service");
                 for o in outs {
                     self.down.push_back((o.to, o.message));
                 }
@@ -278,4 +261,75 @@ fn a_stale_commit_is_retried() {
     assert_eq!(f.engine(&b).epoch(), Some(epoch + 1));
     assert_eq!(f.engine(&c).epoch(), Some(epoch + 1));
     f.talk(&c, b"in");
+}
+
+/// The path the apps take: the Core issues, the member stores, the session runs the
+/// conference, the media path gets the keys of each epoch.
+#[test]
+fn stored_members_meet_with_issued_credentials() {
+    use commscraft_e2ee::engine::conference;
+    use commscraft_e2ee::media::MediaKeys;
+    use commscraft_e2ee::service::{CoreKey, Issuer};
+    use commscraft_e2ee::store::Member;
+    use commscraft_e2ee::wire::{CredentialRequest, CredentialResponse};
+
+    let issuer = Issuer::new(CoreKey::from_root(&[4; 32]).unwrap(), vec![]).unwrap();
+    let announced = issuer.fingerprints();
+    let member = |u: &str| {
+        let mut m = Member::generate().unwrap();
+        let req = CredentialRequest::new(u, &m.secret, &m.public).unwrap();
+        let resp = issuer.issue(u, &req.encode(), now()).unwrap();
+        let resp = CredentialResponse::decode(&resp.encode()).unwrap();
+        (m.credential, m.core_keys) = resp.accept(&announced, u, &m.public, now()).unwrap();
+        Member::decode(&m.encode()).unwrap()
+    };
+    let (a, b) = (uri("alice"), uri("bob"));
+    let (ma, mb) = (member(&a), member(&b));
+    assert!(conference(&ma, &b, now()).is_err());
+    let mut ca = conference(&ma, &a, now()).unwrap();
+    let mut cb = conference(&mb, &b, now()).unwrap();
+    let mut ds = Ds::new();
+    let DsMessage::Join { key_package } = ca.join().unwrap() else {
+        panic!()
+    };
+    let (reply, _) = ds.join(&a, key_package);
+    let up = ca.handle(reply).unwrap();
+    let DsMessage::Created { epoch } = up[0].clone() else {
+        panic!()
+    };
+    ds.created(&a, epoch);
+    let DsMessage::Join { key_package } = cb.join().unwrap() else {
+        panic!()
+    };
+    let (_, outs) = ds.join(&b, key_package);
+    let mut queue: VecDeque<(String, DsMessage)> =
+        outs.into_iter().map(|o| (o.to, o.message)).collect();
+    while let Some((to, m)) = queue.pop_front() {
+        let c = if to == a { &mut ca } else { &mut cb };
+        for r in c.handle(m).unwrap() {
+            if let DsMessage::Commit {
+                epoch,
+                commit,
+                added,
+                removed,
+                welcome,
+            } = r
+            {
+                let (reply, outs) = ds.commit(&to, epoch, commit, added, removed, welcome);
+                queue.push_back((to.clone(), reply));
+                queue.extend(outs.into_iter().map(|o| (o.to, o.message)));
+            }
+        }
+    }
+    assert_eq!(ca.epoch(), cb.epoch());
+    assert_eq!(cb.members().len(), 2);
+    let (mut ka, mut kb) = (MediaKeys::new().unwrap(), MediaKeys::new().unwrap());
+    for k in ca.take_keys() {
+        ka.add(&k).unwrap();
+    }
+    for k in cb.take_keys() {
+        kb.add(&k).unwrap();
+    }
+    let ct = ka.encrypt(Stream::Audio, b"hi").unwrap();
+    assert_eq!(kb.decrypt(Stream::Audio, &ct).unwrap(), b"hi");
 }

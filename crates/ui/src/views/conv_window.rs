@@ -5,7 +5,7 @@
 use crate::app::{AddressFor, CommsUi, NewChat, UiIntent, Win};
 use crate::model::{
     Call, CallKind, CallState, ConfCommand, ConvKey, ConvState, Conversation, Gate, MeetingAccess,
-    Participant, Presenters, VideoState,
+    MeetingE2ee, Participant, Presenters, VideoState,
 };
 use crate::theme::{self, Palette};
 use crate::views::icons::{self, Icon};
@@ -528,6 +528,7 @@ pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: C
             });
         conv_bar(app, ui, pal, key, &c);
         sharing_banner(app, ui, pal, key, &c);
+        e2ee_banner(app, ui, pal, key, &c);
         file_cards(app, ui, pal, key, &c);
         side_panel(app, ui, pal, key, &c);
         crate::views::chats::conversation_body(app, ui, pal, key);
@@ -576,6 +577,7 @@ pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: C
                 im_pane_head(app, ui, pal, key);
                 conv_bar(app, ui, pal, key, &c);
                 sharing_banner(app, ui, pal, key, &c);
+                e2ee_banner(app, ui, pal, key, &c);
                 file_cards(app, ui, pal, key, &c);
                 crate::views::chats::conversation_im(app, ui, pal, key);
             });
@@ -595,6 +597,7 @@ pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: C
             .show(ui, |ui| {
                 conv_bar(app, ui, pal, key, &c);
                 sharing_banner(app, ui, pal, key, &c);
+                e2ee_banner(app, ui, pal, key, &c);
                 file_cards(app, ui, pal, key, &c);
                 crate::views::chats::conversation_im(app, ui, pal, key);
             });
@@ -615,6 +618,7 @@ pub(crate) fn conversation(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: C
     }
     conv_bar(app, ui, pal, key, &c);
     sharing_banner(app, ui, pal, key, &c);
+    e2ee_banner(app, ui, pal, key, &c);
     file_cards(app, ui, pal, key, &c);
     side_panel(app, ui, pal, key, &c);
     crate::views::chats::conversation_body(app, ui, pal, key);
@@ -869,6 +873,63 @@ fn sharing_banner(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, c
                 });
             });
     }
+}
+
+/// A meeting at a CommSCraft Core with end-to-end encryption (SR-103): its state, the safety
+/// numbers to compare, and a changed key as a warning the user accepts after comparing.
+fn e2ee_banner(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, c: &Conversation) {
+    let t = app.t;
+    let Some(state) = c
+        .e2ee
+        .clone()
+        .filter(|_| c.is_group() && c.state == ConvState::Open)
+    else {
+        return;
+    };
+    let (text, color, fill) = match &state {
+        MeetingE2ee::Encrypted { .. } => (t.e2ee_on, pal.success_text, pal.surface_subtle),
+        MeetingE2ee::Joining => (t.e2ee_joining, pal.muted, pal.surface_subtle),
+        MeetingE2ee::Full => (t.e2ee_full, pal.warning, pal.surface_subtle),
+        MeetingE2ee::Failed => (t.e2ee_failed, pal.error, pal.surface_subtle),
+    };
+    egui::Panel::top(("conv-e2ee", key.0))
+        .frame(
+            Frame::new()
+                .fill(fill)
+                .inner_margin(Margin::symmetric(10, 6)),
+        )
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                widgets::ellipsis(ui, RichText::new(text).color(color));
+            });
+            let MeetingE2ee::Encrypted { members } = &state else {
+                return;
+            };
+            let changed = members.iter().any(|m| m.key_changed);
+            egui::CollapsingHeader::new(t.e2ee_numbers)
+                .id_salt(("conv-e2ee-numbers", key.0))
+                .default_open(changed)
+                .show(ui, |ui| {
+                    ui.label(RichText::new(t.e2ee_numbers_tip).color(pal.muted));
+                    for m in members.iter().filter(|m| !m.safety_number.is_empty()) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(&m.uri).color(pal.ink));
+                            ui.label(RichText::new(&m.safety_number).monospace().color(pal.ink));
+                        });
+                        if m.key_changed {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(t.e2ee_changed).color(pal.warning));
+                                if ui.button(t.e2ee_accept).clicked() {
+                                    app.emit(UiIntent::AcceptE2eeKey {
+                                        key,
+                                        uri: m.uri.clone(),
+                                    });
+                                }
+                            });
+                        }
+                    }
+                });
+        });
 }
 
 /// A size for people (the file sizes are far below `i64::MAX`).

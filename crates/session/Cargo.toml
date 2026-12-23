@@ -21,6 +21,9 @@ commscraft-sdp = { path = "../sdp" }
 commscraft-xml = { path = "../xml" }
 commscraft-ocer = { path = "../ocer" }
 commscraft-ft = { path = "../ft" }
+commscraft-e2ee = { path = "../e2ee" }
+commscraft-mls-suite = { path = "../mls-suite" }
+zeroize.workspace = true
 
 [dev-dependencies]
 commscraft-register = { path = "../register", features = ["testing"] }

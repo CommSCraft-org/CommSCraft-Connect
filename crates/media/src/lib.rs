@@ -303,6 +303,11 @@ pub struct Audio {
     /// A forwarding unit's leg: the peer's decrypted packets of the negotiated codec, kept for
     /// [`Audio::take_received`] (at most [`MAX_KEPT`]).
     kept: Option<Vec<Vec<u8>>>,
+    /// End to end (SR-104): every audio frame SFrame-encrypted for the conference's MLS group
+    /// (draft-ietf-avtcore-rtp-sframe-03, per frame, one packet per frame). Nothing is sent
+    /// before the first epoch's keys, no DTMF and no redundancy; what does not decrypt is
+    /// dropped, never played as plaintext.
+    e2ee: Option<Box<commscraft_sframe::media::MediaKeys>>,
     muted: bool,
     /// False while the call is on hold (ours or the peer's): no RTP is sent, RTCP continues.
     sending: bool,
@@ -590,6 +595,7 @@ impl Audio {
             volumes: BTreeMap::new(),
             audio_level: negotiated.sfu,
             kept: None,
+            e2ee: None,
             tx_srtp,
             rx_srtp,
             awaiting_keys: negotiated.dtls.is_some(),
@@ -716,6 +722,10 @@ impl Audio {
 
     /// Queues a DTMF digit (RFC 4733, MS-DTMF); refused if no telephone-event was negotiated.
     pub fn send_dtmf(&mut self, digit: char) -> bool {
+        // No telephone events end to end (SR-104).
+        if self.e2ee.is_some() {
+            return false;
+        }
         match (self.dtmf_pt, rtp::dtmf_event(digit)) {
             (Some(_), Some(ev)) if self.dtmf_queue.is_empty() => {
                 // Durations in the event clock, which is the codec's (RFC 4733 §2.1).
@@ -761,6 +771,14 @@ impl Audio {
     /// event packets replace audio (RFC 4733 §2.5.1.2: same timestamp, cumulative duration).
     pub fn on_capture(&mut self, pcm: &[i16]) -> Option<Vec<u8>> {
         let ticks = self.frame_ticks();
+        if self.e2ee.as_ref().is_some_and(|k| k.epoch().is_none()) {
+            self.sender.skip(ticks);
+            return None;
+        }
+        if self.e2ee.is_some() {
+            // No telephone events end to end (they are not media frames, §6).
+            self.dtmf_queue.clear();
+        }
         if !self.sending || (self.early && (self.dtmf_queue.is_empty() || self.stats.received == 0))
         {
             self.sender.skip(ticks);
@@ -797,10 +815,27 @@ impl Audio {
                 }
             }
         }
+        if let Some(keys) = self.e2ee.as_mut() {
+            let Some(p) = keys
+                .encrypt(commscraft_sframe::media::Stream::Audio, &payload)
+                .ok()
+                .and_then(|ct| commscraft_sframe::rtp::packetize(&ct, rtp::MAX_PACKET).ok())
+                .filter(|p| p.len() == 1)
+                .and_then(|mut p| p.pop())
+            else {
+                self.sender.skip(ticks);
+                return None;
+            };
+            payload = p;
+        }
         let timestamp = self.sender.timestamp();
         let previous = self.red_previous.replace((timestamp, payload.clone()));
         // PL-20: one redundant block, the frame just before (distance 1 ≤ 3), the same codec.
-        let red = match (self.red_pt, self.red_sending, previous) {
+        let red = match (
+            self.red_pt,
+            self.red_sending && self.e2ee.is_none(),
+            previous,
+        ) {
             (Some(rpt), true, Some((ts, data))) if timestamp.wrapping_sub(ts) == ticks => {
                 rtp::red_payload(self.pt, ticks, &data, &payload).map(|p| (rpt, p))
             }
@@ -900,6 +935,24 @@ impl Audio {
             _ => {}
         }
         let is_dtmf = Some(h.payload_type) == self.dtmf_pt;
+        let opened;
+        let parsed_payload = if self.e2ee.is_some() {
+            match (h.payload_type == self.pt)
+                .then(|| self.e2ee_open(parsed.payload))
+                .flatten()
+            {
+                Some(p) => {
+                    opened = p;
+                    &opened[..]
+                }
+                None => {
+                    self.stats.dropped += 1;
+                    return None;
+                }
+            }
+        } else {
+            parsed.payload
+        };
         if !self.receiver.on_packet(&h, arrival_ticks, !is_dtmf) {
             self.stats.dropped += 1;
             return None;
@@ -914,7 +967,7 @@ impl Audio {
             u64::from(arrival_8k / 8),
         );
         if is_dtmf {
-            let ev = rtp::TelephoneEvent::decode(parsed.payload)?;
+            let ev = rtp::TelephoneEvent::decode(parsed_payload)?;
             // Report each digit once: on the first end packet (it is sent three times).
             if ev.end && self.last_dtmf_end != Some(h.timestamp) {
                 self.last_dtmf_end = Some(h.timestamp);
@@ -930,7 +983,7 @@ impl Audio {
             }
         }
         let (primary, redundant) = if Some(h.payload_type) == self.red_pt {
-            let Ok(red) = rtp::Red::decode(parsed.payload) else {
+            let Ok(red) = rtp::Red::decode(parsed_payload) else {
                 self.stats.dropped += 1;
                 return None;
             };
@@ -953,7 +1006,7 @@ impl Audio {
                 .collect();
             (red.primary.to_vec(), older)
         } else if h.payload_type == self.pt {
-            (parsed.payload.to_vec(), Vec::new())
+            (parsed_payload.to_vec(), Vec::new())
         } else {
             self.stats.dropped += 1;
             return None;
@@ -964,6 +1017,45 @@ impl Audio {
             self.stats.dropped += 1;
         }
         None
+    }
+
+    /// End to end (SR-104): from now on every frame is SFrame, sent only with keys. Once on,
+    /// it stays on for this stream (no fallback to plaintext, draft-ietf-avtcore-rtp-sframe-03
+    /// §6).
+    pub fn enable_e2ee(&mut self) -> Result<(), commscraft_sframe::Error> {
+        if self.e2ee.is_none() {
+            self.e2ee = Some(Box::new(commscraft_sframe::media::MediaKeys::new()?));
+        }
+        Ok(())
+    }
+
+    /// The SFrame keys of a new epoch of the conference's group.
+    pub fn add_e2ee_key(
+        &mut self,
+        key: &commscraft_sframe::media::EpochKey,
+    ) -> Result<(), commscraft_sframe::Error> {
+        match self.e2ee.as_mut() {
+            Some(k) => k.add(key),
+            None => Err(commscraft_sframe::Error::Epoch),
+        }
+    }
+
+    /// Whether this stream is end to end, and its keys' epoch.
+    pub fn e2ee_epoch(&self) -> Option<Option<u64>> {
+        self.e2ee.as_ref().map(|k| k.epoch())
+    }
+
+    /// An SFrame payload of one packet (S and E set, T = 0, draft §5.1.1) decrypted; `None`
+    /// for anything else (a fragment, a packetized payload, a wrong key, a replay).
+    fn e2ee_open(&mut self, payload: &[u8]) -> Option<Vec<u8>> {
+        use commscraft_sframe::rtp::{E, S, T};
+        let keys = self.e2ee.as_mut()?;
+        let (&d, ct) = payload.split_first()?;
+        if d & (S | E | T) != S | E {
+            return None;
+        }
+        keys.decrypt(commscraft_sframe::media::Stream::Audio, ct)
+            .ok()
     }
 
     /// Allows further sources on this stream (a selective forwarding unit forwards the other
@@ -1064,6 +1156,21 @@ impl Audio {
             self.stats.dropped += 1;
             return;
         }
+        let opened;
+        let payload = if self.e2ee.is_some() {
+            match self.e2ee_open(payload) {
+                Some(p) => {
+                    opened = p;
+                    &opened[..]
+                }
+                None => {
+                    self.stats.dropped += 1;
+                    return;
+                }
+            }
+        } else {
+            payload
+        };
         let (codec, rate) = (self.codec, self.device_rate);
         let Some(sources) = self.sources.as_mut() else {
             self.stats.dropped += 1;
