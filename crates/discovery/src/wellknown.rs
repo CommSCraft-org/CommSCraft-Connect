@@ -1,4 +1,4 @@
-//! Discovery of a CommsCraft server: `https://<SIP domain>/.well-known/commscraft`.
+//! Discovery of a CommSCraft Core: `https://<SIP domain>/.well-known/commscraft`.
 //!
 //! The well-known URI follows [RFC 8615] §3 (a path below `/.well-known/` on the origin of the
 //! user's SIP domain). The document is JSON ([RFC 8259]) and our own format (**inference**: no
@@ -20,7 +20,7 @@
 //! many services); the document itself comes over verified HTTPS from the SIP domain, so the
 //! domain's owner names it.
 //! A Skype for Business deployment has no such document: any failure (no answer, an HTTP error,
-//! an unusable document) means "no CommsCraft server", and the caller goes on with Autodiscover
+//! an unusable document) means "no CommSCraft Core", and the caller goes on with Autodiscover
 //! unchanged.
 //!
 //! Security by design (`docs/security.md`, rule "Discovery"): fetched over verified HTTPS only;
@@ -98,7 +98,7 @@ pub fn parse(body: &[u8], domain: &str) -> Result<WebSocketTarget, Error> {
     Ok(target)
 }
 
-/// The identity provider a CommsCraft server names (`auth.oidc`).
+/// The identity provider a CommSCraft Core names (`auth.oidc`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentityProvider {
     /// An `https` URL (OpenID Connect Discovery 1.0 §2).

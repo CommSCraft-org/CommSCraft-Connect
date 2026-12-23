@@ -4399,7 +4399,7 @@ fn an_attendee_has_the_participant_menu_too_and_pins_a_tile() {
     assert!(h.query_by_label("Aus der Galerie lösen").is_some());
 }
 
-/// A participant forwarded by a CommsCraft server's forwarding unit has a volume of its own in
+/// A participant forwarded by a CommSCraft Core's forwarding unit has a volume of its own in
 /// the participant menu (for the listener only); one mixed by the MCU, and we ourselves, not.
 #[test]
 fn a_forwarded_participant_has_a_volume_for_me() {

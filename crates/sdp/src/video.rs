@@ -121,7 +121,7 @@ pub struct NegotiatedVideo {
     /// DTLS-SRTP chosen for this stream (SR-85): the peer's fingerprint and setup; the SRTP keys
     /// come from the handshake, `remote_key` is then `None`.
     pub dtls: Option<Dtls>,
-    /// A CommsCraft forwarding unit's terms on the video line (`a=x-commscraft-sfu` over
+    /// A CommSCraft Core forwarding unit's terms on the video line (`a=x-commscraft-sfu` over
     /// SRTP): further sources come in slots (our design).
     pub sfu: bool,
 }
@@ -270,7 +270,7 @@ fn codec_section(
     // SD-63 / §3.1.5.30.3: feedback needs the reduced-size attribute too.
     s.push_str("a=rtcp-fb:* x-message app send:src,x-pli recv:src,x-pli\r\na=rtcp-rsize\r\n");
     s.push_str(&format!("a=label:{label}\r\n"));
-    // A CommsCraft forwarding unit's terms: only on the main video over SRTP.
+    // A CommSCraft Core forwarding unit's terms: only on the main video over SRTP.
     if l.sfu.is_some() && proto.eq_ignore_ascii_case("RTP/SAVP") && label == MAIN_VIDEO_LABEL {
         s.push_str(&format!("a={}\r\n", crate::SFU_ATTRIBUTE));
     }

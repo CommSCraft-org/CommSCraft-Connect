@@ -78,8 +78,8 @@ The video stream of a call, sans-I/O: access units through `h264uc` into SRTP pa
 ## Peer info for audio (2026-11-21)
 RT-29: the audio stream now sends peer info (type 12) in every report until the peer's positive bandwidth estimate for our stream arrives, as the video stream did; the inbound and outbound link bandwidths are our capacity for the stream (inference: the client knows no link speed). Test: `media::tests::rtcp_profile`.
 
-## Forwarded conference audio (2026-12-22, a CommsCraft server's forwarding unit)
-Only at a CommsCraft server that announces `media.sfu` in `/.well-known/commscraft`; nothing
+## Forwarded conference audio (2026-12-22, a CommSCraft Core's forwarding unit)
+Only at a CommSCraft Core that announces `media.sfu` in `/.well-known/commscraft`; nothing
 changes towards Skype for Business, where RT-02 holds unchanged.
 
 | What | Source | Kind |
@@ -100,4 +100,4 @@ playout; `call-media` takes further sources only when the answer took all three 
 |---|---|---|
 | A roster media element names the SSRC the endpoint generates for the stream it sends in `src-id` | RFC 4575 §5.8.4 | documented |
 | Video slots: on `a=x-commscraft-sfu` on the main video line a VSR whose media source is `range start + 50 + k` (k = 1–3) and not its MSI asks for that MSI in slot k; the unit sends slot k under that SSRC | our design | inference |
-| The CommsCraft server learns the SSRC from the client's first authenticated packet and puts it into `main-audio`; the listener's volume per SSRC (0–200 %, at most 256), local only | our design | inference |
+| The CommSCraft Core learns the SSRC from the client's first authenticated packet and puts it into `main-audio`; the listener's volume per SSRC (0–200 %, at most 256), local only | our design | inference |

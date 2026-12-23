@@ -1,4 +1,4 @@
-//! SR-84: after a sign-in at a CommsCraft server's identity provider, the server's address book
+//! SR-84: after a sign-in at a CommSCraft Core's identity provider, the server's address book
 //! services (MS-DLX search and expansion, MS-ABS files, directory photos) take the same
 //! DPoP-bound access token: `Authorization: DPoP <token>` and a fresh `DPoP` proof for the
 //! request's method and URL without query ([RFC 9449] §4.2, §7.1).

@@ -34,8 +34,8 @@ pub enum ToMedia {
     Update(Box<sdp::Negotiated>),
     Dtmf(char),
     Mute(bool),
-    /// The listener's volume (percent, 0–200) for one participant forwarded by a CommsCraft
-    /// server's forwarding unit, by the SSRC the roster names (`src-id`).
+    /// The listener's volume (percent, 0–200) for one participant forwarded by a CommSCraft
+    /// Core forwarding unit, by the SSRC the roster names (`src-id`).
     SourceVolume {
         ssrc: u32,
         percent: u16,
@@ -173,11 +173,11 @@ fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<c
 /// not get through): set once by the application.
 pub static TCP_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// DTLS-SRTP for audio calls (SR-85): set at sign-in when the CommsCraft server announces it in
+/// DTLS-SRTP for audio calls (SR-85): set at sign-in when the CommSCraft Core announces it in
 /// `/.well-known/commscraft`; never at a Skype for Business Server.
 pub static DTLS_SRTP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// AEAD_AES_256_GCM over SDES (SR-96): set at sign-in when the CommsCraft server announces
+/// AEAD_AES_256_GCM over SDES (SR-96): set at sign-in when the CommSCraft Core announces
 /// `media.srtp_gcm`; never at a Skype for Business Server. The SDES key travels over TLS with a
 /// hybrid post-quantum key exchange (SecP384r1MLKEM1024 first).
 pub static SRTP_GCM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -201,16 +201,16 @@ pub fn choose_keying(media: &mut commscraft_call_media::CallMedia, what: &str) {
     }
 }
 
-/// TURN after RFC 8656 for UDP relays (SR-86): set at sign-in when the CommsCraft server announces
+/// TURN after RFC 8656 for UDP relays (SR-86): set at sign-in when the CommSCraft Core announces
 /// it in `/.well-known/commscraft`; never at a Skype for Business Server (MS-TURN there).
 pub static TURN_RFC8656: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// ICE after RFC 8445 (`a=ice-options:ice2`): set at sign-in at a CommsCraft server; used for a
+/// ICE after RFC 8445 (`a=ice-options:ice2`): set at sign-in at a CommSCraft Core; used for a
 /// stream when the peer's description announces it too. Never at a Skype for Business Server
 /// (MS-ICE2 there).
 pub static ICE_RFC8445: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// A selective forwarding unit for conference audio: set at sign-in when the CommsCraft server
+/// A selective forwarding unit for conference audio: set at sign-in when the CommSCraft Core
 /// announces `media.sfu`; the offer then carries its terms (Cryptex, audio level), and only an
 /// answer with them takes several sources. Never at a Skype for Business Server.
 pub static SFU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

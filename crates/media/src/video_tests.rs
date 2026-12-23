@@ -902,7 +902,7 @@ fn video_dtls_srtp_waits_for_the_keys() {
     assert!(ctx().unprotect_rtp(&out[0]).is_ok());
 }
 
-/// A CommsCraft forwarding unit: the client asks for a further source in slot 1 (VSR with the
+/// A CommSCraft Core forwarding unit: the client asks for a further source in slot 1 (VSR with the
 /// slot's SSRC as media source), the unit sees the request, sends the slot under range start +
 /// offset + 1 and the client decodes it apart from the main video; slots outside 1 … MAX_SLOTS,
 /// a client that did not allow slots and a unit that does not serve them take nothing.

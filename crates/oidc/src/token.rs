@@ -21,7 +21,7 @@ pub const MAX_ANSWER: usize = 64 * 1024;
 /// When the provider does not say how long a token lives (`expires_in` is only recommended,
 /// RFC 6749 §5.1), we assume five minutes (inference: short, so we renew early rather than late).
 pub const DEFAULT_LIFETIME: u64 = 300;
-/// The longest token we take (the CommsCraft server accepts 8 KiB).
+/// The longest token we take (the CommSCraft Core accepts 8 KiB).
 pub const MAX_TOKEN: usize = 8 * 1024;
 /// RFC 8628 §3.2: polling interval when the provider names none; `slow_down` adds 5 s (§3.5).
 pub const DEFAULT_INTERVAL: u64 = 5;

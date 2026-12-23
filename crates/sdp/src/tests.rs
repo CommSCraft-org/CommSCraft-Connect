@@ -1774,7 +1774,7 @@ fn sfu_terms_are_offered_and_answered() {
     assert_eq!(taken(&session), Some(5));
 }
 
-/// A CommsCraft forwarding unit's terms on the video line: offered only on the main video over
+/// A CommSCraft Core forwarding unit's terms on the video line: offered only on the main video over
 /// SRTP, answered only when offered, taken by both sides; never over RTP/AVP.
 #[test]
 fn sfu_terms_on_the_video_line() {

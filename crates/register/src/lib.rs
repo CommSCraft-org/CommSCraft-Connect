@@ -143,7 +143,7 @@ impl std::fmt::Debug for Password {
 }
 
 /// The SIP transport of the connection to the server: TLS towards Skype for Business, secure
-/// WebSocket ([RFC 7118]) towards the CommsCraft server.
+/// WebSocket ([RFC 7118]) towards the CommSCraft Core.
 ///
 /// [RFC 7118]: https://www.rfc-editor.org/rfc/rfc7118
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -580,8 +580,8 @@ impl<R: Random> Registrar<R> {
         })
     }
 
-    /// The connection is signed in by its transport: the WebSocket handshake to a CommsCraft
-    /// server carried an access token the server accepted (SR-84). The REGISTER goes without
+    /// The connection is signed in by its transport: the WebSocket handshake to a CommSCraft
+    /// Core carried an access token the server accepted (SR-84). The REGISTER goes without
     /// MS-SIPAE, a `200 OK` without a signature is taken, requests are not signed – TLS with the
     /// verified server certificate protects the connection. A challenge (401/407) means the
     /// binding is gone: the sign-in fails instead of falling back to NTLM or Kerberos.

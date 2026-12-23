@@ -96,7 +96,7 @@ aes = "0.9.4"
 subtle = "2.6.1"
 zeroize = "1.9.1"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-# SIP over secure WebSocket (RFC 7118) to the CommsCraft server: framing and handshake only;
+# SIP over secure WebSocket (RFC 7118) to the CommSCraft Core: framing and handshake only;
 # TLS comes from rustls.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 rustls-native-certs = "0.8.4"

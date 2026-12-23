@@ -1,4 +1,4 @@
-//! TURN client after RFC 8656 (sans-I/O) for the relay of a CommsCraft server, with the same
+//! TURN client after RFC 8656 (sans-I/O) for the relay of a CommSCraft Core, with the same
 //! calls and [`Event`]s as the MS-TURN [`Client`](crate::Client), so a media stream can use either.
 //! UDP or a TLS stream to the server ([`Client::set_stream`], §3.1: TLS-over-TCP for networks that
 //! block UDP, with [`frame_len`] to cut the stream); relayed UDP either way.

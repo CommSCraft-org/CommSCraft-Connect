@@ -183,7 +183,7 @@ impl TlsClient {
         })
     }
 
-    /// SIP over secure WebSocket ([RFC 7118] §4.1) to the CommsCraft server: resolves `host`,
+    /// SIP over secure WebSocket ([RFC 7118] §4.1) to the CommSCraft Core: resolves `host`,
     /// connects to the first address that accepts, verifies the certificate for `host` and asks
     /// for the `sip` subprotocol at `path`. A server that does not answer 101 with `sip` is an
     /// error (§4.1: a transaction error).
@@ -496,7 +496,7 @@ enum Wire {
     /// SIP over TLS: a byte stream (Skype for Business).
     Tls(Box<Tls>),
     /// SIP over secure WebSocket ([RFC 7118]): one SIP message per WebSocket message
-    /// (CommsCraft server).
+    /// (CommSCraft Core).
     ///
     /// [RFC 7118]: https://www.rfc-editor.org/rfc/rfc7118
     Ws(Box<tungstenite::WebSocket<Tls>>),
@@ -542,7 +542,7 @@ impl Write for Wire {
     }
 }
 
-/// A connection carrying SIP (blocking): TLS, or secure WebSocket to the CommsCraft server.
+/// A connection carrying SIP (blocking): TLS, or secure WebSocket to the CommSCraft Core.
 pub struct SipConnection {
     tls: Wire,
     decoder: StreamDecoder,
@@ -865,7 +865,7 @@ impl SipConnection {
             .map_err(NetError::Io)
     }
 
-    /// Whether SIP travels over secure WebSocket (to the CommsCraft server).
+    /// Whether SIP travels over secure WebSocket (to the CommSCraft Core).
     pub fn is_websocket(&self) -> bool {
         matches!(self.tls, Wire::Ws(_))
     }
@@ -908,7 +908,7 @@ impl commscraft_register::Random for OsRandom {
 /// [BSI TR-02102-2] 2026-01 p. 13 announces for TLS, then X25519MLKEM768 (the hybrid most servers
 /// offer), then the classical groups as before. Skype for Business Server, Exchange and their
 /// reverse proxies negotiate a classical group, so nothing changes there; a server that offers a
-/// hybrid (the CommsCraft server) gets one, which protects recorded traffic against a future
+/// hybrid (the CommSCraft Core) gets one, which protects recorded traffic against a future
 /// quantum computer ("harvest now, decrypt later").
 pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
     use rustls::crypto::aws_lc_rs::{default_provider, kx_group};

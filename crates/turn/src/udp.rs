@@ -1,5 +1,5 @@
 //! One TURN allocation over UDP with either protocol: MS-TURN at Skype for Business, TURN after
-//! RFC 8656 where a CommsCraft server announces it (`media.turn_rfc8656` in its
+//! RFC 8656 where a CommSCraft Core announces it (`media.turn_rfc8656` in its
 //! `/.well-known/commscraft`, SR-86). The media layer drives both with the same calls.
 
 use std::net::SocketAddr;

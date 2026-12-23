@@ -77,7 +77,7 @@ Windows-client behaviour that only a capture can show. These are the owner test 
 | IT-32 | Call transfer (blind, with consultation, being transferred) | REFER only in a call dialog; Replaces only for our own calls |
 | IT-33 | Call forwarding and simultaneous ring | Only checked targets published; private category |
 
-## CommsCraft server (beyond parity)
+## CommSCraft Core (beyond parity)
 
 Done: discovery through `/.well-known/commscraft`, sign-in over SIP over secure WebSocket, and
 sign-in at the server's OpenID Connect provider with DPoP-bound tokens (browser and device grant,
@@ -87,7 +87,7 @@ services take the same token; calls between CommSCraft clients keyed with DTLS-S
 SRTP where the server announces it, its key exchange hybrid post-quantum with SecP384r1MLKEM1024
 first). Missing for the post-quantum rule: a post-quantum MLS suite for end-to-end meetings, and
 Skype for Business peers, which stay classical (interop).
-Missing: application sharing over RDP with DTLS-SRTP (it keeps SDES; video and video-based sharing use DTLS-SRTP); ice-lite peers and IPv6 candidates in `a=candidate` for a conference server (ICE after RFC 8445 itself is there between CommSCraft clients); the simulcast layer choice per receiver of the CommsCraft server's forwarding unit (conference audio through it is there, with a volume per forwarded participant, and video of up to four participants at once in the gallery), optional
+Missing: application sharing over RDP with DTLS-SRTP (it keeps SDES; video and video-based sharing use DTLS-SRTP); ice-lite peers and IPv6 candidates in `a=candidate` for a conference server (ICE after RFC 8445 itself is there between CommSCraft clients); the simulcast layer choice per receiver of the CommSCraft Core's forwarding unit (conference audio through it is there, with a volume per forwarded participant, and video of up to four participants at once in the gallery), optional
 end-to-end encryption (SFrame, MLS); the Windows and macOS ports.
 
 ## Not planned for now

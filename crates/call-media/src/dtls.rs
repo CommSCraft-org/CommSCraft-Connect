@@ -1,4 +1,4 @@
-//! DTLS-SRTP between CommSCraft clients at a CommsCraft server (SR-85): the DTLS handshake on
+//! DTLS-SRTP between CommSCraft clients at a CommSCraft Core (SR-85): the DTLS handshake on
 //! the RTP path of a call ([RFC 5764]) gives the SRTP keys, so they never pass through SIP.
 //!
 //! - DTLS 1.3 ([RFC 9147]) with the sans-I/O engine `dimpl` (aws-lc-rs); both sides present a

@@ -7,7 +7,7 @@ dimpl is dual-licensed under MIT or Apache-2.0, as CommSCraft is; the notices ar
 
 It is a workspace member under the package name `commscraft-dimpl` (library name `dimpl`) and
 reaches `call-media` as a path dependency, not through `[patch.crates-io]`: a patch only acts in
-this workspace, while the CommsCraft server takes `call-media` from git and must get the same
+this workspace, while the CommSCraft Core takes `call-media` from git and must get the same
 DTLS code. The upstream tests of DTLS 1.3 run with it (`tests/dtls13`); the wolfSSL interop
 cases and the RustCrypto backend are left out.
 

@@ -7,7 +7,7 @@
 //! (IC-02 … IC-04, IC-13 … IC-16) and file 38 (IE-02, IE-03). Sources: RFC 5389 §6, §15
 //! (attributes, XOR-MAPPED-ADDRESS, MESSAGE-INTEGRITY, FINGERPRINT); RFC 5769 (test vectors);
 //! draft-ietf-behave-rfc3489bis-02 §10.1, §10.2, §10.2.8, §10.2.12; [MS-TURN] 20250520 §2.2.1–2.2.2.3
-//! (pp. 20–25); [MS-ICE2] 20250520 §2.2.2 (p. 17). TURN of a CommsCraft server: RFC 8489 §9.2
+//! (pp. 20–25); [MS-ICE2] 20250520 §2.2.2 (p. 17). TURN of a CommSCraft Core: RFC 8489 §9.2
 //! (long-term credentials, SHA-256 key), §14.6 (MESSAGE-INTEGRITY-SHA256), §14.11–14.12
 //! (PASSWORD-ALGORITHMS, PASSWORD-ALGORITHM), §14.4 (USERHASH), Appendix B.1 (test vector);
 //! RFC 8656 §18 (TURN attributes).
@@ -284,7 +284,7 @@ pub fn long_term_key(username: &[u8], realm: &[u8], password: &[u8]) -> [u8; 16]
 
 /// RFC 8489 §9.2.2 with PASSWORD-ALGORITHM SHA-256: SHA-256(username ":" realm ":" password).
 /// The OpaqueString profile (RFC 8265) is the identity for the printable ASCII credentials of a
-/// CommsCraft server (inference: its relay tokens are ASCII; recomputed with Appendix B.1).
+/// CommSCraft Core (inference: its relay tokens are ASCII; recomputed with Appendix B.1).
 pub fn long_term_key_sha256(username: &[u8], realm: &[u8], password: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(username);
