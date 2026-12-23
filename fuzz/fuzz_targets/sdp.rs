@@ -40,6 +40,8 @@ fn local() -> Local {
         music_on_hold: false,
         dtls: None,
         sfu: Some(commscraft_sdp::AUDIO_LEVEL_ID),
+        // SR-104: the answer paths with a=sframe are fuzzed too.
+        sframe: true,
     }
 }
 

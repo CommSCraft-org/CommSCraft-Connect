@@ -123,9 +123,15 @@ impl<R: Random> Engine<R> {
         self.e2ee_renew(now, out);
     }
 
+    /// The address as the CommSCraft Core's credential names it: in lower case (it checks the
+    /// proof of possession over that form).
+    fn e2ee_uri(&self) -> String {
+        self.cfg.aor.to_ascii_lowercase()
+    }
+
     /// Requests a credential if there is none valid for at least [`RENEW_AHEAD_SECS`].
     pub(crate) fn e2ee_renew(&mut self, now: u64, out: &mut Vec<Output>) {
-        let aor = self.cfg.aor.clone();
+        let aor = self.e2ee_uri();
         let Some(e) = self.e2ee.as_mut() else { return };
         if e.requested
             || e.member
@@ -145,7 +151,7 @@ impl<R: Random> Engine<R> {
     }
 
     pub(crate) fn on_e2ee_credential(&mut self, resp: &Message, now: u64, out: &mut Vec<Output>) {
-        let aor = self.cfg.aor.clone();
+        let aor = self.e2ee_uri();
         let Some(e) = self.e2ee.as_mut() else { return };
         e.requested = false;
         let accepted = (header_token(resp, "Content-Type").as_deref()
@@ -179,7 +185,7 @@ impl<R: Random> Engine<R> {
     /// After the focus accepted us: join the conference's MLS group, if this is a CommSCraft
     /// Core with end-to-end meetings and we hold a valid credential.
     pub(crate) fn e2ee_join(&mut self, id: ConversationId, now: u64, out: &mut Vec<Output>) {
-        let aor = self.cfg.aor.clone();
+        let aor = self.e2ee_uri();
         let Some(e) = self.e2ee.as_ref() else { return };
         let Ok(mut c) = conference(&e.member, &aor, now) else {
             self.e2ee_renew(now, out);
@@ -265,7 +271,7 @@ impl<R: Random> Engine<R> {
 
     /// New keys to the media path, the members to the UI, new contacts pinned.
     fn e2ee_report(&mut self, id: ConversationId, out: &mut Vec<Output>) {
-        let aor = self.cfg.aor.clone();
+        let aor = self.e2ee_uri();
         let Some(c) = self.e2ee_confs.get_mut(&id) else {
             return;
         };
