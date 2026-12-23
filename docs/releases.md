@@ -89,7 +89,8 @@ only through a pull request that changes the digest or version.
 - The Rust crates are built offline from checksum-verified sources that
   `scripts/generate_flatpak_cargo_sources.py` derives from `Cargo.lock`; MIT Kerberos 1.22.5 (signature checked
   on update; `scripts/check_native_components.py` and the weekly `native-components` workflow
-  report newer upstream releases) and craft-fonts are pinned sources too.
+  report newer upstream releases; when kerberos.org does not answer, the build and the check use
+  MIT's own copy on web.mit.edu, for the same version and checksum) and craft-fonts are pinned sources too.
 - Manifest: [`packaging/flatpak/io.github.CommSCraft_org.Connect.yml`](../packaging/flatpak/io.github.CommSCraft_org.Connect.yml),
   runtime `org.freedesktop.Platform` 25.08.
 - In the bundle: CommSCraft (MIT OR Apache-2.0), its Rust dependencies, MIT Kerberos and the
