@@ -52,6 +52,7 @@ a=fmtp:101 0-16\r
 
 fn local() -> Local {
     Local {
+        gcm: None,
         sfu: None,
         dtls: None,
         address: "192.0.2.5".parse().unwrap(),
@@ -394,7 +395,10 @@ fn ssrtp_offer_and_answers() {
     let server = format!("{base}a=cryptoscale:2 server {mcu_rest}\r\n");
     let n = answer_to_offer(server.as_bytes(), Some(&ours), Encryption::Required).unwrap();
     assert!(n.ssrtp);
-    assert_eq!(n.remote_key.as_ref().unwrap().key, mcu.key);
+    assert_eq!(
+        n.remote_key.as_ref().unwrap().master_key(),
+        mcu.master_key()
+    );
     let both = format!("{server}a=crypto:1 {mcu_rest}\r\n");
     assert!(
         !answer_to_offer(both.as_bytes(), Some(&ours), Encryption::Required)
@@ -1820,4 +1824,74 @@ fn sfu_terms_on_the_video_line() {
         !video_part(&plain).contains("x-commscraft-sfu"),
         "not over RTP/AVP"
     );
+}
+
+/// SR-96: AEAD_AES_256_GCM keys (RFC 7714 §14.1, Table 3): 44 octets inline, no MKI; a wrong
+/// length, an MKI or an unknown suite is refused; the key material is never printed.
+#[test]
+fn gcm_keys_over_sdes() {
+    let k = Key::new_gcm(3, [9; 44]);
+    let a = k.attribute();
+    assert!(
+        a.starts_with("3 AEAD_AES_256_GCM inline:") && a.ends_with("|2^31"),
+        "{a}"
+    );
+    let back = Key::parse(&a).unwrap();
+    assert_eq!(back, k);
+    assert_eq!(
+        (back.master_key().len(), back.master_salt().len()),
+        (32, 12)
+    );
+    assert!(!format!("{back:?}").contains("9, 9"));
+    let b64_30 = commscraft_sipae::base64::encode(&[1u8; 30]);
+    assert!(Key::parse(&format!("3 AEAD_AES_256_GCM inline:{b64_30}|2^31")).is_err());
+    assert!(Key::parse(&format!("{a}|1:1")).is_err(), "no MKI with GCM");
+    let b64_44 = commscraft_sipae::base64::encode(&[1u8; 44]);
+    assert!(Key::parse(&format!("3 AEAD_AES_128_GCM inline:{b64_44}|2^31")).is_err());
+    // An AES_CM key keeps its MKI.
+    let cm = Key::new(1, [7; 30]);
+    assert_eq!(Key::parse(&cm.attribute()).unwrap().mki, Some(1));
+    // Without a GCM key of our own an offer's GCM line is not taken; with one it is, alone.
+    let mut l = local();
+    l.gcm = Some(Key::new_gcm(3, [5; 44]));
+    let offer = offer(&l, Encryption::Required);
+    let (ans, n) = answer(
+        offer.as_bytes(),
+        &local(),
+        Key::new(1, [8; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(!ans.contains("AEAD_AES_256_GCM"));
+    assert_eq!(n.remote_key.unwrap().suite, Suite::AesCm128HmacSha1_80);
+    let mut lb = local();
+    lb.gcm = Some(Key::new_gcm(9, [6; 44]));
+    let (ans, n) = answer(
+        offer.as_bytes(),
+        &lb,
+        Key::new(1, [8; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(ans.contains("a=crypto:3 AEAD_AES_256_GCM") && !ans.contains("AES_CM_128"));
+    assert_eq!(n.remote_key.unwrap().suite, Suite::AeadAes256Gcm);
+    // The same GCM key echoed back is refused (send and receive keys differ).
+    let echo = ans.replace(
+        &lb.gcm
+            .as_ref()
+            .map(|k| {
+                let mut k = k.clone();
+                k.tag = 3;
+                k.attribute()
+            })
+            .unwrap(),
+        &l.gcm.as_ref().unwrap().attribute(),
+    );
+    assert!(answer_to_offer_keys(
+        echo.as_bytes(),
+        l.key.as_ref(),
+        l.gcm.as_ref(),
+        Encryption::Required
+    )
+    .is_err());
 }

@@ -12,6 +12,7 @@ use commscraft_sdp::{
 fn local() -> Local {
     let address = std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 5));
     Local {
+        gcm: None,
         address,
         // Opus too, so the answer paths with it are fed.
         opus: true,

@@ -1401,6 +1401,7 @@ fn media_relay_credentials_at_bootstrap() {
 
 fn media_local(port: u16, key_byte: u8) -> commscraft_sdp::Local {
     commscraft_sdp::Local {
+        gcm: None,
         sfu: None,
         dtls: None,
         address: "192.0.2.1".parse().unwrap(),

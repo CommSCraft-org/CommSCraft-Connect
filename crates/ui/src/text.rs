@@ -199,6 +199,10 @@ texts! {
     quality_relay: "über das Relay (Edge)", "through the relay (Edge)";
     quality_encrypted: "verschlüsselt", "encrypted";
     quality_unencrypted: "unverschlüsselt", "not encrypted";
+    quality_protection: "Schutz", "Protection";
+    keying_server: "abschnittsweise – der Konferenzserver entschlüsselt die Medien", "hop by hop – the conference server decrypts the media";
+    keying_signalled: "Schlüssel über die Signalisierung der Server (TLS)", "key carried by the servers' signalling (TLS)";
+    keying_devices: "Schlüssel zwischen den Geräten vereinbart (DTLS)", "key agreed between the devices (DTLS)";
     quality_packets: "Pakete empfangen / überbrückt / wiederhergestellt", "Packets received / concealed / recovered";
     quality_local: "Nur auf diesem Gerät gemessen, nichts wird übertragen.", "Measured on this device only; nothing is sent anywhere.";
     hint_loss: "Es gehen Pakete verloren – die Sprache kann abgehackt klingen.", "Packets are being lost – speech may sound choppy.";

@@ -634,7 +634,8 @@ impl<R: Random> Engine<R> {
             return;
         };
         let key = c.local.as_ref().and_then(|l| l.key.clone());
-        if let Ok(n) = sdp::answer_to_offer(&answer, key.as_ref(), c.policy) {
+        let gcm = c.local.as_ref().and_then(|l| l.gcm.clone());
+        if let Ok(n) = sdp::answer_to_offer_keys(&answer, key.as_ref(), gcm.as_ref(), c.policy) {
             if n.remote_ice.is_some() {
                 c.early_media = Some(tag);
                 Self::call_event(
@@ -715,16 +716,18 @@ impl<R: Random> Engine<R> {
             return;
         };
         let key = c.local.as_ref().and_then(|l| l.key.clone());
+        let gcm = c.local.as_ref().and_then(|l| l.gcm.clone());
         let answer = audio_sdp(resp);
         let negotiated = answer
             .as_deref()
             .ok_or(sdp::Error::NoAudio)
-            .and_then(|s| sdp::answer_to_offer(s, key.as_ref(), c.policy));
+            .and_then(|s| sdp::answer_to_offer_keys(s, key.as_ref(), gcm.as_ref(), c.policy));
         // Function 28: the video line of the answer, if we offered video.
         let video = match (&c.video, answer.as_deref()) {
-            (Some(v), Some(s)) => Some(sdp::video::video_answer_to_offer(
+            (Some(v), Some(s)) => Some(sdp::video::video_answer_to_offer_keys(
                 s,
                 v.media.key.as_ref(),
+                v.media.gcm.as_ref(),
                 c.policy,
             )),
             _ => None,
@@ -854,6 +857,7 @@ impl<R: Random> Engine<R> {
             return;
         };
         let key = c.video.as_ref().and_then(|v| v.media.key.clone());
+        let gcm = c.video.as_ref().and_then(|v| v.media.gcm.clone());
         let body = sdp_part(resp, &|b| {
             sdp::parse(b)
                 .ok()
@@ -863,7 +867,9 @@ impl<R: Random> Engine<R> {
         let video = body
             .as_deref()
             .ok_or(sdp::Error::Syntax("no video in the answer"))
-            .and_then(|b| sdp::video::video_answer_to_offer(b, key.as_ref(), c.policy));
+            .and_then(|b| {
+                sdp::video::video_answer_to_offer_keys(b, key.as_ref(), gcm.as_ref(), c.policy)
+            });
         // A share offered as video and RDP: the viewer's RDP line too (the Windows viewer takes it
         // with content flow inactive, observed in the lab).
         let rdp = if self.hybrid_calls.contains_key(&id) {
@@ -1300,6 +1306,7 @@ impl<R: Random> Engine<R> {
         let Some(c) = self.calls.get(&id) else { return };
         let Some(d) = c.dialog.clone() else { return };
         let key = c.local.as_ref().and_then(|l| l.key.clone());
+        let gcm = c.local.as_ref().and_then(|l| l.gcm.clone());
         let policy = c.policy;
         let cseq = request.cseq().ok().flatten().map_or(1, |x| x.number);
         let mut ack = im::ack_for_2xx(&d, cseq);
@@ -1325,18 +1332,21 @@ impl<R: Random> Engine<R> {
             .calls
             .get(&id)
             .and_then(|c| c.video.as_ref())
-            .map(|v| v.media.key.clone());
+            .map(|v| (v.media.key.clone(), v.media.gcm.clone()));
         let video = match (added, video_key, answer.as_deref()) {
-            (true, Some(k), Some(s)) => {
-                Some(sdp::video::video_answer_to_offer(s, k.as_ref(), policy))
-            }
+            (true, Some((k, g)), Some(s)) => Some(sdp::video::video_answer_to_offer_keys(
+                s,
+                k.as_ref(),
+                g.as_ref(),
+                policy,
+            )),
             (true, _, None) => Some(Err(sdp::Error::NoAudio)),
             _ => None,
         };
         let why = answer.as_deref().map(sdp::video::why_no_video);
         match answer
             .ok_or(sdp::Error::NoAudio)
-            .and_then(|s| sdp::answer_to_offer(&s, key.as_ref(), policy))
+            .and_then(|s| sdp::answer_to_offer_keys(&s, key.as_ref(), gcm.as_ref(), policy))
         {
             Ok(n) => {
                 Self::call_event(

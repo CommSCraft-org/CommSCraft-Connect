@@ -220,7 +220,7 @@ pub fn answer_rdp(
         (Some(k), Encryption::Required | Encryption::Optional { .. }) => {
             let mut mine = fresh_key;
             mine.tag = k.tag;
-            if mine.key == k.key {
+            if mine.same_key(&k) {
                 return Err(Error::Crypto("peer reused our key"));
             }
             (Some(mine), Some(k))
@@ -512,7 +512,7 @@ pub fn switch_answer(
         return Err(Error::Unencrypted);
     }
     if let (Some(mine), Some(theirs)) = (&local.key, &remote_key) {
-        if mine.key == theirs.key {
+        if mine.same_key(theirs) {
             return Err(Error::Crypto("peer reused our key"));
         }
     }
@@ -610,7 +610,7 @@ fn rdp_answer_in_role(
         return Err(Error::Unencrypted);
     }
     if let (Some(mine), Some(theirs)) = (our_key, &remote_key) {
-        if mine.key == theirs.key {
+        if mine.same_key(theirs) {
             return Err(Error::Crypto("peer reused our key"));
         }
     }

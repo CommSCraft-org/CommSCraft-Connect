@@ -11,6 +11,7 @@
 //! Security by design: input bounded (16 KiB, 512 lines, 16 media sections, 64 candidates per
 //! section); every value that later reaches a socket or a key is parsed into a typed value
 //! (IP address, port, 30-byte key ‖ salt, 1-byte MKI) or refused; only AES_CM_128_HMAC_SHA1_80
+//! and, at CommsCraft servers, AEAD_AES_256_GCM (RFC 7714 §14.1, 44-byte key ‖ salt, SR-96)
 //! with inline keys; an answer without usable keys to an encrypted offer is refused; plaintext
 //! media only with an explicit policy (`Encryption::Off`: provisioned `DoNotSupport` and the
 //! user's explicit yes, issue #212) – never as a silent fallback.
@@ -267,12 +268,51 @@ fn red_pt(m: &Media) -> Option<u8> {
 
 // ----- keys (a=crypto, SD-10) -------------------------------------------------------------------
 
-/// An SRTP master key and salt with the 1-byte MKI.
+/// The SDES crypto suites we take (RFC 4568 §6.2; RFC 7714 §14.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Suite {
+    /// `AES_CM_128_HMAC_SHA1_80` (SD-10): 128-bit key, 112-bit salt, optional 1-byte MKI – the
+    /// suite of every Skype for Business peer.
+    AesCm128HmacSha1_80,
+    /// `AEAD_AES_256_GCM` (RFC 7714 §14.1, Table 3): 256-bit key, 96-bit salt, no MKI (our
+    /// AES-GCM transform has none). Offered only at a CommsCraft server that announces it.
+    AeadAes256Gcm,
+}
+
+impl Suite {
+    pub fn name(self) -> &'static str {
+        match self {
+            Suite::AesCm128HmacSha1_80 => SUITE,
+            Suite::AeadAes256Gcm => GCM_SUITE,
+        }
+    }
+
+    /// Master key and salt lengths (RFC 3711 §8.2; RFC 7714 Table 3).
+    pub fn lengths(self) -> (usize, usize) {
+        match self {
+            Suite::AesCm128HmacSha1_80 => (16, 14),
+            Suite::AeadAes256Gcm => (32, 12),
+        }
+    }
+
+    fn of(name: &str) -> Option<Self> {
+        [Suite::AeadAes256Gcm, Suite::AesCm128HmacSha1_80]
+            .into_iter()
+            .find(|s| s.name() == name)
+    }
+}
+
+/// `AEAD_AES_256_GCM` (RFC 7714 §14.1).
+pub const GCM_SUITE: &str = "AEAD_AES_256_GCM";
+/// The longest master key ‖ salt (AEAD_AES_256_GCM: 32 + 12 octets).
+const MAX_MATERIAL: usize = 44;
+
+/// An SRTP master key and salt of one suite, with the 1-byte MKI of AES_CM keys.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Key {
     pub tag: u32,
-    pub key: [u8; 16],
-    pub salt: [u8; 14],
+    pub suite: Suite,
+    material: [u8; MAX_MATERIAL],
     pub mki: Option<u8>,
 }
 
@@ -281,6 +321,7 @@ impl std::fmt::Debug for Key {
         // Never print key material.
         f.debug_struct("Key")
             .field("tag", &self.tag)
+            .field("suite", &self.suite)
             .field("mki", &self.mki)
             .finish_non_exhaustive()
     }
@@ -289,39 +330,61 @@ impl std::fmt::Debug for Key {
 impl Drop for Key {
     fn drop(&mut self) {
         use zeroize::Zeroize;
-        self.key.zeroize();
-        self.salt.zeroize();
+        self.material.zeroize();
     }
 }
 
 impl Key {
-    /// A fresh key from 30 random bytes (MS-SRTP §5.1: random, send ≠ receive), MKI 1.
+    /// A fresh AES_CM key from 30 random bytes (MS-SRTP §5.1: random, send ≠ receive), MKI 1.
     pub fn new(tag: u32, random: [u8; 30]) -> Self {
-        let mut key = [0u8; 16];
-        let mut salt = [0u8; 14];
-        let (k, s) = random.split_at(16);
-        key.copy_from_slice(k);
-        salt.copy_from_slice(s);
+        let mut material = [0u8; MAX_MATERIAL];
+        material[..30].copy_from_slice(&random);
         Key {
             tag,
-            key,
-            salt,
+            suite: Suite::AesCm128HmacSha1_80,
+            material,
             mki: Some(1),
         }
     }
 
-    /// `a=crypto` value: `<tag> AES_CM_128_HMAC_SHA1_80 inline:<b64>|2^31|<mki>:1` (SD-10).
-    pub fn attribute(&self) -> String {
-        let mut raw = Vec::with_capacity(30);
-        raw.extend_from_slice(&self.key);
-        raw.extend_from_slice(&self.salt);
-        let b64 = base64::encode(&raw);
-        let mki = self.mki.map(|m| format!("|{m}:1")).unwrap_or_default();
-        format!("{} {SUITE} inline:{b64}|2^31{mki}", self.tag)
+    /// A fresh AEAD_AES_256_GCM key from 44 random bytes (32-octet key ‖ 12-octet salt,
+    /// RFC 7714 Table 3), no MKI.
+    pub fn new_gcm(tag: u32, random: [u8; 44]) -> Self {
+        Key {
+            tag,
+            suite: Suite::AeadAes256Gcm,
+            material: random,
+            mki: None,
+        }
     }
 
-    /// Parses an `a=crypto` value; anything but the single suite with an inline 30-byte key and an
-    /// optional 1-byte MKI is refused (SD-10, RFC 4568 §6.1).
+    /// The master key (16 or 32 octets).
+    pub fn master_key(&self) -> &[u8] {
+        let (k, _) = self.suite.lengths();
+        self.material.get(..k).unwrap_or_default()
+    }
+
+    /// The master salt (14 or 12 octets).
+    pub fn master_salt(&self) -> &[u8] {
+        let (k, s) = self.suite.lengths();
+        self.material.get(k..k + s).unwrap_or_default()
+    }
+
+    /// Both keys carry the same master key (MS-SRTP §5.1: send and receive keys differ).
+    pub fn same_key(&self, other: &Key) -> bool {
+        self.master_key() == other.master_key()
+    }
+
+    /// `a=crypto` value: `<tag> <suite> inline:<b64>|2^31[|<mki>:1]` (SD-10; RFC 7714 §14.1).
+    pub fn attribute(&self) -> String {
+        let (k, s) = self.suite.lengths();
+        let b64 = base64::encode(self.material.get(..k + s).unwrap_or_default());
+        let mki = self.mki.map(|m| format!("|{m}:1")).unwrap_or_default();
+        format!("{} {} inline:{b64}|2^31{mki}", self.tag, self.suite.name())
+    }
+
+    /// Parses an `a=crypto` value; anything but our suites with an inline key of the suite's
+    /// length is refused, and an MKI (1 byte) only with AES_CM (SD-10, RFC 4568 §6.1).
     pub fn parse(v: &str) -> Result<Self, Error> {
         let mut f = v.split(' ');
         let tag: u32 = f
@@ -329,9 +392,7 @@ impl Key {
             .and_then(|t| t.parse().ok())
             .filter(|t| *t < 1_000_000_000)
             .ok_or(Error::Crypto("tag"))?;
-        if f.next() != Some(SUITE) {
-            return Err(Error::Crypto("suite"));
-        }
+        let suite = f.next().and_then(Suite::of).ok_or(Error::Crypto("suite"))?;
         let params = f.next().ok_or(Error::Crypto("key-params"))?;
         if f.next().is_some() {
             return Err(Error::Crypto("session parameters"));
@@ -340,30 +401,32 @@ impl Key {
             .strip_prefix("inline:")
             .ok_or(Error::Crypto("key method"))?;
         let mut parts = info.split('|');
-        let raw =
-            base64::decode(parts.next().unwrap_or("")).map_err(|_| Error::Crypto("base64"))?;
-        if raw.len() != 30 {
+        let raw = zeroize::Zeroizing::new(
+            base64::decode(parts.next().unwrap_or("")).map_err(|_| Error::Crypto("base64"))?,
+        );
+        let (k, s) = suite.lengths();
+        if raw.len() != k + s {
             return Err(Error::Crypto("key length"));
         }
         let mut mki = None;
         for p in parts.take(2) {
             if let Some((value, len)) = p.split_once(':') {
-                if len != "1" {
+                if len != "1" || suite != Suite::AesCm128HmacSha1_80 {
                     return Err(Error::Crypto("MKI length"));
                 }
                 mki = Some(value.parse::<u8>().map_err(|_| Error::Crypto("MKI"))?);
             }
             // A lifetime is ignored when receiving (SD-10).
         }
-        let mut key = [0u8; 16];
-        let mut salt = [0u8; 14];
-        let (k, s) = raw.split_at(16);
-        key.copy_from_slice(k);
-        salt.copy_from_slice(s);
+        let mut material = [0u8; MAX_MATERIAL];
+        material
+            .get_mut(..k + s)
+            .ok_or(Error::Crypto("key length"))?
+            .copy_from_slice(&raw);
         Ok(Key {
             tag,
-            key,
-            salt,
+            suite,
+            material,
             mki,
         })
     }
@@ -668,6 +731,10 @@ pub struct Local {
     /// client-to-mixer audio level extension (RFC 6464 §4) with this ID (1–14, RFC 8285
     /// §4.2). An answer takes it only when the offer has all three.
     pub sfu: Option<u8>,
+    /// AEAD_AES_256_GCM (RFC 7714 §14.1): our second SDES key, offered before `key` and taken
+    /// by an answer when the offer has a GCM key too (only at a CommsCraft server that
+    /// announces `media.srtp_gcm`; never towards Skype for Business).
+    pub gcm: Option<Key>,
 }
 
 /// Our capability attribute for a selective forwarding unit (a CommsCraft server only; an SfB
@@ -828,6 +895,9 @@ fn audio_section(
             d.setup.as_str()
         ));
     }
+    if let Some(k) = &local.gcm {
+        s.push_str(&format!("a=crypto:{}\r\n", k.attribute()));
+    }
     if let Some(k) = &local.key {
         s.push_str(&format!("a=crypto:{}\r\n", k.attribute()));
         if local.ssrtp {
@@ -869,6 +939,7 @@ pub fn offer(local: &Local, policy: Encryption) -> String {
     let mut l = local.clone();
     if policy == Encryption::Off {
         l.key = None;
+        l.gcm = None;
         l.dtls = None;
     }
     // RFC 8842 §5.1: an offer says actpass.
@@ -982,11 +1053,41 @@ fn endpoints(s: &Session, m: &Media) -> Result<(Endpoint, Endpoint), Error> {
     Ok(((addr, m.port), (addr, rtcp_port)))
 }
 
+/// The AES_CM keys of a media section (the suite every peer has).
 fn keys_of(m: &Media) -> Vec<Key> {
+    all_keys_of(m)
+        .into_iter()
+        .filter(|k| k.suite == Suite::AesCm128HmacSha1_80)
+        .collect()
+}
+
+/// Every key of a media section in our suites (at most 8).
+fn all_keys_of(m: &Media) -> Vec<Key> {
     m.attrs("crypto")
         .filter_map(|v| Key::parse(v).ok())
         .take(8)
         .collect()
+}
+
+/// The key an answerer takes from an offer: AEAD_AES_256_GCM when it has one of its own
+/// (`gcm`), else the first AES_CM key.
+pub(crate) fn offered_key(m: &Media, gcm: bool) -> Option<Key> {
+    let all = all_keys_of(m);
+    let pick = |suite| all.iter().find(|k| k.suite == suite).cloned();
+    gcm.then(|| pick(Suite::AeadAes256Gcm))
+        .flatten()
+        .or_else(|| pick(Suite::AesCm128HmacSha1_80))
+}
+
+/// Our key for the answerer's side: `gcm` for a GCM key of the offer, else the fresh AES_CM
+/// key; its tag is the offer line's.
+pub(crate) fn our_answer_key(offered: &Key, fresh: Key, gcm: Option<&Key>) -> Key {
+    let mut mine = match (offered.suite, gcm) {
+        (Suite::AeadAes256Gcm, Some(g)) => g.clone(),
+        _ => fresh,
+    };
+    mine.tag = offered.tag;
+    mine
 }
 
 /// SRTP media: RTP/SAVP, or TCP/RTP/SAVP once ICE selected a TCP pair – [MS-SDPEXT] §3.1.5.9
@@ -1002,6 +1103,17 @@ pub fn answer_to_offer(
     our_key: Option<&Key>,
     policy: Encryption,
 ) -> Result<Negotiated, Error> {
+    answer_to_offer_keys(answer, our_key, None, policy)
+}
+
+/// As [`answer_to_offer`], with our offered GCM key beside the AES_CM one (`Local::gcm`): the
+/// answer may take either, identified by its tag (RFC 4568 §6.1).
+pub fn answer_to_offer_keys(
+    answer: &[u8],
+    our_key: Option<&Key>,
+    our_gcm: Option<&Key>,
+    policy: Encryption,
+) -> Result<Negotiated, Error> {
     let s = parse(answer)?;
     let m = audio(&s)?;
     let secure = is_savp(&m.proto);
@@ -1009,8 +1121,20 @@ pub fn answer_to_offer(
     // SR-85: an answer with a fingerprint and without a key of ours takes DTLS-SRTP; the media
     // layer refuses it unless we offered DTLS (fail closed).
     let dtls = dtls_of(&s, m).filter(|_| secure);
-    let ours_answered = our_key.is_some_and(|o| keys_of(m).iter().any(|k| k.tag == o.tag));
-    let remote_key = if dtls.is_some() && !ours_answered {
+    let answered_gcm = our_gcm.and_then(|o| {
+        all_keys_of(m)
+            .into_iter()
+            .find(|k| k.tag == o.tag && k.suite == o.suite)
+            .map(|k| (o, k))
+    });
+    let ours_answered = answered_gcm.is_some()
+        || our_key.is_some_and(|o| keys_of(m).iter().any(|k| k.tag == o.tag));
+    let remote_key = if let (true, Some((ours, k))) = (secure, answered_gcm) {
+        if k.same_key(ours) {
+            return Err(Error::Crypto("peer reused our key"));
+        }
+        Some(k)
+    } else if dtls.is_some() && !ours_answered {
         if dtls.is_some_and(|d| d.setup == Setup::ActPass) {
             return Err(Error::Crypto("an answer may not say actpass"));
         }
@@ -1030,7 +1154,7 @@ pub fn answer_to_offer(
                 k
             }
         };
-        if k.key == ours.key {
+        if k.same_key(ours) {
             // Send and receive keys must differ (MS-SRTP §5.1).
             return Err(Error::Crypto("peer reused our key"));
         }
@@ -1097,7 +1221,7 @@ fn answer_audio(
     let required = is_savp(&m.proto);
     // A re-INVITE over a TCP pair carries TCP/RTP/SAVP (§3.1.5.9); the answer keeps it.
     let tcp = m.proto.to_ascii_uppercase().starts_with("TCP/");
-    let offered = keys_of(m).into_iter().next();
+    let offered = offered_key(m, local.gcm.is_some());
     // SR-85: an offer with a fingerprint and our own DTLS: answer with DTLS and no key; the
     // offerer's actpass makes us active (RFC 8842 §5.1).
     let their_dtls = dtls_of(&s, m).filter(|_| policy != Encryption::Off);
@@ -1110,9 +1234,8 @@ fn answer_audio(
     }
     let (proto, ours, remote_key) = match (offered, policy) {
         (Some(k), Encryption::Required | Encryption::Optional { .. }) => {
-            let mut mine = fresh_key;
-            mine.tag = k.tag;
-            if mine.key == k.key {
+            let mine = our_answer_key(&k, fresh_key, local.gcm.as_ref());
+            if mine.same_key(&k) {
                 return Err(Error::Crypto("key collision"));
             }
             (
@@ -1147,6 +1270,8 @@ fn answer_audio(
     let (rtp, rtcp) = endpoints(&s, m)?;
     let mut l = local.clone();
     l.key = ours;
+    // One key in an answer: the accepted suite's (RFC 4568 §7.1.2).
+    l.gcm = None;
     l.dtls = None;
     // An answer names one encryption (§3.1.5.2.1): no cryptoscale offer of our own here.
     l.ssrtp = false;
@@ -1203,6 +1328,7 @@ fn answer_audio_dtls(
     let (rtp, rtcp) = endpoints(s, m)?;
     let mut l = local.clone();
     l.key = None;
+    l.gcm = None;
     l.ssrtp = false;
     l.dtls = Some(mine);
     let remote_direction = Direction::of(m);

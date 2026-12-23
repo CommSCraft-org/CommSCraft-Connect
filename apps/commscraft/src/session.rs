@@ -1449,7 +1449,10 @@ pub fn appointment_of(e: &commscraft_ews::calendar::CalendarEvent) -> Appointmen
 
 /// One line of the trace (`COMMSCRAFT_VERBOSE`).
 /// The running call's figures for the interface (MCE-03).
-fn quality_of(l: &commscraft_client::quality::Live) -> commscraft_ui::model::CallQuality {
+fn quality_of(
+    l: &commscraft_client::quality::Live,
+    meeting: bool,
+) -> commscraft_ui::model::CallQuality {
     use commscraft_client::quality::{Hint as H, Level as L};
     use commscraft_ui::model::{QualityHint as QH, QualityLevel as QL};
     commscraft_ui::model::CallQuality {
@@ -1466,6 +1469,12 @@ fn quality_of(l: &commscraft_client::quality::Live) -> commscraft_ui::model::Cal
         relayed: l.relayed,
         tcp: l.tcp,
         encrypted: l.encrypted,
+        cipher: l.cipher.map(str::to_string),
+        keying: match (meeting, l.dtls_srtp) {
+            (true, _) => commscraft_ui::model::Keying::ThroughServer,
+            (false, true) => commscraft_ui::model::Keying::BetweenDevices,
+            (false, false) => commscraft_ui::model::Keying::Signalled,
+        },
         level: match l.level {
             L::Good => QL::Good,
             L::Fair => QL::Fair,
@@ -1690,6 +1699,11 @@ fn run(
     if targets.is_empty() {
         return Err(fail("no SIP access point found for the domain".into()));
     }
+    // SR-96: AES-256-GCM over SDES only where the CommsCraft server announces it.
+    commscraft_client::calls::SRTP_GCM.store(
+        commscraft.as_ref().is_some_and(|c| c.srtp_gcm),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     // SR-85: DTLS-SRTP only where the CommsCraft server announces it.
     commscraft_client::calls::DTLS_SRTP.store(
         commscraft.as_ref().is_some_and(|c| c.dtls_srtp),
@@ -5182,9 +5196,10 @@ impl Session {
                     .find(|(_, m)| **m == id)
                     .map(|(c, _)| *c)
                 {
+                    let meeting = self.conf_call.values().any(|c| *c == call);
                     out.event(AppEvent::CallQuality {
                         id: call,
-                        quality: quality_of(&l),
+                        quality: quality_of(&l, meeting),
                     });
                 }
                 Vec::new()

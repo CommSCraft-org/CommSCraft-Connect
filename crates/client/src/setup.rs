@@ -312,6 +312,8 @@ pub struct CommsCraftServer {
     pub dtls_srtp: bool,
     /// The server's relay speaks TURN after RFC 8656 (SR-86).
     pub turn_rfc8656: bool,
+    /// The server announces AEAD_AES_256_GCM over SDES (SR-96).
+    pub srtp_gcm: bool,
     /// The server's conferences forward each participant's audio (a forwarding unit).
     pub sfu: bool,
 }
@@ -371,6 +373,10 @@ pub fn discover_websocket(
             if dtls_srtp {
                 log("well-known: calls between clients keyed with DTLS-SRTP");
             }
+            let srtp_gcm = d::wellknown::parse_srtp_gcm(&resp.body);
+            if srtp_gcm {
+                log("well-known: SRTP with AES-256-GCM, keyed over post-quantum TLS");
+            }
             let turn_rfc8656 = d::wellknown::parse_turn_rfc8656(&resp.body);
             if turn_rfc8656 {
                 log("well-known: media relay with TURN after RFC 8656");
@@ -383,6 +389,7 @@ pub fn discover_websocket(
                 target: t,
                 idp,
                 dtls_srtp,
+                srtp_gcm,
                 turn_rfc8656,
                 sfu,
             })

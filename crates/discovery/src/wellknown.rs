@@ -147,6 +147,13 @@ pub fn parse_dtls_srtp(body: &[u8]) -> bool {
     media_flag(body, "dtls_srtp")
 }
 
+/// Reads `media.srtp_gcm` (SR-96): the server's clients and its conferencing unit key SRTP
+/// with AEAD_AES_256_GCM over SDES (RFC 7714 §14.1), the key carried by the SIP signalling over
+/// TLS with a hybrid post-quantum key exchange. Anything but `true`: no.
+pub fn parse_srtp_gcm(body: &[u8]) -> bool {
+    media_flag(body, "srtp_gcm")
+}
+
 /// Reads `media.turn_rfc8656` (SR-86): the media relay the Media Relay Authentication Service
 /// names also speaks TURN after RFC 8656, with the same address and credentials. Anything but
 /// `true` (or an unusable document): no – MS-TURN as before.
@@ -315,6 +322,23 @@ mod tests {
         assert_eq!(a(r#"{"issuer":"https://i.test","dpop":true}"#), None);
         assert_eq!(parse_auth(br#"{"version":1}"#), None);
         assert_eq!(parse_auth(&vec![b' '; MAX_BODY + 1]), None);
+    }
+
+    /// SR-96: AES-256-GCM over SDES only when the server says exactly `true`.
+    #[test]
+    fn srtp_gcm_only_when_announced() {
+        assert!(parse_srtp_gcm(
+            br#"{"version":1,"media":{"srtp_gcm":true,"dtls_srtp":true}}"#
+        ));
+        for no in [
+            &br#"{"media":{"srtp_gcm":false}}"#[..],
+            br#"{"media":{"srtp_gcm":"true"}}"#,
+            br#"{"srtp_gcm":true}"#,
+            br#"{"media":{"dtls_srtp":true}}"#,
+            b"not json",
+        ] {
+            assert!(!parse_srtp_gcm(no));
+        }
     }
 
     /// SR-85: DTLS-SRTP only when the server says exactly `true`.

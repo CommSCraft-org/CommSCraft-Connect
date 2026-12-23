@@ -2374,6 +2374,25 @@ fn quality_badge(
                 ),
                 (t.quality_path, path),
                 (
+                    t.quality_protection,
+                    match (q.encrypted, q.cipher.as_deref(), q.keying) {
+                        (false, ..) => t.quality_unencrypted.to_string(),
+                        (true, c, k) => {
+                            let how = match k {
+                                crate::model::Keying::ThroughServer => Some(t.keying_server),
+                                crate::model::Keying::Signalled => Some(t.keying_signalled),
+                                crate::model::Keying::BetweenDevices => Some(t.keying_devices),
+                                crate::model::Keying::Unknown => None,
+                            };
+                            [c, how]
+                                .into_iter()
+                                .flatten()
+                                .collect::<Vec<_>>()
+                                .join(" · ")
+                        }
+                    },
+                ),
+                (
                     t.quality_packets,
                     format!("{} / {} / {}", q.received, q.concealed, q.recovered),
                 ),

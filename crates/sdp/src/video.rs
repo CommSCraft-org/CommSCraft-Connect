@@ -282,6 +282,9 @@ fn codec_section(
             d.setup.as_str()
         ));
     }
+    if let Some(k) = &l.gcm {
+        s.push_str(&format!("a=crypto:{}\r\n", k.attribute()));
+    }
     if let Some(k) = &l.key {
         s.push_str(&format!("a=crypto:{}\r\n", k.attribute()));
     }
@@ -323,6 +326,7 @@ pub fn offer_with_video(
     let mut v = video.clone();
     if policy == Encryption::Off {
         v.media.key = None;
+        v.media.gcm = None;
     }
     offer_dtls(&mut v);
     // Our codecs first (AV1, VP9 as far as we take them), H.264 UC for SfB, then its FEC.
@@ -473,6 +477,17 @@ pub fn video_answer_to_offer(
     our_key: Option<&Key>,
     policy: Encryption,
 ) -> Result<Option<NegotiatedVideo>, Error> {
+    video_answer_to_offer_keys(answer, our_key, None, policy)
+}
+
+/// As [`video_answer_to_offer`], with our offered GCM key beside the AES_CM one
+/// (`Local::gcm`, RFC 7714 §14.1).
+pub fn video_answer_to_offer_keys(
+    answer: &[u8],
+    our_key: Option<&Key>,
+    our_gcm: Option<&Key>,
+    policy: Encryption,
+) -> Result<Option<NegotiatedVideo>, Error> {
     let s = parse(answer)?;
     let Some(m) = video_line(&s) else {
         return Ok(None);
@@ -488,20 +503,32 @@ pub fn video_answer_to_offer(
     // SR-85: a fingerprint and no key of ours in the answer takes DTLS-SRTP; the media layer
     // refuses it unless we offered DTLS (fail closed).
     let dtls = dtls_of(&s, m).filter(|_| secure);
-    let ours_answered = our_key.is_some_and(|o| keys_of(m).iter().any(|k| k.tag == o.tag));
+    let answered_gcm = our_gcm.and_then(|o| {
+        all_keys_of(m)
+            .into_iter()
+            .find(|k| k.tag == o.tag && k.suite == o.suite)
+            .map(|k| (o, k))
+    });
+    let ours_answered = answered_gcm.is_some()
+        || our_key.is_some_and(|o| keys_of(m).iter().any(|k| k.tag == o.tag));
     let dtls = dtls.filter(|_| !ours_answered);
     if dtls.is_some_and(|d| d.setup == Setup::ActPass) {
         return Err(Error::Crypto("an answer may not say actpass"));
     }
     let remote_key = if dtls.is_some() {
         None
+    } else if let (true, Some((ours, k))) = (secure, answered_gcm) {
+        if k.same_key(ours) {
+            return Err(Error::Crypto("peer reused our key"));
+        }
+        Some(k)
     } else if secure {
         let ours = our_key.ok_or(Error::Crypto("SAVP answer without our offer of a key"))?;
         let k = keys_of(m)
             .into_iter()
             .find(|k| k.tag == ours.tag)
             .ok_or(Error::Crypto("no key with our tag"))?;
-        if k.key == ours.key {
+        if k.same_key(ours) {
             return Err(Error::Crypto("peer reused our key"));
         }
         Some(k)
@@ -622,7 +649,7 @@ pub(crate) fn answer_labelled_video_line(
     let (codec, pt) = choose(m, &ours.codecs)?;
     let range = ssrc_range_of(m)?;
     let required = m.proto.eq_ignore_ascii_case("RTP/SAVP");
-    let offered = keys_of(m).into_iter().next();
+    let offered = offered_key(m, ours.media.gcm.is_some());
     // SR-85: an offer with a fingerprint and our own DTLS is answered with DTLS and no key; the
     // offerer's actpass makes us active (RFC 8842 §5.1).
     let their_dtls = dtls_of(s, m).filter(|_| policy != Encryption::Off && offered.is_some());
@@ -642,9 +669,8 @@ pub(crate) fn answer_labelled_video_line(
     let (proto, my_key, remote_key) = match (offered, policy) {
         _ if my_dtls.is_some() => ("RTP/SAVP", None, None),
         (Some(k), Encryption::Required | Encryption::Optional { .. }) => {
-            let mut mine = fresh;
-            mine.tag = k.tag;
-            if mine.key == k.key {
+            let mine = our_answer_key(&k, fresh, ours.media.gcm.as_ref());
+            if mine.same_key(&k) {
                 return None;
             }
             ("RTP/SAVP", Some(mine), Some(k))
@@ -676,6 +702,8 @@ pub(crate) fn answer_labelled_video_line(
         .sfu
         .filter(|_| video_sfu(m) && proto == "RTP/SAVP" && label == MAIN_VIDEO_LABEL);
     v.media.key = my_key;
+    // One key in an answer: the accepted suite's (RFC 4568 §7.1.2).
+    v.media.gcm = None;
     v.media.dtls = my_dtls.map(|(_, mine)| mine);
     v.media.ssrtp = false;
     v.media.direction = match remote_direction {
