@@ -3,7 +3,7 @@
 //! shows its members at once while the current list is asked for (the owner observed that the
 //! Windows client shows them at once as well – an observation, not documented behaviour).
 //!
-//! Stored under the cache directory (`$XDG_CACHE_HOME/CommSCraft/distribution-lists/<account>/`,
+//! Stored under the cache directory (`$XDG_CACHE_HOME/CommSCraft-Connect/distribution-lists/<account>/`,
 //! directories 0700, files 0600, never through a symbolic link); bounded in size and count.
 
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ pub const MAX_ANSWER: u64 = 4 * 1024 * 1024;
 /// Most groups kept per account (design); the oldest go first.
 pub const MAX_GROUPS: usize = 200;
 
-/// The cache directory of CommSCraft (`$XDG_CACHE_HOME/CommSCraft`).
+/// The cache directory of CommSCraft (`$XDG_CACHE_HOME/CommSCraft-Connect`).
 fn root() -> Option<PathBuf> {
     crate::xdg::dir(crate::xdg::Kind::Cache)
 }

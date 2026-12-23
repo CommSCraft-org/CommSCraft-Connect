@@ -25,7 +25,7 @@ pub fn store(account: &str, password: &str) -> Result<(), String> {
         let k = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
         k.unlock().await.map_err(|e| e.to_string())?;
         k.create_item(
-            &format!("CommSCraft: {account}"),
+            &format!("CommSCraft Connect: {account}"),
             &attributes(account),
             oo7::Secret::text(password),
             true,
@@ -84,7 +84,7 @@ pub fn store_oidc(account: &str, secret: &str) -> Result<(), String> {
         let k = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
         k.unlock().await.map_err(|e| e.to_string())?;
         k.create_item(
-            &format!("CommSCraft sign-in: {account}"),
+            &format!("CommSCraft Connect sign-in: {account}"),
             &oidc_attributes(account),
             oo7::Secret::text(secret),
             true,

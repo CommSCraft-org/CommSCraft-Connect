@@ -1,5 +1,5 @@
 [package]
-name = "commscraft-cli"
+name = "commscraft-connect-cli"
 description = "Command-line tool for the owner's interop runs: sign in, provisioning summary, sign out"
 version.workspace = true
 edition.workspace = true

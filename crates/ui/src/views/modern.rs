@@ -73,7 +73,7 @@ fn topbar(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
 fn brand(app: &CommsUi, ui: &mut Ui, pal: &Palette) {
     match &app.logo {
         Some(tex) => {
-            ui.add(egui::Image::new((tex.id(), Vec2::splat(38.0))).alt_text("CommSCraft"));
+            ui.add(egui::Image::new((tex.id(), Vec2::splat(38.0))).alt_text("CommSCraft Connect"));
         }
         None => {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::hover());
@@ -84,7 +84,7 @@ fn brand(app: &CommsUi, ui: &mut Ui, pal: &Palette) {
     ui.vertical(|ui| {
         ui.add_space(2.0);
         ui.label(
-            RichText::new("CommSCraft")
+            RichText::new("CommSCraft Connect")
                 .size(20.0)
                 .family(theme::bold())
                 .color(pal.ink),

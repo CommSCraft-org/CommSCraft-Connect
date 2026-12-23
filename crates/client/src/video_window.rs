@@ -1393,7 +1393,7 @@ mod tests {
     }
 
     /// Writes a short H.264 stream in the pipe format to `COMMSCRAFT_UNITS_OUT` (manual check of
-    /// the helper with a real window: `commscraft video-window 1 < file`).
+    /// the helper with a real window: `commscraft-connect video-window 1 < file`).
     #[test]
     #[ignore]
     fn write_units_for_a_manual_check() {

@@ -41,7 +41,7 @@ fn abs_file(
 
 /// Where the newest full address book file of a service is kept: the user's cache directory,
 /// one directory per signed-in account and one file per service URL
-/// (`$XDG_CACHE_HOME/CommSCraft/abs/ACCOUNT/HOST_PATH.lsabs`, directories 0700, names encoded
+/// (`$XDG_CACHE_HOME/CommSCraft-Connect/abs/ACCOUNT/HOST_PATH.lsabs`, directories 0700, names encoded
 /// one-to-one by [`cache_name`]). Issues #124, #129: two accounts of the same Unix user never
 /// share a cached directory. Files of the earlier layouts (one per host for every account; a
 /// lossy account name) are removed.

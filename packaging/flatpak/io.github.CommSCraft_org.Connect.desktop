@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=CommSCraft
+Name=CommSCraft Connect
 GenericName=Unified communications client
 Comment=Open-source client for on-premises Skype for Business Server
-Exec=commscraft
-Icon=io.github.NelvinBHV.CommSCraft
+Exec=commscraft-connect
+Icon=io.github.CommSCraft_org.Connect
 Terminal=false
 Categories=Network;InstantMessaging;Chat;VideoConference;
 Keywords=chat;presence;call;meeting;sip;
-StartupWMClass=commscraft
+StartupWMClass=commscraft-connect

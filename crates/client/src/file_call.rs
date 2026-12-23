@@ -90,7 +90,7 @@ fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
-/// `$XDG_DOWNLOAD_DIR/CommSCraft` (from `user-dirs.dirs`) or `~/Downloads/CommSCraft`;
+/// `$XDG_DOWNLOAD_DIR/CommSCraft-Connect` (from `user-dirs.dirs`) or `~/Downloads/CommSCraft-Connect`;
 /// `COMMSCRAFT_DOWNLOAD_DIR` for lab tests.
 pub fn download_folder() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("COMMSCRAFT_DOWNLOAD_DIR") {
@@ -113,7 +113,7 @@ pub fn download_folder() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home.join("Downloads"));
-    Some(dir.join("CommSCraft"))
+    Some(crate::xdg::subfolder(&dir))
 }
 
 /// The offered name as a plain file name: the last path element, without control characters,

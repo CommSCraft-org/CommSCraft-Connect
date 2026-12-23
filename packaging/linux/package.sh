@@ -33,28 +33,31 @@ deb)
     # Debian versions: 0.91.1~beta sorts before 0.91.1.
     debver="$core${pre:+~$pre}-1"
     mkdir -p "$work/debian" "$stage/DEBIAN"
-    printf 'Source: commscraft\n\nPackage: commscraft\nArchitecture: any\n' > "$work/debian/control"
-    (cd "$work" && dpkg-shlibdeps -O "stage/usr/bin/commscraft" "stage/usr/bin/commscraft-cli") \
+    printf 'Source: commscraft-connect\n\nPackage: commscraft-connect\nArchitecture: any\n' > "$work/debian/control"
+    (cd "$work" && dpkg-shlibdeps -O "stage/usr/bin/commscraft-connect" "stage/usr/bin/commscraft-connect-cli") \
         | sed -n 's/^shlibs:Depends=//p' > "$work/deps"
     deps="$(cat "$work/deps"), libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libegl1"
     size=$(du -sk "$stage/usr" | cut -f1)
     cat > "$stage/DEBIAN/control" <<EOF
-Package: commscraft
+Package: commscraft-connect
 Version: $debver
 Architecture: $(dpkg --print-architecture)
-Maintainer: CommSCraft maintainers <noreply@github.com>
+Maintainer: CommSCraft Connect maintainers <noreply@github.com>
 Installed-Size: $size
 Depends: $deps
+Replaces: commscraft
+Breaks: commscraft
+Provides: commscraft
 Recommends: hunspell-de-de | hunspell-de-de-frami, hunspell-en-us, xdg-desktop-portal, pipewire
 Section: net
 Priority: optional
-Homepage: https://github.com/NelvinBHV/CommSCraft
+Homepage: https://github.com/CommSCraft-org/CommSCraft-Connect
 Description: $summary
  Chat, presence, audio and video calls, meetings and screen sharing with an
  on-premises Skype for Business Server, from Microsoft's open specifications.
- Includes commscraft-cli, the command-line client.
+ Includes commscraft-connect-cli, the command-line client.
 EOF
-    install -Dm644 "$root/LICENSE-MIT" "$stage/usr/share/doc/commscraft/copyright"
+    install -Dm644 "$root/LICENSE-MIT" "$stage/usr/share/doc/commscraft-connect/copyright"
     dpkg-deb --root-owner-group --build "$stage" "$out/commscraft-$version-$distro-$arch.deb"
     ;;
 rpm)
@@ -68,14 +71,14 @@ rpm)
     mkdir -p "$work/rpm/SPECS"
     sed -e "s|@VERSION@|$core|" -e "s|@RELEASE@|$rel|" -e "s|@SUMMARY@|$summary|" \
         -e "s|@DICTS@|$dicts|" -e "s|@STAGE@|$stage|" \
-        "$root/packaging/linux/commscraft.spec.in" > "$work/rpm/SPECS/commscraft.spec"
-    rpmbuild --define "_topdir $work/rpm" -bb "$work/rpm/SPECS/commscraft.spec"
+        "$root/packaging/linux/commscraft-connect.spec.in" > "$work/rpm/SPECS/commscraft-connect.spec"
+    rpmbuild --define "_topdir $work/rpm" -bb "$work/rpm/SPECS/commscraft-connect.spec"
     find "$work/rpm/RPMS" -name '*.rpm' -exec cp {} "$out/commscraft-$version-$distro-$arch.rpm" \;
     ;;
 arch)
     # Arch: 0.91.1beta sorts before 0.91.1 (vercmp); makepkg runs as an ordinary user.
     pkgver="$core$pre"
-    deps=$(for b in commscraft commscraft-cli; do
+    deps=$(for b in commscraft-connect commscraft-connect-cli; do
         for lib in $(objdump -p "$stage/usr/bin/$b" | awk '/NEEDED/ {print $2}'); do
             p=$(ldconfig -p | awk -v l="$lib" '$1 == l {print $NF; exit}')
             [ -n "$p" ] && pacman -Qqo "$p"

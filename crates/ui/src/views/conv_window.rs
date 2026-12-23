@@ -145,7 +145,7 @@ pub fn show_all(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
             .with_title(format!("{title} – CommSCraft"))
             .with_inner_size(size)
             .with_min_inner_size([320.0, 220.0])
-            .with_app_id("commscraft");
+            .with_app_id("commscraft-connect");
         let builder = if app.prefs.always_on_top {
             builder.with_window_level(egui::WindowLevel::AlwaysOnTop)
         } else {
@@ -238,7 +238,7 @@ fn tabbed_window(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette, convs: &
         .with_title(format!("{title} – CommSCraft"))
         .with_inner_size(size)
         .with_min_inner_size([320.0, 220.0])
-        .with_app_id("commscraft");
+        .with_app_id("commscraft-connect");
     let builder = if app.prefs.always_on_top {
         builder.with_window_level(egui::WindowLevel::AlwaysOnTop)
     } else {
@@ -2922,7 +2922,7 @@ fn control_requests(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
             .with_title(t.control_request_title.to_string())
             .with_inner_size([380.0, 150.0])
             .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_app_id("commscraft");
+            .with_app_id("commscraft-connect");
         let title = t.control_request_title.to_string();
         let mut answer = None;
         let closed = window(
@@ -3391,7 +3391,7 @@ fn notifications(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
             60.0 + 90.0 * (calls.len() + invitations.len() + messages.len()).min(4) as f32,
         ])
         .with_window_level(egui::WindowLevel::AlwaysOnTop)
-        .with_app_id("commscraft");
+        .with_app_id("commscraft-connect");
     let title = t.notifications.to_string();
     window(
         ctx,
@@ -3475,7 +3475,7 @@ fn about(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
         )
         .show(ui, |ui| {
             ui.label(
-                RichText::new("CommSCraft")
+                RichText::new("CommSCraft Connect")
                     .size(theme::text::HEADING)
                     .family(theme::bold())
                     .color(pal.ink),

@@ -24,7 +24,10 @@ use commscraft_register::{AuthPolicy, Mechanisms};
 use std::path::Path;
 
 /// The policy file.
-pub const SYSTEM_FILE: &str = "/etc/xdg/CommSCraft/auth-policy.conf";
+pub const SYSTEM_FILE: &str = "/etc/xdg/CommSCraft-Connect/auth-policy.conf";
+/// The policy file of versions before the name CommSCraft Connect: read when [`SYSTEM_FILE`]
+/// does not exist, so a policy is never lost with the new name (SR-90).
+pub const LEGACY_SYSTEM_FILE: &str = "/etc/xdg/CommSCraft/auth-policy.conf";
 /// The largest policy read, and the most lines (design: a few lines per domain).
 const MAX_FILE: u64 = 64 * 1024;
 const MAX_LINES: usize = 1000;
@@ -221,9 +224,22 @@ pub fn load_from(path: &Path, owner: u32) -> Result<Option<Rules>, String> {
 
 /// The administrator's policy for `aor` ([`SYSTEM_FILE`]); without the file every mechanism.
 pub fn for_account(aor: &str) -> Result<AuthPolicy, String> {
-    Ok(load_from(Path::new(SYSTEM_FILE), 0)?
-        .map(|r| r.for_account(aor))
-        .unwrap_or_default())
+    Ok(
+        first_policy(&[Path::new(SYSTEM_FILE), Path::new(LEGACY_SYSTEM_FILE)], 0)?
+            .map(|r| r.for_account(aor))
+            .unwrap_or_default(),
+    )
+}
+
+/// The first of `files` that exists, read under the rules of [`load_from`]; a file that exists
+/// but is refused stops here (fail closed), it never falls through to an older one.
+fn first_policy(files: &[&Path], owner: u32) -> Result<Option<Rules>, String> {
+    for f in files {
+        if let Some(p) = load_from(f, owner)? {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -290,6 +306,47 @@ web   *@Contoso.test       kerberos   # comment
             assert!(parse(bad).is_err(), "{bad}");
         }
         assert!(parse(&"# x\n".repeat(MAX_LINES + 1)).is_err());
+    }
+
+    /// SR-90 with the new name: the policy under `CommSCraft-Connect` comes first; without it
+    /// the one of earlier versions under `CommSCraft` applies; a new file that is refused stops
+    /// there and never falls back to the old one.
+    #[test]
+    fn the_new_policy_comes_first_and_the_old_one_still_applies() {
+        use std::os::unix::fs::PermissionsExt;
+        let me = rustix::process::geteuid().as_raw();
+        let base = std::env::temp_dir().join(format!("cc-auth-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (new_dir, old_dir) = (base.join("CommSCraft-Connect"), base.join("CommSCraft"));
+        for d in [&new_dir, &old_dir] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (new, old) = (
+            new_dir.join("auth-policy.conf"),
+            old_dir.join("auth-policy.conf"),
+        );
+        let files = [new.as_path(), old.as_path()];
+        assert_eq!(first_policy(&files, me), Ok(None), "no policy at all");
+        std::fs::write(&old, POLICY).unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let rules = first_policy(&files, me).unwrap().unwrap();
+        assert_eq!(
+            rules.for_account("sip:bob@contoso.test").sip,
+            Mechanisms::KERBEROS_ONLY,
+            "the old file applies"
+        );
+        std::fs::write(&new, "sip *@other.test kerberos\n").unwrap();
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let rules = first_policy(&files, me).unwrap().unwrap();
+        assert_eq!(
+            rules.for_account("sip:bob@contoso.test"),
+            AuthPolicy::default(),
+            "the new file wins"
+        );
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(first_policy(&files, me).is_err(), "refused, no fallback");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// SR-90: the file must belong to the owner and be writable by nobody else, as must its

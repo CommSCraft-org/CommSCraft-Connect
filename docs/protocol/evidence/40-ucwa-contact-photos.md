@@ -44,7 +44,7 @@ distributionGroup, expandDistributionGroup.
   and the token service offers it, with the password grant as the mobile clients sign in (UW-12;
   a reverse proxy outside the company network often does not pass NTLM through). A token the
   server refuses (401) opens the session again with a new token. Photos shown are kept per
-  account (`$XDG_CACHE_HOME/CommSCraft/photos/<account>/shown/`, 0600) and shown at once on the
+  account (`$XDG_CACHE_HOME/CommSCraft-Connect/photos/<account>/shown/`, 0600) and shown at once on the
   next start, asked for again after a day; a photo that could not be fetched is asked for again
   later (2 minutes, doubled, at most an hour, eight times) instead of never in that session.
   Password grant, application and photos; the external path needs the owner's confirmation.

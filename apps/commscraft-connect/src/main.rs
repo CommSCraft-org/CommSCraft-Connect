@@ -1,7 +1,7 @@
 //! CommSCraft desktop client: the egui window around `commscraft-ui`.
 //!
 //! Without arguments it shows the sign-in and then works through the session engine (a worker
-//! thread, `session.rs`). `commscraft --demo` shows the interface with made-up data and never
+//! thread, `session.rs`). `commscraft-connect --demo` shows the interface with made-up data and never
 //! //! opens a network connection. `--screenshot FILE` saves the first settled frame as PNG and
 //! quits (used for the documentation screenshots). `--commands FILE` follows a file of test
 //! commands (`script.rs`) that trigger the same actions as the interface.
@@ -36,7 +36,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const ICON: &[u8] = include_bytes!("../../../assets/branding/CommSCraft-icon-128.png");
 
 const USAGE: &str =
-    "usage: commscraft [--demo] [--lang de|en] [--view chats|contacts|calls|meetings|rooms|settings]
+    "usage: commscraft-connect [--demo] [--lang de|en] [--view chats|contacts|calls|meetings|rooms|settings]
                   [--layout windows|modern]
                   [--size WIDTHxHEIGHT] [--screenshot FILE.png] [--screenshot-after SECONDS]
                   [--ca-file PEM] [--commands FILE] [--embed-windows]
@@ -1683,7 +1683,9 @@ fn main() {
     }
     // Wayland only (owner decision of 2026-12-03): X11 is not supported.
     if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|d| d.is_empty()) {
-        eprintln!("commscraft: CommSCraft needs a Wayland session (WAYLAND_DISPLAY is not set)");
+        eprintln!(
+            "commscraft-connect: CommSCraft needs a Wayland session (WAYLAND_DISPLAY is not set)"
+        );
         std::process::exit(1);
     }
     // Received video is shown in the conversation window, as in the Windows client (the decoder
@@ -1709,7 +1711,7 @@ fn main() {
         Some(p) => match std::fs::read(p) {
             Ok(b) => Some(b),
             Err(e) => {
-                eprintln!("commscraft: {}: {e}", p.display());
+                eprintln!("commscraft-connect: {}: {e}", p.display());
                 std::process::exit(2);
             }
         },
@@ -1719,7 +1721,7 @@ fn main() {
     let fonts = match fonts::system_fonts() {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("commscraft: {e}");
+            eprintln!("commscraft-connect: {e}");
             std::process::exit(1);
         }
     };
@@ -1742,8 +1744,8 @@ fn main() {
     };
     let size = saved.as_ref().and_then(|p| p.window_size).unwrap_or(first);
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("CommSCraft")
-        .with_app_id("commscraft")
+        .with_title("CommSCraft Connect")
+        .with_app_id("commscraft-connect")
         .with_inner_size(size)
         .with_min_inner_size([340.0, 480.0]);
     if saved.as_ref().is_some_and(|p| p.window_maximized) {
@@ -1910,7 +1912,7 @@ fn main() {
             opts.viewport = opts.viewport.with_maximized(prefs.1);
         }
         let result = eframe::run_native(
-            "CommSCraft",
+            "CommSCraft Connect",
             opts,
             Box::new(move |cc| {
                 ctx_for(cc);
@@ -1925,7 +1927,7 @@ fn main() {
             }),
         );
         if let Err(e) = result {
-            eprintln!("commscraft: {e}");
+            eprintln!("commscraft-connect: {e}");
             std::process::exit(1);
         }
         let mut slot = shared.borrow_mut();

@@ -38,7 +38,7 @@ pub fn window(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
         .with_title(format!("{} – CommSCraft", t.setup_title))
         .with_inner_size([520.0, 640.0])
         .with_min_inner_size([360.0, 420.0])
-        .with_app_id("commscraft");
+        .with_app_id("commscraft-connect");
     let mut close = false;
     let closed = crate::views::conv_window::window(
         ctx,

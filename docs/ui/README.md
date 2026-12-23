@@ -2,13 +2,13 @@
 
 > **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-15 · **Change:** minor (the participant menu for every participant in a meeting)
 
-The Linux desktop client `commscraft` (`apps/commscraft`) puts an egui interface on top of the
+The Linux desktop client `commscraft-connect` (`apps/commscraft-connect`) puts an egui interface on top of the
 session engine. The interface lives in its own crate, `commscraft-ui` (`crates/ui`): theme, view
 model, views and demo fixtures, with no protocol, network or file code. The protocol core never
 depends on it.
 
 ```text
-apps/commscraft        window (eframe, OpenGL, Wayland/X11), system fonts, brand icon, adapters
+apps/commscraft-connect        window (eframe, OpenGL, Wayland/X11), system fonts, brand icon, adapters
   └── crates/ui        CommsUi: views + theme + AppState (reducer) + UiIntent; demo fixtures
         ⇅ AppEvent / UiIntent (typed; never raw SIP)
       crates/session   the sans-I/O engine (unchanged)
@@ -24,7 +24,7 @@ apps/commscraft        window (eframe, OpenGL, Wayland/X11), system fonts, brand
 | 4 | QA against the specification and the reference images | done (see QA below; it checked the earlier three-pane layout) |
 | 5 | The window structure of the Windows client with an own look (main window with tabs, windows of their own for conversations and calls, notifications, menus, options) | done (: sign-in, a conversation window with a delivered message, a call window for a call to the Windows client) |
 
-`commscraft --demo` shows the interface with made-up people at `beispiel.invalid` and never opens a
+`commscraft-connect --demo` shows the interface with made-up people at `beispiel.invalid` and never opens a
 network connection; every demo conversation, call and meeting carries a visible demo mark, and the
 footer says "DEMO · not connected to a real server". Joining a demo meeting opens its window with
 made-up participants and, once its audio is joined, the stage (nothing is sent). Without `--demo` the sign-in screen
@@ -32,7 +32,7 @@ appears and the client signs in through the session engine.
 
 ## The session adapter (phase 2)
 
-`apps/commscraft/src/session.rs` runs one worker thread per sign-in. It owns the TLS connection,
+`apps/commscraft-connect/src/session.rs` runs one worker thread per sign-in. It owns the TLS connection,
 the session engine and the media threads of calls; the interface talks to it through two bounded
 queues (commands 256, events 4096) and never waits for the network in a frame.
 
@@ -41,7 +41,7 @@ queues (commands 256, events 4096) and never waits for the network in a frame.
   domain); Autodiscover and DNS SRV like the
   command-line tool (shared crate `commscraft-client`), NTLM with the password typed in the form, TLS always verified against the
   system trust store plus an optional `--ca-file`. A server outside the SIP domain is used only
-  when its domain is trusted for this account (`~/.config/CommSCraft/trusted-domains.d/ACCOUNT`) or – for a server named by
+  when its domain is trusted for this account (`~/.config/CommSCraft-Connect/trusted-domains.d/ACCOUNT`) or – for a server named by
   Autodiscover over verified HTTPS – when the user trusts it in a dialog (an explicit yes; it is
   then remembered there; no answer within two minutes or closing the dialog means no). Kerberos can be tried first (a checkbox: the
   system's ticket, else the password; NTLM stays the fallback, and the reason is shown); TLS-DSK
@@ -70,7 +70,7 @@ queues (commands 256, events 4096) and never waits for the network in a frame.
   a screen or a window with us appears as *shares a screen* with *View* and *Decline*; viewing is
   receive-only (video-based screen sharing, or RDP for a shared window). The received picture is
   shown in the sandboxed video window process of `commscraft-client::video_window` (the
-  desktop binary starts it as `commscraft video-window …`; Landlock and a system call filter, as
+  desktop binary starts it as `commscraft-connect video-window …`; Landlock and a system call filter, as
   in the CLI), never in the interface process; the window scales the picture to its size, can be
   maximized (square in its bar or a double click) and resized at its bottom right corner. The
   camera (`COMMSCRAFT_CAMERA`, else `/dev/video0`) is opened only once a video stream is
@@ -404,7 +404,7 @@ sent, fetched, changed or repaired from there, and there is no export.
 
 ## Local preferences
 
-`~/.config/CommSCraft/desktop.conf` (mode 0600, written atomically) keeps favourites (SIP
+`~/.config/CommSCraft-Connect/desktop.conf` (mode 0600, written atomically) keeps favourites (SIP
 addresses, group titles, chat rooms) and the settings of the options window (language, display,
 contact list, alerts, sounds, the camera device file, meetings; the colour scheme, the rail, the
 column widths and compact lists). No chat content, presence or
@@ -447,7 +447,7 @@ the test host has no Kerberos configuration) and the trust dialog for a foreign 
 
 ## Screenshots of the build
 
-Made with `commscraft --demo --lang en --view VIEW --screenshot FILE` (the program saves its own
+Made with `commscraft-connect --demo --lang en --view VIEW --screenshot FILE` (the program saves its own
 first settled frame); the windows of their own with `--embed-windows --size 1400x860`:
 
 | Contacts | Conversations | Meetings |
@@ -462,7 +462,7 @@ first settled frame); the windows of their own with `--embed-windows --size 1400
 
 ```
 cargo fmt --all -- --check
-cargo clippy -p commscraft-ui -p commscraft --all-targets -- -D warnings
-cargo test -p commscraft-ui -p commscraft
-cargo run -p commscraft -- --demo
+cargo clippy -p commscraft-ui -p commscraft-connect --all-targets -- -D warnings
+cargo test -p commscraft-ui -p commscraft-connect
+cargo run -p commscraft-connect -- --demo
 ```

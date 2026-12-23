@@ -1,14 +1,18 @@
 # Arch package from the staged files (packaging/linux/package.sh fills the @…@ fields; the
 # dependencies are the owners of the libraries the binaries name, plus what winit opens with
 # dlopen).
-pkgname=commscraft
+pkgname=commscraft-connect
 pkgver=@PKGVER@
 pkgrel=1
 pkgdesc="@SUMMARY@"
 arch=('x86_64')
-url="https://github.com/NelvinBHV/CommSCraft"
+url="https://github.com/CommSCraft-org/CommSCraft-Connect"
 license=('MIT OR Apache-2.0')
 depends=(@DEPENDS@)
+# The package of versions before the name CommSCraft Connect.
+provides=('commscraft')
+replaces=('commscraft')
+conflicts=('commscraft')
 optdepends=('hunspell-de: German spell checking'
             'hunspell-en_us: English spell checking'
             'xdg-desktop-portal: camera and screen sharing')

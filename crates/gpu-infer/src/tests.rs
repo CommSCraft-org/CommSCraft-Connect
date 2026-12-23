@@ -262,8 +262,9 @@ fn encoder_matches_tract() {
     let dir = std::env::var_os("COMMSCRAFT_WHISPER_DIR")
         .map(std::path::PathBuf::from)
         .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|h| std::path::PathBuf::from(h).join(".local/share/CommSCraft/models/whisper"))
+            std::env::var_os("HOME").map(|h| {
+                std::path::PathBuf::from(h).join(".local/share/CommSCraft-Connect/models/whisper")
+            })
         })
         .unwrap();
     let path = dir.join("encoder_model.onnx");
@@ -374,8 +375,9 @@ fn decoder_matches_tract() {
     let dir = std::env::var_os("COMMSCRAFT_WHISPER_DIR")
         .map(std::path::PathBuf::from)
         .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|h| std::path::PathBuf::from(h).join(".local/share/CommSCraft/models/whisper"))
+            std::env::var_os("HOME").map(|h| {
+                std::path::PathBuf::from(h).join(".local/share/CommSCraft-Connect/models/whisper")
+            })
         })
         .unwrap();
     let path = dir.join("decoder_model.onnx");
@@ -480,7 +482,8 @@ fn translator_matches_tract() {
         .map(std::path::PathBuf::from)
         .or_else(|| {
             std::env::var_os("HOME").map(|h| {
-                std::path::PathBuf::from(h).join(".local/share/CommSCraft/models/opus-mt-de-en")
+                std::path::PathBuf::from(h)
+                    .join(".local/share/CommSCraft-Connect/models/opus-mt-de-en")
             })
         })
         .unwrap();

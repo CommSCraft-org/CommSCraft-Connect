@@ -7,13 +7,13 @@ number and replaces the previous one; please update before reporting.
 
 | Version | Supported |
 |---|---|
-| newest release ([releases](https://github.com/NelvinBHV/CommSCraft/releases/latest)) | yes |
+| newest release ([releases](https://github.com/CommSCraft-org/CommSCraft-Connect/releases/latest)) | yes |
 | every older release | no |
 
 ## Reporting a vulnerability
 
 Please report vulnerabilities **privately** through GitHub's private vulnerability reporting:
-[Report a vulnerability](https://github.com/NelvinBHV/CommSCraft/security/advisories/new)
+[Report a vulnerability](https://github.com/CommSCraft-org/CommSCraft-Connect/security/advisories/new)
 (also under *Security › Advisories* of the repository). Do not open a public issue, pull request
 or discussion for a vulnerability.
 

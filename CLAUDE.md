@@ -1,6 +1,6 @@
-# CommSCraft — instructions for Claude (same rules as AGENTS.md)
+# CommSCraft Connect — instructions for Claude (same rules as AGENTS.md)
 
-CommSCraft is a clean-room, open-source Linux client for Skype for Business Server, built from
+CommSCraft Connect (formerly CommSCraft) is a clean-room, open-source Linux client for Skype for Business Server, built from
 Microsoft Open Specifications, IETF RFCs and ITU-T Recommendations. Conventions follow the storytold
 Crafting Apps (WordCraft, GridCraft, DeckCraft).
 
