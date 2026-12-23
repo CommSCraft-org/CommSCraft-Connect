@@ -1,0 +1,24 @@
+[package]
+name = "commscraft-mls-suite"
+description = "The hybrid post-quantum MLS cipher suite for end-to-end encrypted conferences: MLKEM1024-P384 key encapsulation, ML-DSA-87 with ECDSA P-384 signatures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# "unstable": ML-DSA signing and verification with a context string (composite label).
+aws-lc-rs = { version = "1.20.0", features = ["unstable"] }
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem1024", "std"] }
+libcrux-sha3 = "0.0.13"
+mls-rs-core = "0.27.0"
+mls-rs-crypto-hpke = "0.22.1"
+mls-rs-crypto-traits = "0.22.1"
+zeroize.workspace = true
+
+[dev-dependencies]
+mls-rs = { version = "0.58.2", default-features = false, features = ["std", "rfc_compliant", "fast_serialize", "tree_index"] }
+
+[lints]
+workspace = true
