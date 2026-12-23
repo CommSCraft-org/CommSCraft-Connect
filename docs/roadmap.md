@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (SFrame keyed by MLS for end-to-end encrypted meetings; the post-quantum MLS suite for end-to-end encrypted meetings; simulcast streams taken apart for a forwarding unit; DTLS-SRTP with a hybrid post-quantum key exchange; AES-256-GCM media keys over post-quantum TLS; video of several participants through a forwarding unit)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (member credentials for end-to-end meetings; SFrame keyed by MLS for end-to-end encrypted meetings; the post-quantum MLS suite for end-to-end encrypted meetings; simulcast streams taken apart for a forwarding unit; DTLS-SRTP with a hybrid post-quantum key exchange; AES-256-GCM media keys over post-quantum TLS; video of several participants through a forwarding unit)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](./ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -54,8 +54,9 @@ DTLS library carried in `vendor/dimpl`). Relays of a CommSCraft Core are used wi
 End-to-end encrypted meetings are being built: their first building block, an MLS cipher suite
 with a hybrid post-quantum key exchange and composite ML-DSA-87/ECDSA P-384 signatures
 (SR-98, crate `mls-suite`), and SFrame keyed by that group's exporter with AES-256-GCM (SR-99,
-crate `sframe`) exist; SFrame on the media path and the delivery of MLS messages through the
-CommSCraft Core follow. The ports for Windows and macOS follow.
+crate `sframe`) exist, and so do the member credentials the CommSCraft Core signs, checked by
+every member and pinned per contact with a safety number (SR-100); issuing them at the Core,
+SFrame on the media path and the delivery of MLS messages through the CommSCraft Core follow. The ports for Windows and macOS follow.
 
 ## Milestones
 

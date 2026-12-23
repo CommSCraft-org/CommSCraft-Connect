@@ -1,6 +1,6 @@
 # Where CommSCraft falls short of the Skype for Business client
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (SFrame keyed by MLS; the post-quantum MLS suite of end-to-end meetings; DTLS-SRTP with a hybrid post-quantum key exchange; AES-256-GCM media keys over post-quantum TLS; video of several participants through a forwarding unit)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (member credentials of end-to-end meetings; SFrame keyed by MLS; the post-quantum MLS suite of end-to-end meetings; DTLS-SRTP with a hybrid post-quantum key exchange; AES-256-GCM media keys over post-quantum TLS; video of several participants through a forwarding unit)
 
 The work list, ranked by how much each item blocks the alpha gate in
 [`roadmap.md`](roadmap.md#alpha-gate-core-workflows) (**A** = blocks alpha). Each entry says what is
@@ -86,10 +86,10 @@ tokens takes the registration over, so running calls go on; the server's address
 services take the same token; calls between CommSCraft clients keyed with DTLS-SRTP and AES-GCM
 SRTP where the server announces it, its key exchange hybrid post-quantum with SecP384r1MLKEM1024
 first). Missing for the post-quantum rule: end-to-end meetings – their MLS suite (SR-98: hybrid
-post-quantum key exchange and signatures) and SFrame (SR-99) exist, the media path and the delivery do not yet – and Skype for
+post-quantum key exchange and signatures) SFrame (SR-99) and the member credentials (SR-100) exist; issuing at the Core, the media path and the delivery do not yet – and Skype for
 Business peers, which stay classical (interop).
 Missing: application sharing over RDP with DTLS-SRTP (it keeps SDES; video and video-based sharing use DTLS-SRTP); ice-lite peers and IPv6 candidates in `a=candidate` for a conference server (ICE after RFC 8445 itself is there between CommSCraft clients); the simulcast layer choice per receiver of the CommSCraft Core's forwarding unit (conference audio through it is there, with a volume per forwarded participant, and video of up to four participants at once in the gallery), optional
-end-to-end encryption (SFrame on the media path and the delivery of MLS messages; the MLS suite and SFrame itself are there); the Windows and macOS ports.
+end-to-end encryption (SFrame on the media path and the delivery of MLS messages; the MLS suite, SFrame itself and the member credentials are there; issuing them at the Core); the Windows and macOS ports.
 
 ## Not planned for now
 

@@ -1,7 +1,7 @@
 //! The hybrid post-quantum MLS suite with hostile input: hybrid KEM ciphertexts and keys,
-//! composite signatures and keys, and HPKE ciphertexts.
+//! composite signatures and keys, HPKE ciphertexts and member credentials.
 #![no_main]
-use commscraft_mls_suite::{hpke, hybrid_kem, hybrid_sig};
+use commscraft_mls_suite::{credential, hpke, hybrid_kem, hybrid_sig};
 use mls_rs_core::crypto::{HpkeCiphertext, HpkePublicKey, HpkeSecretKey};
 use mls_rs_crypto_traits::KemType;
 
@@ -19,7 +19,7 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
         return;
     };
     let seed = [7u8; hybrid_kem::SEED_LEN];
-    match kind % 6 {
+    match kind % 7 {
         0 => {
             let _ = hybrid_kem::decapsulate(&seed, rest);
         }
@@ -51,6 +51,14 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
                 ciphertext: ct.to_vec(),
             };
             let _ = hpke::hpke().open(&ct, &sk, &pk, b"info", None, None);
+        }
+        5 => {
+            let Ok(pk) = hybrid_sig::derive_public(&signing_key()) else {
+                return;
+            };
+            if let Ok(c) = credential::MemberCredential::decode(rest) {
+                let _ = c.verify(rest, &pk, 1_800_000_000);
+            }
         }
         _ => {
             let _ = hpke::HybridKem.generate_deterministic(rest);
