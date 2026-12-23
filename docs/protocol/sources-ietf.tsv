@@ -19,6 +19,12 @@ drafts/draft-rajesh-sipping-605-01.txt	17892	8f2e369c751717b64d7fd320a8870121ed2
 drafts/draft-rosenberg-midcom-turn-08.txt	101769	f1434a000d5d68d3978326877d0c37e067f48ae662abb1136fca1d78a72c3974	https://www.ietf.org/archive/id/draft-rosenberg-midcom-turn-08.txt
 drafts/draft-spittka-silk-payload-format-00.txt	30907	0ce4b572b2ab1c9a0de62635afb3587fbbc675aaf94d9463657efcafd6cc44fd	https://www.ietf.org/archive/id/draft-spittka-silk-payload-format-00.txt
 drafts/draft-vos-silk-02.txt	1391791	50ef49c78b4effca4cf1ce0c317cab6e5fb1365b5432ff0b2f693809be794b95	https://www.ietf.org/archive/id/draft-vos-silk-02.txt
+drafts/draft-ietf-hpke-pq-05.txt	164525	c3afa3981c7e2aacac4912a8b58eca14a92a10c66c4fd4e9ff078195a1ac9c5d	https://www.ietf.org/archive/id/draft-ietf-hpke-pq-05.txt
+drafts/draft-ietf-hpke-hpke-06.txt	181938	ad685a1f0ae03ad79c4a8334e156c879ae6019317b1ede8339359b86a4d1497d	https://www.ietf.org/archive/id/draft-ietf-hpke-hpke-06.txt
+drafts/draft-irtf-cfrg-concrete-hybrid-kems-04.txt	301411	b47aa429c2db5b53f74a6e68cdaf4f30bb754e84d72b0dca0849e92a0916353c	https://www.ietf.org/archive/id/draft-irtf-cfrg-concrete-hybrid-kems-04.txt
+drafts/draft-irtf-cfrg-hybrid-kems-12.txt	84843	3357939858dd988cf34d0d8c17c3d8df3cc992cc76e87fec23672f5bbb031b90	https://www.ietf.org/archive/id/draft-irtf-cfrg-hybrid-kems-12.txt
+drafts/draft-ietf-mls-pq-ciphersuites-09.txt	37285	fd967848970dcc23b774109f8f60b254aa1365b37c63cc48a38db8a58a5938ba	https://www.ietf.org/archive/id/draft-ietf-mls-pq-ciphersuites-09.txt
+drafts/draft-ietf-lamps-pq-composite-sigs-19.txt	698947	b4ee04416efc26e7d8de7c740dc3848ffe8b8cc9dcd035ad9d4e33e18844ec83	https://www.ietf.org/archive/id/draft-ietf-lamps-pq-composite-sigs-19.txt
 rfc/rfc768.txt	5896	7dc8880e1ecef9c3f9da0db4b876a16e96bfa4f0953cc9d977d414f8f680c2f0	https://www.rfc-editor.org/rfc/rfc768.txt
 rfc/rfc793.txt	172710	e55b1faa35edbeecceb2400233a16ae81897bdf9c31d5b3031e91139e5ea8142	https://www.rfc-editor.org/rfc/rfc793.txt
 rfc/rfc822.txt	106299	1e7bc6c75e4c6866c54cbf26ae280b96cac9e87d6293db5a21d7aaf4ffb8bc1a	https://www.rfc-editor.org/rfc/rfc822.txt
@@ -212,4 +218,6 @@ rfc/rfc8017.txt	154696	1e72dc473d18df3fc5598cdc12795a9f18f36f1aef15abc23a55eb0d5
 rfc/rfc8259.txt	28360	61a5378f4255c720beb2a4b4a63b29540147c140f36988bf086291989b4cd2d7	https://www.rfc-editor.org/rfc/rfc8259.txt
 rfc/rfc8446.txt	337736	47871bc8820a2c3b6ea89f061055577058862cf543686b82d10131239702b3bd	https://www.rfc-editor.org/rfc/rfc8446.txt
 rfc/rfc8894.txt	106066	41bbed6a8d8c043d6f70279e2ecf09c525bba65d1635ebdac16226ed38ba3c35	https://www.rfc-editor.org/rfc/rfc8894.txt
+rfc/rfc9180.txt	192749	f45a8b7c30231b26d668b1e8168074e5ab514b174d656b67e859895117f1f8f6	https://www.rfc-editor.org/rfc/rfc9180.txt
+rfc/rfc9420.txt	299103	251ab11076c43fd4b8dc080a068a8caaf55e2fc5e6aa61d4274961627f32624b	https://www.rfc-editor.org/rfc/rfc9420.txt
 sonstige/h264uc.pdf	1324029	d9c045c180b89b18a5d558cd0db58422fe5a8bf64defe75b0ca81b3d33c2a526	http://download.microsoft.com/download/A/F/B/AFBF8CBE-3A45-472A-93F3-AD8521FBD502/UC_Specification_for_H264_AVC_and_SVC_encoder.pdf (Wayback 20260218140127)
