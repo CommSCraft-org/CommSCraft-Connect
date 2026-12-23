@@ -414,10 +414,11 @@ impl Engine {
 
     fn insert_incoming(&mut self, incoming: Incoming) -> Result<bool, Error> {
         if self.queue_rx.len() >= self.config.max_queue_rx() {
+            // CommSCraft patch: the count only, never the queued records.
             warn!(
-                "Receive queue full (max {}): {:?}",
+                "Receive queue full (max {}, {} queued)",
                 self.config.max_queue_rx(),
-                self.queue_rx
+                self.queue_rx.len()
             );
             self.recycle_incoming(incoming);
             return Err(Error::ReceiveQueueFull);
@@ -995,10 +996,11 @@ impl Engine {
                 .unwrap_or(false);
 
         if !can_append && self.queue_tx.len() >= self.config.max_queue_tx() {
+            // CommSCraft patch: the count only, never the queued records.
             warn!(
-                "Transmit queue full (max {}): {:?}",
+                "Transmit queue full (max {}, {} queued)",
                 self.config.max_queue_tx(),
-                self.queue_tx
+                self.queue_tx.len()
             );
             return Err(Error::TransmitQueueFull);
         }
@@ -1151,10 +1153,11 @@ impl Engine {
                 .unwrap_or(false);
 
         if !can_append && self.queue_tx.len() >= self.config.max_queue_tx() {
+            // CommSCraft patch: the count only, never the queued records.
             warn!(
-                "Transmit queue full (max {}): {:?}",
+                "Transmit queue full (max {}, {} queued)",
                 self.config.max_queue_tx(),
-                self.queue_tx
+                self.queue_tx.len()
             );
             return Err(Error::TransmitQueueFull);
         }

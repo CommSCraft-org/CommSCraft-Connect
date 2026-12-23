@@ -35,6 +35,7 @@ Every change is marked `CommSCraft patch` in the code.
 | `src/lib.rs`, `src/dtls13/client.rs` | `Dtls::kx_group()`: the negotiated group, for the call's figures |
 | `src/config.rs` | `max_queue_tx` 32 by default (was 10): the fragmented hybrid shares at small MTUs |
 | `src/certificate.rs` | Self-signed certificates on P-384 with SHA-384 (was P-256): CCN-STIC 807 §4 keeps a protocol with classical authentication "Recommended" only with EC keys of at least 384 bits; BSI TR-02102-2 Table 11 recommends `ecdsa_secp384r1_sha384` |
+| `src/dtls12/engine.rs`, `src/dtls13/engine.rs` | A full queue logs the count only, never the queued records (SR-10: nothing of the records reaches a log; CommSCraft installs no `log` backend anyway) |
 | `src/lib.rs` | One `needless_bool` rewritten for the workspace's clippy |
 | removed | The RustCrypto backend (`src/crypto/rust_crypto`, the `rust-crypto` feature) |
 
