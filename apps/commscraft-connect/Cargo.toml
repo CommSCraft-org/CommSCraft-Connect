@@ -68,7 +68,7 @@ zune-jpeg = "0.5.15"
 zspell = { version = "=0.5.5", default-features = false, features = ["unstable-suggestions"] }
 oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
 # The session's idle time over D-Bus (status automation): the zbus 6 that oo7 already brings.
-zbus = { version = "=6.6.0", default-features = false }
+zbus = { version = "=6.8.0", default-features = false }
 futures-lite = "2"
 # The desktop's global shortcuts (portal) for mute and push-to-talk: the ashpd the screen
 # capture already uses.
