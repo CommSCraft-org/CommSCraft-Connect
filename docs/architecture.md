@@ -1,6 +1,6 @@
 # CommSCraft architecture (planned)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-08 · **Change:** minor (patched eframe in vendor/eframe)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (dimpl with post-quantum DTLS in vendor/dimpl; patched eframe in vendor/eframe)
 
 Rules for working in the code are in
 [`AGENTS.md`](../AGENTS.md).
@@ -31,7 +31,7 @@ Rules for working in the code are in
 | `commscraft-stun` | L1 | STUN messages in RFC 5389 and STUN-02/MS-TURN format, MESSAGE-INTEGRITY (SHA-1, legacy, MS-TURN SHA-256), FINGERPRINT, addresses | TU-10…TU-15, IC-02…IC-04, IC-13, IE-02, IE-03, O-IC-2 |
 | `commscraft-avedgea` | L3 | Media relay credentials (MS-AVEDGEA): SERVICE body, checked answer with relays | AV-01…AV-09, K-AV-1 |
 | `commscraft-ice-agent` | L2 | ICE agent per media stream (MS-ICE2, UDP): pairs, checks in STUN-02 and RFC 5389, peer-reflexive learning, triggered checks, regular nomination, keep-alive, consent freshness | IC-01…IC-17, K-IC-2, O-IC-2 |
-| `commscraft-call-media` | L2 | Network side of a call's media: UDP sockets, MS-TURN relays, ICE agent, audio core; local and final SDP description, direct media for peers without ICE; also the video stream of a call (own sockets, relay allocations and ICE) | OCS-UC12, IC-07, IC-09, TU-24, TU-25 |
+| `commscraft-call-media` | L2 | Network side of a call's media: UDP sockets, MS-TURN relays, ICE agent, audio core; local and final SDP description, direct media for peers without ICE; also the video stream of a call (own sockets, relay allocations and ICE); DTLS-SRTP through `dimpl`, carried in `vendor/dimpl` with a hybrid post-quantum key exchange | OCS-UC12, IC-07, IC-09, TU-24, TU-25 |
 | `commscraft-tones` | L1 | Alert sounds and music on hold: the embedded approved sound pack, bounded PCM WAV reader, band-limited resampling, level matching, looping | SD-07 |
 | `commscraft-media` | L2 | Audio media core of a call: codec, RTP, SRTP, jitter buffer (60 ms, bounded), loss concealment, DTMF, RTCP reports and BYE, STUN/RTP/RTCP classification; the video core (H.264 UC through SRTP, PLI/VSR); bandwidth estimation and rate adaptation (`rate`) | RT-01…RT-10, RT-28…RT-30, BW-17, SR-*, PL-30, G7-*, G2-* |
 | `commscraft-turn` | L2 | MS-TURN client: Allocate with digest challenge, sequence numbers, Send/Data Indication, Set Active Destination, refresh, teardown, retransmission, TCP framing, pseudo-TLS | TU-02, TU-04, TU-10…TU-27 |
