@@ -734,6 +734,14 @@ pub struct Meeting {
 
 /// Added to a call's ID for its self view (our own camera picture) in [`AppState::video`].
 pub const SELF_VIEW: u32 = 0x8000_0000;
+/// The bits of a call's ID that name one of its views ([`SELF_VIEW`], [`slot_view`]).
+pub const VIEW_MASK: u32 = 0xF000_0000;
+
+/// Added to a call's ID for the picture of a further slot (1–3) of a forwarding unit in
+/// [`AppState::video`].
+pub const fn slot_view(slot: u8) -> u32 {
+    ((slot as u32) & 0x3) << 28
+}
 
 /// Control of a screen shared with us over RDP ([MS-RDPEMC] §2.2.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1220,6 +1228,11 @@ pub enum AppEvent {
         height: u32,
         rgba: Vec<u8>,
     },
+    /// A meeting call at a forwarding unit: whose video each further slot shows (slot, URI).
+    VideoSlots {
+        call: u32,
+        slots: Vec<(u8, String)>,
+    },
     /// The entries of the Conversation History folder, or why they are not there.
     History(Result<Vec<HistoryEntry>, String>),
     /// One history entry's text.
@@ -1521,6 +1534,8 @@ pub struct AppState {
     pub history_open: Option<(String, Option<Result<String, String>>)>,
     /// The latest received picture per call.
     pub video: BTreeMap<u32, VideoFrame>,
+    /// Per meeting call: whose video each further slot shows (forwarding unit).
+    pub video_slots: BTreeMap<u32, Vec<(u8, String)>>,
     /// Control of a screen shared with us over RDP, per call ([MS-RDPEMC]).
     pub remote_control: BTreeMap<u32, RemoteControl>,
     /// Control of our own screen shared over RDP, per call.
@@ -1568,6 +1583,7 @@ impl Default for AppState {
             mic_level: None,
             history: None,
             video: BTreeMap::new(),
+            video_slots: BTreeMap::new(),
             remote_control: BTreeMap::new(),
             share_control: BTreeMap::new(),
             history_open: None,
@@ -1849,6 +1865,10 @@ impl AppState {
         self.captions.remove(&id);
         self.video.remove(&id);
         self.video.remove(&(id | SELF_VIEW));
+        for k in 1..=3 {
+            self.video.remove(&(id | slot_view(k)));
+        }
+        self.video_slots.remove(&id);
         self.remote_control.remove(&id);
         self.share_control.remove(&id);
         if let Some(call) = self
@@ -2650,7 +2670,7 @@ impl AppState {
                     && width <= 2048
                     && height <= 2048
                     && rgba.len() == width as usize * height as usize * 4;
-                if fits && self.calls.iter().any(|c| c.id == call & !SELF_VIEW) {
+                if fits && self.calls.iter().any(|c| c.id == call & !VIEW_MASK) {
                     let seq = self.video.get(&call).map_or(1, |f| f.seq.wrapping_add(1));
                     self.video.insert(
                         call,
@@ -2661,6 +2681,26 @@ impl AppState {
                             seq,
                         },
                     );
+                }
+            }
+            AppEvent::VideoSlots { call, slots } => {
+                if self.calls.iter().any(|c| c.id == call) {
+                    let slots: Vec<(u8, String)> = slots
+                        .into_iter()
+                        .filter(|(k, _)| (1..=3).contains(k))
+                        .take(3)
+                        .map(|(k, u)| (k, label(&u)))
+                        .collect();
+                    // A slot that shows someone else now: its old picture goes.
+                    let old = self
+                        .video_slots
+                        .insert(call, slots.clone())
+                        .unwrap_or_default();
+                    for (k, u) in old {
+                        if !slots.contains(&(k, u)) {
+                            self.video.remove(&(call | slot_view(k)));
+                        }
+                    }
                 }
             }
             AppEvent::History(r) => {

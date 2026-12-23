@@ -1359,6 +1359,10 @@ struct Videos {
     /// (CA-13), and the senders to choose from.
     conf_video: BTreeMap<u32, (u32, Option<u32>)>,
     video_candidates: BTreeMap<u32, Vec<u32>>,
+    /// Per meeting conversation: the URI of each candidate's video source (MSI → URI), for the
+    /// gallery's slots at a forwarding unit; and the slots sent last (MSIs in slot order).
+    video_uris: BTreeMap<u32, BTreeMap<u32, String>>,
+    slots_sent: BTreeMap<u32, Vec<u32>>,
 }
 
 impl Videos {
@@ -1406,6 +1410,8 @@ impl Videos {
             conf_rdp: BTreeMap::new(),
             conf_video: BTreeMap::new(),
             video_candidates: BTreeMap::new(),
+            video_uris: BTreeMap::new(),
+            slots_sent: BTreeMap::new(),
         }
     }
 }
@@ -2569,6 +2575,8 @@ impl Session {
                 self.v.conf_video.insert(conversation, (vid, None));
                 self.watch_meeting_video(conversation);
                 self.outgoing.insert(call);
+                // The meeting's call carries its audio too: recording and volumes apply.
+                self.conf_call.insert(conversation, call);
                 out.event(AppEvent::CallStarted {
                     id: call,
                     peer: String::new(),
@@ -2587,6 +2595,8 @@ impl Session {
                     id: call,
                     state: VideoState::Starting,
                 });
+                self.v.slots_sent.remove(&conversation);
+                self.fill_video_slots(conversation, out);
                 o.extend(self.engine.command(
                     C::JoinConferenceVideo {
                         conversation,
@@ -2770,6 +2780,18 @@ impl Session {
                 }
                 Vec::new()
             }
+            // A further slot's picture (forwarding unit): into the participant's gallery tile.
+            V::SlotFrame(id, slot, width, height, rgba) => {
+                if let Some(call) = self.call_of_video(id) {
+                    out.event(AppEvent::VideoFrame {
+                        call: call | commscraft_ui::model::slot_view(slot),
+                        width,
+                        height,
+                        rgba,
+                    });
+                }
+                Vec::new()
+            }
             // A received picture (embedded in the conversation window): video or shared window.
             V::Frame(id, width, height, rgba) => {
                 let call = self
@@ -2806,6 +2828,7 @@ impl Session {
                         if let Some(h) = self.v.handles.get(&vid) {
                             let _ = h.tx.send(video_call::ToVideo::Source(msi));
                         }
+                        self.fill_video_slots(conversation, out);
                     }
                 }
                 Vec::new()
@@ -3344,6 +3367,45 @@ impl Session {
                 let _ = h.tx.send(video_call::ToVideo::Source(msi));
             }
         }
+    }
+
+    /// A forwarding unit's further slots (SR-95): the candidates other than the main video, in
+    /// order, at most three; the video thread asks for them only on the unit's terms, and the
+    /// gallery shows each in the participant's tile.
+    fn fill_video_slots(&mut self, conversation: u32, out: &Out) {
+        let Some((vid, current)) = self.v.conf_video.get(&conversation).copied() else {
+            return;
+        };
+        let candidates = self
+            .v
+            .video_candidates
+            .get(&conversation)
+            .cloned()
+            .unwrap_or_default();
+        let slots: Vec<u32> = candidates
+            .into_iter()
+            .filter(|m| Some(*m) != current)
+            .take(3)
+            .collect();
+        if self.v.slots_sent.get(&conversation) == Some(&slots) {
+            return;
+        }
+        if let Some(h) = self.v.handles.get(&vid) {
+            let _ = h.tx.send(video_call::ToVideo::Slots(slots.clone()));
+        }
+        if let Some(call) = self.conf_call.get(&conversation).copied() {
+            let uris = self.v.video_uris.get(&conversation);
+            let named: Vec<(u8, String)> = slots
+                .iter()
+                .enumerate()
+                .filter_map(|(k, m)| {
+                    uris.and_then(|u| u.get(m))
+                        .map(|u| ((k + 1) as u8, u.clone()))
+                })
+                .collect();
+            out.event(AppEvent::VideoSlots { call, slots: named });
+        }
+        self.v.slots_sent.insert(conversation, slots);
     }
 
     /// A contact's name from the contact list, if it has one.
@@ -5826,7 +5888,15 @@ impl Session {
                     .take(64)
                     .collect();
                 self.v.video_candidates.insert(conversation, candidates);
+                let uris: BTreeMap<u32, String> = participants
+                    .iter()
+                    .filter(|p| p.uri.to_ascii_lowercase() != me)
+                    .filter_map(|p| p.video_source().map(|m| (m, p.uri.clone())))
+                    .take(64)
+                    .collect();
+                self.v.video_uris.insert(conversation, uris);
                 self.watch_meeting_video(conversation);
+                self.fill_video_slots(conversation, out);
                 // Function 43: who shares, and whether as video (its source) or a window.
                 let sharer = participants
                     .iter()
@@ -6476,7 +6546,9 @@ impl Session {
 fn frame_taken(v: &video_call::FromVideo) {
     if matches!(
         v,
-        video_call::FromVideo::Frame(..) | video_call::FromVideo::SelfFrame(..)
+        video_call::FromVideo::Frame(..)
+            | video_call::FromVideo::SelfFrame(..)
+            | video_call::FromVideo::SlotFrame(..)
     ) {
         commscraft_client::backlog::FRAMES.leave();
     }
