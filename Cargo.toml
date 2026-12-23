@@ -12,6 +12,7 @@ members = [
     "crates/ice",
     "crates/srtp",
     "crates/mls-suite",
+    "crates/sframe",
     "crates/sip-identity",
     "crates/abs",
     "crates/psom",

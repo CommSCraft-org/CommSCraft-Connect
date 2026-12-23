@@ -264,6 +264,7 @@ dependencies = [
  "commscraft-rdp-view",
  "commscraft-rtp",
  "commscraft-sdp",
+ "commscraft-sframe",
  "commscraft-sip-msg",
  "commscraft-stun",
  "commscraft-turn",
@@ -340,6 +341,14 @@ name = "commscraft-sdp"
 version = "1.9.9"
 dependencies = [
  "commscraft-sipae",
+ "zeroize",
+]
+
+[[package]]
+name = "commscraft-sframe"
+version = "1.9.9"
+dependencies = [
+ "aws-lc-rs",
  "zeroize",
 ]
 
