@@ -73,7 +73,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /picture show|hide  /meeting ID  /cancelmeeting ID [static]
           /changemeeting ID MINUTES [OPTIONS] SUBJECT – OPTIONS: open|closed|anonymous, promote none|company|everyone,
             locked, presenter sip:URI, attendee sip:URI
-          /confvideo [LANGUAGE] (the meeting's audio and video)  /confaudio [LANGUAGE] (join the meeting's audio; announcements in LANGUAGE, default from $LANG)
+          /confvideo [LANGUAGE] (the meeting's audio and video)  /confaudio [LANGUAGE] (join the meeting's audio; announcements in LANGUAGE, default from $LANG)  /e2eeaccept SIP (take a member's changed key in an end-to-end meeting)
           /announcements on|off  /confmute  /confunmute (mute in the meeting)  /volume sip:URI PERCENT (one participant, for yourself)
           presenters: /admit [sip:URI]  /deny sip:URI  /promote sip:URI  /demote sip:URI  /lock  /unlock
           /remove sip:URI  /muteuser sip:URI  /unmuteuser sip:URI  /muteall  /unmuteall
@@ -920,6 +920,14 @@ fn run(a: Args) -> Result<(), String> {
         commscraft.as_ref().is_some_and(|c| c.sfu),
         std::sync::atomic::Ordering::Relaxed,
     );
+    // SR-102: the Core keys of end-to-end meetings the CommSCraft Core announces (none at Skype
+    // for Business).
+    let _ = E2EE_CORE_KEYS.set(
+        commscraft
+            .as_ref()
+            .map(|c| c.e2ee.clone())
+            .unwrap_or_default(),
+    );
     calls::set_relay_tls(&tls);
     if a.discover_only {
         println!("discovery result (in order):");
@@ -1650,6 +1658,17 @@ impl Renewal {
     }
 }
 
+/// The Core keys of end-to-end meetings found at sign-in (SR-102).
+static E2EE_CORE_KEYS: std::sync::OnceLock<Vec<[u8; 48]>> = std::sync::OnceLock::new();
+
+/// SR-102: the stored member of `aor` (or a new one), for the engine.
+fn e2ee_member(aor: &str) -> Result<commscraft_e2ee::store::Member, String> {
+    let dir = commscraft_client::e2ee_member::dir().ok_or("no data directory")?;
+    commscraft_client::e2ee_member::load_or_create(&commscraft_client::e2ee_member::path_in(
+        &dir, aor,
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn interactive(
     conn: SipConnection,
@@ -1824,6 +1843,10 @@ fn interactive(
     let mut outputs = engine.start(now());
     // Commands that events lead to (sent after the events are shown).
     let mut outputs_extra: Vec<C> = Vec::new();
+    // SR-103: end-to-end meetings – set up once after sign-in; the last two epochs' keys per
+    // meeting until its audio runs.
+    let mut e2ee_set_up = false;
+    let mut e2ee_keys: BTreeMap<u32, Vec<commscraft_session::E2eeKey>> = BTreeMap::new();
     loop {
         for o in outputs.drain(..) {
             match o {
@@ -1836,7 +1859,18 @@ fn interactive(
                 Output::SendRaw(b) => conn.send_raw(b).map_err(|e| e.to_string())?,
                 Output::Event(ev) => match ev {
                     E::Registered(r) => {
-                        println!("* signed in (registration valid {} s)", r.expires)
+                        println!("* signed in (registration valid {} s)", r.expires);
+                        let announced = E2EE_CORE_KEYS.get().cloned().unwrap_or_default();
+                        if !e2ee_set_up && !announced.is_empty() {
+                            e2ee_set_up = true;
+                            match e2ee_member(engine.aor()) {
+                                Ok(m) => outputs_extra.push(C::E2eeSetup {
+                                    member: commscraft_session::Secret(m.encode()),
+                                    announced,
+                                }),
+                                Err(e) => println!("* end-to-end encryption is not available ({e})"),
+                            }
+                        }
                     }
                     E::SignedOut => {
                         println!("* signed out");
@@ -2917,12 +2951,70 @@ fn interactive(
                         println!("* not sent to {room} ({status})")
                     }
                     E::Notice(n) => println!("* {n}"),
-                    // End-to-end meetings need the stored member, which only the desktop app keeps.
-                    E::E2eeMemberChanged(_) | E::E2eeKeys { .. } => {}
+                    E::E2eeMemberChanged(m) => {
+                        let saved = commscraft_e2ee::store::Member::decode(&m.0)
+                            .map_err(|e| e.to_string())
+                            .and_then(|member| {
+                                let dir = commscraft_client::e2ee_member::dir()
+                                    .ok_or_else(|| "no data directory".to_string())?;
+                                commscraft_client::e2ee_member::save(
+                                    &commscraft_client::e2ee_member::path_in(&dir, engine.aor()),
+                                    &member,
+                                )
+                            });
+                        match saved {
+                            Ok(()) => println!("* end-to-end encryption: member credential stored"),
+                            Err(e) => println!("* end-to-end encryption: the key could not be stored ({e})"),
+                        }
+                    }
+                    E::E2eeKeys { conversation, keys } => {
+                        // To the meeting's audio, once it runs or while it is being prepared.
+                        let media = conf_media.get(&conversation).copied().or_else(|| {
+                            pending_conf
+                                .iter()
+                                .find(|(_, (c, _))| *c == conversation)
+                                .map(|(id, _)| *id)
+                        });
+                        let kept = e2ee_keys.entry(conversation).or_default();
+                        for k in keys {
+                            if let Some(h) = media.and_then(|m| handles.get(&m)) {
+                                let _ = h.tx.send(calls::ToMedia::E2eeKey(Box::new(k.to_epoch_key())));
+                            }
+                            println!("* [{conversation}] end-to-end: epoch {} keys", k.epoch);
+                            if kept.len() >= 2 {
+                                kept.remove(0);
+                            }
+                            kept.push(k);
+                        }
+                    }
                     E::E2ee {
                         conversation,
                         state,
-                    } => println!("* [{conversation}] end-to-end: {state:?}"),
+                    } => {
+                        use commscraft_session::E2eeState as S;
+                        match &state {
+                            S::Joining => println!("* [{conversation}] end-to-end: being set up"),
+                            S::Encrypted { epoch, members } => {
+                                println!(
+                                    "* [{conversation}] end-to-end encrypted, epoch {epoch}, {} member(s)",
+                                    members.len()
+                                );
+                                for m in members {
+                                    println!(
+                                        "    {} safety number {}{}",
+                                        m.sip_uri,
+                                        m.safety_number,
+                                        if m.key_changed { " – KEY CHANGED (/e2eeaccept SIP to take it)" } else { "" }
+                                    );
+                                }
+                            }
+                            S::Full => println!("* [{conversation}] not end to end: the meeting has too many participants"),
+                            S::Failed => println!("* [{conversation}] end-to-end encryption failed for this meeting"),
+                        }
+                        if matches!(state, S::Full | S::Failed) {
+                            e2ee_keys.remove(&conversation);
+                        }
+                    }
                 },
             }
         }
@@ -4774,15 +4866,26 @@ fn interactive(
                                     });
                             let id = next_media;
                             next_media = next_media.wrapping_add(1).max(1);
-                            let h = calls::spawn(
+                            // SR-104: SFrame only (no plaintext fallback) in an end-to-end
+                            // meeting, with the keys known so far.
+                            let e2ee = engine.conference_e2ee(conversation);
+                            let h = calls::spawn_with(
                                 id,
                                 local_ip,
                                 relay,
                                 None,
                                 commscraft_audio_alsa::Config::default(),
                                 media_tx.clone(),
+                                calls::CallOptions { e2ee },
                             );
+                            for k in e2ee_keys.get(&conversation).into_iter().flatten() {
+                                let _ =
+                                    h.tx.send(calls::ToMedia::E2eeKey(Box::new(k.to_epoch_key())));
+                            }
                             handles.insert(id, h);
+                            if e2ee && cmd == "/confvideo" {
+                                println!("* end-to-end meeting: audio only (video is not end to end yet)");
+                            }
                             // CA-24: the language given, else the one of the environment.
                             let language = Some(arg.trim())
                                 .filter(|l| !l.is_empty())
@@ -4790,7 +4893,7 @@ fn interactive(
                                 .or_else(language_from_env)
                                 .filter(|l| commscraft_conf::valid_language_tag(l));
                             pending_conf.insert(id, (conversation, language));
-                            if cmd == "/confvideo" {
+                            if cmd == "/confvideo" && !e2ee {
                                 let vid = next_media;
                                 next_media = next_media.wrapping_add(1).max(1);
                                 // The video stream goes to the conferencing server too: IPv4 relay only.
@@ -5006,6 +5109,19 @@ fn interactive(
                         })
                     }
                 }
+                // SR-103: take a member's changed key after comparing its safety number.
+                "/e2eeaccept" => match (current, arg.trim()) {
+                    (Some(conversation), uri) if uri.starts_with("sip:") => {
+                        Some(C::E2eeAcceptKey {
+                            conversation,
+                            sip_uri: uri.to_string(),
+                        })
+                    }
+                    _ => {
+                        println!("* usage: /e2eeaccept sip:USER@DOMAIN (in the meeting)");
+                        None
+                    }
+                },
                 "/volume" => {
                     // `/volume sip:URI PERCENT`: one participant louder or softer, only for
                     // ourselves (a forwarding unit's participants; 0–200, 100 as sent).

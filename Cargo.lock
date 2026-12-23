@@ -1276,6 +1276,7 @@ dependencies = [
  "commscraft-conf",
  "commscraft-discovery",
  "commscraft-dlx",
+ "commscraft-e2ee",
  "commscraft-ews",
  "commscraft-g711",
  "commscraft-g722",
