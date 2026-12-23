@@ -67,6 +67,8 @@ pub struct Live {
     pub dtls_srtp: bool,
     /// The SRTP transform (SR-96).
     pub cipher: Option<&'static str>,
+    /// The DTLS key exchange group (SR-97).
+    pub key_exchange: Option<&'static str>,
     pub level: Level,
     pub hints: Vec<Hint>,
 }
@@ -93,6 +95,7 @@ pub fn live(q: &QualitySnapshot, received_before: Option<u64>) -> Live {
         encrypted: q.encrypted,
         dtls_srtp: q.dtls_srtp,
         cipher: q.cipher,
+        key_exchange: q.key_exchange,
         level: Level::Good,
         hints: Vec::new(),
     };
@@ -181,7 +184,11 @@ pub fn lines(l: &Live) -> Vec<String> {
             l.concealed,
             l.recovered,
             match (l.encrypted, l.dtls_srtp, l.cipher) {
-                (true, true, c) => format!("encrypted ({}, DTLS-SRTP)", c.unwrap_or("SRTP")),
+                (true, true, c) => format!(
+                    "encrypted ({}, DTLS-SRTP, {})",
+                    c.unwrap_or("SRTP"),
+                    l.key_exchange.unwrap_or("ECDHE")
+                ),
                 (true, false, c) => format!("encrypted ({}, SDES)", c.unwrap_or("SRTP")),
                 _ => "not encrypted".into(),
             }
@@ -215,6 +222,7 @@ mod tests {
             encrypted: true,
             dtls_srtp: false,
             cipher: None,
+            key_exchange: None,
             level: Level::Good,
             hints: Vec::new(),
         }

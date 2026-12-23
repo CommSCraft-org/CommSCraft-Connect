@@ -234,6 +234,21 @@ impl Session {
         self.material.is_some()
     }
 
+    /// The handshake's key exchange group (SR-97), for the call's figures: a hybrid
+    /// post-quantum group such as `SecP384r1MLKEM1024`, or the classical group of an older peer.
+    pub fn key_exchange(&self) -> Option<&'static str> {
+        use dimpl::crypto::NamedGroup;
+        self.dtls.kx_group().map(|g| match g {
+            NamedGroup::SecP384r1MLKEM1024 => "SecP384r1MLKEM1024",
+            NamedGroup::SecP256r1MLKEM768 => "SecP256r1MLKEM768",
+            NamedGroup::X25519MLKEM768 => "X25519MLKEM768",
+            NamedGroup::X25519 => "X25519",
+            NamedGroup::Secp256r1 => "P-256",
+            NamedGroup::Secp384r1 => "P-384",
+            _ => "ECDHE",
+        })
+    }
+
     /// The negotiated SRTP transform, for the call's figures (never the key).
     pub fn cipher(&self) -> Option<&'static str> {
         self.material.as_ref().map(|(_, p)| match *p {

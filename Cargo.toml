@@ -2,6 +2,7 @@
 resolver = "2"
 exclude = ["vendor", "fuzz"]
 members = [
+    "vendor/dimpl",
     "crates/helper-ipc",
     "crates/gpu-select",
     "crates/seccomp",
@@ -68,7 +69,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.9.6"
+version = "1.9.7"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/NelvinBHV/CommSCraft"

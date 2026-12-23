@@ -2375,6 +2375,7 @@ fn quality_badge(
                 (t.quality_path, path),
                 (
                     t.quality_protection,
+                    // SR-97: the DTLS key exchange group sits beside the transform.
                     match (q.encrypted, q.cipher.as_deref(), q.keying) {
                         (false, ..) => t.quality_unencrypted.to_string(),
                         (true, c, k) => {
@@ -2384,7 +2385,7 @@ fn quality_badge(
                                 crate::model::Keying::BetweenDevices => Some(t.keying_devices),
                                 crate::model::Keying::Unknown => None,
                             };
-                            [c, how]
+                            [c, q.key_exchange.as_deref(), how]
                                 .into_iter()
                                 .flatten()
                                 .collect::<Vec<_>>()

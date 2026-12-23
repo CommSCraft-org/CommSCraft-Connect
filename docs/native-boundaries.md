@@ -1,6 +1,6 @@
 # Native interfaces and `unsafe` boundaries
 
-> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-20 · **Change:** minor (TLS on AWS-LC with post-quantum key exchange)
+> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-23 · **Change:** minor (DTLS-SRTP on AWS-LC with post-quantum key exchange in vendor/dimpl; TLS on AWS-LC with post-quantum key exchange)
 
 The workspace forbids `unsafe` code (`unsafe_code = "forbid"` in `Cargo.toml`). This page lists
 every place where CommSCraft still reaches native code: the two reviewed exceptions with
@@ -31,7 +31,7 @@ when a binding, the linked library or its isolation changes.
 | `video-wayland`, `wayland-activation`, desktop client (winit) | `libwayland-client` | `wayland-backend` / `wayland-sys` | at run time (`dlopen`) | Linux | Window process of the video helper has only its compositor connection |
 | desktop client (fonts) | `libfontconfig`, `libfreetype` | `crossfont` / `yeslogic-fontconfig-sys`, `freetype-rs` / `freetype-sys` | dynamically | Linux | Only installed system fonts |
 | desktop client (keyboard) | `libxkbcommon` | `xkbcommon-dl` | at run time (`dlopen`) | Linux | – |
-| `net`, `tlsdsk`, `client`, `srtp`, `call-media` | AWS-LC (C and assembly compiled into the binary) | `aws-lc-rs` / `aws-lc-sys` (through rustls) | statically | all | Cryptographic primitives of TLS, including the post-quantum ML-KEM hybrids, of DTLS-SRTP (`dimpl`) and of AES-GCM SRTP; built from the crate sources with the C compiler (no network at build time); covered by `cargo audit` |
+| `net`, `tlsdsk`, `client`, `srtp`, `call-media`, `vendor/dimpl` | AWS-LC (C and assembly compiled into the binary) | `aws-lc-rs` / `aws-lc-sys` (through rustls) | statically | all | Cryptographic primitives of TLS, including the post-quantum ML-KEM hybrids, of DTLS-SRTP (`dimpl`, carried in `vendor/dimpl` with ML-KEM-1024/768 from `aws_lc_rs::kem`, no `unsafe` of its own) and of AES-GCM SRTP; built from the crate sources with the C compiler (no network at build time); covered by `cargo audit` |
 | `tlsdsk` | – (C and assembly compiled into the binary) | `ring` | statically | all | The TLS-DSK user key and its certificate request; covered by `cargo audit` |
 
 `-sys` crates in `Cargo.lock` that are not linked on Linux, or carry no native library:

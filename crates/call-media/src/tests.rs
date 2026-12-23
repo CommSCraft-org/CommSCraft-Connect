@@ -1231,8 +1231,54 @@ fn loopback_dtls_srtp() {
     assert!(energy > 1e9, "encrypted audio arrived: {energy}");
     assert!(a.quality().is_none_or(|q| q.encrypted && q.dtls_srtp));
     assert!(b.dtls.as_ref().is_some_and(dtls::Session::keyed));
+    // SR-97: DTLS 1.3 with the strongest hybrid post-quantum group and AES-256-GCM.
+    for side in [&a, &b] {
+        let d = side.dtls.as_ref().unwrap();
+        assert_eq!(d.key_exchange(), Some("SecP384r1MLKEM1024"));
+        assert_eq!(d.cipher(), Some("AES-256-GCM"));
+    }
+    assert!(a
+        .quality()
+        .is_none_or(|q| q.key_exchange == Some("SecP384r1MLKEM1024")));
     a.stop(now_ms());
     b.stop(now_ms());
+}
+
+/// SR-97: with DTLS and the AES-256-GCM SDES key both on (a CommsCraft server that announces
+/// both), the offer carries the fingerprint and both SDES keys; a peer with DTLS answers with
+/// DTLS alone – the keys stay between the two devices – and one without DTLS takes GCM.
+#[test]
+fn dtls_wins_over_sdes_gcm_when_both_are_offered() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let t0 = now_ms();
+    let (mut a, _) = CallMedia::prepare(ip, None, t0).unwrap();
+    let (mut b, _) = CallMedia::prepare(ip, None, t0).unwrap();
+    a.enable_gcm();
+    a.enable_dtls().unwrap();
+    b.enable_gcm();
+    b.enable_dtls().unwrap();
+    let offer = sdp::offer(&a.local_description(), sdp::Encryption::Required);
+    assert!(offer.contains("a=fingerprint:sha-256 "));
+    assert!(offer.contains("AEAD_AES_256_GCM") && offer.contains("AES_CM_128_HMAC_SHA1_80"));
+    let (answer, _) = sdp::answer(
+        offer.as_bytes(),
+        &b.local_description(),
+        b.key().clone(),
+        sdp::Encryption::Required,
+    )
+    .unwrap();
+    assert!(answer.contains("a=setup:active") && !answer.contains("a=crypto"));
+    // A peer without DTLS (no fingerprint of its own) takes the GCM key.
+    let (mut c, _) = CallMedia::prepare(ip, None, t0).unwrap();
+    c.enable_gcm();
+    let (answer, _) = sdp::answer(
+        offer.as_bytes(),
+        &c.local_description(),
+        c.key().clone(),
+        sdp::Encryption::Required,
+    )
+    .unwrap();
+    assert!(answer.contains("AEAD_AES_256_GCM") && !answer.contains("a=fingerprint"));
 }
 
 /// SR-96: with both sides on AEAD_AES_256_GCM over SDES (a CommsCraft server that announces

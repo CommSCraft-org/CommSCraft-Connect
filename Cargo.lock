@@ -234,10 +234,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "anstream"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85c097ce94629611e0a15ef1078a2fe2ce3b4a0f4b44708e85eeb09dd5f188eb"
+dependencies = [
+ "anstyle",
+ "anstyle-parse",
+ "anstyle-query",
+ "anstyle-wincon",
+ "colorchoice",
+ "is_terminal_polyfill",
+ "utf8parse",
+]
+
+[[package]]
 name = "anstyle"
 version = "1.0.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
+
+[[package]]
+name = "anstyle-parse"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0571a23d2188b4aae7adc1df454cc81d6232cf37674fa717ac119f6c74d0dc1"
+dependencies = [
+ "utf8parse",
+]
+
+[[package]]
+name = "anstyle-query"
+version = "1.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "anstyle-wincon"
+version = "3.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221"
+dependencies = [
+ "anstyle",
+ "once_cell_polyfill",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "anyhow"
@@ -1022,6 +1066,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "colorchoice"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
+
+[[package]]
 name = "combine"
 version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1033,7 +1083,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "ashpd",
  "commscraft-abs",
@@ -1081,28 +1131,28 @@ dependencies = [
 
 [[package]]
 name = "commscraft-abs"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "commscraft-audio-alsa"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "alsa",
 ]
 
 [[package]]
 name = "commscraft-audio-devices"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "pipewire",
 ]
 
 [[package]]
 name = "commscraft-avedgea"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-xml",
  "zeroize",
@@ -1110,9 +1160,10 @@ dependencies = [
 
 [[package]]
 name = "commscraft-call-media"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "aws-lc-rs",
+ "commscraft-dimpl",
  "commscraft-h264uc",
  "commscraft-ice",
  "commscraft-ice-agent",
@@ -1123,7 +1174,6 @@ dependencies = [
  "commscraft-stun",
  "commscraft-turn",
  "commscraft-turn-bwm",
- "dimpl",
  "getrandom 0.4.4",
  "rcgen",
  "rustls",
@@ -1132,7 +1182,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-captions"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-gpu-infer",
  "serde_json",
@@ -1143,7 +1193,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-cli"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -1186,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-client"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -1245,7 +1295,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-conf"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-presence",
  "commscraft-sip-msg",
@@ -1253,8 +1303,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "commscraft-dimpl"
+version = "0.9.0"
+dependencies = [
+ "aes",
+ "arrayvec",
+ "aws-lc-rs",
+ "ccm",
+ "der 0.8.3",
+ "env_logger",
+ "log",
+ "nom 8.0.0",
+ "once_cell",
+ "pkcs8 0.11.0",
+ "rand 0.10.4",
+ "rcgen",
+ "sec1",
+ "spki 0.8.1",
+ "subtle",
+ "time",
+ "x509-cert",
+ "x509-parser",
+]
+
+[[package]]
 name = "commscraft-discovery"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1263,36 +1337,36 @@ dependencies = [
 
 [[package]]
 name = "commscraft-dlx"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ews"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ft"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-g711"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-g722"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-gpu-infer"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-seccomp",
  "pollster",
@@ -1302,11 +1376,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-gpu-select"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-gssapi"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1316,22 +1390,22 @@ dependencies = [
 
 [[package]]
 name = "commscraft-h264uc"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-helper-ipc"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "rustix 1.1.6",
 ]
 
 [[package]]
 name = "commscraft-ice"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-ice-agent"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-ice",
  "commscraft-stun",
@@ -1339,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-im"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-sipae",
@@ -1348,7 +1422,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-media"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-g711",
  "commscraft-g722",
@@ -1361,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-net"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-register",
  "commscraft-sip-msg",
@@ -1377,7 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ntlm"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "hmac 0.13.0",
  "md-5 0.11.0",
@@ -1388,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocauthws"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-sipae",
  "commscraft-xml",
@@ -1396,7 +1470,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocer"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1404,7 +1478,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-oidc"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "aws-lc-rs",
  "commscraft-url",
@@ -1415,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-presence"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1423,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-provisioning"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-url",
@@ -1432,18 +1506,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-qoe"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-rdp-share"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-rdp-view",
  "ironrdp-core",
@@ -1456,7 +1530,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rdp-view"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1469,7 +1543,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-register"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-identity",
@@ -1482,11 +1556,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rtp"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-screen-capture"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "ashpd",
  "futures-lite",
@@ -1495,7 +1569,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sdp"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -1503,7 +1577,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-seccomp"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "libc",
  "seccompiler",
@@ -1511,7 +1585,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-session"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-avedgea",
  "commscraft-conf",
@@ -1530,18 +1604,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-identity"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "sha1",
 ]
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-sipae"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -1551,11 +1625,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sipcomp"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-srtp"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -1566,7 +1640,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-ice",
  "hmac 0.13.0",
@@ -1578,7 +1652,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tlsdsk"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1596,11 +1670,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tones"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-translate"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "serde_json",
  "tract-linalg",
@@ -1609,7 +1683,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-stun",
  "zeroize",
@@ -1617,11 +1691,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn-bwm"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-ucwa"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1630,7 +1704,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ui"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "egui",
  "egui_kittest",
@@ -1638,11 +1712,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-url"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-video-effects"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "image",
  "tract-onnx",
@@ -1650,7 +1724,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-ffmpeg"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-h264uc",
  "commscraft-video-payload",
@@ -1659,11 +1733,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-payload"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "commscraft-video-wayland"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-video-ffmpeg",
  "rustix 1.1.6",
@@ -1673,7 +1747,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-wayland-activation"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "raw-window-handle",
  "wayland-backend",
@@ -1683,14 +1757,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-xccos"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-xml"
-version = "1.9.6"
+version = "1.9.7"
 
 [[package]]
 name = "concurrent-queue"
@@ -2057,31 +2131,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dimpl"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2c7b707106416bb46237cf25b702975015079fc5fa8791232b639bc4619c2de"
-dependencies = [
- "aes",
- "arrayvec",
- "aws-lc-rs",
- "ccm",
- "der 0.8.3",
- "log",
- "nom 8.0.0",
- "once_cell",
- "pkcs8 0.11.0",
- "rand 0.10.4",
- "rcgen",
- "sec1",
- "signature",
- "spki 0.8.1",
- "subtle",
- "time",
- "x509-cert",
-]
-
-[[package]]
 name = "dirs"
 version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2369,6 +2418,29 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "env_filter"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "288efae2d67fb0418d01f837feb55c7a9cdc4c5db38d3dee91324a1c7ec6fd31"
+dependencies = [
+ "log",
+ "regex",
+]
+
+[[package]]
+name = "env_logger"
+version = "0.11.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75847ee931171ade8f5ed56a733d210d192a925283b9f32a7cff9d50cd82fe47"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "env_filter",
+ "jiff",
+ "log",
 ]
 
 [[package]]
@@ -3220,6 +3292,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "is_terminal_polyfill"
+version = "1.70.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
+
+[[package]]
 name = "itertools"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3242,6 +3320,41 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
 
 [[package]]
 name = "jni"
@@ -4255,6 +4368,12 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "once_cell_polyfill"
+version = "1.70.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "oo7"
@@ -6303,6 +6422,12 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+
+[[package]]
+name = "utf8parse"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "uuid"

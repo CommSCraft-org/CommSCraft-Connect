@@ -2427,6 +2427,7 @@ fn the_call_window_shows_the_connection_quality() {
             tcp: false,
             encrypted: true,
             cipher: Some("AES-256-GCM".into()),
+            key_exchange: None,
             keying: commscraft_ui::model::Keying::ThroughServer,
             level: QualityLevel::Fair,
             hints: vec![QualityHint::Loss],
@@ -2465,6 +2466,44 @@ fn the_call_window_shows_the_connection_quality() {
     });
     h.run();
     assert!(h.state().ui.state.call_quality.is_empty());
+}
+
+#[test]
+fn the_call_window_shows_the_post_quantum_key_exchange() {
+    // SR-97, BSI MST VK.2.5.01 b: a direct call keyed by DTLS shows the transform, the hybrid
+    // post-quantum key exchange group and that the key was agreed between the devices.
+    use commscraft_ui::model::{CallQuality, Keying, QualityLevel};
+    let mut ui = online();
+    ui.state.apply(AppEvent::CallStarted {
+        id: 5,
+        peer: "sip:tim@beispiel.invalid".into(),
+        incoming: false,
+        at: NOW,
+    });
+    ui.state.apply(AppEvent::CallConnected { id: 5, at: NOW });
+    ui.state.apply(AppEvent::CallQuality {
+        id: 5,
+        quality: CallQuality {
+            codec: "Opus".into(),
+            sample_rate: 48000,
+            encrypted: true,
+            cipher: Some("AES-256-GCM".into()),
+            key_exchange: Some("SecP384r1MLKEM1024".into()),
+            keying: Keying::BetweenDevices,
+            level: QualityLevel::Good,
+            ..CallQuality::default()
+        },
+    });
+    let mut h = harness(ui, BIG);
+    h.run();
+    h.run();
+    h.get_by_label("Verbindungsqualität: Gut").click();
+    h.run();
+    assert!(h
+        .query_by_label_contains(
+            "AES-256-GCM · SecP384r1MLKEM1024 · Schlüssel zwischen den Geräten vereinbart (DTLS)"
+        )
+        .is_some());
 }
 
 #[test]

@@ -178,17 +178,20 @@ pub static TCP_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 pub static DTLS_SRTP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// AEAD_AES_256_GCM over SDES (SR-96): set at sign-in when the CommsCraft server announces
-/// `media.srtp_gcm`; never at a Skype for Business Server. It takes precedence over DTLS-SRTP,
-/// whose key exchange is classical ECDHE: the SDES key travels over TLS with a hybrid
-/// post-quantum key exchange (SecP384r1MLKEM1024 first), the strongest we have.
+/// `media.srtp_gcm`; never at a Skype for Business Server. The SDES key travels over TLS with a
+/// hybrid post-quantum key exchange (SecP384r1MLKEM1024 first).
 pub static SRTP_GCM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Media keys for a stream (SR-85, SR-96): AES-256-GCM over SDES where announced, else
-/// DTLS-SRTP where announced, else the SDES AES_CM key alone.
+/// Media keys for a stream (SR-85, SR-96, SR-97): every announced way is offered side by
+/// side – the DTLS fingerprint (DTLS 1.3 with a hybrid post-quantum key exchange,
+/// SecP384r1MLKEM1024 first, SRTP AEAD_AES_256_GCM first; keys only between the two
+/// endpoints), the AES-256-GCM SDES key and the AES_CM SDES key. A peer with DTLS answers with
+/// DTLS (the SDP layer prefers it), else with the strongest SDES suite it shares.
 pub fn choose_keying(media: &mut commscraft_call_media::CallMedia, what: &str) {
     if SRTP_GCM.load(Ordering::Relaxed) {
         media.enable_gcm();
-    } else if DTLS_SRTP.load(Ordering::Relaxed) {
+    }
+    if DTLS_SRTP.load(Ordering::Relaxed) {
         // Without a certificate the call keeps SDES (the offer simply has no fingerprint).
         if let Err(e) = media.enable_dtls() {
             if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
