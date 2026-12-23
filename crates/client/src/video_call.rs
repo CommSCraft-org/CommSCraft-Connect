@@ -1601,6 +1601,7 @@ mod tests {
     #[test]
     fn source_named_before_the_start() {
         let negotiated = || sdp::video::NegotiatedVideo {
+            sfu: false,
             codec: sdp::video::VideoCodec::H264Uc,
             payload_type: 122,
             remote_rtp: ("192.0.2.1".parse().unwrap(), 1),

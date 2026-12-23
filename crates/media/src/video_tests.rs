@@ -33,6 +33,7 @@ fn pair(seq_zero: bool) -> (Video, Video) {
     let ka = sdp::Key::new(1, [1; 30]);
     let kb = sdp::Key::new(1, [2; 30]);
     let neg = |range, key: &sdp::Key| sdp::video::NegotiatedVideo {
+        sfu: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
@@ -136,6 +137,7 @@ fn foreign_packets_dropped() {
     assert!(b.on_rtp(&forged, 0, 0).is_empty());
     // Plaintext RTP with an SSRC outside the range, to a core without SRTP.
     let neg = sdp::video::NegotiatedVideo {
+        sfu: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
@@ -215,6 +217,7 @@ fn feedback_loop() {
 
 fn plain_neg(range: (u32, u32)) -> sdp::video::NegotiatedVideo {
     sdp::video::NegotiatedVideo {
+        sfu: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
@@ -355,6 +358,7 @@ fn packet_loss_notification() {
 #[test]
 fn picture_update_without_pli() {
     let neg = |range, pli| sdp::video::NegotiatedVideo {
+        sfu: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
@@ -416,6 +420,7 @@ fn fec_recovers_a_lost_packet() {
     let ka = sdp::Key::new(1, [1; 30]);
     let kb = sdp::Key::new(1, [2; 30]);
     let neg = |range, key: &sdp::Key, fec| sdp::video::NegotiatedVideo {
+        sfu: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
@@ -737,6 +742,7 @@ fn codec_pair(codec: sdp::video::VideoCodec) -> (Video, Video) {
     let ka = sdp::Key::new(1, [1; 30]);
     let kb = sdp::Key::new(1, [2; 30]);
     let neg = |range, key: &sdp::Key| sdp::video::NegotiatedVideo {
+        sfu: false,
         codec,
         payload_type: codec.payload_type(),
         remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
@@ -888,4 +894,80 @@ fn video_dtls_srtp_waits_for_the_keys() {
     // Protected with the keys: the plain payload is not in it, our own context opens it.
     assert!(!out[0].windows(4).any(|w| w == [0x41, 9, 8, 7]));
     assert!(ctx().unprotect_rtp(&out[0]).is_ok());
+}
+
+/// A CommsCraft forwarding unit: the client asks for a further source in slot 1 (VSR with the
+/// slot's SSRC as media source), the unit sees the request, sends the slot under range start +
+/// offset + 1 and the client decodes it apart from the main video; slots outside 1 … MAX_SLOTS,
+/// a client that did not allow slots and a unit that does not serve them take nothing.
+#[test]
+fn further_sources_come_in_slots() {
+    let (mut client, mut unit) = pair(false);
+    client.allow_slots();
+    unit.serve_slots();
+    // B (the unit) has range 200–299: slot 1 is 251.
+    client.request_slot(1, 0x0300, rtp::feedback::VsrEntry::default(), 0);
+    let mut asked = Vec::new();
+    for p in client.rtcp_due(0, 1) {
+        asked.extend(unit.on_rtcp(&p, 0));
+    }
+    assert!(
+        asked.contains(&VideoEvent::SlotRequested {
+            slot: 1,
+            msi: 0x0300
+        }),
+        "{asked:?}"
+    );
+    assert!(asked.contains(&VideoEvent::SlotKeyFrameRequested { slot: 1 }));
+    assert!(
+        !asked
+            .iter()
+            .any(|e| matches!(e, VideoEvent::SourceRequested { .. })),
+        "not the main video"
+    );
+    // The slot's pictures, and the main video beside them.
+    let mut got = Vec::new();
+    for (i, p) in unit
+        .on_slot_access_unit(1, &au(true, 3000), 900)
+        .iter()
+        .enumerate()
+    {
+        got.extend(client.on_rtp(p, i as u32, 10));
+    }
+    for (i, p) in unit.on_access_unit(&au(true, 500), 900).iter().enumerate() {
+        got.extend(client.on_rtp(p, i as u32, 10));
+    }
+    assert!(
+        got.iter().any(|e| matches!(
+            e,
+            VideoEvent::SlotAccessUnit {
+                slot: 1,
+                idr: true,
+                ..
+            }
+        )),
+        "{got:?}"
+    );
+    assert!(got
+        .iter()
+        .any(|e| matches!(e, VideoEvent::AccessUnit { idr: true, .. })));
+    assert!(unit.on_slot_access_unit(0, &au(true, 100), 1).is_empty());
+    assert!(unit
+        .on_slot_access_unit(MAX_SLOTS + 1, &au(true, 100), 1)
+        .is_empty());
+    let (mut plain_client, mut plain_unit) = pair(false);
+    for p in unit.on_slot_access_unit(2, &au(true, 100), 2) {
+        let e = plain_client.on_rtp(&p, 0, 20);
+        assert!(
+            !e.iter()
+                .any(|e| matches!(e, VideoEvent::SlotAccessUnit { .. })),
+            "no slots allowed"
+        );
+    }
+    assert!(
+        plain_unit
+            .on_slot_access_unit(1, &au(true, 100), 1)
+            .is_empty(),
+        "not serving"
+    );
 }

@@ -121,6 +121,9 @@ pub struct NegotiatedVideo {
     /// DTLS-SRTP chosen for this stream (SR-85): the peer's fingerprint and setup; the SRTP keys
     /// come from the handshake, `remote_key` is then `None`.
     pub dtls: Option<Dtls>,
+    /// A CommsCraft forwarding unit's terms on the video line (`a=x-commscraft-sfu` over
+    /// SRTP): further sources come in slots (our design).
+    pub sfu: bool,
 }
 
 fn valid_range((a, b): (u32, u32)) -> bool {
@@ -267,6 +270,10 @@ fn codec_section(
     // SD-63 / §3.1.5.30.3: feedback needs the reduced-size attribute too.
     s.push_str("a=rtcp-fb:* x-message app send:src,x-pli recv:src,x-pli\r\na=rtcp-rsize\r\n");
     s.push_str(&format!("a=label:{label}\r\n"));
+    // A CommsCraft forwarding unit's terms: only on the main video over SRTP.
+    if l.sfu.is_some() && proto.eq_ignore_ascii_case("RTP/SAVP") && label == MAIN_VIDEO_LABEL {
+        s.push_str(&format!("a={}\r\n", crate::SFU_ATTRIBUTE));
+    }
     transport_attributes(l, &mut s);
     if let Some(d) = &l.dtls {
         s.push_str(&format!(
@@ -520,7 +527,13 @@ pub fn video_answer_to_offer(
         ssrc_range: range,
         feedback: feedback_of(m),
         dtls,
+        sfu: video_sfu(m) && secure,
     }))
+}
+
+/// The forwarding unit's attribute on an SRTP video line.
+fn video_sfu(m: &Media) -> bool {
+    m.proto.eq_ignore_ascii_case("RTP/SAVP") && m.attr(crate::SFU_ATTRIBUTE).is_some()
 }
 
 /// The rejection of an offered media line we do not take ([RFC3264] §6: port 0, the offer's
@@ -657,6 +670,11 @@ pub(crate) fn answer_labelled_video_line(
     let (rtp, rtcp) = endpoints(s, m).ok()?;
     let remote_direction = Direction::of(m);
     let mut v = ours.clone();
+    // The forwarding unit's terms only when offered, over SRTP, on the main video.
+    v.media.sfu = ours
+        .media
+        .sfu
+        .filter(|_| video_sfu(m) && proto == "RTP/SAVP" && label == MAIN_VIDEO_LABEL);
     v.media.key = my_key;
     v.media.dtls = my_dtls.map(|(_, mine)| mine);
     v.media.ssrtp = false;
@@ -682,6 +700,7 @@ pub(crate) fn answer_labelled_video_line(
             ssrc_range: range,
             feedback: feedback_of(m),
             dtls: my_dtls.map(|(theirs, _)| theirs),
+            sfu: v.media.sfu.is_some(),
         },
     ))
 }

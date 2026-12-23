@@ -1769,3 +1769,55 @@ fn sfu_terms_are_offered_and_answered() {
     let session = no_cryptex.replacen("t=0 0\r\n", "t=0 0\r\na=cryptex\r\n", 1);
     assert_eq!(taken(&session), Some(5));
 }
+
+/// A CommsCraft forwarding unit's terms on the video line: offered only on the main video over
+/// SRTP, answered only when offered, taken by both sides; never over RTP/AVP.
+#[test]
+fn sfu_terms_on_the_video_line() {
+    let with = |on: bool| {
+        let mut v = video_local();
+        v.media.sfu = on.then_some(AUDIO_LEVEL_ID);
+        let mut a = local();
+        a.sfu = on.then_some(AUDIO_LEVEL_ID);
+        (a, v)
+    };
+    let video_part = |s: &str| s[s.find("m=video").unwrap()..].to_string();
+    for (offerer, answerer, taken) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
+        let (oa, ov) = with(offerer);
+        let offer = video::offer_with_video(&oa, &ov, Encryption::Required).unwrap();
+        assert_eq!(
+            video_part(&offer).contains("a=x-commscraft-sfu\r\n"),
+            offerer
+        );
+        let (aa, mut av) = with(answerer);
+        av.ssrc_range = (2001, 2100);
+        let (answer, _, nv) = video::answer_with_video(
+            offer.as_bytes(),
+            &aa,
+            Key::new(1, [5; 30]),
+            Some((&av, Key::new(1, [6; 30]))),
+            Encryption::Required,
+        )
+        .unwrap();
+        assert_eq!(nv.unwrap().sfu, taken, "{offerer} {answerer}");
+        assert_eq!(video_part(&answer).contains("a=x-commscraft-sfu"), taken);
+        let back = video::video_answer_to_offer(
+            answer.as_bytes(),
+            ov.media.key.as_ref(),
+            Encryption::Required,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(back.sfu, taken);
+    }
+    let (oa, ov) = with(true);
+    let plain = video::offer_with_video(&oa, &ov, Encryption::Off).unwrap();
+    assert!(
+        !video_part(&plain).contains("x-commscraft-sfu"),
+        "not over RTP/AVP"
+    );
+}
