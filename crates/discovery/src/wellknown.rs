@@ -168,6 +168,50 @@ pub fn parse_sfu(body: &[u8]) -> bool {
     media_flag(body, "sfu")
 }
 
+/// Length of a Core key fingerprint (SHA-384).
+pub const E2EE_FINGERPRINT_LEN: usize = 48;
+/// Core key fingerprints a document may announce, at most.
+pub const MAX_E2EE_KEYS: usize = 4;
+
+/// Reads `e2ee.core_keys` (SR-102): the SHA-384 fingerprints of the Core keys that sign the
+/// member credentials of end-to-end encrypted meetings, as 96 hex digits each, the signing key
+/// first:
+///
+/// ```json
+/// { "e2ee": { "core_keys": ["8f1c…"] } }
+/// ```
+///
+/// `None` (no end-to-end meetings at this server) unless every entry is well formed and there
+/// are one to [`MAX_E2EE_KEYS`] of them; the document comes over verified HTTPS from the
+/// user's SIP domain, so the domain's owner names the keys (inference).
+pub fn parse_e2ee(body: &[u8]) -> Option<Vec<[u8; E2EE_FINGERPRINT_LEN]>> {
+    if body.len() > MAX_BODY {
+        return None;
+    }
+    let doc = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+    let keys = doc.get("e2ee")?.get("core_keys")?.as_array()?;
+    if keys.is_empty() || keys.len() > MAX_E2EE_KEYS {
+        return None;
+    }
+    keys.iter()
+        .map(|k| {
+            let hex = k.as_str()?.as_bytes();
+            if hex.len() != 2 * E2EE_FINGERPRINT_LEN {
+                return None;
+            }
+            let mut out = [0u8; E2EE_FINGERPRINT_LEN];
+            for (o, pair) in out.iter_mut().zip(hex.as_chunks::<2>().0) {
+                let pair = std::str::from_utf8(pair).ok()?;
+                if !pair.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
+                *o = u8::from_str_radix(pair, 16).ok()?;
+            }
+            Some(out)
+        })
+        .collect()
+}
+
 fn media_flag(body: &[u8], name: &str) -> bool {
     if body.len() > MAX_BODY {
         return false;
@@ -338,6 +382,35 @@ mod tests {
             b"not json",
         ] {
             assert!(!parse_srtp_gcm(no));
+        }
+    }
+
+    /// SR-102: Core key fingerprints only when every entry is well formed.
+    #[test]
+    fn e2ee_keys_only_when_well_formed() {
+        let one = "ab".repeat(48);
+        let two = "0F".repeat(48);
+        let doc = format!(r#"{{"version":1,"e2ee":{{"core_keys":["{one}","{two}"]}}}}"#);
+        assert_eq!(
+            parse_e2ee(doc.as_bytes()),
+            Some(vec![[0xab; 48], [0x0f; 48]])
+        );
+        let five =
+            format!(r#"{{"e2ee":{{"core_keys":["{one}","{one}","{one}","{one}","{one}"]}}}}"#);
+        let short = format!(r#"{{"e2ee":{{"core_keys":["{}"]}}}}"#, &one[2..]);
+        let signed = format!(r#"{{"e2ee":{{"core_keys":["+{}"]}}}}"#, &one[1..]);
+        let mixed = format!(r#"{{"e2ee":{{"core_keys":["{one}",7]}}}}"#);
+        for no in [
+            five.as_str(),
+            short.as_str(),
+            signed.as_str(),
+            mixed.as_str(),
+            r#"{"e2ee":{"core_keys":[]}}"#,
+            r#"{"e2ee":{}}"#,
+            r#"{"media":{"sfu":true}}"#,
+            "not json",
+        ] {
+            assert_eq!(parse_e2ee(no.as_bytes()), None, "{no}");
         }
     }
 

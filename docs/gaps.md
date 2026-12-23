@@ -1,6 +1,6 @@
 # Where CommSCraft falls short of the Skype for Business client
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (delivery service of end-to-end meetings; member credentials of end-to-end meetings; SFrame keyed by MLS; the post-quantum MLS suite of end-to-end meetings; DTLS-SRTP with a hybrid post-quantum key exchange; AES-256-GCM media keys over post-quantum TLS; video of several participants through a forwarding unit)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (issuing member credentials of end-to-end meetings; delivery service of end-to-end meetings; member credentials of end-to-end meetings; SFrame keyed by MLS; the post-quantum MLS suite of end-to-end meetings; DTLS-SRTP with a hybrid post-quantum key exchange; AES-256-GCM media keys over post-quantum TLS; video of several participants through a forwarding unit)
 
 The work list, ranked by how much each item blocks the alpha gate in
 [`roadmap.md`](roadmap.md#alpha-gate-core-workflows) (**A** = blocks alpha). Each entry says what is
@@ -86,7 +86,7 @@ tokens takes the registration over, so running calls go on; the server's address
 services take the same token; calls between CommSCraft clients keyed with DTLS-SRTP and AES-GCM
 SRTP where the server announces it, its key exchange hybrid post-quantum with SecP384r1MLKEM1024
 first). Missing for the post-quantum rule: end-to-end meetings – their MLS suite (SR-98: hybrid
-post-quantum key exchange and signatures) SFrame (SR-99), the member credentials (SR-100), the delivery service and SFrame over RTP (SR-101) exist; their use at the Core, the client's media path and the display do not yet – and Skype for
+post-quantum key exchange and signatures) SFrame (SR-99), the member credentials (SR-100), the delivery service and SFrame over RTP (SR-101), issuing and keeping the credentials (SR-102) exist; their use at the Core, the client's media path and the display do not yet – and Skype for
 Business peers, which stay classical (interop).
 Missing: application sharing over RDP with DTLS-SRTP (it keeps SDES; video and video-based sharing use DTLS-SRTP); ice-lite peers and IPv6 candidates in `a=candidate` for a conference server (ICE after RFC 8445 itself is there between CommSCraft clients); the simulcast layer choice per receiver of the CommSCraft Core's forwarding unit (conference audio through it is there, with a volume per forwarded participant, and video of up to four participants at once in the gallery), optional
 end-to-end encryption (SFrame on the media path and the delivery of MLS messages; the MLS suite, SFrame, the member credentials, the delivery service and the client engine are there; their use at the Core and in the client's calls); the Windows and macOS ports.

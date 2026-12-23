@@ -1,15 +1,16 @@
 //! The messages of end-to-end conferences with hostile input: delivery-service messages,
-//! credential requests and SFrame RTP fragments, and the delivery service fed with them.
+//! credential requests and responses, stored member files and SFrame RTP fragments, and the delivery service fed with them.
 #![no_main]
 use commscraft_e2ee::ds::Ds;
-use commscraft_e2ee::wire::{CredentialRequest, DsMessage};
+use commscraft_e2ee::store::Member;
+use commscraft_e2ee::wire::{CredentialRequest, CredentialResponse, DsMessage};
 use commscraft_sframe::rtp::Depacketizer;
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let Some((&kind, rest)) = data.split_first() else {
         return;
     };
-    match kind % 3 {
+    match kind % 5 {
         0 => {
             if let Ok(m) = DsMessage::decode(rest) {
                 // One encoding per message.
@@ -32,6 +33,17 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
         1 => {
             if let Ok(r) = CredentialRequest::decode(rest) {
                 let _ = r.verify("sip:a@example.com");
+            }
+        }
+        2 => {
+            if let Ok(r) = CredentialResponse::decode(rest) {
+                assert_eq!(r.encode(), rest);
+                let _ = r.accept(&[[0; 48]], "sip:a@example.com", &[], 0);
+            }
+        }
+        3 => {
+            if let Ok(m) = Member::decode(rest) {
+                let _ = m.credential_valid("sip:a@example.com", 0, 0);
             }
         }
         _ => {

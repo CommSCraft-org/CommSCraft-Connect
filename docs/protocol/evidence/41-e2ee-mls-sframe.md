@@ -42,6 +42,9 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
 | E2-26 | S, E, T and the payload type are not authenticated; a flipped T bit leads authentic data into the other processing; decoders must take decrypted data as hostile | draft-ietf-avtcore-rtp-sframe-03 §9.2, §9.3 |
 | E2-27 | Streams sharing a key and KID with their own counters reuse nonces; without per-SSRC keys, each stream needs a distinct KID; SDP alone cannot enforce SFrame (the signalling operator may be the SFU operator); buffered fragments must be bounded | draft-ietf-avtcore-rtp-sframe-03 §9.5, §9.6, §9.7 |
 | E2-28 | Conflicting commits for one epoch MUST be resolved by the application; generating a commit MUST NOT change the client's state; a welcome MUST NOT reach a joiner before its commit is accepted | RFC 9420 §14 |
+| E2-29 | Credentials can expire; applications should keep all credentials of a group valid; a member whose credential expires (or will soon) should replace it by an Update or Commit | RFC 9420 §5.3.2 |
+| E2-30 | HKDF is a recommended key derivation (Table B.1) | BSI TR-02102-1 §B.1.1 |
+| E2-31 | Crypto keys protected throughout their life cycle: generation, transport, safekeeping, archive, destruction | ENS op.exp.10.1 |
 | E2-23 | Unauthorised participation MUST be prevented, at least by confidential access data, removal by moderators or waiting rooms with identification | MST VK.2.5.04 |
 
 ## Implementation (2026-12-23)
@@ -94,6 +97,13 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
   client engine builds a commit as pending and applies it only when the service accepts it
   (E2-28); KeyPackages the group refuses are dropped; each media stream has its own KID
   context and is bound as SFrame metadata (E2-27).
+
+- Issuing and keeping credentials (E2-29 … E2-31): the Core derives its composite key from a
+  256-bit key file with HKDF-SHA384 (E2-30), so pool nodes share one file; a credential is
+  valid for a week (**inference** after E2-29: renewed at sign-in, an account removed at the
+  Core runs out soon). The answer carries the Core keys; the client takes them only if their
+  SHA-384 fingerprints are announced in `/.well-known/commscraft`. The member's key, credential,
+  Core keys and pins are one file, 0600, read only if private (E2-31).
 
 **Recomputed:** the keys and ciphertexts of the ten vectors of concrete-hybrid-kems-04 Appendix
 B.3, and their shared secrets with the draft's combiner (kept in the tests only);

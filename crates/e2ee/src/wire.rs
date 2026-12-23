@@ -13,7 +13,7 @@
 //! Encoding: one kind byte, then the fields in order, integers big-endian, byte strings and URIs
 //! with a 4-byte length; nothing may follow the last field, and every length is bounded.
 
-use commscraft_mls_suite::hybrid_sig;
+use commscraft_mls_suite::{credential, hybrid_sig};
 
 use crate::Error;
 
@@ -157,6 +157,81 @@ impl CredentialRequest {
         let proof = r.bytes(hybrid_sig::SIGNATURE_MAX_LEN)?;
         r.end()?;
         Ok(Self { member_key, proof })
+    }
+}
+
+/// Core keys a credential response carries, at most (the current key and those of a rotation).
+pub const MAX_CORE_KEYS: usize = 4;
+
+/// The answer to a credential request: the member's credential and the Core keys members
+/// trust now (the signing key first). A client takes the keys only if their fingerprints are
+/// announced in `/.well-known/commscraft`, fetched over verified HTTPS from the SIP domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialResponse {
+    pub credential: Vec<u8>,
+    pub core_keys: Vec<Vec<u8>>,
+}
+
+impl CredentialResponse {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Writer::new(1);
+        w.bytes(&self.credential);
+        w.0.extend_from_slice(&(self.core_keys.len() as u32).to_be_bytes());
+        for k in &self.core_keys {
+            w.bytes(k);
+        }
+        w.0
+    }
+
+    pub fn decode(data: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader(data);
+        if r.take(1)? != [1] {
+            return Err(Error::Malformed);
+        }
+        let credential = r.bytes(credential::MAX_LEN)?;
+        let n = r.u32()?;
+        if n == 0 || n > MAX_CORE_KEYS {
+            return Err(Error::Malformed);
+        }
+        let core_keys = (0..n)
+            .map(|_| r.bytes(hybrid_sig::PUBLIC_KEY_LEN))
+            .collect::<Result<Vec<_>, _>>()?;
+        r.end()?;
+        Ok(Self {
+            credential,
+            core_keys,
+        })
+    }
+
+    /// The client's check of the answer for its own `sip_uri` and `member_key`: every Core key
+    /// has an announced fingerprint, the credential is signed by one of them, valid at `now`,
+    /// and names this URI and key. Returns the credential and the keys to trust.
+    pub fn accept(
+        self,
+        announced: &[[u8; credential::FINGERPRINT_LEN]],
+        sip_uri: &str,
+        member_key: &[u8],
+        now: u64,
+    ) -> Result<(Vec<u8>, Vec<Vec<u8>>), Error> {
+        if self
+            .core_keys
+            .iter()
+            .any(|k| !announced.contains(&credential::fingerprint(k)))
+        {
+            return Err(Error::Proof);
+        }
+        let c = credential::MemberCredential::decode(&self.credential).map_err(|_| Error::Proof)?;
+        let signer = self
+            .core_keys
+            .iter()
+            .find(|k| credential::fingerprint(k) == c.issuer)
+            .ok_or(Error::Proof)?;
+        c.verify(&self.credential, signer, now)
+            .map_err(|_| Error::Proof)?;
+        if !c.sip_uri.eq_ignore_ascii_case(sip_uri) || c.member_key != member_key {
+            return Err(Error::Proof);
+        }
+        Ok((self.credential, self.core_keys))
     }
 }
 

@@ -49,6 +49,16 @@ pub const MAX_URI_LEN: usize = 256;
 /// The longest validity a credential may claim: short lives stand in for revocation
 /// (RFC 9420 §5.3.2).
 pub const MAX_VALIDITY_SECS: u64 = 31 * 24 * 3600;
+/// Longest encoded credential.
+pub const MAX_LEN: usize = 1
+    + FINGERPRINT_LEN
+    + 8
+    + 8
+    + 2
+    + MAX_URI_LEN
+    + hybrid_sig::PUBLIC_KEY_LEN
+    + 2
+    + hybrid_sig::SIGNATURE_MAX_LEN;
 
 /// SHA-384 of a composite public key: the issuer field, the pin and the safety number input.
 pub fn fingerprint(public_key: &[u8]) -> [u8; FINGERPRINT_LEN] {

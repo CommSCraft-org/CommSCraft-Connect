@@ -1157,6 +1157,7 @@ dependencies = [
  "commscraft-conf",
  "commscraft-discovery",
  "commscraft-dlx",
+ "commscraft-e2ee",
  "commscraft-ews",
  "commscraft-ft",
  "commscraft-gpu-infer",
