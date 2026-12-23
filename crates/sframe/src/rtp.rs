@@ -86,6 +86,9 @@ pub struct Frame {
     pub marker: bool,
     /// The RTP timestamp of the first packet.
     pub timestamp: u32,
+    /// Packets between the previous frame and this one are missing, so at least one frame
+    /// was lost. A video receiver then asks for a key frame.
+    pub lost: bool,
 }
 
 /// Reassembles SFrame ciphertexts from the RTP packets of one stream (one SSRC).
@@ -97,6 +100,8 @@ pub struct Depacketizer {
     top: Option<u64>,
     /// Packets below this extended sequence number belong to frames already done.
     floor: u64,
+    /// A frame was completed (`floor` is set).
+    started: bool,
 }
 
 impl std::fmt::Debug for Depacketizer {
@@ -202,7 +207,9 @@ impl Depacketizer {
                 self.bytes -= f.data.len();
             }
         }
+        let lost = self.started && first > self.floor;
         self.floor = last + 1;
+        self.started = true;
         let pt = run.first()?.pt;
         let timestamp = run.first()?.timestamp;
         let marker = run.last()?.marker;
@@ -220,6 +227,7 @@ impl Depacketizer {
             pt,
             marker,
             timestamp,
+            lost,
         })
     }
 
@@ -285,6 +293,24 @@ mod tests {
         }
         // A duplicate of a delivered fragment does nothing.
         assert_eq!(d.push(seqs[0], 96, false, 9, &pa[0]).unwrap(), None);
+    }
+
+    #[test]
+    fn a_missing_frame_is_reported_with_the_next_one() {
+        let mut d = Depacketizer::new();
+        let f = d.push(10, 96, true, 0, &[S | E, 1]).unwrap().unwrap();
+        assert!(!f.lost);
+        let f = d.push(11, 96, true, 1, &[S | E, 2]).unwrap().unwrap();
+        assert!(!f.lost);
+        // Packet 12 (a whole frame) never comes; 13 … 14 are the next one.
+        assert_eq!(d.push(13, 96, false, 3, &[S, 3]).unwrap(), None);
+        let f = d.push(14, 96, true, 3, &[E, 4]).unwrap().unwrap();
+        assert!(f.lost && f.ciphertext == [3, 4]);
+        // A frame whose first fragment is lost is dropped and reported too.
+        assert_eq!(d.push(16, 96, true, 4, &[E, 5]).unwrap(), None);
+        let f = d.push(17, 96, true, 5, &[S | E, 6]).unwrap().unwrap();
+        assert!(f.lost);
+        assert_eq!(d.buffered(), 0);
     }
 
     #[test]

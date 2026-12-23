@@ -652,3 +652,44 @@ fn audio_levels_in_dbov() {
         .collect();
     assert_eq!(level_dbov(&sine), 9);
 }
+
+/// RFC 9626 §3.2: the short Video Frame Marking octet `S E I D 0 0 0 0` round-trips. The long
+/// form (§3.1) reads with the same S, E, I and D bits.
+#[test]
+fn video_frame_marking() {
+    let m = FrameMarking {
+        start: true,
+        end: false,
+        independent: true,
+        discardable: false,
+    };
+    assert_eq!(m.encode(), 0b1010_0000);
+    assert_eq!(FrameMarking::decode(m.encode()), m);
+    let all = FrameMarking {
+        start: true,
+        end: true,
+        independent: true,
+        discardable: true,
+    };
+    assert_eq!(all.encode(), 0xf0);
+    // The low bits (B and TID of the long form) do not change S, E, I or D.
+    assert_eq!(
+        FrameMarking::decode(0x4f),
+        FrameMarking {
+            end: true,
+            ..Default::default()
+        }
+    );
+    let h = Header {
+        marker: true,
+        payload_type: 122,
+        sequence: 1,
+        timestamp: 90,
+        ssrc: 7,
+        csrc: vec![],
+    };
+    let p = build_with_extensions(&h, &[(2, &[m.encode()])], b"x").unwrap();
+    assert_eq!(frame_marking(&p, 2), Some(m));
+    assert_eq!(frame_marking(&p, 3), None);
+    assert_eq!(frame_marking(&build(&h, b"x").unwrap(), 2), None);
+}

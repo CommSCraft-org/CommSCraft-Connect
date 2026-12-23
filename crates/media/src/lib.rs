@@ -1530,6 +1530,7 @@ impl Audio {
 pub mod data;
 pub mod rate;
 pub mod video;
+mod video_e2ee;
 pub use video::{Video, VideoEvent};
 
 #[cfg(test)]

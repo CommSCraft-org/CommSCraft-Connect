@@ -2562,6 +2562,35 @@ impl Session {
         vid
     }
 
+    /// The camera video of a meeting: SFrame with the keys known so far when the meeting is
+    /// end to end (SR-104), never plaintext then.
+    fn spawn_meeting_video(
+        &mut self,
+        session: u32,
+        bwm: Option<commscraft_call_media::BwmConfig>,
+    ) -> u32 {
+        let e2ee = self.engine.conference_e2ee(session);
+        let vid = self.next_id();
+        let relay = self.relay(true);
+        let h = video_call::spawn_with(
+            vid,
+            self.local_ip,
+            relay,
+            bwm,
+            self.v.camera.clone(),
+            e2ee,
+            self.v.video_tx.clone(),
+        );
+        if e2ee {
+            for k in self.e2ee_keys.get(&session).into_iter().flatten() {
+                let _ =
+                    h.tx.send(video_call::ToVideo::E2eeKey(Box::new(k.to_epoch_key())));
+            }
+        }
+        self.v.handles.insert(vid, h);
+        vid
+    }
+
     fn to_video(&self, call: u32, m: video_call::ToVideo) {
         if let Some(h) = self
             .v
@@ -4334,6 +4363,26 @@ impl Session {
                 o
             }
             ToWorker::CreateStaticMeeting => self.engine.command(C::ScheduleStaticMeeting, t),
+            ToWorker::ShareConferenceRdp { conversation, .. }
+                if self.engine.conference_e2ee(conversation) =>
+            {
+                // SR-104: a shared screen is not SFrame yet; it would reach the unit in clear.
+                out.notice(
+                    NoticeKind::Info,
+                    "This meeting is end-to-end encrypted: sharing is not available yet",
+                );
+                Vec::new()
+            }
+            ToWorker::ShareScreen {
+                conference: Some(conversation),
+                ..
+            } if self.engine.conference_e2ee(conversation) => {
+                out.notice(
+                    NoticeKind::Info,
+                    "This meeting is end-to-end encrypted: sharing is not available yet",
+                );
+                Vec::new()
+            }
             ToWorker::ShareConferenceRdp {
                 conversation,
                 capture,
@@ -4497,17 +4546,8 @@ impl Session {
             ToWorker::JoinMeetingVideo { session } => {
                 let (aid, bwm) = self.spawn_meeting_media(session);
                 self.pending_conf.insert(aid, session);
-                if self.engine.conference_e2ee(session) {
-                    // SR-104: video is not SFrame yet; an end-to-end meeting stays audio only
-                    // rather than send video the unit can read.
-                    out.notice(
-                        NoticeKind::Info,
-                        "This meeting is end-to-end encrypted: video is not available yet, joining with audio only",
-                    );
-                } else {
-                    let vid = self.spawn_video(bwm, true, true);
-                    self.v.for_audio.insert(aid, vid);
-                }
+                let vid = self.spawn_meeting_video(session, bwm);
+                self.v.for_audio.insert(aid, vid);
                 Vec::new()
             }
             ToWorker::JoinMeetingAudio { session } => {
@@ -4703,9 +4743,17 @@ impl Session {
                 } else if self.v.pending_add.values().any(|c| *c == id) {
                     Vec::new()
                 } else {
-                    // Video added to a meeting's audio goes to the conferencing server too.
-                    let meeting = self.conf_call.values().any(|c| *c == id);
-                    let vid = self.spawn_video(None, true, meeting);
+                    // Video added to a meeting's audio goes to the conferencing server too, as
+                    // SFrame in an end-to-end meeting (SR-104).
+                    let meeting = self
+                        .conf_call
+                        .iter()
+                        .find(|(_, c)| **c == id)
+                        .map(|(s, _)| *s);
+                    let vid = match meeting {
+                        Some(session) => self.spawn_meeting_video(session, None),
+                        None => self.spawn_video(None, true, false),
+                    };
                     self.v.pending_add.insert(vid, id);
                     out.event(AppEvent::CallVideo {
                         id,
@@ -6680,6 +6728,38 @@ impl Session {
                         let _ = media
                             .tx
                             .send(calls::ToMedia::E2eeKey(Box::new(k.to_epoch_key())));
+                    }
+                    // SR-104: the meeting's video, running or still being set up.
+                    let call = self.conf_call.get(&conversation).copied();
+                    let mut videos: Vec<u32> = self
+                        .v
+                        .conf_video
+                        .get(&conversation)
+                        .map(|(vid, _)| *vid)
+                        .into_iter()
+                        .chain(call.and_then(|c| self.v.of_call.get(&c).copied()))
+                        .chain(
+                            self.v
+                                .pending_add
+                                .iter()
+                                .filter(|(_, c)| Some(**c) == call)
+                                .map(|(v, _)| *v),
+                        )
+                        .chain(
+                            self.v
+                                .for_audio
+                                .iter()
+                                .filter(|(a, _)| self.pending_conf.get(a) == Some(&conversation))
+                                .map(|(_, v)| *v),
+                        )
+                        .collect();
+                    videos.sort_unstable();
+                    videos.dedup();
+                    for vid in videos {
+                        if let Some(h) = self.v.handles.get(&vid) {
+                            let _ =
+                                h.tx.send(video_call::ToVideo::E2eeKey(Box::new(k.to_epoch_key())));
+                        }
                     }
                     if kept.len() >= 2 {
                         kept.remove(0);

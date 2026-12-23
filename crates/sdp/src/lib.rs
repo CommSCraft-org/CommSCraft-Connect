@@ -752,6 +752,31 @@ pub const AUDIO_LEVEL_URI: &str = "urn:ietf:params:rtp-hdrext:ssrc-audio-level";
 /// The extension ID we offer for the audio level (any of 1–14; inference).
 pub const AUDIO_LEVEL_ID: u8 = 1;
 
+/// Video Frame Marking (RFC 9626 §3, short form §3.2 for non-scalable streams): beside SFrame
+/// on video, the frame boundaries and key frames a forwarding unit without the keys needs
+/// (SR-104).
+pub const FRAME_MARKING_URI: &str = "urn:ietf:params:rtp-hdrext:framemarking";
+
+/// Our extension ID of Video Frame Marking (one-byte form, RFC 8285 §4.2).
+pub const FRAME_MARKING_ID: u8 = 2;
+
+/// Video Frame Marking under Cryptex in a secure media section: the extension's ID (one-byte
+/// form), or `None`.
+pub(crate) fn frame_marking_of(s: &Session, m: &Media) -> Option<u8> {
+    if !is_savp(&m.proto) {
+        return None;
+    }
+    let cryptex = m.attr("cryptex").is_some() || s.attributes.iter().any(|(n, _)| n == "cryptex");
+    if !cryptex {
+        return None;
+    }
+    m.attrs("extmap").take(16).find_map(|v| {
+        let mut f = v.split_ascii_whitespace();
+        let id = f.next()?.split('/').next()?.parse::<u8>().ok()?;
+        (f.next()? == FRAME_MARKING_URI && (1..=14).contains(&id)).then_some(id)
+    })
+}
+
 /// The forwarding unit's terms in a media section: our attribute, Cryptex at media or
 /// session level, and the audio level extension's ID (one-byte form). Only over SRTP.
 fn sfu_of(s: &Session, m: &Media) -> Option<u8> {

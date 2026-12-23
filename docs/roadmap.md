@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (end-to-end meetings in the client; issuing and keeping member credentials; delivery service and SFrame over RTP for end-to-end meetings; member credentials for end-to-end meetings; SFrame keyed by MLS for end-to-end encrypted meetings; the post-quantum MLS suite for end-to-end encrypted meetings; simulcast streams taken apart for a forwarding unit; DTLS-SRTP with a hybrid post-quantum key exchange; AES-256-GCM media keys over post-quantum TLS; video of several participants through a forwarding unit)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (end-to-end meeting video; end-to-end meetings in the client; issuing and keeping member credentials; delivery service and SFrame over RTP for end-to-end meetings; member credentials for end-to-end meetings; SFrame keyed by MLS for end-to-end encrypted meetings; the post-quantum MLS suite for end-to-end encrypted meetings; simulcast streams taken apart for a forwarding unit; DTLS-SRTP with a hybrid post-quantum key exchange; AES-256-GCM media keys over post-quantum TLS; video of several participants through a forwarding unit)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](./ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -50,7 +50,7 @@ connection with fresh tokens takes the registration over and running calls go on
 book search and files use the same token. Calls between CommSCraft clients at a server that
 announces it are keyed with DTLS-SRTP (AES-GCM SRTP) on the media path, so the keys never pass
 through SIP; its key exchange is hybrid post-quantum (SecP384r1MLKEM1024 first, ML-KEM in the
-DTLS library carried in `vendor/dimpl`). Relays of a CommSCraft Core are used with standard TURN (RFC 8656) where it announces it, and two CommSCraft clients there connect with ICE after RFC 8445. Conference audio goes through its selective forwarding unit, with a volume per participant for the listener; video too, with up to four participants at once in the gallery; further slots take a sender's small simulcast stream (the unit's side of `media` takes the streams apart); next on this way: end-to-end encryption.
+DTLS library carried in `vendor/dimpl`). Relays of a CommSCraft Core are used with standard TURN (RFC 8656) where it announces it, and two CommSCraft clients there connect with ICE after RFC 8445. Conference audio goes through its selective forwarding unit, with a volume per participant for the listener; video too, with up to four participants at once in the gallery; further slots take a sender's small simulcast stream (the unit's side of `media` takes the streams apart); end-to-end encrypted meetings (audio and video, SFrame keyed by a post-quantum MLS group) follow on this way; shared screens in them are next.
 End-to-end encrypted meetings are being built: their first building block, an MLS cipher suite
 with a hybrid post-quantum key exchange and composite ML-DSA-87/ECDSA P-384 signatures
 (SR-98, crate `mls-suite`), and SFrame keyed by that group's exporter with AES-256-GCM (SR-99,

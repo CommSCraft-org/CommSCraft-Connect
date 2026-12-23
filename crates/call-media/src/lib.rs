@@ -1305,6 +1305,9 @@ impl CallMedia {
         if let Some(a) = self.audio.as_mut() {
             let _ = a.add_e2ee_key(key);
         }
+        if let Some(v) = self.video.as_mut() {
+            let _ = v.add_e2ee_key(key);
+        }
     }
 
     fn arm_e2ee(&self, audio: &mut Audio, n: &sdp::Negotiated) -> Result<(), String> {
@@ -1506,6 +1509,19 @@ impl CallMedia {
         }
         if n.sfu && self.forwarding {
             video.serve_slots();
+        }
+        // SR-104: a member's video is SFrame with the group's keys, never plaintext; the unit
+        // forwards SFrame frames without keys.
+        if let Some(keys) = &self.e2ee {
+            if !n.sframe {
+                return Err("the conference unit does not take end-to-end encrypted video".into());
+            }
+            video.enable_e2ee().map_err(|e| format!("{e:?}"))?;
+            for k in keys {
+                video.add_e2ee_key(k).map_err(|e| format!("{e:?}"))?;
+            }
+        } else if n.sframe && self.forwarding {
+            video.forward_sframe();
         }
         self.video = Some(video);
         self.remote_direction = n.direction;
@@ -2243,6 +2259,45 @@ impl CallMedia {
         if let Some(a) = self.ice.as_mut() {
             a.on_media_sent(now);
         }
+    }
+
+    /// The forwarding unit's side (SR-104): one SFrame frame of a member, unchanged, for the
+    /// main video (slot 0) or a slot; `independent` is the sender's I bit. Nothing while we
+    /// hold, the peer does not receive or the stream is not SFrame.
+    pub fn send_sframe_unit(
+        &mut self,
+        slot: u8,
+        frame: &[u8],
+        independent: bool,
+        timestamp: u32,
+        now: u64,
+    ) {
+        if !self.sending() {
+            return;
+        }
+        let Some(v) = self.video.as_mut() else {
+            return;
+        };
+        for packet in v.on_sframe_unit(slot, frame, independent, timestamp) {
+            if let Some((rtp, _)) = self.direct {
+                self.send_socket(0, rtp, &packet);
+            } else if let Some((l, r)) = self.rtp_path() {
+                self.send_from(l, r, &packet);
+            }
+        }
+        if let Some(a) = self.ice.as_mut() {
+            a.on_media_sent(now);
+        }
+    }
+
+    /// Whether the video stream is SFrame (SR-104).
+    pub fn video_sframe(&self) -> bool {
+        self.video.as_ref().is_some_and(|v| v.sframe())
+    }
+
+    /// Video frames that did not decrypt (SR-104).
+    pub fn video_e2ee_dropped(&self) -> u64 {
+        self.video.as_ref().map_or(0, |v| v.e2ee_dropped())
     }
 
     /// Video: ask the peer for video with these parameters (VSR).

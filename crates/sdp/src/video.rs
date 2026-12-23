@@ -124,8 +124,11 @@ pub struct NegotiatedVideo {
     /// A CommSCraft Core forwarding unit's terms on the video line (`a=x-commscraft-sfu` over
     /// SRTP): further sources come in slots (our design).
     pub sfu: bool,
-    /// `a=sframe` on the peer's video section (draft-ietf-avtcore-rtp-sframe-03 §6).
+    /// `a=sframe` on the peer's video section (draft-ietf-avtcore-rtp-sframe-03 §6), with
+    /// Cryptex and Video Frame Marking (SR-104).
     pub sframe: bool,
+    /// The extension ID of Video Frame Marking (RFC 9626) when `sframe`.
+    pub frame_marking: Option<u8>,
 }
 
 fn valid_range((a, b): (u32, u32)) -> bool {
@@ -244,16 +247,26 @@ pub(crate) fn labelled_video_section(
     fec: Option<u8>,
     label: &str,
 ) -> Result<String, Error> {
-    codec_section(v, proto, &[(VideoCodec::H264Uc, pt)], fec, label)
+    codec_section(
+        v,
+        proto,
+        &[(VideoCodec::H264Uc, pt)],
+        fec,
+        label,
+        crate::FRAME_MARKING_ID,
+    )
 }
 
-/// A video section with these formats in this order (and FEC after them).
+/// A video section with these formats in this order (and FEC after them). `frame_marking` is
+/// the extension ID of Video Frame Marking with SFrame: ours in an offer, the offer's in an
+/// answer (RFC 8285 §7).
 fn codec_section(
     v: &VideoLocal,
     proto: &str,
     codecs: &[(VideoCodec, u8)],
     fec: Option<u8>,
     label: &str,
+    frame_marking: u8,
 ) -> Result<String, Error> {
     if !valid_range(v.ssrc_range) {
         return Err(Error::Syntax("SSRC range"));
@@ -277,7 +290,14 @@ fn codec_section(
         s.push_str(&format!("a={}\r\n", crate::SFU_ATTRIBUTE));
     }
     if l.sframe && (l.key.is_some() || l.dtls.is_some()) {
-        s.push_str(&format!("a={}\r\n", crate::SFRAME_ATTRIBUTE));
+        // SR-104: a forwarding unit without the keys learns frame boundaries and key frames
+        // from Video Frame Marking (RFC 9626 §3.2), hidden from the network by Cryptex
+        // (RFC 9335 §4).
+        s.push_str(&format!(
+            "a={}\r\na=cryptex\r\na=extmap:{frame_marking} {}\r\n",
+            crate::SFRAME_ATTRIBUTE,
+            crate::FRAME_MARKING_URI
+        ));
     }
     transport_attributes(l, &mut s);
     if let Some(d) = &l.dtls {
@@ -349,6 +369,7 @@ pub fn offer_with_video(
         &codecs,
         Some(ULPFEC_PT),
         MAIN_VIDEO_LABEL,
+        crate::FRAME_MARKING_ID,
     )?);
     Ok(with_mediabw(s))
 }
@@ -547,6 +568,8 @@ pub fn video_answer_to_offer_keys(
         }
     };
     let (rtp, rtcp) = endpoints(&s, m)?;
+    // SFrame on video only with Frame Marking under Cryptex (SR-104).
+    let frame_marking = crate::frame_marking_of(&s, m).filter(|_| crate::sframe_of(m));
     Ok(Some(NegotiatedVideo {
         codec,
         payload_type: pt,
@@ -560,7 +583,8 @@ pub fn video_answer_to_offer_keys(
         feedback: feedback_of(m),
         dtls,
         sfu: video_sfu(m) && secure,
-        sframe: crate::sframe_of(m),
+        sframe: frame_marking.is_some(),
+        frame_marking,
     }))
 }
 
@@ -707,7 +731,9 @@ pub(crate) fn answer_labelled_video_line(
         .media
         .sfu
         .filter(|_| video_sfu(m) && proto == "RTP/SAVP" && label == MAIN_VIDEO_LABEL);
-    v.media.sframe = ours.media.sframe && crate::sframe_of(m);
+    // SFrame on video only with Frame Marking under Cryptex (SR-104).
+    let frame_marking = crate::frame_marking_of(s, m).filter(|_| crate::sframe_of(m));
+    v.media.sframe = ours.media.sframe && frame_marking.is_some();
     v.media.key = my_key;
     // One key in an answer: the accepted suite's (RFC 4568 §7.1.2).
     v.media.gcm = None;
@@ -720,7 +746,15 @@ pub(crate) fn answer_labelled_video_line(
         Direction::SendRecv => ours.media.direction,
     };
     let fec = ulpfec_pt(m).filter(|_| codec == VideoCodec::H264Uc);
-    let section = codec_section(&v, proto, &[(codec, pt)], fec, label).ok()?;
+    let section = codec_section(
+        &v,
+        proto,
+        &[(codec, pt)],
+        fec,
+        label,
+        frame_marking.unwrap_or(crate::FRAME_MARKING_ID),
+    )
+    .ok()?;
     Some((
         section,
         NegotiatedVideo {
@@ -737,6 +771,7 @@ pub(crate) fn answer_labelled_video_line(
             dtls: my_dtls.map(|(theirs, _)| theirs),
             sfu: v.media.sfu.is_some(),
             sframe: v.media.sframe,
+            frame_marking: frame_marking.filter(|_| v.media.sframe),
         },
     ))
 }
