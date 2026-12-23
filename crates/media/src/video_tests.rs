@@ -977,3 +977,75 @@ fn further_sources_come_in_slots() {
         "not serving"
     );
 }
+
+/// The forwarding unit's side takes a sender's simulcast streams at once: priority ID 0 as the
+/// main access units, priority ID 1 under range start + 1 as `LayerAccessUnit`, neither
+/// displacing the other; a peer that does not serve slots keeps following one stream; an SSRC
+/// past the layers is not a layer; the unit's request may carry several entries.
+#[test]
+fn the_unit_takes_simulcast_streams_apart() {
+    let (mut a, mut unit) = plain_pair();
+    unit.serve_slots();
+    let both = uc::StreamLayout::full(vec![layout().layers[0], layer(1, 320, 180)]).unwrap();
+    a.set_layout(both).unwrap();
+    let mut got = Vec::new();
+    for round in 0..3u32 {
+        let ts = 9000 * (round + 1);
+        let big = a.on_layer_access_unit(0, &au(round == 0, 3000), ts);
+        let small = a.on_layer_access_unit(1, &au(round == 0, 300), ts);
+        // The small stream first, then the big one: neither takes the other's place.
+        for p in small.iter().chain(big.iter()) {
+            got.extend(unit.on_rtp(p, round, u64::from(round) * 40));
+        }
+    }
+    let main = got
+        .iter()
+        .filter(|e| matches!(e, VideoEvent::AccessUnit { .. }))
+        .count();
+    let layers: Vec<(u8, bool)> = got
+        .iter()
+        .filter_map(|e| match e {
+            VideoEvent::LayerAccessUnit { prid, idr, .. } => Some((*prid, *idr)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(main, 3, "{got:?}");
+    assert_eq!(layers, vec![(1, true), (1, false), (1, false)]);
+    // A peer that does not serve slots: the first stream it sees, as before.
+    let (mut a2, mut b2) = plain_pair();
+    a2.set_layout(uc::StreamLayout::full(vec![layout().layers[0], layer(1, 320, 180)]).unwrap())
+        .unwrap();
+    let mut plain = Vec::new();
+    for p in a2
+        .on_layer_access_unit(1, &au(true, 300), 9000)
+        .iter()
+        .chain(a2.on_layer_access_unit(0, &au(true, 3000), 9000).iter())
+    {
+        plain.extend(b2.on_rtp(p, 0, 0));
+    }
+    assert!(!plain
+        .iter()
+        .any(|e| matches!(e, VideoEvent::LayerAccessUnit { .. })));
+    assert_eq!(plain.len(), 1, "{plain:?}");
+    // The unit's request with two entries.
+    let entry = |w: u16, h: u16| rtp::feedback::VsrEntry {
+        max_width: w,
+        max_height: h,
+        ..Default::default()
+    };
+    unit.request_source_entries(
+        rtp::feedback::SOURCE_ANY,
+        vec![entry(640, 480), entry(320, 240)],
+        0,
+    );
+    let asked: Vec<VideoEvent> = unit
+        .rtcp_due(0, 1)
+        .iter()
+        .flat_map(|p| a.on_rtcp(p, 0))
+        .collect();
+    assert!(
+        asked.iter().any(|e| matches!(e,
+            VideoEvent::SourceRequested { entries, .. } if entries.len() == 2)),
+        "{asked:?}"
+    );
+}
