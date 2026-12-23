@@ -2,7 +2,7 @@
 
 > **Last reviewed:** 2026-11-17 · **Last updated:** 2026-12-15 · **Change:** minor (the participant menu for every participant in a meeting)
 
-The Linux desktop client `commscraft` (`apps/commscraft-connect`) puts an egui interface on top of the
+The Linux desktop client `commscraft-connect` (`apps/commscraft-connect`) puts an egui interface on top of the
 session engine. The interface lives in its own crate, `commscraft-ui` (`crates/ui`): theme, view
 model, views and demo fixtures, with no protocol, network or file code. The protocol core never
 depends on it.

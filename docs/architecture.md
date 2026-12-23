@@ -50,7 +50,7 @@ Rules for working in the code are in
 | `commscraft-net` | adapter | TLS client (rustls + ring, system trust store, optional enterprise CA), blocking SIP connection over the bounded decoder, OS random source, HTTPS GET for Autodiscover, DNS SRV client | CON-01…CON-04, CON-11, AD-02…AD-04, [SFB-TLS] |
 | `commscraft-ui` | UI | Desktop interface (egui): theme tokens, view model with a reducer (`AppState::apply` of typed `AppEvent`s), views for chats, contacts, calls, meetings and settings, capability gates, demo fixtures; no protocol, network or file code | docs/ui/README.md |
 | `commscraft-client` | adapter | Client runtime shared by the CLI and the desktop client: discovery with the trust model (Autodiscover, DNS SRV, trusted domains), the persistent endpoint ID, the media thread of a call (ICE, SRTP, codec, ALSA devices), ringing, notification sounds and music on hold, the address book web service over NTLM (MS-DLX search and expansion), the TLS-DSK user certificate (store and GetAndPublishCert), the video of a call with its sandboxed window process, viewing a window shared over RDP, the content of a meeting over PSOM, contact photos (address book and Exchange) | CON-10…CON-18, RE-02, SD-07, DL-01…DL-10, AW-10…AW-15 |
-| `commscraft` | app | Linux desktop client: the egui window (eframe – `vendor/eframe`, patched so the windows keep drawing while the main window is minimized –, OpenGL, Wayland/X11), system fonts through fontconfig, the brand icon; the session adapter (one worker thread with bounded queues: sign-in, contacts, presence, chat, calls, meetings); `--demo` without any network connection | docs/ui/README.md |
+| `commscraft-connect` | app | Linux desktop client: the egui window (eframe – `vendor/eframe`, patched so the windows keep drawing while the main window is minimized –, OpenGL, Wayland/X11), system fonts through fontconfig, the brand icon; the session adapter (one worker thread with bounded queues: sign-in, contacts, presence, chat, calls, meetings); `--demo` without any network connection | docs/ui/README.md |
 | `commscraft-connect-cli` | app | Owner's interop tool: discovery (Autodiscover, DNS SRV), sign in, keep-alive, provisioning summary, presence, IM, interactive mode on the session engine (incl. audio calls), sign out; `--discover-only`; `--authorized` required | IT-16, IT-19 |
 | `commscraft-presence` | L3 | Enhanced presence: publish own userState, batch presence queries (multipart/RLMI/categories), roaming contact list | PR-05, PR-10…PR-17, PR-30…PR-36, SIP-01/02/04/07, K-PR-1 |
 | `commscraft-ocer` | L3 | Client error reporting: `ms-diagnostics` headers, explanations of handled error identifiers, `reportError` document | ER-01 … ER-07 |
@@ -99,7 +99,7 @@ A crate may only depend on crates in lower layers.
 | L4 | `session` | One signed-in account: orchestrates features, exposes commands and state |
 | L5 | `ui-egui` | Desktop user interface |
 | adapters | `net-tokio`, `audio-pipewire`, `video-*`, `rdp-*`, `gssapi` | OS and library bindings |
-| apps | `commscraft`, `commscraft-connect-cli` | Desktop app; command-line tool for offline checks against fixtures |
+| apps | `commscraft-connect`, `commscraft-connect-cli` | Desktop app; command-line tool for offline checks against fixtures |
 
 ## Linux integration (planned)
 

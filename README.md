@@ -10,7 +10,7 @@ Clean-room, open-source Linux client for Skype for Business Server.
 | Servers | Skype for Business Server 2015, 2019, Subscription Edition; Lync Server 2013 |
 | Platform | Linux, Wayland |
 | Language | Rust |
-| Crates | 61 + 2 apps (`commscraft`, `commscraft-connect-cli`) |
+| Crates | 61 + 2 apps (`commscraft-connect`, `commscraft-connect-cli`) |
 | Tests | 1123 |
 | Parity with the Windows client | 100 % ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
 | Sources | Microsoft Open Specifications, IETF RFCs, ITU-T Recommendations |
