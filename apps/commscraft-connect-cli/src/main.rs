@@ -2976,9 +2976,16 @@ fn interactive(
                                 .map(|(id, _)| *id)
                         });
                         let kept = e2ee_keys.entry(conversation).or_default();
+                        // SR-104: and to the meeting's video.
+                        let video = conf_video.get(&conversation).map(|(v, _)| *v);
                         for k in keys {
                             if let Some(h) = media.and_then(|m| handles.get(&m)) {
                                 let _ = h.tx.send(calls::ToMedia::E2eeKey(Box::new(k.to_epoch_key())));
+                            }
+                            if let Some(h) = video.and_then(|v| video_handles.get(&v)) {
+                                let _ = h.tx.send(video_call::ToVideo::E2eeKey(Box::new(
+                                    k.to_epoch_key(),
+                                )));
                             }
                             println!("* [{conversation}] end-to-end: epoch {} keys", k.epoch);
                             if kept.len() >= 2 {
@@ -4167,6 +4174,11 @@ fn interactive(
                         println!("* /sharerdp sip:URI | /sharerdp N (a meeting)");
                         continue;
                     }
+                    // SR-104: a shared screen is not SFrame yet; it would reach the unit in clear.
+                    if meeting.is_some_and(|m| engine.conference_e2ee(m)) {
+                        println!("* end-to-end meeting: sharing is not available yet");
+                        continue;
+                    }
                     // A PipeWire node in COMMSCRAFT_SCREEN_NODE skips the dialog (tests with a
                     // video test source; no input then, the viewer only watches).
                     let capture = match std::env::var("COMMSCRAFT_SCREEN_NODE")
@@ -4888,9 +4900,6 @@ fn interactive(
                                     h.tx.send(calls::ToMedia::E2eeKey(Box::new(k.to_epoch_key())));
                             }
                             handles.insert(id, h);
-                            if e2ee && cmd == "/confvideo" {
-                                println!("* end-to-end meeting: audio only (video is not end to end yet)");
-                            }
                             // CA-24: the language given, else the one of the environment.
                             let language = Some(arg.trim())
                                 .filter(|l| !l.is_empty())
@@ -4898,7 +4907,7 @@ fn interactive(
                                 .or_else(language_from_env)
                                 .filter(|l| commscraft_conf::valid_language_tag(l));
                             pending_conf.insert(id, (conversation, language));
-                            if cmd == "/confvideo" && !e2ee {
+                            if cmd == "/confvideo" {
                                 let vid = next_media;
                                 next_media = next_media.wrapping_add(1).max(1);
                                 // The video stream goes to the conferencing server too: IPv4 relay only.
@@ -4908,17 +4917,22 @@ fn interactive(
                                         r
                                     },
                                 );
-                                video_handles.insert(
+                                // SR-104: SFrame video in an end-to-end meeting.
+                                let vh = video_call::spawn_with(
                                     vid,
-                                    video_call::spawn(
-                                        vid,
-                                        local_ip,
-                                        relay,
-                                        None,
-                                        camera.clone(),
-                                        video_tx.clone(),
-                                    ),
+                                    local_ip,
+                                    relay,
+                                    None,
+                                    camera.clone(),
+                                    e2ee,
+                                    video_tx.clone(),
                                 );
+                                for k in e2ee_keys.get(&conversation).into_iter().flatten() {
+                                    let _ = vh.tx.send(video_call::ToVideo::E2eeKey(Box::new(
+                                        k.to_epoch_key(),
+                                    )));
+                                }
+                                video_handles.insert(vid, vh);
                                 video_for_audio.insert(id, vid);
                                 conf_video.insert(conversation, (vid, None));
                             }

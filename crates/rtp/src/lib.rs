@@ -185,6 +185,49 @@ pub fn audio_level(p: &[u8], id: u8) -> Option<(bool, u8)> {
         .map(|b| (b & 0x80 != 0, b & 0x7f))
 }
 
+/// Video Frame Marking of a non-scalable stream ([RFC 9626] §3.2, the short form, one octet
+/// `S E I D 0 0 0 0`): start and end of a frame, independent (key) frame, discardable frame.
+/// The base layer sync bit and the temporal layer ID are 0 here.
+///
+/// [RFC 9626]: https://www.rfc-editor.org/rfc/rfc9626
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FrameMarking {
+    pub start: bool,
+    pub end: bool,
+    pub independent: bool,
+    pub discardable: bool,
+}
+
+impl FrameMarking {
+    /// The extension's octet (§3.2).
+    pub fn encode(self) -> u8 {
+        (u8::from(self.start) << 7)
+            | (u8::from(self.end) << 6)
+            | (u8::from(self.independent) << 5)
+            | (u8::from(self.discardable) << 4)
+    }
+
+    /// The first octet of the short or the long form (§3.1, §3.2: S, E, I, D in the same
+    /// places). The layer fields are ignored: CommSCraft sends one layer only.
+    pub fn decode(b: u8) -> Self {
+        Self {
+            start: b & 0x80 != 0,
+            end: b & 0x40 != 0,
+            independent: b & 0x20 != 0,
+            discardable: b & 0x10 != 0,
+        }
+    }
+}
+
+/// The Video Frame Marking of a packet under the negotiated extension ID.
+pub fn frame_marking(p: &[u8], id: u8) -> Option<FrameMarking> {
+    header_extensions(p)
+        .into_iter()
+        .find(|(i, _)| *i == id)
+        .and_then(|(_, v)| v.first().copied())
+        .map(FrameMarking::decode)
+}
+
 /// Builds an RTP packet with a one-byte header extension (RFC 8285 §4.2): elements with ID
 /// 1–14 and 1–16 octets each, padded to whole words.
 pub fn build_with_extensions(

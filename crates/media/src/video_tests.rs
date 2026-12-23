@@ -33,6 +33,7 @@ fn pair(seq_zero: bool) -> (Video, Video) {
     let ka = sdp::Key::new(1, [1; 30]);
     let kb = sdp::Key::new(1, [2; 30]);
     let neg = |range, key: &sdp::Key| sdp::video::NegotiatedVideo {
+        frame_marking: None,
         sfu: false,
         sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
@@ -138,6 +139,7 @@ fn foreign_packets_dropped() {
     assert!(b.on_rtp(&forged, 0, 0).is_empty());
     // Plaintext RTP with an SSRC outside the range, to a core without SRTP.
     let neg = sdp::video::NegotiatedVideo {
+        frame_marking: None,
         sfu: false,
         sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
@@ -219,6 +221,7 @@ fn feedback_loop() {
 
 fn plain_neg(range: (u32, u32)) -> sdp::video::NegotiatedVideo {
     sdp::video::NegotiatedVideo {
+        frame_marking: None,
         sfu: false,
         sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
@@ -361,6 +364,7 @@ fn packet_loss_notification() {
 #[test]
 fn picture_update_without_pli() {
     let neg = |range, pli| sdp::video::NegotiatedVideo {
+        frame_marking: None,
         sfu: false,
         sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
@@ -424,6 +428,7 @@ fn fec_recovers_a_lost_packet() {
     let ka = sdp::Key::new(1, [1; 30]);
     let kb = sdp::Key::new(1, [2; 30]);
     let neg = |range, key: &sdp::Key, fec| sdp::video::NegotiatedVideo {
+        frame_marking: None,
         sfu: false,
         sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
@@ -747,6 +752,7 @@ fn codec_pair(codec: sdp::video::VideoCodec) -> (Video, Video) {
     let ka = sdp::Key::new(1, [1; 30]);
     let kb = sdp::Key::new(1, [2; 30]);
     let neg = |range, key: &sdp::Key| sdp::video::NegotiatedVideo {
+        frame_marking: None,
         sfu: false,
         sframe: false,
         codec,
@@ -1054,4 +1060,179 @@ fn the_unit_takes_simulcast_streams_apart() {
             VideoEvent::SourceRequested { entries, .. } if entries.len() == 2)),
         "{asked:?}"
     );
+}
+
+/// Two video cores with SFrame and Frame Marking taken (SR-104): `a` has range `ours` and key
+/// `mine`, the peer range `theirs` and key `peer`.
+fn sframe_video(ours: (u32, u32), theirs: (u32, u32), mine: u8, peer: u8) -> Video {
+    let neg = sdp::video::NegotiatedVideo {
+        frame_marking: Some(2),
+        sfu: true,
+        sframe: true,
+        codec: sdp::video::VideoCodec::H264Uc,
+        payload_type: 122,
+        remote_rtp: ("192.0.2.1".parse().unwrap(), 1),
+        remote_rtcp: ("192.0.2.1".parse().unwrap(), 2),
+        remote_key: Some(sdp::Key::new(1, [peer; 30])),
+        remote_ice: None,
+        direction: sdp::Direction::SendRecv,
+        fec_payload_type: Some(123),
+        ssrc_range: theirs,
+        feedback: all_feedback(),
+        dtls: None,
+    };
+    Video::new(
+        &neg,
+        Some(&sdp::Key::new(1, [mine; 30])),
+        ours,
+        layout(),
+        [mine; 10],
+        "x",
+    )
+    .unwrap()
+}
+
+fn video_epoch_key(index: u32) -> commscraft_sframe::media::EpochKey {
+    commscraft_sframe::media::EpochKey {
+        epoch: 1,
+        base_key: zeroize::Zeroizing::new(vec![5; 32]),
+        group_size: 3,
+        own_index: index,
+    }
+}
+
+/// SR-104: a member's video goes through a forwarding unit that has no keys.
+/// - The unit sees only the SFrame ciphertext and the sender's I bit, and sends both on.
+/// - The receiving member decrypts. It judges the key frame by the content, never by the I bit
+///   the unit passed on.
+/// - Without keys a member sends and takes nothing. A forged frame is dropped and counted,
+///   and the picture asks for a key frame.
+/// - The stream has no FEC.
+#[test]
+fn e2ee_video_passes_a_unit_without_keys() {
+    // Member A → unit side U (one leg); unit side W → member B (another leg).
+    let mut a = sframe_video((100, 199), (200, 299), 1, 2);
+    let mut u = sframe_video((200, 299), (100, 199), 2, 1);
+    let mut w = sframe_video((300, 399), (400, 499), 3, 4);
+    let mut b = sframe_video((400, 499), (300, 399), 4, 3);
+    assert!(a.sframe() && u.sframe());
+    // Fail closed: no keys, nothing sent.
+    assert!(a.on_access_unit(&au(true, 3000), 0).is_empty());
+    a.enable_e2ee().unwrap();
+    a.add_e2ee_key(&video_epoch_key(0)).unwrap();
+    b.enable_e2ee().unwrap();
+    b.add_e2ee_key(&video_epoch_key(1)).unwrap();
+    u.forward_sframe();
+    w.forward_sframe();
+    // A member's API is not the unit's: nothing without forwarding.
+    assert!(a.on_sframe_unit(0, b"x", true, 0).is_empty());
+    let mut ts = 0;
+    let mut through = |unit: &[u8], lie: Option<bool>, tamper: bool| {
+        ts += 3000;
+        let packets = a.on_access_unit(unit, ts);
+        assert!(packets.len() > 1, "a large frame takes several packets");
+        let mut got = Vec::new();
+        for p in &packets {
+            got.extend(u.on_rtp(p, 0, 0));
+        }
+        let (mut ct, i) = match got.as_slice() {
+            [VideoEvent::AccessUnit { data, idr }] => (data.clone(), *idr),
+            other => panic!("{other:?}"),
+        };
+        assert!(
+            !ct.windows(32).any(|w| unit.windows(32).any(|x| x == w)),
+            "the unit never sees the picture"
+        );
+        if tamper {
+            let last = ct.len() - 1;
+            ct[last] ^= 1;
+        }
+        let mut out = Vec::new();
+        for p in w.on_sframe_unit(0, &ct, lie.unwrap_or(i), ts) {
+            out.extend(b.on_rtp(&p, 0, 0));
+        }
+        (i, out)
+    };
+    // A key frame: the unit learns it from the I bit, B from the picture.
+    let idr = au(true, 3000);
+    let (i, out) = through(&idr, None, false);
+    assert!(i);
+    match out.as_slice() {
+        [VideoEvent::AccessUnit { data, idr: true }] => assert_eq!(nals(data), nals(&idr)),
+        other => panic!("{other:?}"),
+    }
+    // The unit claims a key frame for an ordinary picture: B does not believe it.
+    let p = au(false, 2500);
+    let (i, out) = through(&p, Some(true), false);
+    assert!(!i);
+    match out.as_slice() {
+        [VideoEvent::AccessUnit { data, idr: false }] => assert_eq!(nals(data), nals(&p)),
+        other => panic!("{other:?}"),
+    }
+    // A forged frame: dropped, counted, a key frame is asked for.
+    let (_, out) = through(&au(false, 2500), None, true);
+    assert!(out
+        .iter()
+        .all(|e| !matches!(e, VideoEvent::AccessUnit { .. })));
+    drop(through);
+    assert_eq!(b.e2ee_dropped(), 1);
+    assert_eq!(b.lost_units, 1);
+    assert_eq!((b.received_units, a.sent_units), (2, 3));
+}
+
+/// SR-104: without SFrame in the SDP there is no end-to-end video; a stream with it has no
+/// further simulcast stream and never takes the H.264 slot path.
+#[test]
+fn e2ee_video_needs_sframe_in_the_sdp() {
+    let (mut plain, _) = pair(false);
+    assert!(!plain.sframe());
+    assert!(plain.enable_e2ee().is_err());
+    plain.forward_sframe();
+    assert!(plain.on_sframe_unit(0, b"x", true, 0).is_empty());
+    let mut a = sframe_video((100, 199), (200, 299), 1, 2);
+    a.enable_e2ee().unwrap();
+    a.add_e2ee_key(&video_epoch_key(0)).unwrap();
+    assert!(a.on_layer_access_unit(1, &au(true, 100), 0).is_empty());
+    a.serve_slots();
+    assert!(a.on_slot_access_unit(1, &au(true, 100), 0).is_empty());
+}
+
+/// SR-104: further sources in slots are SFrame too. The unit sends a member's frame in a slot,
+/// and the receiving member decrypts it there.
+#[test]
+fn e2ee_video_in_a_slot() {
+    let mut a = sframe_video((100, 199), (200, 299), 1, 2);
+    let mut u = sframe_video((200, 299), (100, 199), 2, 1);
+    let mut w = sframe_video((300, 399), (400, 499), 3, 4);
+    let mut b = sframe_video((400, 499), (300, 399), 4, 3);
+    a.enable_e2ee().unwrap();
+    a.add_e2ee_key(&video_epoch_key(0)).unwrap();
+    b.enable_e2ee().unwrap();
+    b.add_e2ee_key(&video_epoch_key(1)).unwrap();
+    u.forward_sframe();
+    w.forward_sframe();
+    w.serve_slots();
+    b.allow_slots();
+    let unit = au(true, 2000);
+    let mut ct = Vec::new();
+    for p in a.on_access_unit(&unit, 90) {
+        for e in u.on_rtp(&p, 0, 0) {
+            if let VideoEvent::AccessUnit { data, .. } = e {
+                ct = data;
+            }
+        }
+    }
+    let mut got = Vec::new();
+    for p in w.on_sframe_unit(2, &ct, true, 90) {
+        got.extend(b.on_rtp(&p, 0, 0));
+    }
+    match got.as_slice() {
+        [VideoEvent::SlotAccessUnit {
+            slot: 2,
+            data,
+            idr: true,
+        }] => assert_eq!(nals(data), nals(&unit)),
+        other => panic!("{other:?}"),
+    }
+    assert!(w.on_sframe_unit(4, &ct, true, 90).is_empty(), "no slot 4");
 }

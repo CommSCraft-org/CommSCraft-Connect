@@ -1944,3 +1944,61 @@ fn sframe_is_offered_and_taken_only_both_ways() {
     clear.key = None;
     assert!(!offer(&clear, Encryption::Off).contains("sframe"));
 }
+
+/// SR-104: SFrame on video carries Video Frame Marking (RFC 9626 §3.2) under Cryptex
+/// (RFC 9335 §4). The answer keeps the offer's extension ID (RFC 8285 §7). A video section
+/// with `a=sframe` but without Cryptex or Frame Marking does not count as SFrame.
+#[test]
+fn video_sframe_needs_frame_marking_under_cryptex() {
+    let policy = Encryption::Required;
+    let (mut audio, mut video) = (local(), video_local());
+    audio.sframe = true;
+    video.media.sframe = true;
+    let o = video::offer_with_video(&audio, &video, policy).unwrap();
+    let v = &o[o.find("m=video").unwrap()..];
+    assert!(v.contains(
+        "a=sframe\r\na=cryptex\r\na=extmap:2 urn:ietf:params:rtp-hdrext:framemarking\r\n"
+    ));
+    // The offer's ID, not ours, in the answer.
+    let o5 = o.replace(
+        "a=extmap:2 urn:ietf:params:rtp-hdrext:framemarking",
+        "a=extmap:5 urn:ietf:params:rtp-hdrext:framemarking",
+    );
+    let (mut server, mut server_video) = (local(), callee_video());
+    server.sframe = true;
+    server_video.media.sframe = true;
+    let (sdp, _, n) = video::answer_with_video(
+        o5.as_bytes(),
+        &server,
+        Key::new(9, [3; 30]),
+        Some((&server_video, Key::new(1, [4; 30]))),
+        policy,
+    )
+    .unwrap();
+    let n = n.unwrap();
+    assert!(n.sframe && n.frame_marking == Some(5));
+    let back = &sdp[sdp.find("m=video").unwrap()..];
+    assert!(back.contains("a=extmap:5 urn:ietf:params:rtp-hdrext:framemarking\r\n"));
+    let ours = video.media.key.clone();
+    let taken = video::video_answer_to_offer(sdp.as_bytes(), ours.as_ref(), policy)
+        .unwrap()
+        .unwrap();
+    assert!(taken.sframe && taken.frame_marking == Some(5));
+    // Without Cryptex or without Frame Marking it is not SFrame, on either side.
+    for broken in [
+        o.replace("a=sframe\r\na=cryptex\r\n", "a=sframe\r\n"),
+        o.replace("a=extmap:2 urn:ietf:params:rtp-hdrext:framemarking\r\n", ""),
+    ] {
+        let (sdp, _, n) = video::answer_with_video(
+            broken.as_bytes(),
+            &server,
+            Key::new(9, [3; 30]),
+            Some((&server_video, Key::new(1, [4; 30]))),
+            policy,
+        )
+        .unwrap();
+        let n = n.unwrap();
+        assert!(!n.sframe && n.frame_marking.is_none());
+        assert!(!sdp[sdp.find("m=video").unwrap()..].contains("sframe"));
+    }
+}

@@ -184,6 +184,9 @@ pub struct Video {
     slot_layout: uc::StreamLayout,
     /// The unit's side: further simulcast streams of the sender, created with their first packet.
     layers_in: Vec<LayerIn>,
+    /// SFrame on this stream (SR-104), when the SDP took it: then every frame is SFrame, there
+    /// is no FEC and no further simulcast stream.
+    sframe: Option<Box<crate::video_e2ee::State>>,
 }
 
 impl std::fmt::Debug for Video {
@@ -209,7 +212,12 @@ impl Video {
     ) -> Result<Video, Error> {
         let (tx_srtp, rx_srtp) = match (our_key, negotiated.remote_key.as_ref()) {
             (Some(o), Some(r)) => {
-                let (tx, rx) = crate::srtp_pair(o, r)?;
+                let (mut tx, mut rx) = crate::srtp_pair(o, r)?;
+                // SR-104: the Frame Marking of SFrame stays off the wire (Cryptex, RFC 9335).
+                if negotiated.sframe {
+                    tx.set_cryptex();
+                    rx.set_cryptex();
+                }
                 (Some(tx), Some(rx))
             }
             (None, None) => (None, None),
@@ -257,7 +265,7 @@ impl Video {
             depacketizer: uc::Depacketizer::new(),
             fec_pt: negotiated
                 .fec_payload_type
-                .filter(|f| *f != negotiated.payload_type && h264),
+                .filter(|f| *f != negotiated.payload_type && h264 && !negotiated.sframe),
             recovery: uc::fec::Recovery::default(),
             fec_reports: 0,
             cname: cname
@@ -289,7 +297,118 @@ impl Video {
             serving: None,
             slot_layout,
             layers_in: Vec::new(),
+            sframe: negotiated.sframe.then(|| {
+                Box::new(crate::video_e2ee::State::new(
+                    negotiated.frame_marking.unwrap_or(sdp::FRAME_MARKING_ID),
+                    usize::from(MAX_SLOTS),
+                ))
+            }),
         })
+    }
+
+    /// SR-104, a member's side: this stream is end to end with the conference group's keys
+    /// ([`Video::add_e2ee_key`]). It fails if the SDP did not take SFrame: then nothing is sent.
+    pub fn enable_e2ee(&mut self) -> Result<(), Error> {
+        let s = self
+            .sframe
+            .as_mut()
+            .ok_or(Error::Video("SFrame not negotiated"))?;
+        if s.keys.is_none() {
+            s.keys = Some(Box::new(
+                commscraft_sframe::media::MediaKeys::new()
+                    .map_err(|_| Error::Video("SFrame keys"))?,
+            ));
+        }
+        s.forward = false;
+        Ok(())
+    }
+
+    /// The keys of a new epoch (the current and the previous one are kept).
+    pub fn add_e2ee_key(&mut self, key: &commscraft_sframe::media::EpochKey) -> Result<(), Error> {
+        self.sframe
+            .as_mut()
+            .and_then(|s| s.keys.as_mut())
+            .ok_or(Error::Video("SFrame not enabled"))?
+            .add(key)
+            .map_err(|_| Error::Video("SFrame key"))
+    }
+
+    /// SR-104 on a forwarding unit: SFrame frames are forwarded as they are, never
+    /// decrypted ([`Video::on_sframe_unit`]); nothing without SFrame in the SDP.
+    pub fn forward_sframe(&mut self) {
+        if let Some(s) = self.sframe.as_mut() {
+            s.keys = None;
+            s.forward = true;
+        }
+    }
+
+    /// Whether this stream is SFrame.
+    pub fn sframe(&self) -> bool {
+        self.sframe.is_some()
+    }
+
+    /// Frames that did not decrypt (SR-104).
+    pub fn e2ee_dropped(&self) -> u64 {
+        self.sframe.as_ref().map_or(0, |s| s.dropped)
+    }
+
+    /// The forwarding unit's side: one SFrame frame (ciphertext) for the main video (slot 0)
+    /// or a slot; `independent` is the sender's I bit, passed on.
+    pub fn on_sframe_unit(
+        &mut self,
+        slot: u8,
+        frame: &[u8],
+        independent: bool,
+        timestamp: u32,
+    ) -> Vec<Vec<u8>> {
+        if self.awaiting_keys || slot > MAX_SLOTS {
+            return Vec::new();
+        }
+        let Some(ext) = self.sframe.as_ref().filter(|s| s.forward).map(|s| s.ext) else {
+            return Vec::new();
+        };
+        let pt = self.pt;
+        if slot == 0 {
+            let out = crate::video_e2ee::packets(
+                &mut self.sender,
+                &mut self.tx_srtp,
+                pt,
+                ext,
+                frame,
+                independent,
+                timestamp,
+                VIDEO_MTU,
+            );
+            if !out.is_empty() {
+                self.sent_units += 1;
+            }
+            return out;
+        }
+        if !self.ensure_slot_sender(slot) {
+            return Vec::new();
+        }
+        let Some(s) = self
+            .serving
+            .as_mut()
+            .and_then(|v| v.iter_mut().find(|s| s.slot == slot))
+        else {
+            return Vec::new();
+        };
+        crate::video_e2ee::packets(
+            &mut s.sender,
+            &mut self.tx_srtp,
+            pt,
+            ext,
+            frame,
+            independent,
+            timestamp,
+            VIDEO_MTU,
+        )
+    }
+
+    /// Whether `au` is a key frame of our codec (H.264 IDR, VP9/AV1 key frame).
+    fn is_key(&self, au: &[u8]) -> bool {
+        key_of(self.vpx.as_ref().map(|(p, _)| p.codec()), au)
     }
 
     /// A client on a CommSCraft Core forwarding unit's terms: take further sources in slots
@@ -329,7 +448,7 @@ impl Video {
     /// The priority ID of a further simulcast stream of the sender (the unit's side, H.264 UC):
     /// SSRC `range start + PRID`, PRID 1 … [`MAX_LAYERS_IN`].
     fn layer_of(&self, ssrc: u32) -> Option<u8> {
-        if self.serving.is_none() || self.vpx.is_some() {
+        if self.serving.is_none() || self.vpx.is_some() || self.sframe.is_some() {
             return None;
         }
         let p = ssrc.checked_sub(self.remote_range.0)?;
@@ -430,6 +549,13 @@ impl Video {
             Retransmit::new(now_ms, true),
         ));
         // The slot's source changes: its stream starts afresh.
+        if let Some(x) = self
+            .sframe
+            .as_mut()
+            .and_then(|st| st.slots.get_mut(usize::from(slot).wrapping_sub(1)))
+        {
+            x.restart();
+        }
         s.receiver = rtp::Receiver::default();
         s.h264.restart();
         if let Some(d) = s.vpx.as_mut() {
@@ -441,45 +567,15 @@ impl Video {
     /// The unit's side: one access unit for the receiver's `slot`; nothing when not serving or
     /// for another slot number.
     pub fn on_slot_access_unit(&mut self, slot: u8, au: &[u8], timestamp: u32) -> Vec<Vec<u8>> {
-        if self.awaiting_keys || !(1..=MAX_SLOTS).contains(&slot) {
+        // SFrame slots go through `on_sframe_unit` (the I bit comes from the sender).
+        if self.awaiting_keys || self.sframe.is_some() || !self.ensure_slot_sender(slot) {
             return Vec::new();
         }
-        let codec = self.vpx.as_ref().map(|(p, _)| p.codec());
-        let ssrc = self
-            .our_range
-            .0
-            .saturating_add(SLOT_SSRC_OFFSET + u32::from(slot));
-        let random = self.random;
-        let Some(serving) = self.serving.as_mut() else {
-            return Vec::new();
-        };
-        if !serving.iter().any(|s| s.slot == slot) {
-            let mut r = random;
-            r[..4].copy_from_slice(&ssrc.to_be_bytes());
-            r[4] ^= slot;
-            let mut sender = rtp::Sender::new(r);
-            sender.ssrc = ssrc;
-            sender.skip_sequence_zero();
-            let Ok(h264) = uc::Packetizer::new(VIDEO_MTU, 0, self.slot_layout.clone()) else {
-                return Vec::new();
-            };
-            let vpx = match codec {
-                Some(c) => {
-                    match vp::Packetizer::new(c, VIDEO_MTU, u16::from_be_bytes([r[8], r[9]])) {
-                        Ok(p) => Some(p),
-                        Err(_) => return Vec::new(),
-                    }
-                }
-                None => None,
-            };
-            serving.push(SlotSender {
-                slot,
-                sender,
-                h264,
-                vpx,
-            });
-        }
-        let Some(s) = serving.iter_mut().find(|s| s.slot == slot) else {
+        let Some(s) = self
+            .serving
+            .as_mut()
+            .and_then(|v| v.iter_mut().find(|s| s.slot == slot))
+        else {
             return Vec::new();
         };
         let pt = self.pt;
@@ -512,15 +608,62 @@ impl Video {
         )
     }
 
+    /// The unit's side: the sender of `slot`, created with its first frame; false when not
+    /// serving or for another slot number.
+    fn ensure_slot_sender(&mut self, slot: u8) -> bool {
+        if !(1..=MAX_SLOTS).contains(&slot) {
+            return false;
+        }
+        let codec = self.vpx.as_ref().map(|(p, _)| p.codec());
+        let ssrc = self
+            .our_range
+            .0
+            .saturating_add(SLOT_SSRC_OFFSET + u32::from(slot));
+        let random = self.random;
+        let Some(serving) = self.serving.as_mut() else {
+            return false;
+        };
+        if !serving.iter().any(|s| s.slot == slot) {
+            let mut r = random;
+            r[..4].copy_from_slice(&ssrc.to_be_bytes());
+            r[4] ^= slot;
+            let mut sender = rtp::Sender::new(r);
+            sender.ssrc = ssrc;
+            sender.skip_sequence_zero();
+            let Ok(h264) = uc::Packetizer::new(VIDEO_MTU, 0, self.slot_layout.clone()) else {
+                return false;
+            };
+            let vpx = match codec {
+                Some(c) => {
+                    match vp::Packetizer::new(c, VIDEO_MTU, u16::from_be_bytes([r[8], r[9]])) {
+                        Ok(p) => Some(p),
+                        Err(_) => return false,
+                    }
+                }
+                None => None,
+            };
+            serving.push(SlotSender {
+                slot,
+                sender,
+                h264,
+                vpx,
+            });
+        }
+        true
+    }
+
     /// A received packet of a slot (client side, already decrypted and parsed).
     fn on_slot_rtp(
         &mut self,
         i: usize,
         h: &rtp::Header,
         payload: &[u8],
+        mark: Option<rtp::FrameMarking>,
         arrival: u32,
         now_ms: u64,
     ) -> Vec<VideoEvent> {
+        let codec = self.vpx.as_ref().map(|(p, _)| p.codec());
+        let pt = self.pt;
         let accepts_pli = self.peer_accepts.recv_pli;
         let sender_ssrc = self.sender.ssrc;
         let id = self.next_request_id;
@@ -533,7 +676,23 @@ impl Video {
         let slot = (i + 1) as u8;
         let mut events = Vec::new();
         let mut lost = false;
-        if let Some(d) = s.vpx.as_mut() {
+        if let Some(st) = self.sframe.as_mut() {
+            // SR-104: the slot's SFrame frames, opened with the member's keys.
+            if let Some(r) = st
+                .slots
+                .get_mut(i)
+                .and_then(|x| x.push(h, payload, mark, pt))
+            {
+                lost = r.lost;
+                match st.open(r) {
+                    Some((data, unit_key)) => {
+                        let idr = unit_key.unwrap_or_else(|| key_of(codec, &data));
+                        events.push(VideoEvent::SlotAccessUnit { slot, data, idr });
+                    }
+                    None => lost = true,
+                }
+            }
+        } else if let Some(d) = s.vpx.as_mut() {
             for out in d.push(h.sequence, h.timestamp, h.marker, payload) {
                 match out {
                     vp::Output::Frame { data, key } => events.push(VideoEvent::SlotAccessUnit {
@@ -667,7 +826,11 @@ impl Video {
     }
 
     /// The SRTP contexts from the DTLS handshake (SR-85): from now on video flows.
-    pub fn set_srtp(&mut self, tx: srtp::Context, rx: srtp::Context) {
+    pub fn set_srtp(&mut self, mut tx: srtp::Context, mut rx: srtp::Context) {
+        if self.sframe.is_some() {
+            tx.set_cryptex();
+            rx.set_cryptex();
+        }
         self.tx_srtp = Some(tx);
         self.rx_srtp = Some(rx);
         self.awaiting_keys = false;
@@ -688,6 +851,35 @@ impl Video {
     pub fn on_layer_access_unit(&mut self, prid: u8, au: &[u8], timestamp: u32) -> Vec<Vec<u8>> {
         if self.awaiting_keys {
             return Vec::new();
+        }
+        // SR-104: one SFrame stream; without the group's keys nothing is sent.
+        if self.sframe.is_some() {
+            if prid != 0 {
+                return Vec::new();
+            }
+            let key = self.is_key(au);
+            let pt = self.pt;
+            let Some(s) = self.sframe.as_mut() else {
+                return Vec::new();
+            };
+            let ext = s.ext;
+            let Some(ciphertext) = s.seal(au) else {
+                return Vec::new();
+            };
+            let out = crate::video_e2ee::packets(
+                &mut self.sender,
+                &mut self.tx_srtp,
+                pt,
+                ext,
+                &ciphertext,
+                key,
+                timestamp,
+                VIDEO_MTU,
+            );
+            if !out.is_empty() {
+                self.sent_units += 1;
+            }
+            return out;
         }
         if let Some((packetizer, _)) = self.vpx.as_mut() {
             if prid != 0 {
@@ -762,6 +954,11 @@ impl Video {
             return Vec::new();
         };
         let h = parsed.header;
+        // SR-104: Frame Marking of SFrame (read only for forwarding, never trusted by a member).
+        let mark = self
+            .sframe
+            .as_ref()
+            .and_then(|s| rtp::frame_marking(&plain, s.ext));
         // SD-64: only SSRCs from the peer's range (MS-RTP §3.1, p. 37: with a range set, SSRC
         // throttling is off and anything outside it is dropped).
         if let Some(prid) = self.layer_of(h.ssrc) {
@@ -770,7 +967,7 @@ impl Video {
         }
         if let Some(i) = self.slot_of(h.ssrc) {
             let payload = parsed.payload.to_vec();
-            return self.on_slot_rtp(i, &h, &payload, arrival, now_ms);
+            return self.on_slot_rtp(i, &h, &payload, mark, arrival, now_ms);
         }
         let is_fec = self.fec_pt == Some(h.payload_type);
         if h.ssrc < self.remote_range.0
@@ -813,6 +1010,28 @@ impl Video {
             self.expected_seq = Some(h.sequence.wrapping_add(1));
         }
         let mut events = Vec::new();
+        let pt = self.pt;
+        if let Some(st) = self.sframe.as_mut() {
+            let Some(r) = st.main.push(&h, parsed.payload, mark, pt) else {
+                return events;
+            };
+            let lost = r.lost;
+            let opened = st.open(r);
+            if lost {
+                self.on_lost(now_ms, &mut events);
+            }
+            match opened {
+                Some((data, unit_key)) => {
+                    let idr = unit_key.unwrap_or_else(|| self.is_key(&data));
+                    self.received_units += 1;
+                    events.push(VideoEvent::AccessUnit { data, idr });
+                }
+                // Not decrypted: the next key frame starts the picture again.
+                None if !lost => self.on_lost(now_ms, &mut events),
+                None => {}
+            }
+            return events;
+        }
         if let Some((_, depacketizer)) = self.vpx.as_mut() {
             let outputs = depacketizer.push(h.sequence, h.timestamp, h.marker, parsed.payload);
             for out in outputs {
@@ -890,6 +1109,9 @@ impl Video {
         self.remote_ssrc = Some(ssrc);
         self.receiver = rtp::Receiver::default();
         self.depacketizer.restart();
+        if let Some(st) = self.sframe.as_mut() {
+            st.main.restart();
+        }
         if let Some((_, d)) = self.vpx.as_mut() {
             d.restart();
         }
@@ -1229,6 +1451,16 @@ impl Video {
     pub fn bye(&mut self) -> Option<Vec<u8>> {
         let p = rtp::bye(self.sender.ssrc, &self.cname);
         self.protect_rtcp(&p)
+    }
+}
+
+/// Whether `au` is a key frame: of VP9 or AV1 (`codec`), else an H.264 IDR picture. A
+/// decrypted frame is looked at here, never the sender's Frame Marking (SR-104).
+fn key_of(codec: Option<vp::Codec>, au: &[u8]) -> bool {
+    match codec {
+        Some(c) => vp::is_key(c, au),
+        None => uc::split_annex_b(au)
+            .is_ok_and(|nals| nals.iter().any(|n| uc::nal_type(n) == Some(NAL_IDR))),
     }
 }
 

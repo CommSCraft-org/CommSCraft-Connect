@@ -43,6 +43,8 @@ pub enum ToVideo {
     Slots(Vec<u32>),
     /// Picture control through signalling (function 31, PL-50).
     Control(commscraft_session::media_control::VideoControl),
+    /// The SFrame keys of a new epoch of an end-to-end meeting (SR-104).
+    E2eeKey(Box<commscraft_e2ee::media::EpochKey>),
     Stop,
 }
 
@@ -467,8 +469,22 @@ pub fn spawn(
     camera: String,
     events: Sender<FromVideo>,
 ) -> VideoHandle {
+    spawn_with(id, local_ip, relay, bwm, camera, false, events)
+}
+
+/// [`spawn`], and with `e2ee` the meeting video of an end-to-end meeting (SR-104): SFrame
+/// with the group's keys ([`ToVideo::E2eeKey`]), never plaintext.
+pub fn spawn_with(
+    id: u32,
+    local_ip: IpAddr,
+    relay: Option<cm::Relay>,
+    bwm: Option<cm::BwmConfig>,
+    camera: String,
+    e2ee: bool,
+    events: Sender<FromVideo>,
+) -> VideoHandle {
     let (tx, rx) = mpsc::channel::<ToVideo>();
-    std::thread::spawn(move || run(id, local_ip, relay, bwm, camera, None, rx, events));
+    std::thread::spawn(move || run(id, local_ip, relay, bwm, camera, None, e2ee, rx, events));
     VideoHandle { tx }
 }
 
@@ -491,6 +507,7 @@ pub fn spawn_sharing(
             bwm,
             String::new(),
             Some(capture),
+            false,
             rx,
             events,
         )
@@ -503,6 +520,7 @@ pub fn spawn_sharing(
 /// source for us, so a name that arrives now must not get lost. `None`: the video was stopped.
 fn wait_for_start(
     rx: &Receiver<ToVideo>,
+    keys: &mut Vec<commscraft_e2ee::media::EpochKey>,
     mut idle: impl FnMut(),
 ) -> Option<(Box<sdp::video::NegotiatedVideo>, bool, u32)> {
     let mut source = feedback::SOURCE_ANY;
@@ -510,6 +528,8 @@ fn wait_for_start(
         match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(ToVideo::Start { video, controlling }) => return Some((video, controlling, source)),
             Ok(ToVideo::Source(msi)) => source = msi,
+            // The keys of an end-to-end meeting that come before the stream (SR-104).
+            Ok(ToVideo::E2eeKey(k)) => keys.push(*k),
             Ok(ToVideo::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return None,
             Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => idle(),
         }
@@ -524,6 +544,7 @@ fn run(
     bwm: Option<cm::BwmConfig>,
     camera: String,
     share: Option<commscraft_screen_capture::Capture>,
+    e2ee: bool,
     rx: Receiver<ToVideo>,
     events: Sender<FromVideo>,
 ) {
@@ -549,6 +570,10 @@ fn run(
     // A CommSCraft Core's forwarding unit: further video sources in slots (SR-95).
     if crate::calls::SFU.load(Ordering::Relaxed) && share.is_none() {
         media.allow_sources();
+    }
+    // SR-104: an end-to-end meeting's video offers SFrame and is never sent in plaintext.
+    if e2ee {
+        media.enable_e2ee();
     }
     media.send_initial(first);
     while !media.gathered(now_ms()) {
@@ -600,12 +625,16 @@ fn run(
         id,
         Box::new(local(&media, media.local_description())),
     ));
-    let Some((negotiated, controlling, mut source)) = wait_for_start(&rx, || {
+    let mut early_keys = Vec::new();
+    let Some((negotiated, controlling, mut source)) = wait_for_start(&rx, &mut early_keys, || {
         media.poll(now_ms());
     }) else {
         media.stop(now_ms());
         return;
     };
+    for k in &early_keys {
+        media.add_e2ee_key(k);
+    }
     let Some(layout) = layout() else {
         let _ = events.send(FromVideo::Failed(id, "stream layout".into()));
         return;
@@ -698,6 +727,7 @@ fn run(
         match rx.try_recv() {
             Ok(ToVideo::Stop) | Err(mpsc::TryRecvError::Disconnected) => break,
             Ok(ToVideo::Hold(h)) => media.set_hold(h),
+            Ok(ToVideo::E2eeKey(k)) => media.add_e2ee_key(&k),
             Ok(ToVideo::Control(control)) => {
                 use commscraft_session::media_control::VideoControl;
                 match control {
@@ -1672,6 +1702,7 @@ mod tests {
     #[test]
     fn source_named_before_the_start() {
         let negotiated = || sdp::video::NegotiatedVideo {
+            frame_marking: None,
             sfu: false,
             sframe: false,
             codec: sdp::video::VideoCodec::H264Uc,
@@ -1687,26 +1718,41 @@ mod tests {
             dtls: None,
         };
         let (tx, rx) = mpsc::channel();
+        let mut keys = Vec::new();
         tx.send(ToVideo::Source(7)).unwrap();
         tx.send(ToVideo::Hold(true)).unwrap();
+        // SR-104: a key of an end-to-end meeting before the stream is kept.
+        tx.send(ToVideo::E2eeKey(Box::new(
+            commscraft_e2ee::media::EpochKey {
+                epoch: 3,
+                base_key: zeroize::Zeroizing::new(vec![1; 32]),
+                group_size: 2,
+                own_index: 0,
+            },
+        )))
+        .unwrap();
         tx.send(ToVideo::Start {
             video: Box::new(negotiated()),
             controlling: true,
         })
         .unwrap();
-        let (_, controlling, source) = wait_for_start(&rx, || {}).unwrap();
+        let (_, controlling, source) = wait_for_start(&rx, &mut keys, || {}).unwrap();
         assert!(controlling);
         assert_eq!(source, 7);
+        assert_eq!(keys.iter().map(|k| k.epoch).collect::<Vec<_>>(), [3]);
         // Without a name: any source, as in a 1:1 call.
         tx.send(ToVideo::Start {
             video: Box::new(negotiated()),
             controlling: false,
         })
         .unwrap();
-        assert_eq!(wait_for_start(&rx, || {}).unwrap().2, feedback::SOURCE_ANY);
+        assert_eq!(
+            wait_for_start(&rx, &mut keys, || {}).unwrap().2,
+            feedback::SOURCE_ANY
+        );
         // Stopped before it started.
         tx.send(ToVideo::Stop).unwrap();
-        assert!(wait_for_start(&rx, || {}).is_none());
+        assert!(wait_for_start(&rx, &mut keys, || {}).is_none());
     }
 
     /// SD-64: 100 SSRCs, never 0, within the allowed maximum.

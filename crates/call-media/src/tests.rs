@@ -723,6 +723,7 @@ fn video_layout() -> commscraft_h264uc::StreamLayout {
 fn video_negotiated_from(other: &CallMedia, range: (u32, u32)) -> sdp::video::NegotiatedVideo {
     let d = other.local_description();
     sdp::video::NegotiatedVideo {
+        frame_marking: None,
         sfu: false,
         sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
@@ -847,6 +848,7 @@ fn video_stream_bandwidth_reservation() {
     }
     let d = m.local_description();
     let n = sdp::video::NegotiatedVideo {
+        frame_marking: None,
         sfu: false,
         sframe: false,
         codec: sdp::video::VideoCodec::H264Uc,
@@ -2040,4 +2042,40 @@ fn loopback_video_slots() {
     };
     assert_eq!(run(true), (true, true));
     assert_eq!(run(false), (false, false));
+}
+
+/// SR-104: a member's meeting video offers SFrame. An answer without it fails the stream
+/// (no plaintext). With it the video is SFrame, and the epoch keys reach it. On the forwarding
+/// unit's side the video forwards SFrame without keys.
+#[test]
+fn e2ee_meeting_video_is_sframe_or_nothing() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let t0 = now_ms();
+    let (mut a, _) = CallMedia::prepare_video(ip, None, t0).unwrap();
+    let (peer, _) = CallMedia::prepare_video(ip, None, t0).unwrap();
+    a.enable_e2ee();
+    assert!(a.local_description().sframe, "offered");
+    a.add_e2ee_key(&commscraft_sframe::media::EpochKey {
+        epoch: 1,
+        base_key: zeroize::Zeroizing::new(vec![2; 32]),
+        group_size: 2,
+        own_index: 0,
+    });
+    let plain = video_negotiated_from(&peer, (2000, 2099));
+    assert!(a
+        .start_video(&plain, (1000, 1099), video_layout(), true, "a@test", t0)
+        .is_err());
+    assert!(!a.video_sframe());
+    let mut sframe = plain.clone();
+    sframe.sframe = true;
+    sframe.frame_marking = Some(2);
+    a.start_video(&sframe, (1000, 1099), video_layout(), true, "a@test", t0)
+        .unwrap();
+    assert!(a.video_sframe());
+    // The unit's side: no keys, forwarding.
+    let (mut unit, _) = CallMedia::prepare_video(ip, None, t0).unwrap();
+    unit.serve_forwarding();
+    unit.start_video(&sframe, (3000, 3099), video_layout(), false, "u@test", t0)
+        .unwrap();
+    assert!(unit.video_sframe() && !unit.e2ee());
 }

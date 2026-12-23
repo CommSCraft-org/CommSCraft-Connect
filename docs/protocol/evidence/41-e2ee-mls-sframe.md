@@ -8,7 +8,7 @@ nothing in the client uses either.
 
 Sources: RFC 9420 (MLS), RFC 9180 (HPKE), draft-ietf-hpke-hpke-06, draft-ietf-hpke-pq-05,
 draft-irtf-cfrg-hybrid-kems-12, draft-irtf-cfrg-concrete-hybrid-kems-04,
-draft-ietf-mls-pq-ciphersuites-09, draft-ietf-avtcore-rtp-sframe-03, draft-ietf-lamps-pq-composite-sigs-19 (approved, with the
+draft-ietf-mls-pq-ciphersuites-09, draft-ietf-avtcore-rtp-sframe-03, RFC 9626 (Video Frame Marking, Experimental), RFC 8285, draft-ietf-lamps-pq-composite-sigs-19 (approved, with the
 RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 800-227 (September 2025), NIST SP
 800-56C Rev. 2, BSI TR-02102-1 (2026-01), CCN-STIC 807 (November 2026). The drafts are listed in
 [`../sources-ietf.tsv`](../sources-ietf.tsv).
@@ -49,6 +49,10 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
 | E2-33 | Per-frame sending: the SFrame ciphertext of the media frame, marker and timestamp of the packetizer's output, origin raw (T = 0) | draft-ietf-avtcore-rtp-sframe-03 §5.1.1 |
 | E2-34 | SFrame protects the payload only; RTP header, header extensions, CSRCs, descriptor and RTCP need hop-by-hop SRTP and Cryptex; the unit sees headers, sizes and audio levels | draft-ietf-avtcore-rtp-sframe-03 §9.1, §9.4 |
 | E2-35 | SDP can be stripped of `a=sframe` by the signalling operator, often the SFU operator; applications that require end-to-end encryption enforce it by their own policy | draft-ietf-avtcore-rtp-sframe-03 §9.6 |
+| E2-36 | Video Frame Marking, short form for non-scalable streams: one octet `S E I D 0 0 0 0` (start and end of a frame, independent frame such as an H.264 IDR, discardable frame), URI `urn:ietf:params:rtp-hdrext:framemarking`; most useful when the middlebox has no access to the media keys | RFC 9626 (Experimental) Abstract, §3.2, §3.4 |
+| E2-37 | RTP switches are the SRTP peers of endpoints: they read encrypted header extensions but not end-to-end encrypted payloads; endpoints decide whether the frame marking is exposed beyond them (encrypted header extension, RFC 9335) | RFC 9626 §4 |
+| E2-38 | The payload type is not authenticated and can be rewritten: receivers cannot expect that decrypted data matches the format the payload type names and handle it as robustly as data from the network | draft-ietf-avtcore-rtp-sframe-03 §9.3 |
+| E2-39 | The same identifier MUST be used for the same offered extension in the answer | RFC 8285 §7 |
 | E2-23 | Unauthorised participation MUST be prevented, at least by confidential access data, removal by moderators or waiting rooms with identification | MST VK.2.5.04 |
 
 ## Implementation (2026-12-23)
@@ -115,7 +119,14 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
   on, the meeting's audio offers `a=sframe`; an answer without it fails the stream (E2-32).
   Every audio frame is one SFrame packet (E2-33) under SRTP with Cryptex; nothing is sent
   before the keys, no telephone events, no redundancy; a frame that does not decrypt is dropped.
-  Video and shared screens are not SFrame yet, so an end-to-end meeting stays audio only.
+- Video (E2-36 … E2-39): every access unit is one SFrame ciphertext, split by the SFrame
+  payload format (E2-33). Every packet carries Video Frame Marking, short form (E2-36), under
+  Cryptex (E2-37), with the ID of the offer (E2-39). A video section with `a=sframe` but without
+  both of them does not count as SFrame, and the stream fails. The forwarding unit reassembles
+  the ciphertext and passes it on with the sender's I bit, without keys. The receiving member
+  decrypts and judges a key frame by the decrypted picture, never by the I bit (E2-38). There
+  is no FEC and no further simulcast stream. Shared screens are not SFrame yet, so sharing and
+  viewing a shared screen are off in an end-to-end meeting.
 
 **Recomputed:** the keys and ciphertexts of the ten vectors of concrete-hybrid-kems-04 Appendix
 B.3, and their shared secrets with the draft's combiner (kept in the tests only);
