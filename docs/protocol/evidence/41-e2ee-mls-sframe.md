@@ -34,6 +34,10 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
 | E2-17 | Senders MUST refuse to encrypt twice with the same key and nonce; anti-replay at the receiver MAY follow RFC 3711 §3.3.2 with CTR as the counter; keys SHOULD change when members join or leave; no per-sender authentication; KID and CTR are not confidential | RFC 9605 §7.1–§7.4, §9.1, §9.3 |
 | E2-18 | GCM: 96-bit IVs; a key changed after at most 2^32 calls of the authenticated encryption; deterministic IVs must provably never repeat over a key's life; tags of at least 96 bits, short GCM tags "dringend" advised against | BSI TR-02102-1 §3.1.2, §5.2 |
 | E2-19 | GCM with AES-256 and HKDF (RFC 5869) are "R" | CCN-STIC 807 §3.8, Table 3-12; §3.9, Table 3-13 |
+| E2-20 | The application's Authentication Service validates every new credential (KeyPackage for an Add, GroupInfo on joining, Add, Update, Commit with a new leaf credential, external senders): its presented identifiers belong to the leaf's `signature_key` and match the reference identifiers; a replacing credential must be a valid successor | RFC 9420 §5.3.1 |
+| E2-21 | Credentials can expire or be revoked; all credentials in a group should be valid at all times; members SHOULD accept Updates and Commits of members with expired credentials if the new credential is valid | RFC 9420 §5.3.2 |
+| E2-22 | Credential types 0xF000–0xFFFF are "Reserved for Private Use" | RFC 9420 §17.5 |
+| E2-23 | Unauthorised participation MUST be prevented, at least by confidential access data, removal by moderators or waiting rooms with identification | MST VK.2.5.04 |
 
 ## Implementation (2026-12-23)
 
@@ -63,6 +67,15 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
   frames with invented KIDs leave no state). Authentication failures return one error; the
   AEAD comparison is aws-lc's.
 
+- `credential` (E2-20 … E2-23): a private-use credential (0xF0C5) that the CommSCraft Core signs
+  with its composite key for the member's SIP URI and composite key, valid at most 31 days
+  (**inference:** a short life stands in for revocation, E2-21); every member checks it as
+  the MLS Authentication Service: strict decoding, a trusted Core key, the validity at the
+  time, the leaf's own key, the same URI for a successor, no external senders. Because a Core
+  could sign a false key, clients pin each contact's key (trust on first use, a warning on a
+  change) and show a 60-digit safety number to compare (**inference:** this keeps keys away
+  from the provider in the sense of MST VK.2.2.01 footnote 23).
+
 **Recomputed:** the keys and ciphertexts of the ten vectors of concrete-hybrid-kems-04 Appendix
 B.3, and their shared secrets with the draft's combiner (kept in the tests only);
 draft-ietf-hpke-pq-05 Appendix A.6 in full with that KEM (key derivation, encapsulation, ten
@@ -74,7 +87,9 @@ refused) and C.3 for `AES_256_GCM_SHA512_128` (labels, `sframe_secret` with HMAC
 key, salt, nonce, ciphertext, decryption); the KIDs of §5.2 Figure 9. SFrame keyed by a
 three-member group of the suite through `mls-rs` 0.58.2, and closed to a removed member.
 
-**Open:** identity of the members (credentials and who vouches for them); the size of the group
+**Open:** issuing credentials at the CommSCraft Core (proof of possession of the member key,
+the sign-in it rests on) and the pin store in the client with its warning; revocation beyond
+the short validity; the size of the group
 as the KID layout sees it (the leaf count of the ratchet tree, to be fixed with the delivery);
 when a member starts sending under a new epoch (§4.4.1: after the others have its keys);
 the RTP payload format of SFrame; the delivery of MLS messages

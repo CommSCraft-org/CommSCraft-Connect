@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-ROW = re.compile(r"^\| (SR-\d{2}) \| ([^|]+?) \|", re.M)
+ROW = re.compile(r"^\| (SR-\d{2,3}) \| ([^|]+?) \|", re.M)
 rules = dict(ROW.findall((ROOT / "docs/security.md").read_text(encoding="utf-8")))
 matrix_text = (ROOT / "docs/security-tests.md").read_text(encoding="utf-8")
 matrix = dict(ROW.findall(matrix_text))

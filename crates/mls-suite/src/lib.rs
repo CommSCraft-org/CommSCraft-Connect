@@ -13,8 +13,12 @@
 //! - HPKE [`hpke`] after draft-ietf-hpke-pq-05 with AES-256-GCM and HKDF-SHA384, the AEAD and
 //!   KDF of that suite.
 //!
+//! - member credentials [`credential`]: signed by the CommSCraft Core for the SIP URI, checked
+//!   by every member, keys pinned per contact with a safety number to compare.
+//!
 //! Evidence: `docs/protocol/evidence/41-e2ee-mls-sframe.md`.
 
+pub mod credential;
 pub mod hpke;
 pub mod hybrid_kem;
 pub mod hybrid_sig;
@@ -36,6 +40,9 @@ pub enum Error {
     Decrypt,
     /// A composite signature that does not verify (either component).
     Signature,
+    /// A member credential that is malformed, not signed by a trusted CommSCraft Core, not
+    /// valid at the time or not naming the leaf's key.
+    Credential,
 }
 
 impl std::fmt::Display for Error {
@@ -47,6 +54,7 @@ impl std::fmt::Display for Error {
             Error::Crypto => "cryptographic operation failed",
             Error::Decrypt => "decryption failed",
             Error::Signature => "invalid signature",
+            Error::Credential => "invalid member credential",
         })
     }
 }
