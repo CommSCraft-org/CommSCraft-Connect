@@ -49,6 +49,8 @@ pub struct QualitySnapshot {
     pub dtls_srtp: bool,
     /// The SRTP transform in use (SR-96), for the user to see how the media are protected.
     pub cipher: Option<&'static str>,
+    /// The DTLS key exchange group (SR-97), e.g. `SecP384r1MLKEM1024`; none with SDES.
+    pub key_exchange: Option<&'static str>,
     /// The selected local candidate is a relay (TURN) – the media goes through the A/V Edge.
     pub relayed: bool,
 }
@@ -2260,6 +2262,11 @@ impl CallMedia {
                 }),
                 _ => None,
             },
+            key_exchange: self
+                .dtls
+                .as_ref()
+                .filter(|_| dtls_srtp)
+                .and_then(|d| d.key_exchange()),
             relayed,
         })
     }

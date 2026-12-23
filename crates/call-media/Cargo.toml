@@ -18,7 +18,9 @@ commscraft-srtp = { path = "../srtp" }
 commscraft-turn = { path = "../turn" }
 commscraft-turn-bwm = { path = "../turn-bwm" }
 aws-lc-rs = "1.20.0"
-dimpl = "0.9.0"
+# dimpl 0.9.0 carried with hybrid ML-KEM key exchange (vendor/dimpl/PATCH.md); a path, so
+# crates that take call-media from git get it too.
+dimpl = { package = "commscraft-dimpl", path = "../../vendor/dimpl" }
 getrandom.workspace = true
 # TLS to an RFC 8656 relay (§3.1), with the client's verified configuration.
 rustls.workspace = true

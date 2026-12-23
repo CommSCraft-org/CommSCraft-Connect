@@ -3,7 +3,7 @@
 
 Every rule row of docs/security.md carries an ID (SR-nn); the matrix has exactly those IDs with
 the same rule names, and every test it names as `crate::test` exists as a `#[test]` function in
-that crate (crates/<crate> or apps/<crate>).
+that crate (crates/<crate>, apps/<crate> or vendor/<crate>).
 Usage: python3 -I scripts/check_security_tests.py
 """
 import pathlib
@@ -32,7 +32,7 @@ files = subprocess.run(["git", "ls-files", "*.rs"], cwd=ROOT, check=True,
 tests = {}
 for f in files:
     parts = f.split("/")
-    if len(parts) < 3 or parts[0] not in ("crates", "apps"):
+    if len(parts) < 3 or parts[0] not in ("crates", "apps", "vendor"):
         continue
     text = (ROOT / f).read_text(encoding="utf-8", errors="replace")
     for name in re.findall(r"#\[test\][^\n]*\n(?:\s*#\[[^\n]*\n)*\s*(?:async\s+)?fn\s+(\w+)", text):

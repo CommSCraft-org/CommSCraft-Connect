@@ -2,6 +2,7 @@
 resolver = "2"
 exclude = ["vendor", "fuzz"]
 members = [
+    "vendor/dimpl",
     "crates/helper-ipc",
     "crates/gpu-select",
     "crates/seccomp",

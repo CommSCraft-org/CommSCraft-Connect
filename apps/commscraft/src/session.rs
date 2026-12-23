@@ -1470,6 +1470,7 @@ fn quality_of(
         tcp: l.tcp,
         encrypted: l.encrypted,
         cipher: l.cipher.map(str::to_string),
+        key_exchange: l.key_exchange.map(str::to_string),
         keying: match (meeting, l.dtls_srtp) {
             (true, _) => commscraft_ui::model::Keying::ThroughServer,
             (false, true) => commscraft_ui::model::Keying::BetweenDevices,

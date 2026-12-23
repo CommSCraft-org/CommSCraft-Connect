@@ -718,6 +718,8 @@ pub struct CallQuality {
     pub encrypted: bool,
     /// The SRTP transform, e.g. `AES-256-GCM` (SR-96).
     pub cipher: Option<String>,
+    /// The DTLS key exchange group, e.g. `SecP384r1MLKEM1024` (SR-97); none with SDES.
+    pub key_exchange: Option<String>,
     pub keying: Keying,
     pub level: QualityLevel,
     pub hints: Vec<QualityHint>,
@@ -2590,6 +2592,7 @@ impl AppState {
                         CallQuality {
                             codec,
                             cipher: quality.cipher.as_deref().map(label),
+                            key_exchange: quality.key_exchange.as_deref().map(label),
                             hints: quality.hints.into_iter().take(8).collect(),
                             ..quality
                         },
