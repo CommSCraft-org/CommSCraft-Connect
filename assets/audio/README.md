@@ -27,4 +27,4 @@ The sources for reproducible rendering are in [`generate_soundpack.py`](generate
 - Volume, mute and a custom file per type, by environment variables of `commscraft-cli`: `COMMSCRAFT_HOLD_MUSIC`, `COMMSCRAFT_RINGTONE` and `COMMSCRAFT_NOTIFY_SOUND` take a PCM WAV file or `off`; `COMMSCRAFT_HOLD_VOLUME`, `COMMSCRAFT_RINGTONE_VOLUME` and `COMMSCRAFT_NOTIFY_VOLUME` take 0 to 100.
 - The WAV files are embedded in the program (`commscraft_tones::soundpack`) and played as mastered, mono; the alerts at 44.1 kHz where the device offers it, music on hold at the codec's rate.
 
-Implementation tracked in [#82](https://github.com/NelvinBHV/CommSCraft/issues/82), [#83](https://github.com/NelvinBHV/CommSCraft/issues/83) and [#84](https://github.com/NelvinBHV/CommSCraft/issues/84).
+Implementation tracked in [#82](https://github.com/CommSCraft-org/CommSCraft-Connect/issues/82), [#83](https://github.com/CommSCraft-org/CommSCraft-Connect/issues/83) and [#84](https://github.com/CommSCraft-org/CommSCraft-Connect/issues/84).
