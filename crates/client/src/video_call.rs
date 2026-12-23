@@ -37,7 +37,7 @@ pub enum ToVideo {
     Hold(bool),
     /// In a meeting: the media source ID of the video to watch (CA-12, CA-13).
     Source(u32),
-    /// At a CommsCraft server's forwarding unit: the media source IDs to watch in the further
+    /// At a CommSCraft Core's forwarding unit: the media source IDs to watch in the further
     /// slots besides the main video, in slot order (at most `media::video::MAX_SLOTS`; missing
     /// slots are freed). Nothing without the unit's terms.
     Slots(Vec<u32>),
@@ -546,7 +546,7 @@ fn run(
     if crate::calls::ICE_RFC8445.load(std::sync::atomic::Ordering::Relaxed) {
         media.enable_ice2();
     }
-    // A CommsCraft server's forwarding unit: further video sources in slots (SR-95).
+    // A CommSCraft Core's forwarding unit: further video sources in slots (SR-95).
     if crate::calls::SFU.load(Ordering::Relaxed) && share.is_none() {
         media.allow_sources();
     }

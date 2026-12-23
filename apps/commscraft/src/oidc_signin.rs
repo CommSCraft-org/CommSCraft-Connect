@@ -1,4 +1,4 @@
-//! Sign-in in the system browser at the identity provider a CommsCraft server names (SR-84):
+//! Sign-in in the system browser at the identity provider a CommSCraft Core names (SR-84):
 //! tokens for the WebSocket handshake, kept across reconnections, renewed before they expire.
 //!
 //! - In memory only, unless the user chose "remember": then the refresh token and the device key

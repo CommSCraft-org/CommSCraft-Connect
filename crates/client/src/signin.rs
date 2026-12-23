@@ -1,4 +1,4 @@
-//! Sign-in at a CommsCraft server with its OpenID Connect provider (SR-84): the HTTP side of
+//! Sign-in at a CommSCraft Core with its OpenID Connect provider (SR-84): the HTTP side of
 //! `commscraft-oidc`.
 //!
 //! - The provider comes from the server's `/.well-known/commscraft` (`auth.oidc`), its endpoints

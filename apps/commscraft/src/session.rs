@@ -1623,7 +1623,7 @@ fn run(
     let epid = setup::load_or_create_epid(&mut rng).map_err(fail)?;
     let tls = TlsClient::new(ca).map_err(|e| fail(e.to_string()))?;
     let mut trust = setup::Trust::load(&aor, &[]);
-    // A CommsCraft server named by the SIP domain's well-known document: SIP over WebSocket.
+    // A CommSCraft Core named by the SIP domain's well-known document: SIP over WebSocket.
     let mut websocket = None;
     let mut commscraft = None;
     let targets = if let Some(h) = home {
@@ -1700,22 +1700,22 @@ fn run(
     if targets.is_empty() {
         return Err(fail("no SIP access point found for the domain".into()));
     }
-    // SR-96: AES-256-GCM over SDES only where the CommsCraft server announces it.
+    // SR-96: AES-256-GCM over SDES only where the CommSCraft Core announces it.
     commscraft_client::calls::SRTP_GCM.store(
         commscraft.as_ref().is_some_and(|c| c.srtp_gcm),
         std::sync::atomic::Ordering::Relaxed,
     );
-    // SR-85: DTLS-SRTP only where the CommsCraft server announces it.
+    // SR-85: DTLS-SRTP only where the CommSCraft Core announces it.
     commscraft_client::calls::DTLS_SRTP.store(
         commscraft.as_ref().is_some_and(|c| c.dtls_srtp),
         std::sync::atomic::Ordering::Relaxed,
     );
-    // SR-86: RFC 8656 TURN only where the CommsCraft server announces it.
+    // SR-86: RFC 8656 TURN only where the CommSCraft Core announces it.
     commscraft_client::calls::TURN_RFC8656.store(
         commscraft.as_ref().is_some_and(|c| c.turn_rfc8656),
         std::sync::atomic::Ordering::Relaxed,
     );
-    // ICE after RFC 8445 at a CommsCraft server (MS-ICE2 at Skype for Business).
+    // ICE after RFC 8445 at a CommSCraft Core (MS-ICE2 at Skype for Business).
     commscraft_client::calls::ICE_RFC8445
         .store(commscraft.is_some(), std::sync::atomic::Ordering::Relaxed);
     commscraft_client::calls::SFU.store(

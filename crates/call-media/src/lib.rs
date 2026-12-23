@@ -112,7 +112,7 @@ pub struct Relay {
     /// with IPv6 relayed candidates (lab: 488, ms-diagnostics 7014 "Invalid ICE transport
     /// candidates"; observed, inference that it is the IPv6 ones – IPv4 alone is accepted).
     pub ipv4_only: bool,
-    /// The relay speaks TURN after RFC 8656 (a CommsCraft server announces it in its
+    /// The relay speaks TURN after RFC 8656 (a CommSCraft Core announces it in its
     /// `/.well-known/commscraft`): UDP allocations use it instead of MS-TURN (SR-86). Never set
     /// for Skype for Business; TCP relays stay MS-TURN.
     pub rfc8656: bool,
@@ -455,7 +455,7 @@ pub struct CallMedia {
     ufrag: String,
     pwd: String,
     key: sdp::Key,
-    /// Our AEAD_AES_256_GCM key (RFC 7714 §14.1), offered before `key` at a CommsCraft server
+    /// Our AEAD_AES_256_GCM key (RFC 7714 §14.1), offered before `key` at a CommSCraft Core
     /// that announces `media.srtp_gcm` (see [`CallMedia::enable_gcm`]).
     gcm_key: Option<sdp::Key>,
     ice: Option<Agent>,
@@ -474,7 +474,7 @@ pub struct CallMedia {
     remote_key: Option<sdp::Key>,
     /// DTLS-SRTP (SR-85): our certificate, when offered, and the call's association.
     dtls_identity: Option<dtls::Identity>,
-    /// ICE after RFC 8445 offered (`a=ice-options:ice2`; only at a CommsCraft server).
+    /// ICE after RFC 8445 offered (`a=ice-options:ice2`; only at a CommSCraft Core).
     ice2: bool,
     /// Several sources on the audio stream (a selective forwarding unit, RFC 7667 §3.7).
     sources: bool,
@@ -1238,7 +1238,7 @@ impl CallMedia {
         &self.key
     }
 
-    /// Offer and accept DTLS-SRTP (SR-85; only towards CommsCraft servers that announce it):
+    /// Offer and accept DTLS-SRTP (SR-85; only towards CommSCraft Core servers that announce it):
     /// a fresh certificate whose fingerprint goes into our descriptions beside the SDES key.
     pub fn enable_dtls(&mut self) -> Result<(), String> {
         self.dtls_identity = Some(dtls::Identity::new()?);
@@ -1246,7 +1246,7 @@ impl CallMedia {
     }
 
     /// Offer and accept AEAD_AES_256_GCM over SDES (RFC 7714 §14.1) beside AES_CM (only towards
-    /// CommsCraft servers that announce `media.srtp_gcm`): a fresh 256-bit key and 96-bit salt
+    /// CommSCraft Core servers that announce `media.srtp_gcm`): a fresh 256-bit key and 96-bit salt
     /// under tag 3 (1 is the AES_CM key, 2 its cryptoscale line, SD-12). The key travels in the
     /// SIP signalling, over TLS with a hybrid post-quantum key exchange.
     pub fn enable_gcm(&mut self) {
@@ -1267,12 +1267,12 @@ impl CallMedia {
     /// Offer a selective forwarding unit's terms (Cryptex, audio level; `sdp::Local::sfu`). When
     /// the answer takes them, the audio stream takes further sources – the participants the
     /// unit forwards with their own SSRCs – and mixes them; otherwise one source (RT-02). Only
-    /// at a CommsCraft server that announces a forwarding unit.
+    /// at a CommSCraft Core that announces a forwarding unit.
     pub fn allow_sources(&mut self) {
         self.sources = true;
     }
 
-    /// The forwarding unit's side of a leg (a CommsCraft server): answer an offer with the
+    /// The forwarding unit's side of a leg (a CommSCraft Core): answer an offer with the
     /// unit's terms and, once taken, keep the client's decrypted packets for
     /// [`CallMedia::take_received`]. The leg itself takes one source only.
     pub fn serve_forwarding(&mut self) {
@@ -1325,8 +1325,8 @@ impl CallMedia {
         }
     }
 
-    /// Announce ICE after RFC 8445 (`a=ice-options:ice2`, RFC 8839 §5.6; only at a CommsCraft
-    /// server): used when the peer's description carries it too, else MS-ICE2.
+    /// Announce ICE after RFC 8445 (`a=ice-options:ice2`, RFC 8839 §5.6; only at a CommSCraft
+    /// Core): used when the peer's description carries it too, else MS-ICE2.
     pub fn enable_ice2(&mut self) {
         self.ice2 = true;
     }

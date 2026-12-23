@@ -40,7 +40,7 @@ light correction of the camera (MCE-05), a data saver for weak connections (MCE-
 conversations and a command palette (MCE-06) are done: the track's requested features are
 complete.
 
-**CommsCraft server:** besides Skype for Business Server the client works with its own server
+**CommSCraft Core:** besides Skype for Business Server the client works with its own server
 (a separate repository), which uses current standards where they are more secure or faster.
 The client finds it through `https://<SIP domain>/.well-known/commscraft` and signs in over SIP
 over secure WebSocket (RFC 7118); when the server names an OpenID Connect provider, the user signs
@@ -50,7 +50,7 @@ connection with fresh tokens takes the registration over and running calls go on
 book search and files use the same token. Calls between CommSCraft clients at a server that
 announces it are keyed with DTLS-SRTP (AES-GCM SRTP) on the media path, so the keys never pass
 through SIP; its key exchange is hybrid post-quantum (SecP384r1MLKEM1024 first, ML-KEM in the
-DTLS library carried in `vendor/dimpl`). Relays of a CommsCraft server are used with standard TURN (RFC 8656) where it announces it, and two CommSCraft clients there connect with ICE after RFC 8445. Conference audio goes through its selective forwarding unit, with a volume per participant for the listener; video too, with up to four participants at once in the gallery; further slots take a sender's small simulcast stream (the unit's side of `media` takes the streams apart); next on this way: end-to-end encryption.
+DTLS library carried in `vendor/dimpl`). Relays of a CommSCraft Core are used with standard TURN (RFC 8656) where it announces it, and two CommSCraft clients there connect with ICE after RFC 8445. Conference audio goes through its selective forwarding unit, with a volume per participant for the listener; video too, with up to four participants at once in the gallery; further slots take a sender's small simulcast stream (the unit's side of `media` takes the streams apart); next on this way: end-to-end encryption.
 The ports for Windows and macOS follow.
 
 ## Milestones

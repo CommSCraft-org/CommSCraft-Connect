@@ -1723,7 +1723,7 @@ fn participant_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey, p: &Participan
     let user = p.uri.clone();
     let mine = p.uri == app.state.me.uri;
     // A forwarded participant's volume, for ourselves only (not a Windows client function: a
-    // CommsCraft server's forwarding unit).
+    // CommSCraft Core's forwarding unit).
     if let (Some(volume), false) = (p.volume, mine) {
         let mut v = volume;
         let r = ui.add(

@@ -302,9 +302,9 @@ pub fn autodiscover(
     outcome
 }
 
-/// A CommsCraft server named by the SIP domain.
+/// A CommSCraft Core named by the SIP domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommsCraftServer {
+pub struct CommSCraftCore {
     pub target: d::wellknown::WebSocketTarget,
     /// The identity provider whose DPoP-bound tokens the server takes (SR-84), if any.
     pub idp: Option<d::wellknown::IdentityProvider>,
@@ -318,7 +318,7 @@ pub struct CommsCraftServer {
     pub sfu: bool,
 }
 
-impl CommsCraftServer {
+impl CommSCraftCore {
     /// The WebSocket URL, for DPoP proofs.
     pub fn url(&self) -> String {
         let t = &self.target;
@@ -330,14 +330,14 @@ impl CommsCraftServer {
     }
 }
 
-/// A CommsCraft server for the SIP domain: its SIP-over-WebSocket endpoint from
+/// A CommSCraft Core for the SIP domain: its SIP-over-WebSocket endpoint from
 /// `https://<domain>/.well-known/commscraft` (`discovery::wellknown`). `None` for anything else,
 /// above all a Skype for Business deployment, which then goes the Autodiscover way unchanged.
 pub fn discover_websocket(
     tls: &TlsClient,
     user_domain: &str,
     log: &mut dyn FnMut(&str),
-) -> Option<CommsCraftServer> {
+) -> Option<CommSCraftCore> {
     let url = commscraft_url::parse_https(&d::wellknown::url(user_domain)?)?;
     let resp = match commscraft_net::http::get(
         tls,
@@ -359,7 +359,7 @@ pub fn discover_websocket(
     match d::wellknown::parse(&resp.body, user_domain) {
         Ok(t) => {
             log(&format!(
-                "well-known: CommsCraft server, SIP over WebSocket wss://{}:{}{}",
+                "well-known: CommSCraft Core, SIP over WebSocket wss://{}:{}{}",
                 t.host, t.port, t.path
             ));
             let idp = d::wellknown::parse_auth(&resp.body);
@@ -385,7 +385,7 @@ pub fn discover_websocket(
             if sfu {
                 log("well-known: conferences with a selective forwarding unit");
             }
-            Some(CommsCraftServer {
+            Some(CommSCraftCore {
                 target: t,
                 idp,
                 dtls_srtp,

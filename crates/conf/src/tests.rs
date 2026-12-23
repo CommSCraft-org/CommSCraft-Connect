@@ -1190,7 +1190,7 @@ fn meeting_recording() {
     assert!(!r.participants[1].endpoints.iter().any(|e| e.recording));
 }
 
-/// RFC 4575 §5.8.4: a CommsCraft server's forwarding unit names the SSRC of each participant's
+/// RFC 4575 §5.8.4: a CommSCraft Core's forwarding unit names the SSRC of each participant's
 /// audio in `src-id`; a partial update without it keeps it, a value that is no 32-bit number is
 /// ignored.
 #[test]

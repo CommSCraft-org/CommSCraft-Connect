@@ -11,7 +11,7 @@
 //! Security by design: input bounded (16 KiB, 512 lines, 16 media sections, 64 candidates per
 //! section); every value that later reaches a socket or a key is parsed into a typed value
 //! (IP address, port, 30-byte key ‖ salt, 1-byte MKI) or refused; only AES_CM_128_HMAC_SHA1_80
-//! and, at CommsCraft servers, AEAD_AES_256_GCM (RFC 7714 §14.1, 44-byte key ‖ salt, SR-96)
+//! and, at CommSCraft Core servers, AEAD_AES_256_GCM (RFC 7714 §14.1, 44-byte key ‖ salt, SR-96)
 //! with inline keys; an answer without usable keys to an encrypted offer is refused; plaintext
 //! media only with an explicit policy (`Encryption::Off`: provisioned `DoNotSupport` and the
 //! user's explicit yes, issue #212) – never as a silent fallback.
@@ -275,7 +275,7 @@ pub enum Suite {
     /// suite of every Skype for Business peer.
     AesCm128HmacSha1_80,
     /// `AEAD_AES_256_GCM` (RFC 7714 §14.1, Table 3): 256-bit key, 96-bit salt, no MKI (our
-    /// AES-GCM transform has none). Offered only at a CommsCraft server that announces it.
+    /// AES-GCM transform has none). Offered only at a CommSCraft Core that announces it.
     AeadAes256Gcm,
 }
 
@@ -541,7 +541,7 @@ pub struct Ice {
     pub candidates: Vec<Candidate>,
     /// `a=ice-options:ice2` ([RFC 8839] §5.6; the option of RFC 8445 §10): the agent follows
     /// RFC 8445. Ours only at
-    /// a CommsCraft server; ICE after RFC 8445 is used when both descriptions carry it, else
+    /// a CommSCraft Core; ICE after RFC 8445 is used when both descriptions carry it, else
     /// MS-ICE2 as before (a Skype for Business peer never sends the option).
     ///
     /// [RFC 8839]: https://www.rfc-editor.org/rfc/rfc8839
@@ -723,21 +723,21 @@ pub struct Local {
     /// We can code Opus: offers list it first, answers take it when the offer has it.
     pub opus: bool,
     /// DTLS-SRTP (SR-85): our certificate's fingerprint, offered beside the SDES key to a peer
-    /// at a CommsCraft server; an answer takes it when the offer has it and then carries no
+    /// at a CommSCraft Core; an answer takes it when the offer has it and then carries no
     /// key. The setup role is set by offer (`actpass`) and answer (`active`/`passive`).
     pub dtls: Option<Dtls>,
-    /// Towards a CommsCraft server's selective forwarding unit: `a=x-commscraft-sfu` (our
+    /// Towards a CommSCraft Core's selective forwarding unit: `a=x-commscraft-sfu` (our
     /// own capability, answered only by such a server), `a=cryptex` (RFC 9335 §4) and the
     /// client-to-mixer audio level extension (RFC 6464 §4) with this ID (1–14, RFC 8285
     /// §4.2). An answer takes it only when the offer has all three.
     pub sfu: Option<u8>,
     /// AEAD_AES_256_GCM (RFC 7714 §14.1): our second SDES key, offered before `key` and taken
-    /// by an answer when the offer has a GCM key too (only at a CommsCraft server that
+    /// by an answer when the offer has a GCM key too (only at a CommSCraft Core that
     /// announces `media.srtp_gcm`; never towards Skype for Business).
     pub gcm: Option<Key>,
 }
 
-/// Our capability attribute for a selective forwarding unit (a CommsCraft server only; an SfB
+/// Our capability attribute for a selective forwarding unit (a CommSCraft Core only; an SfB
 /// peer never sees it, since it is offered only to such a server's A/V conferencing unit).
 pub const SFU_ATTRIBUTE: &str = "x-commscraft-sfu";
 /// The audio level extension's URI (RFC 6464 §4).

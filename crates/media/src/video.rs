@@ -56,7 +56,7 @@ pub enum VideoEvent {
     /// A picture was lost but the peer takes no PLI: ask for a full picture through signalling
     /// instead (SIP INFO `picture_fast_update`, function 31, PL-50).
     PictureUpdateNeeded,
-    /// A CommsCraft forwarding unit: a complete access unit of a further source, in its slot
+    /// A CommSCraft Core forwarding unit: a complete access unit of a further source, in its slot
     /// (1 … [`MAX_SLOTS`]).
     SlotAccessUnit { slot: u8, data: Vec<u8>, idr: bool },
     /// The unit's side: the receiver asks for source `msi` in its slot (`SOURCE_NONE` frees it).
@@ -69,7 +69,7 @@ pub enum VideoEvent {
     LayerAccessUnit { prid: u8, data: Vec<u8>, idr: bool },
 }
 
-/// Further video sources a receiver of a CommsCraft forwarding unit takes besides its main
+/// Further video sources a receiver of a CommSCraft Core forwarding unit takes besides its main
 /// video (design: four gallery tiles at once).
 pub const MAX_SLOTS: u8 = 3;
 /// A slot's SSRC: the start of the sender's range plus this plus the slot, clear of the
@@ -292,7 +292,7 @@ impl Video {
         })
     }
 
-    /// A client on a CommsCraft forwarding unit's terms: take further sources in slots
+    /// A client on a CommSCraft Core forwarding unit's terms: take further sources in slots
     /// 1 … [`MAX_SLOTS`] under the unit's SSRCs `range start + SLOT_SSRC_OFFSET + slot`.
     pub fn allow_slots(&mut self) {
         if self.slots.is_some() {

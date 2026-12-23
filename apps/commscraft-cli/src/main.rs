@@ -120,8 +120,8 @@ im        signs in, opens a 1:1 conversation with --to, sends --text, shows answ
 --tcp-only    calls over TCP only (MS-ICE2 TCP-only mode: TCP host and relay candidates, no UDP),
               for networks that block UDP.
 --websocket PATH  SIP over secure WebSocket (RFC 7118) with this handshake path, e.g. /sip
-              (CommsCraft server; with --server HOST:PORT).
-              A CommsCraft server that names an identity provider (OpenID Connect) is signed in
+              (CommSCraft Core; with --server HOST:PORT).
+              A CommSCraft Core that names an identity provider (OpenID Connect) is signed in
               to with the device grant: open the address shown, enter the code, sign in there.
               No password, --user and --domain are not needed then; the tokens stay in memory.
 --browser-sign-in  sign in at that identity provider in a browser instead: the address to open
@@ -147,7 +147,7 @@ struct Args {
     /// Function 3: negotiate SIP compression after connecting.
     compression: bool,
     browser_sign_in: bool,
-    /// SIP over secure WebSocket (RFC 7118) to the CommsCraft server: the handshake path.
+    /// SIP over secure WebSocket (RFC 7118) to the CommSCraft Core: the handshake path.
     websocket: Option<String>,
     /// Function 5: sign in with Kerberos when the server offers it (else NTLM).
     kerberos: bool,
@@ -889,7 +889,7 @@ fn run(a: Args) -> Result<(), String> {
     let targets: Vec<(String, u16)> = match &a.server {
         Some(s) => vec![s.clone()],
         None => {
-            // A CommsCraft server first (SIP over WebSocket), else Skype for Business as before.
+            // A CommSCraft Core first (SIP over WebSocket), else Skype for Business as before.
             let mut log = |l: &str| eprintln!("{l}");
             match commscraft_client::setup::discover_websocket(&tls, &user_domain, &mut log) {
                 Some(t) => {
@@ -914,7 +914,7 @@ fn run(a: Args) -> Result<(), String> {
         commscraft.as_ref().is_some_and(|c| c.turn_rfc8656),
         std::sync::atomic::Ordering::Relaxed,
     );
-    // ICE after RFC 8445 at a CommsCraft server (MS-ICE2 at Skype for Business).
+    // ICE after RFC 8445 at a CommSCraft Core (MS-ICE2 at Skype for Business).
     calls::ICE_RFC8445.store(commscraft.is_some(), std::sync::atomic::Ordering::Relaxed);
     calls::SFU.store(
         commscraft.as_ref().is_some_and(|c| c.sfu),
@@ -928,7 +928,7 @@ fn run(a: Args) -> Result<(), String> {
         }
         return Ok(());
     }
-    // SR-84: a CommsCraft server with an identity provider – tokens instead of a password.
+    // SR-84: a CommSCraft Core with an identity provider – tokens instead of a password.
     // SR-90: the administrator's policy for this account, narrowed by --kerberos-only; a policy
     // file that is there but unsafe or invalid ends the sign-in.
     let mut auth = commscraft_client::auth_policy::for_account(&a.aor)?;
@@ -5032,7 +5032,7 @@ fn interactive(
                                     println!("* [{conversation}] {uri} at {p} %");
                                 }
                                 _ => println!(
-                                    "* [{conversation}] {uri} at {p} % once the meeting's audio forwards them (a CommsCraft server's forwarding unit)"
+                                    "* [{conversation}] {uri} at {p} % once the meeting's audio forwards them (a CommSCraft Core's forwarding unit)"
                                 ),
                             }
                         }

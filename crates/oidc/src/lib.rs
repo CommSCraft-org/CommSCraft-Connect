@@ -1,4 +1,4 @@
-//! Sign-in with an OpenID Connect provider at a CommsCraft server (sans-I/O: no sockets, no
+//! Sign-in with an OpenID Connect provider at a CommSCraft Core (sans-I/O: no sockets, no
 //! clock, no browser – the caller does the HTTP and hands in the time).
 //!
 //! The server names its provider in `/.well-known/commscraft` (`auth.oidc`: issuer, client id,

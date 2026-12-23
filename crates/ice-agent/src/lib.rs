@@ -9,7 +9,7 @@
 //! §7.2 (incoming requests, triggered checks), §8.1.1.1 (regular nomination), §16 (Ta, RTO).
 //!
 //! ICE after RFC 8445 (`set_rfc8445`, when both descriptions carry `a=ice-options:ice2`, RFC 8839
-//! §5.6 – between CommSCraft clients at a CommsCraft server): the same state machine with the
+//! §5.6 – between CommSCraft clients at a CommSCraft Core): the same state machine with the
 //! RFC's rules where they differ – RFC 5389 STUN only, without the MS-ICE2 attributes
 //! (IMPLEMENTATION-VERSION, CANDIDATE-IDENTIFIER); retransmission timeout
 //! `max(500 ms, Ta × N × (waiting + in-progress pairs))` (RFC 8445 §14.3); no shortened check phase

@@ -1,5 +1,5 @@
 //! AES-GCM for SRTP and SRTCP ([RFC 7714] 2015): the transform of DTLS-SRTP between CommSCraft
-//! clients at a CommsCraft server (SR-85). AEAD_AES_128_GCM and AEAD_AES_256_GCM, 16-octet tag,
+//! clients at a CommSCraft Core (SR-85). AEAD_AES_128_GCM and AEAD_AES_256_GCM, 16-octet tag,
 //! no MKI (DTLS-SRTP keys have none, [RFC 5764] §4.1.2).
 //!
 //! - SRTP (§8): AAD = the RTP header with CSRC list and extension; the payload is encrypted and

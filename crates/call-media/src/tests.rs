@@ -1244,7 +1244,7 @@ fn loopback_dtls_srtp() {
     b.stop(now_ms());
 }
 
-/// SR-97: with DTLS and the AES-256-GCM SDES key both on (a CommsCraft server that announces
+/// SR-97: with DTLS and the AES-256-GCM SDES key both on (a CommSCraft Core that announces
 /// both), the offer carries the fingerprint and both SDES keys; a peer with DTLS answers with
 /// DTLS alone – the keys stay between the two devices – and one without DTLS takes GCM.
 #[test]
@@ -1281,7 +1281,7 @@ fn dtls_wins_over_sdes_gcm_when_both_are_offered() {
     assert!(answer.contains("AEAD_AES_256_GCM") && !answer.contains("a=fingerprint"));
 }
 
-/// SR-96: with both sides on AEAD_AES_256_GCM over SDES (a CommsCraft server that announces
+/// SR-96: with both sides on AEAD_AES_256_GCM over SDES (a CommSCraft Core that announces
 /// it) the offer lists the GCM key first, the answer takes it alone, and the audio arrives
 /// encrypted with AES-256-GCM; a peer without GCM (Skype for Business) answers with AES_CM.
 #[test]
@@ -1379,7 +1379,7 @@ fn loopback_srtp_gcm_over_sdes() {
     b.stop(now_ms());
 }
 
-/// SR-86: UDP relays use RFC 8656 TURN only when the CommsCraft server announced it; otherwise
+/// SR-86: UDP relays use RFC 8656 TURN only when the CommSCraft Core announced it; otherwise
 /// (and always at Skype for Business) the first Allocate is MS-TURN.
 #[test]
 fn rfc_8656_relay_only_when_announced() {
@@ -1756,7 +1756,7 @@ fn this_host_is_checked_against_the_interfaces() {
     }
 }
 
-/// ICE after RFC 8445 between two CommSCraft clients at a CommsCraft server: both descriptions
+/// ICE after RFC 8445 between two CommSCraft clients at a CommSCraft Core: both descriptions
 /// carry `a=ice-options:ice2`, both agents switch to RFC 8445 and audio flows. When only one side
 /// announces it, both keep MS-ICE2.
 #[test]
@@ -1954,7 +1954,7 @@ fn loopback_forwarding_unit() {
     assert!(f.take_received().is_empty());
 }
 
-/// A CommsCraft forwarding unit's video: on the terms the client asks for a further source in
+/// A CommSCraft Core forwarding unit's video: on the terms the client asks for a further source in
 /// slot 1 and the unit's leg sees the request, then sends the slot; the client gets it apart from
 /// the main video. Without the terms neither side takes slots.
 #[test]

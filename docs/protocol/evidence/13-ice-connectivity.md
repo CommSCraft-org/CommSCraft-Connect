@@ -72,13 +72,13 @@ Regular mode of [MS-ICE2] §3.1.4.8.1.3.2 (pp. 24–25): no TCP host candidates;
 - The final offer of a TCP pair names, in `a=remote-candidates`, the peer's end as ICE saw it (for a peer that connected to our passive candidate, its connection's source port), for both components; the Windows client answers it with `m=audio <port> TCP/RTP/SAVP`, its active candidate as `prflx` with that source port and our passive candidate in its remote-candidates. Naming its offered active candidate instead made it end the call with a media connectivity failure; naming only component 1 got a 500.
 - Implemented: `call-media` (`prepare_tcp_only`, the artificial active candidate when no TCP relay exists, component by PRIORITY, final offer), `ice-agent` (shared foundation for peer-reflexive candidates of one address, late RTCP nomination by the controlling agent, RTP-only nomination over TCP), `sdp` (TCP/RTP/SAVP in later offers and answers). Tested offline over loopback (TCP-only against TCP-only; TCP-only and controlling against an artificial active candidate) and in the lab against the Windows client with UDP blocked for it.
 
-## ICE after RFC 8445 at a CommsCraft server (2026-12-22)
+## ICE after RFC 8445 at a CommSCraft Core (2026-12-22)
 Sources: [RFC 8445] (July 2018) §6.1.2.3, §7.2.5.1, §7.3.1.1, §10, §14.3; [RFC 8839] §5.6;
 [RFC 7675] §5.1.
 
 - **Documented** (RFC 8445 §10, RFC 8839 §5.6): an agent compliant with RFC 8445 announces the
   ICE option `ice2`, in SDP as `a=ice-options:ice2` at session or media level, a list of tokens.
-- **Inference (design)**: we announce it only when signed in at a CommsCraft server, and use
+- **Inference (design)**: we announce it only when signed in at a CommSCraft Core, and use
   RFC 8445 for a stream only when both descriptions carry it. A Skype for Business peer never
   sends the option, so every SfB call keeps MS-ICE2 unchanged.
 - **Documented** (RFC 8445 §14.3): the retransmission timeout of a check is
