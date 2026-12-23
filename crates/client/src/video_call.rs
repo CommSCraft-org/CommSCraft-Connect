@@ -37,6 +37,10 @@ pub enum ToVideo {
     Hold(bool),
     /// In a meeting: the media source ID of the video to watch (CA-12, CA-13).
     Source(u32),
+    /// At a CommsCraft server's forwarding unit: the media source IDs to watch in the further
+    /// slots besides the main video, in slot order (at most `media::video::MAX_SLOTS`; missing
+    /// slots are freed). Nothing without the unit's terms.
+    Slots(Vec<u32>),
     /// Picture control through signalling (function 31, PL-50).
     Control(commscraft_session::media_control::VideoControl),
     Stop,
@@ -55,6 +59,9 @@ pub enum FromVideo {
     PictureUpdate(u32),
     /// A received picture as RGBA (embedded mode): width, height, pixels.
     Frame(u32, u32, u32, Vec<u8>),
+    /// A received picture of a further slot (forwarding unit; embedded mode): slot, width,
+    /// height, pixels.
+    SlotFrame(u32, u8, u32, u32, Vec<u8>),
     /// Our own camera picture, small, for the self view (embedded mode).
     SelfFrame(u32, u32, u32, Vec<u8>),
     Failed(u32, String),
@@ -545,6 +552,10 @@ fn run(
     if crate::calls::ICE_RFC8445.load(std::sync::atomic::Ordering::Relaxed) {
         media.enable_ice2();
     }
+    // A CommsCraft server's forwarding unit: further video sources in slots (SR-95).
+    if crate::calls::SFU.load(Ordering::Relaxed) && share.is_none() {
+        media.allow_sources();
+    }
     media.send_initial(first);
     while !media.gathered(now_ms()) {
         media.poll(now_ms());
@@ -664,6 +675,12 @@ fn run(
         );
     }
     crate::video_window::spawn_codec(dec_rx, stop.clone(), events.clone(), id, codec);
+    // The further slots (SR-95): their sources and decoders, each started with its first
+    // picture; bounded queues as for the main video.
+    let slots_on = negotiated.sfu;
+    let mut slot_msi = [feedback::SOURCE_NONE; MAX_SLOTS];
+    let mut slot_sent = [feedback::SOURCE_NONE; MAX_SLOTS];
+    let mut slot_dec: [Option<SyncSender<Vec<u8>>>; MAX_SLOTS] = Default::default();
     let mut final_sent = false;
     let mut requested = false;
     let mut watched_by_peer: Option<bool> = None;
@@ -713,6 +730,13 @@ fn run(
                     }
                 }
             }
+            Ok(ToVideo::Slots(list)) => {
+                if slots_on {
+                    for (k, m) in slot_msi.iter_mut().enumerate() {
+                        *m = list.get(k).copied().unwrap_or(feedback::SOURCE_NONE);
+                    }
+                }
+            }
             Ok(ToVideo::Source(msi)) => {
                 if msi != source {
                     source = msi;
@@ -748,6 +772,17 @@ fn run(
                 layers,
                 camera_works,
             );
+        }
+        // Slot requests once the path is there, only for slots that changed.
+        if requested {
+            for k in 0..MAX_SLOTS {
+                if let (Some(&want_msi), Some(sent)) = (slot_msi.get(k), slot_sent.get_mut(k)) {
+                    if want_msi != *sent {
+                        *sent = want_msi;
+                        media.request_video_slot((k + 1) as u8, want_msi, want, now);
+                    }
+                }
+            }
         }
         while let Ok((prid, au, ts)) = au_rx.try_recv() {
             if !frozen {
@@ -789,6 +824,18 @@ fn run(
                     if dec_tx.try_send(data).is_err() {
                         media.request_key_frame(now);
                     }
+                }
+                cm::Event::Video(VideoEvent::SlotAccessUnit { slot, data, .. }) => {
+                    let Some(d) = usize::from(slot)
+                        .checked_sub(1)
+                        .and_then(|k| slot_dec.get_mut(k))
+                    else {
+                        continue;
+                    };
+                    let tx = d
+                        .get_or_insert_with(|| spawn_slot_decoder(&stop, &events, id, slot, codec));
+                    // Bounded: a slot decoder that falls behind loses access units.
+                    let _ = tx.try_send(data);
                 }
                 cm::Event::Video(VideoEvent::PictureUpdateNeeded) => {
                     let _ = events.send(FromVideo::PictureUpdate(id));
@@ -892,6 +939,36 @@ const KEY_REQUEST_MS: u64 = 1000;
 
 /// Whether an access unit carries a sequence parameter set (NAL type 7, ITU-T H.264 Table 7-1),
 /// which a decoder needs to start.
+/// Slots of a forwarding unit (SR-95).
+const MAX_SLOTS: usize = commscraft_media::video::MAX_SLOTS as usize;
+
+/// A decoder for one further slot: its pictures come back as [`FromVideo::SlotFrame`].
+fn spawn_slot_decoder(
+    stop: &Arc<AtomicBool>,
+    events: &Sender<FromVideo>,
+    id: u32,
+    slot: u8,
+    codec: vf::VideoCodec,
+) -> SyncSender<Vec<u8>> {
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(8);
+    let (ftx, frx) = mpsc::channel::<FromVideo>();
+    let out = events.clone();
+    std::thread::spawn(move || {
+        for e in frx {
+            let e = match e {
+                FromVideo::Frame(i, w, h, rgba) => FromVideo::SlotFrame(i, slot, w, h, rgba),
+                FromVideo::Notice(i, text) => FromVideo::Notice(i, format!("slot {slot}: {text}")),
+                other => other,
+            };
+            if out.send(e).is_err() {
+                return;
+            }
+        }
+    });
+    crate::video_window::spawn_codec(rx, stop.clone(), ftx, id, codec);
+    tx
+}
+
 fn has_parameter_sets(au: &[u8]) -> bool {
     commscraft_h264uc::split_annex_b(au)
         .map(|nals| {
@@ -1601,6 +1678,7 @@ mod tests {
     #[test]
     fn source_named_before_the_start() {
         let negotiated = || sdp::video::NegotiatedVideo {
+            sfu: false,
             codec: sdp::video::VideoCodec::H264Uc,
             payload_type: 122,
             remote_rtp: ("192.0.2.1".parse().unwrap(), 1),

@@ -1420,10 +1420,16 @@ impl CallMedia {
         let mut random = [0u8; 10];
         os_random(&mut random);
         let key = n.remote_key.as_ref().map(|_| &self.key);
-        self.video = Some(
-            media::Video::new(n, key, our_range, layout, random, cname)
-                .map_err(|e| format!("{e:?}"))?,
-        );
+        let mut video = media::Video::new(n, key, our_range, layout, random, cname)
+            .map_err(|e| format!("{e:?}"))?;
+        // A forwarding unit's terms on the video line: further sources in slots.
+        if n.sfu && self.sources {
+            video.allow_slots();
+        }
+        if n.sfu && self.forwarding {
+            video.serve_slots();
+        }
+        self.video = Some(video);
         self.remote_direction = n.direction;
         self.remote_key = n.remote_key.clone();
         // SR-85: video keyed by its own DTLS association on its own path.
@@ -2122,6 +2128,41 @@ impl CallMedia {
     pub fn request_key_frame(&mut self, now: u64) {
         if let Some(v) = self.video.as_mut() {
             v.request_key_frame(now);
+        }
+    }
+
+    /// Video at a forwarding unit: ask for source `msi` in `slot` (1 … `media::MAX_SLOTS`;
+    /// `SOURCE_NONE` frees it). Nothing without the unit's terms.
+    pub fn request_video_slot(
+        &mut self,
+        slot: u8,
+        msi: u32,
+        entry: commscraft_rtp::feedback::VsrEntry,
+        now: u64,
+    ) {
+        if let Some(v) = self.video.as_mut() {
+            v.request_slot(slot, msi, entry, now);
+        }
+    }
+
+    /// The forwarding unit's side: one access unit of a further source for the receiver's
+    /// `slot`. Nothing while we hold, the peer does not receive or the slot is not served.
+    pub fn send_slot_access_unit(&mut self, slot: u8, au: &[u8], timestamp: u32, now: u64) {
+        if !self.sending() {
+            return;
+        }
+        let Some(v) = self.video.as_mut() else {
+            return;
+        };
+        for packet in v.on_slot_access_unit(slot, au, timestamp) {
+            if let Some((rtp, _)) = self.direct {
+                self.send_socket(0, rtp, &packet);
+            } else if let Some((l, r)) = self.rtp_path() {
+                self.send_from(l, r, &packet);
+            }
+        }
+        if let Some(a) = self.ice.as_mut() {
+            a.on_media_sent(now);
         }
     }
 

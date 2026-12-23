@@ -2168,6 +2168,11 @@ const STAGE: egui::Color32 = egui::Color32::from_rgb(0x16, 0x18, 0x1c);
 
 /// The texture of a call's latest received picture.
 fn video_texture(app: &CommsUi, ui: &Ui, call: u32) -> Option<egui::TextureHandle> {
+    video_texture_in(app, ui.ctx(), call)
+}
+
+/// [`video_texture`] with the context alone (a painter's).
+fn video_texture_in(app: &CommsUi, ctx: &egui::Context, call: u32) -> Option<egui::TextureHandle> {
     let f = app.state.video.get(&call)?;
     let mut cache = app.video_textures.borrow_mut();
     if let Some((seq, tex)) = cache.get_mut(&call) {
@@ -2183,7 +2188,7 @@ fn video_texture(app: &CommsUi, ui: &Ui, call: u32) -> Option<egui::TextureHandl
         }
         return Some(tex.clone());
     }
-    let tex = ui.ctx().load_texture(
+    let tex = ctx.load_texture(
         format!("video-{call}"),
         egui::ColorImage::from_rgba_unmultiplied([f.width as usize, f.height as usize], &f.rgba),
         egui::TextureOptions::LINEAR,
@@ -2674,7 +2679,14 @@ fn meeting_gallery(app: &mut CommsUi, ui: &Ui, call: &Call, rect: egui::Rect) ->
     for (i, (name, p)) in others.iter().enumerate() {
         let at = egui::pos2(left + (side + gap) * i as f32, top);
         let tile = egui::Rect::from_min_size(at, egui::vec2(side, side));
-        gallery_tile(app, &painter, tile, &p.uri, name, p.muted);
+        // A forwarding unit's further slot showing this participant: their video in the tile.
+        let view = app
+            .state
+            .video_slots
+            .get(&call.id)
+            .and_then(|v| v.iter().find(|(_, u)| *u == p.uri))
+            .map(|(k, _)| call.id | crate::model::slot_view(*k));
+        gallery_tile(app, &painter, tile, &p.uri, name, p.muted, view);
         tile_menu(app, ui, key, tile.intersect(rect), p, presenter);
     }
     let at = egui::pos2(left + (side + gap) * n, top + side - small);
@@ -2687,6 +2699,7 @@ fn meeting_gallery(app: &mut CommsUi, ui: &Ui, call: &Call, rect: egui::Rect) ->
         &me,
         &me_name,
         ours.as_ref().and_then(|p| p.muted).or(Some(false)),
+        None,
     );
     if let Some(p) = &ours {
         tile_menu(app, ui, key, tile.intersect(rect), p, false);
@@ -2719,11 +2732,31 @@ fn gallery_tile(
     uri: &str,
     name: &str,
     muted: Option<bool>,
+    video: Option<u32>,
 ) {
     let white = egui::Color32::WHITE;
     let painter = painter.with_clip_rect(tile.intersect(painter.clip_rect()));
-    match app.photo_texture(painter.ctx(), uri) {
-        Some(tex) => {
+    let picture = video.and_then(|v| video_texture_in(app, painter.ctx(), v));
+    match (picture, app.photo_texture(painter.ctx(), uri)) {
+        // The participant's video, filling the square tile (the middle of a wider picture).
+        (Some(tex), _) => {
+            let [w, h] = tex.resolution();
+            let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+            let (u, v) = if w >= h {
+                let d = (1.0 - h / w) / 2.0;
+                ((d, 1.0 - d), (0.0, 1.0))
+            } else {
+                let d = (1.0 - w / h) / 2.0;
+                ((0.0, 1.0), (d, 1.0 - d))
+            };
+            painter.image(
+                tex.id(),
+                tile,
+                egui::Rect::from_min_max(egui::pos2(u.0, v.0), egui::pos2(u.1, v.1)),
+                white,
+            );
+        }
+        (None, Some(tex)) => {
             painter.image(
                 tex.id(),
                 tile,
@@ -2731,7 +2764,7 @@ fn gallery_tile(
                 white,
             );
         }
-        None => {
+        (None, None) => {
             // As the Windows client: a dark tile with the person in a circle (our colours).
             painter.rect_filled(tile, 0.0, egui::Color32::from_gray(30));
             let (bg, fg) = crate::widgets::avatar_colours(name);

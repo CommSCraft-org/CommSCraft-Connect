@@ -722,6 +722,7 @@ fn video_layout() -> commscraft_h264uc::StreamLayout {
 fn video_negotiated_from(other: &CallMedia, range: (u32, u32)) -> sdp::video::NegotiatedVideo {
     let d = other.local_description();
     sdp::video::NegotiatedVideo {
+        sfu: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: (d.address, d.rtp_port),
@@ -844,6 +845,7 @@ fn video_stream_bandwidth_reservation() {
     }
     let d = m.local_description();
     let n = sdp::video::NegotiatedVideo {
+        sfu: false,
         codec: sdp::video::VideoCodec::H264Uc,
         payload_type: 122,
         remote_rtp: ("198.51.100.7".parse().unwrap(), 7000),
@@ -1806,4 +1808,89 @@ fn loopback_forwarding_unit() {
     // Until the unit's first sender report its own stream counts as a source too.
     assert!((1..=2).contains(&c.audio.as_ref().unwrap().source_ssrcs().len()));
     assert!(f.take_received().is_empty());
+}
+
+/// A CommsCraft forwarding unit's video: on the terms the client asks for a further source in
+/// slot 1 and the unit's leg sees the request, then sends the slot; the client gets it apart from
+/// the main video. Without the terms neither side takes slots.
+#[test]
+fn loopback_video_slots() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let t0 = now_ms();
+    let run = |terms: bool| {
+        let (mut client, _) = CallMedia::prepare_video(ip, None, t0).unwrap();
+        let (mut unit, _) = CallMedia::prepare_video(ip, None, t0).unwrap();
+        client.allow_sources();
+        unit.serve_forwarding();
+        let mut nc = video_negotiated_from(&unit, (2000, 2099));
+        let mut nu = video_negotiated_from(&client, (1000, 1099));
+        nc.sfu = terms;
+        nu.sfu = terms;
+        client
+            .start_video(&nc, (1000, 1099), video_layout(), true, "c@test", t0)
+            .unwrap();
+        unit.start_video(&nu, (2000, 2099), video_layout(), false, "u@test", t0)
+            .unwrap();
+        let deadline = t0 + 15_000;
+        let mut selected = (false, false);
+        while !(selected.0 && selected.1) && now_ms() < deadline {
+            let now = now_ms();
+            selected.0 |= client.poll(now).contains(&Event::Selected);
+            selected.1 |= unit.poll(now).contains(&Event::Selected);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(selected, (true, true));
+        client.request_video_slot(
+            1,
+            0x0201,
+            commscraft_rtp::feedback::VsrEntry::default(),
+            now_ms(),
+        );
+        let mut asked = false;
+        for _ in 0..100 {
+            let now = now_ms();
+            client.poll(now);
+            asked |= unit.poll(now).iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Video(media::VideoEvent::SlotRequested {
+                        slot: 1,
+                        msi: 0x0201
+                    })
+                )
+            });
+            if asked {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut idr = vec![
+            0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1e, 0, 0, 0, 1, 0x68, 0xce, 0x3c, 0, 0, 0, 1, 0x65,
+        ];
+        idr.extend((0..3000u32).map(|i| (i % 250) as u8 + 1));
+        unit.send_slot_access_unit(1, &idr, 3000, now_ms());
+        let mut got = false;
+        for _ in 0..100 {
+            unit.poll(now_ms());
+            got |= client.poll(now_ms()).iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Video(media::VideoEvent::SlotAccessUnit {
+                        slot: 1,
+                        idr: true,
+                        ..
+                    })
+                )
+            });
+            if got {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        client.stop(now_ms());
+        unit.stop(now_ms());
+        (asked, got)
+    };
+    assert_eq!(run(true), (true, true));
+    assert_eq!(run(false), (false, false));
 }

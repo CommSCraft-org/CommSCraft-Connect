@@ -1,6 +1,6 @@
 # CommSCraft roadmap: milestones and what's next
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-22 · **Change:** minor (volume per forwarded participant)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (video of several participants through a forwarding unit)
 
 Forward-looking plan. The summary is [`ROADMAP.md`](./ROADMAP.md); the ranked work list is
 [`gaps.md`](gaps.md); the function list is in [`target-app-parity.md`](target-app-parity.md).
@@ -49,7 +49,7 @@ Business deployment is reached exactly as before. Before a token ends, a new
 connection with fresh tokens takes the registration over and running calls go on; the address
 book search and files use the same token. Calls between CommSCraft clients at a server that
 announces it are keyed with DTLS-SRTP (AES-GCM SRTP) on the media path, so the keys never pass
-through SIP. Relays of a CommsCraft server are used with standard TURN (RFC 8656) where it announces it, and two CommSCraft clients there connect with ICE after RFC 8445. Conference audio goes through its selective forwarding unit, with a volume per participant for the listener; next on this way: video through the unit (simulcast/SVC) and end-to-end encryption.
+through SIP. Relays of a CommsCraft server are used with standard TURN (RFC 8656) where it announces it, and two CommSCraft clients there connect with ICE after RFC 8445. Conference audio goes through its selective forwarding unit, with a volume per participant for the listener; video too, with up to four participants at once in the gallery; next on this way: the simulcast layer choice per receiver and end-to-end encryption.
 The ports for Windows and macOS follow.
 
 ## Milestones

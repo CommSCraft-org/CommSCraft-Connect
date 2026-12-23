@@ -4406,3 +4406,59 @@ fn a_forwarded_participant_has_a_volume_for_me() {
     assert!(h.state().intents.iter().any(|i| matches!(i,
         UiIntent::ParticipantVolume { user, percent, .. } if user == "sip:tim@b.de" && *percent > 100)));
 }
+
+/// SR-95: a meeting call at a forwarding unit names whose video each further slot shows; slot
+/// pictures are kept under the call's slot view, a slot that shows someone else drops its old
+/// picture, slots outside 1–3 and unknown calls are ignored, the call's end clears them all.
+#[test]
+fn video_slots_follow_their_participants() {
+    use commscraft_ui::model::slot_view;
+    let mut ui = online();
+    ui.state.apply(AppEvent::CallStarted {
+        id: 4,
+        peer: String::new(),
+        incoming: false,
+        at: NOW - 60,
+    });
+    ui.state.apply(AppEvent::VideoSlots {
+        call: 4,
+        slots: vec![(1, "sip:tim@b.de".into()), (9, "sip:x@b.de".into())],
+    });
+    ui.state.apply(AppEvent::VideoSlots {
+        call: 77,
+        slots: vec![(1, "sip:tim@b.de".into())],
+    });
+    assert_eq!(
+        ui.state.video_slots.get(&4),
+        Some(&vec![(1, "sip:tim@b.de".to_string())])
+    );
+    assert!(!ui.state.video_slots.contains_key(&77));
+    let frame = |call| AppEvent::VideoFrame {
+        call,
+        width: 16,
+        height: 9,
+        rgba: vec![80; 16 * 9 * 4],
+    };
+    ui.state.apply(frame(4 | slot_view(1)));
+    ui.state.apply(frame(77 | slot_view(1)));
+    assert!(ui.state.video.contains_key(&(4 | slot_view(1))));
+    assert!(!ui.state.video.contains_key(&(77 | slot_view(1))));
+    let mut h = harness(ui, BIG);
+    h.run();
+    let ui = &mut h.state_mut().ui;
+    ui.state.apply(AppEvent::VideoSlots {
+        call: 4,
+        slots: vec![(1, "sip:jana@b.de".into())],
+    });
+    assert!(
+        !ui.state.video.contains_key(&(4 | slot_view(1))),
+        "old picture dropped"
+    );
+    ui.state.apply(frame(4 | slot_view(1)));
+    ui.state.apply(AppEvent::CallEnded {
+        id: 4,
+        status: 200,
+        at: NOW,
+    });
+    assert!(ui.state.video.is_empty() && ui.state.video_slots.is_empty());
+}

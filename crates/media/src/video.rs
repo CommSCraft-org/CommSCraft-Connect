@@ -56,6 +56,38 @@ pub enum VideoEvent {
     /// A picture was lost but the peer takes no PLI: ask for a full picture through signalling
     /// instead (SIP INFO `picture_fast_update`, function 31, PL-50).
     PictureUpdateNeeded,
+    /// A CommsCraft forwarding unit: a complete access unit of a further source, in its slot
+    /// (1 … [`MAX_SLOTS`]).
+    SlotAccessUnit { slot: u8, data: Vec<u8>, idr: bool },
+    /// The unit's side: the receiver asks for source `msi` in its slot (`SOURCE_NONE` frees it).
+    SlotRequested { slot: u8, msi: u32 },
+    /// The unit's side: the receiver lost a picture of the slot's source.
+    SlotKeyFrameRequested { slot: u8 },
+}
+
+/// Further video sources a receiver of a CommsCraft forwarding unit takes besides its main
+/// video (design: four gallery tiles at once).
+pub const MAX_SLOTS: u8 = 3;
+/// A slot's SSRC: the start of the sender's range plus this plus the slot, clear of the
+/// simulcast streams at start + priority ID (inference, our design; the range has 100 values).
+pub const SLOT_SSRC_OFFSET: u32 = 50;
+
+/// A further source received in a slot (forwarding unit; no FEC on slots).
+struct Slot {
+    ssrc: u32,
+    receiver: rtp::Receiver,
+    h264: uc::Depacketizer,
+    vpx: Option<vp::Depacketizer>,
+    pli: Option<(Pli, Retransmit)>,
+    vsr: Option<(Vsr, Retransmit)>,
+}
+
+/// A slot we send in (the unit's side): its own SSRC, sequence numbers and packetizer.
+struct SlotSender {
+    slot: u8,
+    sender: rtp::Sender,
+    h264: uc::Packetizer,
+    vpx: Option<vp::Packetizer>,
 }
 
 /// NAL unit type of an IDR slice.
@@ -130,6 +162,12 @@ pub struct Video {
     pub sent_units: u64,
     pub received_units: u64,
     pub lost_units: u64,
+    /// Receiving further sources (a client on a forwarding unit's terms): one per slot.
+    slots: Option<Vec<Slot>>,
+    /// Serving slots (the unit's side): its senders, created with the first access unit.
+    serving: Option<Vec<SlotSender>>,
+    /// The stream layout a slot's packetizer announces (the one we were made with).
+    slot_layout: uc::StreamLayout,
 }
 
 impl std::fmt::Debug for Video {
@@ -164,6 +202,7 @@ impl Video {
         let mut sender = rtp::Sender::new(random);
         sender.ssrc = our_range.0.max(1);
         sender.skip_sequence_zero();
+        let slot_layout = layout.clone();
         let packetizer =
             uc::Packetizer::new(VIDEO_MTU, 0, layout).map_err(|_| Error::Video("stream layout"))?;
         let vpx = match negotiated.codec {
@@ -230,7 +269,228 @@ impl Video {
             sent_units: 0,
             received_units: 0,
             lost_units: 0,
+            slots: None,
+            serving: None,
+            slot_layout,
         })
+    }
+
+    /// A client on a CommsCraft forwarding unit's terms: take further sources in slots
+    /// 1 … [`MAX_SLOTS`] under the unit's SSRCs `range start + SLOT_SSRC_OFFSET + slot`.
+    pub fn allow_slots(&mut self) {
+        if self.slots.is_some() {
+            return;
+        }
+        let start = self.remote_range.0;
+        let codec = self.vpx.as_ref().map(|(p, _)| p.codec());
+        self.slots = Some(
+            (1..=MAX_SLOTS)
+                .map(|k| Slot {
+                    ssrc: start.saturating_add(SLOT_SSRC_OFFSET + u32::from(k)),
+                    receiver: rtp::Receiver::default(),
+                    h264: uc::Depacketizer::new(),
+                    vpx: codec.map(vp::Depacketizer::new),
+                    pli: None,
+                    vsr: None,
+                })
+                .collect(),
+        );
+    }
+
+    /// The unit's side: take slot requests from the receiver and send slots.
+    pub fn serve_slots(&mut self) {
+        if self.serving.is_none() {
+            self.serving = Some(Vec::new());
+        }
+    }
+
+    /// The slot a received SSRC is in (client side).
+    fn slot_of(&self, ssrc: u32) -> Option<usize> {
+        self.slots.as_ref()?.iter().position(|s| s.ssrc == ssrc)
+    }
+
+    /// The slot our SSRC `ssrc` names (the unit's side).
+    fn our_slot(&self, ssrc: u32) -> Option<u8> {
+        self.serving.as_ref()?;
+        let k = ssrc
+            .checked_sub(self.our_range.0)?
+            .checked_sub(SLOT_SSRC_OFFSET)?;
+        u8::try_from(k).ok().filter(|k| (1..=MAX_SLOTS).contains(k))
+    }
+
+    /// Ask the forwarding unit for source `msi` in `slot` (VSR with the slot's SSRC as media
+    /// source; `SOURCE_NONE` frees the slot); a new request for the slot replaces the old one.
+    pub fn request_slot(&mut self, slot: u8, msi: u32, entry: VsrEntry, now_ms: u64) {
+        if !self.peer_accepts.recv_src {
+            return;
+        }
+        let id = self.next_id();
+        let sender_ssrc = self.sender.ssrc;
+        let Some(s) = self
+            .slots
+            .as_mut()
+            .and_then(|v| v.get_mut(usize::from(slot).wrapping_sub(1)))
+        else {
+            return;
+        };
+        if s.ssrc == msi {
+            // The unit would read it as the main video (inference: never happens with its MSIs).
+            return;
+        }
+        s.vsr = Some((
+            Vsr {
+                sender_ssrc,
+                media_ssrc: s.ssrc,
+                msi,
+                request_id: id,
+                key_frame: true,
+                entries: vec![entry],
+            },
+            Retransmit::new(now_ms, true),
+        ));
+        // The slot's source changes: its stream starts afresh.
+        s.receiver = rtp::Receiver::default();
+        s.h264.restart();
+        if let Some(d) = s.vpx.as_mut() {
+            d.restart();
+        }
+        s.pli = None;
+    }
+
+    /// The unit's side: one access unit for the receiver's `slot`; nothing when not serving or
+    /// for another slot number.
+    pub fn on_slot_access_unit(&mut self, slot: u8, au: &[u8], timestamp: u32) -> Vec<Vec<u8>> {
+        if self.awaiting_keys || !(1..=MAX_SLOTS).contains(&slot) {
+            return Vec::new();
+        }
+        let codec = self.vpx.as_ref().map(|(p, _)| p.codec());
+        let ssrc = self
+            .our_range
+            .0
+            .saturating_add(SLOT_SSRC_OFFSET + u32::from(slot));
+        let random = self.random;
+        let Some(serving) = self.serving.as_mut() else {
+            return Vec::new();
+        };
+        if !serving.iter().any(|s| s.slot == slot) {
+            let mut r = random;
+            r[..4].copy_from_slice(&ssrc.to_be_bytes());
+            r[4] ^= slot;
+            let mut sender = rtp::Sender::new(r);
+            sender.ssrc = ssrc;
+            sender.skip_sequence_zero();
+            let Ok(h264) = uc::Packetizer::new(VIDEO_MTU, 0, self.slot_layout.clone()) else {
+                return Vec::new();
+            };
+            let vpx = match codec {
+                Some(c) => {
+                    match vp::Packetizer::new(c, VIDEO_MTU, u16::from_be_bytes([r[8], r[9]])) {
+                        Ok(p) => Some(p),
+                        Err(_) => return Vec::new(),
+                    }
+                }
+                None => None,
+            };
+            serving.push(SlotSender {
+                slot,
+                sender,
+                h264,
+                vpx,
+            });
+        }
+        let Some(s) = serving.iter_mut().find(|s| s.slot == slot) else {
+            return Vec::new();
+        };
+        let pt = self.pt;
+        if let Some(p) = s.vpx.as_mut() {
+            let key = vp::is_key(p.codec(), au);
+            let Ok(payloads) = p.packetize(au, key) else {
+                return Vec::new();
+            };
+            let mut out = Vec::with_capacity(payloads.len());
+            for x in payloads {
+                s.sender.skip_sequence_zero();
+                let Ok(packet) = s.sender.packet_at(pt, x.marker, &x.payload, timestamp) else {
+                    return Vec::new();
+                };
+                let Some(protected) = protect_rtp(&mut self.tx_srtp, packet) else {
+                    return Vec::new();
+                };
+                out.push(protected);
+            }
+            return out;
+        }
+        send_unit(
+            &mut s.sender,
+            &mut s.h264,
+            &mut self.tx_srtp,
+            pt,
+            None,
+            au,
+            timestamp,
+        )
+    }
+
+    /// A received packet of a slot (client side, already decrypted and parsed).
+    fn on_slot_rtp(
+        &mut self,
+        i: usize,
+        h: &rtp::Header,
+        payload: &[u8],
+        arrival: u32,
+        now_ms: u64,
+    ) -> Vec<VideoEvent> {
+        let accepts_pli = self.peer_accepts.recv_pli;
+        let sender_ssrc = self.sender.ssrc;
+        let id = self.next_request_id;
+        let Some(s) = self.slots.as_mut().and_then(|v| v.get_mut(i)) else {
+            return Vec::new();
+        };
+        if h.payload_type != self.pt || !s.receiver.on_packet(h, arrival, true) {
+            return Vec::new();
+        }
+        let slot = (i + 1) as u8;
+        let mut events = Vec::new();
+        let mut lost = false;
+        if let Some(d) = s.vpx.as_mut() {
+            for out in d.push(h.sequence, h.timestamp, h.marker, payload) {
+                match out {
+                    vp::Output::Frame { data, key } => events.push(VideoEvent::SlotAccessUnit {
+                        slot,
+                        data,
+                        idr: key,
+                    }),
+                    vp::Output::Lost => lost = true,
+                }
+            }
+        } else {
+            for out in s.h264.push(uc::RtpIn {
+                seq: h.sequence,
+                timestamp: h.timestamp,
+                marker: h.marker,
+                payload,
+            }) {
+                match out {
+                    uc::Output::AccessUnit { data, idr, .. } => {
+                        events.push(VideoEvent::SlotAccessUnit { slot, data, idr })
+                    }
+                    uc::Output::Lost { .. } => lost = true,
+                }
+            }
+        }
+        // A lost picture: a PLI for the slot's SSRC, one at a time.
+        if lost && accepts_pli && s.pli.as_ref().is_none_or(|(_, r)| r.finished()) {
+            s.pli = Some((
+                Pli {
+                    sender_ssrc,
+                    media_ssrc: s.ssrc,
+                    extended: Some((id, 1)),
+                },
+                Retransmit::new(now_ms, false),
+            ));
+            self.next_request_id = id.wrapping_add(1).max(1);
+        }
+        events
     }
 
     /// A new stream layout of what we send (another size after a video source request, or
@@ -423,6 +683,10 @@ impl Video {
         let h = parsed.header;
         // SD-64: only SSRCs from the peer's range (MS-RTP §3.1, p. 37: with a range set, SSRC
         // throttling is off and anything outside it is dropped).
+        if let Some(i) = self.slot_of(h.ssrc) {
+            let payload = parsed.payload.to_vec();
+            return self.on_slot_rtp(i, &h, &payload, arrival, now_ms);
+        }
         let is_fec = self.fec_pt == Some(h.payload_type);
         if h.ssrc < self.remote_range.0
             || h.ssrc > self.remote_range.1
@@ -646,6 +910,22 @@ impl Video {
                 }
             }
         }
+        for s in self.slots.iter_mut().flatten() {
+            if let Some((v, r)) = s.vsr.as_mut() {
+                if r.due(now_ms) {
+                    if let Ok(b) = v.to_bytes() {
+                        plain.push(b);
+                    }
+                }
+            }
+            if let Some((p, r)) = s.pli.as_mut() {
+                if r.due(now_ms) {
+                    if let Ok(b) = p.to_bytes() {
+                        plain.push(b);
+                    }
+                }
+            }
+        }
         // One measurement interval per second; a change of the congestion state or a lost packet
         // is reported at once, not with the next regular report (§4.11; ≤ every 500 ms).
         self.estimator.update(now_ms);
@@ -765,6 +1045,25 @@ impl Video {
                 }
                 rtp::Rtcp::Bye { sources } if sources.iter().any(|s| in_range(*s)) => {
                     events.push(VideoEvent::Bye)
+                }
+                rtp::Rtcp::Feedback(feedback::Feedback::Pli(p))
+                    if in_range(p.sender_ssrc) && self.our_slot(p.media_ssrc).is_some() =>
+                {
+                    if let Some(slot) = self.our_slot(p.media_ssrc) {
+                        events.push(VideoEvent::SlotKeyFrameRequested { slot });
+                    }
+                }
+                rtp::Rtcp::Feedback(feedback::Feedback::Vsr(v))
+                    if in_range(v.sender_ssrc)
+                        && v.media_ssrc != v.msi
+                        && self.our_slot(v.media_ssrc).is_some() =>
+                {
+                    if let Some(slot) = self.our_slot(v.media_ssrc) {
+                        if v.key_frame {
+                            events.push(VideoEvent::SlotKeyFrameRequested { slot });
+                        }
+                        events.push(VideoEvent::SlotRequested { slot, msi: v.msi });
+                    }
                 }
                 rtp::Rtcp::Feedback(feedback::Feedback::Pli(p))
                     if in_range(p.sender_ssrc) && self.is_ours(p.media_ssrc) =>

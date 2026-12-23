@@ -1751,6 +1751,8 @@ fn interactive(
     // A forwarding unit's participants: per conversation each one's audio SSRC (the roster's
     // `src-id`) and the volumes the user set (`/volume`), applied again when an SSRC changes.
     let mut audio_ssrcs: BTreeMap<u32, BTreeMap<String, u32>> = BTreeMap::new();
+    // The further video slots asked for last per meeting conversation (MSI, URI).
+    let mut slots_sent: BTreeMap<u32, Vec<(u32, String)>> = BTreeMap::new();
     let mut volumes: BTreeMap<(u32, String), u16> = BTreeMap::new();
     let mut media_of_call: BTreeMap<u32, u32> = BTreeMap::new();
     // Media of ended calls whose quality figures are still to come (bounded).
@@ -2584,6 +2586,22 @@ fn interactive(
                                 }
                                 println!("* [{conversation}] watching the video of {who}");
                             }
+                            // A forwarding unit's further slots (SR-95): the other senders,
+                            // each in a window of its own (only on the unit's terms).
+                            let slots: Vec<(u32, String)> = candidates
+                                .iter()
+                                .filter(|(m, _)| Some(*m) != *current)
+                                .take(3)
+                                .cloned()
+                                .collect();
+                            if slots_sent.get(&conversation) != Some(&slots) {
+                                if let Some(h) = video_handles.get(vid) {
+                                    let _ = h.tx.send(video_call::ToVideo::Slots(
+                                        slots.iter().map(|(m, _)| *m).collect(),
+                                    ));
+                                }
+                                slots_sent.insert(conversation, slots);
+                            }
                             video_candidates.insert(conversation, candidates);
                         }
                         let names: Vec<String> = participants
@@ -3228,7 +3246,9 @@ fn interactive(
                 }
                 video_call::FromVideo::Notice(vid, n) => println!("* [video {vid}] {n}"),
                 // The command-line tool shows pictures in the helper's own window.
-                video_call::FromVideo::Frame(..) | video_call::FromVideo::SelfFrame(..) => {}
+                video_call::FromVideo::Frame(..)
+                | video_call::FromVideo::SelfFrame(..)
+                | video_call::FromVideo::SlotFrame(..) => {}
                 video_call::FromVideo::Stalled(vid) => {
                     // No picture from the watched source: the next candidate, if there is one.
                     let watched = conf_video
@@ -5945,7 +5965,9 @@ fn promote_name(v: u32) -> &'static str {
 fn frame_taken(v: &video_call::FromVideo) {
     if matches!(
         v,
-        video_call::FromVideo::Frame(..) | video_call::FromVideo::SelfFrame(..)
+        video_call::FromVideo::Frame(..)
+            | video_call::FromVideo::SelfFrame(..)
+            | video_call::FromVideo::SlotFrame(..)
     ) {
         commscraft_client::backlog::FRAMES.leave();
     }
