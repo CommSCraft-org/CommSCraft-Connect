@@ -2201,6 +2201,19 @@ impl CallMedia {
         }
     }
 
+    /// Video: a source request with several entries, one per simulcast size (the unit's
+    /// request to a sender on its terms; [MS-RTP] §2.2.12.2, p. 29).
+    pub fn request_video_entries(
+        &mut self,
+        msi: u32,
+        entries: Vec<commscraft_rtp::feedback::VsrEntry>,
+        now: u64,
+    ) {
+        if let Some(v) = self.video.as_mut() {
+            v.request_source_entries(msi, entries, now);
+        }
+    }
+
     /// One frame for the speaker.
     pub fn playout(&mut self) -> Vec<i16> {
         self.audio.as_mut().map(Audio::playout).unwrap_or_default()

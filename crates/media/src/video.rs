@@ -63,6 +63,10 @@ pub enum VideoEvent {
     SlotRequested { slot: u8, msi: u32 },
     /// The unit's side: the receiver lost a picture of the slot's source.
     SlotKeyFrameRequested { slot: u8 },
+    /// The unit's side: a complete access unit of a further simulcast stream of the sender
+    /// (priority ID 1 … [`MAX_LAYERS_IN`], SSRC `range start + PRID`); priority ID 0 comes as
+    /// [`VideoEvent::AccessUnit`].
+    LayerAccessUnit { prid: u8, data: Vec<u8>, idr: bool },
 }
 
 /// Further video sources a receiver of a CommsCraft forwarding unit takes besides its main
@@ -71,6 +75,16 @@ pub const MAX_SLOTS: u8 = 3;
 /// A slot's SSRC: the start of the sender's range plus this plus the slot, clear of the
 /// simulcast streams at start + priority ID (inference, our design; the range has 100 values).
 pub const SLOT_SSRC_OFFSET: u32 = 50;
+/// The further simulcast streams of a sender the unit's side takes (priority IDs 1 … this; the
+/// client sends at most three streams).
+pub const MAX_LAYERS_IN: u8 = 2;
+
+/// A further simulcast stream received on the unit's side (H.264 UC only; no FEC on it).
+struct LayerIn {
+    prid: u8,
+    receiver: rtp::Receiver,
+    h264: uc::Depacketizer,
+}
 
 /// A further source received in a slot (forwarding unit; no FEC on slots).
 struct Slot {
@@ -168,6 +182,8 @@ pub struct Video {
     serving: Option<Vec<SlotSender>>,
     /// The stream layout a slot's packetizer announces (the one we were made with).
     slot_layout: uc::StreamLayout,
+    /// The unit's side: further simulcast streams of the sender, created with their first packet.
+    layers_in: Vec<LayerIn>,
 }
 
 impl std::fmt::Debug for Video {
@@ -272,6 +288,7 @@ impl Video {
             slots: None,
             serving: None,
             slot_layout,
+            layers_in: Vec::new(),
         })
     }
 
@@ -307,6 +324,70 @@ impl Video {
     /// The slot a received SSRC is in (client side).
     fn slot_of(&self, ssrc: u32) -> Option<usize> {
         self.slots.as_ref()?.iter().position(|s| s.ssrc == ssrc)
+    }
+
+    /// The priority ID of a further simulcast stream of the sender (the unit's side, H.264 UC):
+    /// SSRC `range start + PRID`, PRID 1 … [`MAX_LAYERS_IN`].
+    fn layer_of(&self, ssrc: u32) -> Option<u8> {
+        if self.serving.is_none() || self.vpx.is_some() {
+            return None;
+        }
+        let p = ssrc.checked_sub(self.remote_range.0)?;
+        u8::try_from(p)
+            .ok()
+            .filter(|p| (1..=MAX_LAYERS_IN).contains(p))
+    }
+
+    /// A packet of a further simulcast stream (the unit's side): its own sequence numbers and
+    /// depacketizer; FEC is not used on it. A lost picture asks the sender for a key frame
+    /// (it renews every stream).
+    fn on_layer_rtp(
+        &mut self,
+        prid: u8,
+        h: &rtp::Header,
+        payload: &[u8],
+        arrival: u32,
+        now_ms: u64,
+    ) -> Vec<VideoEvent> {
+        if h.payload_type != self.pt {
+            return Vec::new();
+        }
+        let i = match self.layers_in.iter().position(|l| l.prid == prid) {
+            Some(i) => i,
+            None => {
+                self.layers_in.push(LayerIn {
+                    prid,
+                    receiver: rtp::Receiver::default(),
+                    h264: uc::Depacketizer::new(),
+                });
+                self.layers_in.len() - 1
+            }
+        };
+        let Some(l) = self.layers_in.get_mut(i) else {
+            return Vec::new();
+        };
+        if !l.receiver.on_packet(h, arrival, true) {
+            return Vec::new();
+        }
+        let mut events = Vec::new();
+        let mut lost = false;
+        for out in l.h264.push(uc::RtpIn {
+            seq: h.sequence,
+            timestamp: h.timestamp,
+            marker: h.marker,
+            payload,
+        }) {
+            match out {
+                uc::Output::AccessUnit { data, idr, .. } => {
+                    events.push(VideoEvent::LayerAccessUnit { prid, data, idr })
+                }
+                uc::Output::Lost { .. } => lost = true,
+            }
+        }
+        if lost {
+            self.request_key_frame(now_ms);
+        }
+        events
     }
 
     /// The slot our SSRC `ssrc` names (the unit's side).
@@ -683,6 +764,10 @@ impl Video {
         let h = parsed.header;
         // SD-64: only SSRCs from the peer's range (MS-RTP §3.1, p. 37: with a range set, SSRC
         // throttling is off and anything outside it is dropped).
+        if let Some(prid) = self.layer_of(h.ssrc) {
+            let payload = parsed.payload.to_vec();
+            return self.on_layer_rtp(prid, &h, &payload, arrival, now_ms);
+        }
         if let Some(i) = self.slot_of(h.ssrc) {
             let payload = parsed.payload.to_vec();
             return self.on_slot_rtp(i, &h, &payload, arrival, now_ms);
@@ -865,6 +950,12 @@ impl Video {
     /// Ask the peer for video (VSR for the source `msi`, e.g. `SOURCE_ANY` in a 1:1 call) with
     /// the given parameters and a key frame; a new request replaces the old one.
     pub fn request_source(&mut self, msi: u32, entry: VsrEntry, now_ms: u64) {
+        self.request_source_entries(msi, vec![entry], now_ms);
+    }
+
+    /// A video source request with several entries ([MS-RTP] §2.2.12.2, p. 29: an A/V MCU's
+    /// aggregated request): a simulcast sender sends one stream per size (MS-H264PF §3.1.5.3).
+    pub fn request_source_entries(&mut self, msi: u32, entries: Vec<VsrEntry>, now_ms: u64) {
         if !self.peer_accepts.recv_src {
             return;
         }
@@ -878,7 +969,7 @@ impl Video {
                 msi,
                 request_id: id,
                 key_frame: true,
-                entries: vec![entry],
+                entries,
             },
             Retransmit::new(now_ms, true),
         ));
