@@ -271,7 +271,7 @@ impl Window {
         let xdg = wm_base.get_xdg_surface(&surface, &qh, ());
         let toplevel = xdg.get_toplevel(&qh, ());
         toplevel.set_title(title.to_string());
-        toplevel.set_app_id("commscraft".to_string());
+        toplevel.set_app_id("commscraft-connect".to_string());
         // A frame from the compositor where it offers one.
         let decoration = globals
             .bind::<ZxdgDecorationManagerV1, _, _>(&qh, 1..=1, ())

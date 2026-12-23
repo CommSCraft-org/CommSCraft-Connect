@@ -325,7 +325,7 @@ pub fn open_browser(url: &str) -> Result<(), String> {
         .map_err(|e| format!("the browser could not be opened ({e})"))
 }
 
-/// Opens the recordings folder (`$XDG_VIDEOS_DIR/CommSCraft`, created if missing) in the
+/// Opens the recordings folder (`$XDG_VIDEOS_DIR/CommSCraft-Connect`, created if missing) in the
 /// desktop's file manager.
 pub fn open_recordings() {
     let Some(dir) = commscraft_client::recording::folder() else {
@@ -342,7 +342,7 @@ pub fn open_recordings() {
         .spawn();
 }
 
-/// Opens the folder of the received files (`$XDG_DOWNLOAD_DIR/CommSCraft`, created if
+/// Opens the folder of the received files (`$XDG_DOWNLOAD_DIR/CommSCraft-Connect`, created if
 /// missing) in the desktop's file manager.
 pub fn open_downloads() {
     let Some(dir) = commscraft_client::file_call::download_folder() else {
@@ -448,11 +448,11 @@ mod tests {
     fn the_autostart_entry_is_written_and_removed() {
         let dir = std::env::temp_dir().join(format!("commscraft-autostart-{}", std::process::id()));
         let file = dir.join("autostart").join("commscraft.desktop");
-        set_autostart_at(&file, true, "/usr/bin/commscraft").unwrap();
+        set_autostart_at(&file, true, "/usr/bin/commscraft-connect").unwrap();
         assert!(std::fs::read_to_string(&file)
             .unwrap()
             .starts_with("[Desktop Entry]"));
-        set_autostart_at(&file, false, "/usr/bin/commscraft").unwrap();
+        set_autostart_at(&file, false, "/usr/bin/commscraft-connect").unwrap();
         assert!(!file.exists());
         // Off when already off is fine; a path that cannot be quoted is refused.
         set_autostart_at(&file, false, "").unwrap();
@@ -461,7 +461,7 @@ mod tests {
         let target = dir.join("other-file");
         std::fs::write(&target, "keep").unwrap();
         std::os::unix::fs::symlink(&target, &file).unwrap();
-        set_autostart_at(&file, true, "/usr/bin/commscraft").unwrap();
+        set_autostart_at(&file, true, "/usr/bin/commscraft-connect").unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
         assert!(!std::fs::symlink_metadata(&file)
             .unwrap()
@@ -478,9 +478,9 @@ mod tests {
         );
         assert!(exec_quoted("/tmp/%f").is_none());
         assert!(exec_quoted("/tmp/a\nb").is_none());
-        assert!(entry("/usr/bin/commscraft")
+        assert!(entry("/usr/bin/commscraft-connect")
             .unwrap()
-            .contains("Exec=\"/usr/bin/commscraft\""));
+            .contains("Exec=\"/usr/bin/commscraft-connect\""));
     }
 
     #[test]

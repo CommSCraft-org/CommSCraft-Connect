@@ -14,7 +14,7 @@ import sys
 import time
 import urllib.request
 
-MANIFEST = "packaging/flatpak/io.github.NelvinBHV.CommSCraft.yml"
+MANIFEST = "packaging/flatpak/io.github.CommSCraft_org.Connect.yml"
 KRB5_DIST = "https://kerberos.org/dist/krb5/"
 # Upstream listings are small HTML pages; anything larger is refused.
 MAX_PAGE = 1 << 20

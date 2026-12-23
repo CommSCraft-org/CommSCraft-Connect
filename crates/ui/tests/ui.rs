@@ -2738,7 +2738,7 @@ fn the_setup_assistant_offers_and_installs_the_local_models() {
     h.run();
     // The window title and the heading in it.
     assert!(
-        h.query_all_by_label_contains("CommSCraft einrichten")
+        h.query_all_by_label_contains("CommSCraft Connect einrichten")
             .count()
             >= 1
     );

@@ -18,9 +18,9 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
 
 ## Procedure (after changes land on `main`)
 1. Set the workspace version in `Cargo.toml` (and the release entry of
-   `packaging/flatpak/io.github.NelvinBHV.CommSCraft.metainfo.xml`) in a pull request.
+   `packaging/flatpak/io.github.CommSCraft_org.Connect.metainfo.xml`) in a pull request.
 2. Tag `v‹version›` on `main`; the `flatpak` workflow (read-only, free runner) builds
-   `CommSCraft.flatpak` as an artifact.
+   `CommSCraft-Connect.flatpak` as an artifact.
 3. The `linux-packages` workflow (read-only, the free `ubuntu-latest` runner with the
    distributions as containers) builds the native packages as artifacts.
 4. **Release gate:** the `ci` run of the tagged commit (its push to `main`) must be complete
@@ -33,12 +33,12 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
 5. Create the GitHub release (a regular release, marked as the latest; pre-releases up to 0.91.0) with the
    notes and attach the Flatpak bundle, the native packages, `components.txt`, the software
    bills of materials `commscraft-‹version›-sbom.cdx.json` (desktop client) and
-   `commscraft-cli-‹version›-sbom.cdx.json` (command-line tool) – CycloneDX 1.6, every Rust
+   `commscraft-connect-cli-‹version›-sbom.cdx.json` (command-line tool) – CycloneDX 1.6, every Rust
    crate with version, package URL, licence and source SHA-256 (issue #407) – and
    `SHA256SUMS.txt`.
 6. **Provenance check:** every package, `components.txt` and both SBOMs are downloaded again
    from the release and verified with
-   `gh attestation verify FILE -R NelvinBHV/CommSCraft --source-ref refs/tags/v‹version›`
+   `gh attestation verify FILE -R CommSCraft-org/CommSCraft-Connect --source-ref refs/tags/v‹version›`
    (repository, workflow and tag of the build); a file that fails stops the procedure and the
    release is withdrawn. The result per file (name, start of its SHA-256, verified) is added to
    the release notes; `SHA256SUMS.txt`, made when publishing, carries no attestation of its own
@@ -53,8 +53,8 @@ tagged commit – a file swapped on the release page, even together with `SHA256
 With the GitHub CLI:
 
 ```sh
-gh attestation verify commscraft-‹version›-debian13-x86_64.deb --repo NelvinBHV/CommSCraft
-gh attestation verify commscraft-‹version›-linux-x86_64.flatpak --repo NelvinBHV/CommSCraft
+gh attestation verify commscraft-‹version›-debian13-x86_64.deb --repo CommSCraft-org/CommSCraft-Connect
+gh attestation verify commscraft-‹version›-linux-x86_64.flatpak --repo CommSCraft-org/CommSCraft-Connect
 ```
 
 The Flatpak bundle is renamed for the release; the attestation is bound to its content, not its
@@ -74,7 +74,7 @@ distributions ([`packaging/linux/`](../packaging/linux/)):
 | `commscraft-‹version›-opensuse-tumbleweed-x86_64.rpm` | openSUSE Tumbleweed | `sudo zypper install ./commscraft-….rpm` |
 | `commscraft-‹version›-arch-x86_64.pkg.tar.zst` | Arch Linux | `sudo pacman -U commscraft-….pkg.tar.zst` |
 
-The packages contain the desktop client, `commscraft-cli`, the desktop entry, AppStream data and
+The packages contain the desktop client, `commscraft-connect-cli`, the desktop entry, AppStream data and
 icons. They contain no FFmpeg: H.264 comes from the distribution (Fedora's and openSUSE's own
 FFmpeg leave H.264 out; RPM Fusion or Packman provide it). Spell checking uses the distribution's
 Hunspell dictionaries (recommended, not required). Checksums: `sha256sum -c SHA256SUMS.txt`.
@@ -90,14 +90,14 @@ only through a pull request that changes the digest or version.
   `scripts/generate_flatpak_cargo_sources.py` derives from `Cargo.lock`; MIT Kerberos 1.22.5 (signature checked
   on update; `scripts/check_native_components.py` and the weekly `native-components` workflow
   report newer upstream releases) and craft-fonts are pinned sources too.
-- Manifest: [`packaging/flatpak/io.github.NelvinBHV.CommSCraft.yml`](../packaging/flatpak/io.github.NelvinBHV.CommSCraft.yml),
+- Manifest: [`packaging/flatpak/io.github.CommSCraft_org.Connect.yml`](../packaging/flatpak/io.github.CommSCraft_org.Connect.yml),
   runtime `org.freedesktop.Platform` 25.08.
 - In the bundle: CommSCraft (MIT OR Apache-2.0), its Rust dependencies, MIT Kerberos and the
   craft-fonts faces (pinned commit, required in a release; licences in craft-fonts). FFmpeg comes
   from the runtime; H.264 needs the runtime extension `org.freedesktop.Platform.ffmpeg-full`
   (Flathub, installed with the app or by `flatpak install flathub org.freedesktop.Platform.ffmpeg-full//25.08`).
-- Install: `flatpak install --user CommSCraft.flatpak` (the runtime from Flathub), start:
-  `flatpak run io.github.NelvinBHV.CommSCraft`.
+- Install: `flatpak install --user CommSCraft-Connect.flatpak` (the runtime from Flathub), start:
+  `flatpak run io.github.CommSCraft_org.Connect`.
 - Permissions: network, Wayland/X11, PulseAudio, the PipeWire socket (the sound devices by their real names; a call's sound to the chosen device only), the GPU (VA-API; the camera through the desktop's Camera portal, which
   needs PipeWire with camera support, e.g. Gentoo `media-video/pipewire[v4l]`), the keyring
   (Secret Service) and the session's idle time.

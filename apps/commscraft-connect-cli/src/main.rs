@@ -1,4 +1,4 @@
-//! `commscraft-cli`: command-line tool for the owner's interop runs.
+//! `commscraft-connect-cli`: command-line tool for the owner's interop runs.
 //!
 //! `sign-in` connects to a Skype for Business server, registers with NTLM, fetches in-band
 //! provisioning, prints a summary and signs out again. It contacts a server only when started with
@@ -46,22 +46,22 @@ use commscraft_sip_msg::Message;
 use commscraft_sipae::Policy;
 
 const USAGE: &str =
-    "usage: commscraft-cli sign-in|presence|im|interactive --aor sip:USER@DOMAIN --user NTLM_USER --domain NTLM_DOMAIN \
+    "usage: commscraft-connect-cli sign-in|presence|im|interactive --aor sip:USER@DOMAIN --user NTLM_USER --domain NTLM_DOMAIN \
 [--server HOST[:PORT]] [--ca-file PEM] [--epid HEX] [--verbose] [--discover-only] [--trust-domain DOMAIN] [--kerberos] [--tls-dsk] [--ntlm-legacy] [--compression] [--tcp-only] \
 [--set-status online|busy|dnd|away] [--max-contacts N] [--to sip:URI --text TEXT [--wait S]] --authorized
-       commscraft-cli audio-check [--device ALSA_DEVICE] [--codec g722|pcma]   (local, no network)
+       commscraft-connect-cli audio-check [--device ALSA_DEVICE] [--codec g722|pcma]   (local, no network)
 
 sign-in   signs in once, fetches provisioning, prints a summary and signs out.
 presence  signs in, reads the contact list, queries the presence of up to N contacts (default 50)
           once, optionally sets the own state for the time of the session (--set-status), signs out.
 models [list|install [NAME …]|remove NAME]  the local models (live captions …): downloaded
              from their official source at the revision this release names, every file checked
-             (SHA-256), kept in ~/.local/share/CommSCraft/models/ – no sign-in needed.
+             (SHA-256), kept in ~/.local/share/CommSCraft-Connect/models/ – no sign-in needed.
 interactive  signs in and stays signed in: contacts with live presence, own state, several
           conversations. Commands: /contacts  /status online|busy|dnd|away  /chat sip:URI
           /call sip:URI  /callback N  /transfer N sip:URI  /transfer N M (consult)
           /follow N | /decline N (a transfer to another domain)
-          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /background off|blur|avatar [S,H,ST,SH,BG]|PICTURE (camera background, or an avatar without camera)  /improve framing|light|off (camera framing, light correction)  /translate off|en|de (captions translated)  /captions on|off [de|en|auto] (live captions, Whisper model in ~/.local/share/CommSCraft/models/whisper)  /answervideo [N]
+          /videocall sip:URI (audio and video, camera COMMSCRAFT_CAMERA or /dev/video0)  /background off|blur|avatar [S,H,ST,SH,BG]|PICTURE (camera background, or an avatar without camera)  /improve framing|light|off (camera framing, light correction)  /translate off|en|de (captions translated)  /captions on|off [de|en|auto] (live captions, Whisper model in ~/.local/share/CommSCraft-Connect/models/whisper)  /answervideo [N]
           /seen sip:URI (you saw that this person added you)
           /privacy [sip:URI external|colleagues|workgroup|family|blocked|auto] (privacy relationships)
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
@@ -91,11 +91,11 @@ im        signs in, opens a 1:1 conversation with --to, sends --text, shows answ
               TrustModelData of the Windows client); only for servers named by Autodiscover.
               A yes on the interactive question covers that one server and is remembered for
               this account only, in
-              ~/.config/CommSCraft/trusted-domains.d/ACCOUNT.
+              ~/.config/CommSCraft-Connect/trusted-domains.d/ACCOUNT.
 --address-book-delay MINUTES  interactive: the offline address book is fetched after sign-in at a
               random time within MINUTES (default 60, 0 = at once; like GalDownloadInitialDelay of
               the Windows client), then once a day, unless the server's policy allows the web
-              search only. It is kept in ~/.cache/CommSCraft/abs (mode 0600) and used at once on
+              search only. It is kept in ~/.cache/CommSCraft-Connect/abs (mode 0600) and used at once on
               the next sign-in; later fetches load only the day's changes (delta file).
 --no-address-book-cache  hold the offline address book in memory only.
 --allow-unencrypted-media  take unencrypted RTP when the server provisions encryption as not
@@ -111,10 +111,10 @@ im        signs in, opens a 1:1 conversation with --to, sends --text, shows answ
 --kerberos-only  Kerberos and nothing else, for the registration and the web services: when
               Kerberos cannot complete the sign-in fails instead of falling back to NTLM (implies
               --kerberos). It narrows the administrator's policy in
-              /etc/xdg/CommSCraft/auth-policy.conf, never widens it.
+              /etc/xdg/CommSCraft-Connect/auth-policy.conf (or /etc/xdg/CommSCraft/ of earlier versions), never widens it.
 --tls-dsk     sign in with TLS-DSK when the server offers it: a user certificate from the server's
               certificate provisioning service (asked for once with NTLM, kept in
-              ~/.local/share/CommSCraft/tlsdsk/ACCOUNT, key 0600), then a TLS handshake inside the
+              ~/.local/share/CommSCraft-Connect/tlsdsk/ACCOUNT, key 0600), then a TLS handshake inside the
               SIP sign-in. Falls back to Kerberos (with --kerberos) or NTLM.
 --ntlm-legacy    diagnostic: NTLMv2 without the optional MIC/channel-binding additions, with LMv2.
 --tcp-only    calls over TCP only (MS-ICE2 TCP-only mode: TCP host and relay candidates, no UDP),
@@ -4597,7 +4597,7 @@ fn interactive(
                         }
                         l @ ("en" | "de") => {
                             cap::set_translation(Some(l));
-                            println!("* captions translated into {l} (on this device; model opus-mt-…-{l}, `commscraft-cli models install`)");
+                            println!("* captions translated into {l} (on this device; model opus-mt-…-{l}, `commscraft-connect-cli models install`)");
                         }
                         _ => println!("* /translate off|en|de"),
                     }
@@ -5977,7 +5977,7 @@ fn frame_taken(v: &video_call::FromVideo) {
     }
 }
 
-/// `commscraft-cli models [list | install [NAME …] | remove NAME]`: the local models of this
+/// `commscraft-connect-cli models [list | install [NAME …] | remove NAME]`: the local models of this
 /// release (setup assistant on the command line). `install` downloads from the model's official
 /// source at the manifest's revision and checks every file; without a name all missing or
 /// outdated ones.

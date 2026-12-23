@@ -234,7 +234,7 @@ pub fn trust_dialog(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
         .with_min_inner_size([400.0, 200.0])
         .with_resizable(true)
         .with_active(true)
-        .with_app_id("commscraft");
+        .with_app_id("commscraft-connect");
     let closed = crate::views::conv_window::window(
         ctx,
         id,

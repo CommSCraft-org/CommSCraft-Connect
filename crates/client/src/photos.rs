@@ -145,7 +145,7 @@ pub fn photo_cache(base: &Path, aor: &str, host: &str, email: &str) -> Option<(P
     Some((base.join(account).join(server), key))
 }
 
-/// `$XDG_CACHE_HOME/CommSCraft/photos` (else `~/.cache/…`).
+/// `$XDG_CACHE_HOME/CommSCraft-Connect/photos` (else `~/.cache/…`).
 pub fn photos_dir() -> Option<PathBuf> {
     crate::xdg::dir(crate::xdg::Kind::Cache).map(|d| d.join("photos"))
 }

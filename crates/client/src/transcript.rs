@@ -6,7 +6,7 @@
 //! present participants agreed; someone joining later pauses it until they agree; "nein" before
 //! the start ends the request, "stopp"/"stop" from any participant ends the transcript and
 //! discards what was written. The captions of all speakers – the others and the own microphone – go with
-//! time and speaker to a text file in `Documents/CommSCraft`.
+//! time and speaker to a text file in `Documents/CommSCraft-Connect`.
 //!
 //! [`Consent`] is the state machine (no I/O); [`Writer`] the file.
 
@@ -339,7 +339,7 @@ impl Consent {
     }
 }
 
-/// `$XDG_DOCUMENTS_DIR/CommSCraft` (from `user-dirs.dirs`) or `~/Documents/CommSCraft`;
+/// `$XDG_DOCUMENTS_DIR/CommSCraft-Connect` (from `user-dirs.dirs`) or `~/Documents/CommSCraft-Connect`;
 /// `COMMSCRAFT_TRANSCRIPT_DIR` for lab tests.
 pub fn folder() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("COMMSCRAFT_TRANSCRIPT_DIR") {
@@ -362,7 +362,7 @@ pub fn folder() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home.join("Documents"));
-    Some(docs.join("CommSCraft"))
+    Some(crate::xdg::subfolder(&docs))
 }
 
 /// The transcript file of one call.

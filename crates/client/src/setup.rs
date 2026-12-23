@@ -11,7 +11,7 @@ use commscraft_register::Random;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// `$XDG_CONFIG_HOME/CommSCraft` or `~/.config/CommSCraft` (`xdg`).
+/// `$XDG_CONFIG_HOME/CommSCraft-Connect` or `~/.config/CommSCraft-Connect` (`xdg`).
 pub fn config_dir() -> Option<PathBuf> {
     crate::xdg::dir(crate::xdg::Kind::Config)
 }
@@ -72,7 +72,7 @@ pub fn load_or_create_epid(rng: &mut OsRandom) -> Result<String, String> {
 
 /// Servers the user trusts for one SIP account (like `TrustModelData` of the Windows client,
 /// Microsoft KB 2531068, but per server): the exact hosts the user agreed to, remembered for
-/// this account in `~/.config/CommSCraft/trusted-domains.d/ACCOUNT` (issue #208: a yes given
+/// this account in `~/.config/CommSCraft-Connect/trusted-domains.d/ACCOUNT` (issue #208: a yes given
 /// for one account never applies to another; issue #349: a yes covers that one server, never
 /// its parent domain or a sibling), and the domains given on the command line
 /// (`--trust-domain`, the operator's own setting), which cover their subdomains.
@@ -166,7 +166,7 @@ impl Trust {
 }
 
 /// Token services the user agreed to send the account's password to (UCWA password grant,
-/// issue #350), remembered for this account in `~/.config/CommSCraft/password-grant.d/ACCOUNT`
+/// issue #350), remembered for this account in `~/.config/CommSCraft-Connect/password-grant.d/ACCOUNT`
 /// (one host per line, mode 0600, never through a symbolic link).
 pub struct GrantConsent {
     hosts: Vec<String>,

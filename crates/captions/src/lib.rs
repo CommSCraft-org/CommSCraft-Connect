@@ -72,7 +72,7 @@ fn model_err(e: impl std::fmt::Display) -> Error {
     Error::Model(e.to_string())
 }
 
-/// Where the user places the model: `$XDG_DATA_HOME/CommSCraft/models/whisper` (in the Flatpak
+/// Where the user places the model: `$XDG_DATA_HOME/CommSCraft-Connect/models/whisper` (in the Flatpak
 /// the sandbox's data directory), or `COMMSCRAFT_WHISPER_DIR`.
 pub fn model_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("COMMSCRAFT_WHISPER_DIR") {

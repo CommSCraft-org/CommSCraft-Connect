@@ -51,7 +51,7 @@ Rules for working in the code are in
 | `commscraft-ui` | UI | Desktop interface (egui): theme tokens, view model with a reducer (`AppState::apply` of typed `AppEvent`s), views for chats, contacts, calls, meetings and settings, capability gates, demo fixtures; no protocol, network or file code | docs/ui/README.md |
 | `commscraft-client` | adapter | Client runtime shared by the CLI and the desktop client: discovery with the trust model (Autodiscover, DNS SRV, trusted domains), the persistent endpoint ID, the media thread of a call (ICE, SRTP, codec, ALSA devices), ringing, notification sounds and music on hold, the address book web service over NTLM (MS-DLX search and expansion), the TLS-DSK user certificate (store and GetAndPublishCert), the video of a call with its sandboxed window process, viewing a window shared over RDP, the content of a meeting over PSOM, contact photos (address book and Exchange) | CON-10…CON-18, RE-02, SD-07, DL-01…DL-10, AW-10…AW-15 |
 | `commscraft` | app | Linux desktop client: the egui window (eframe – `vendor/eframe`, patched so the windows keep drawing while the main window is minimized –, OpenGL, Wayland/X11), system fonts through fontconfig, the brand icon; the session adapter (one worker thread with bounded queues: sign-in, contacts, presence, chat, calls, meetings); `--demo` without any network connection | docs/ui/README.md |
-| `commscraft-cli` | app | Owner's interop tool: discovery (Autodiscover, DNS SRV), sign in, keep-alive, provisioning summary, presence, IM, interactive mode on the session engine (incl. audio calls), sign out; `--discover-only`; `--authorized` required | IT-16, IT-19 |
+| `commscraft-connect-cli` | app | Owner's interop tool: discovery (Autodiscover, DNS SRV), sign in, keep-alive, provisioning summary, presence, IM, interactive mode on the session engine (incl. audio calls), sign out; `--discover-only`; `--authorized` required | IT-16, IT-19 |
 | `commscraft-presence` | L3 | Enhanced presence: publish own userState, batch presence queries (multipart/RLMI/categories), roaming contact list | PR-05, PR-10…PR-17, PR-30…PR-36, SIP-01/02/04/07, K-PR-1 |
 | `commscraft-ocer` | L3 | Client error reporting: `ms-diagnostics` headers, explanations of handled error identifiers, `reportError` document | ER-01 … ER-07 |
 | `commscraft-dlx` | L3 | Address book search (MS-DLX SearchAbEntry): SOAP request, bounded answer parser with SIP URI check | DL-01…DL-10, K-DL-3, OB-44 |
@@ -66,7 +66,7 @@ Rules for working in the code are in
 | `commscraft-gpu-select` | L4 (adapter) | The GPUs of the machine (render nodes, PCI vendor, kernel driver from `/sys/class/drm`) and one choice for video and the local models; the device files a sandboxed helper gets |
 | `commscraft-gpu-infer` | L4 (adapter) | The local models on the GPU: own WGSL compute shaders (matrix products, matrix-vector product, layer norm, softmax, GELU, swish, embedding, im2col) on wgpu over Vulkan, the Whisper encoder and decoder and the OPUS-MT translation models (Marian) built from them with the weights of the installed ONNX files; no `unsafe`, wgpu errors are returned; tract on the CPU stays the fallback |
 
-The video window and its decoder run in a helper process of `commscraft-cli` (`video-window`, `apps/commscraft-cli/src/video_window.rs`): the client hands it access units over a pipe; it restricts itself with Landlock. Reasons: evidence file 23, `docs/security.md`.
+The video window and its decoder run in a helper process of `commscraft-connect-cli` (`video-window`, `apps/commscraft-connect-cli/src/video_window.rs`): the client hands it access units over a pipe; it restricts itself with Landlock. Reasons: evidence file 23, `docs/security.md`.
 | `commscraft-h264uc` | L3 | H.264 UC RTP payload: packetization with PACSI and stream layout, bounded depacketization (MS-H264PF, RFC 6184/6190) | PL-01…PL-04, PL-08, PL-09 |
 | `commscraft-qoe` | L3 | Quality reports (VQReportEvent with network figures) and call rating (MS-QoE) | QE-01…QE-06 |
 | `commscraft-ft` | L3 | File transfer 1:1: the control messages (publishFile, downloadFile, fileTransferProgress, cancelTransfer, responses) parsed with bounds and written, quoted-printable for the offer, the framing of the file in the data stream (start, data, end) as a byte-stream reader, sender and receiver as state machines; no sockets, no files | lab observation, secondary source |
@@ -99,7 +99,7 @@ A crate may only depend on crates in lower layers.
 | L4 | `session` | One signed-in account: orchestrates features, exposes commands and state |
 | L5 | `ui-egui` | Desktop user interface |
 | adapters | `net-tokio`, `audio-pipewire`, `video-*`, `rdp-*`, `gssapi` | OS and library bindings |
-| apps | `commscraft`, `commscraft-cli` | Desktop app; command-line tool for offline checks against fixtures |
+| apps | `commscraft`, `commscraft-connect-cli` | Desktop app; command-line tool for offline checks against fixtures |
 
 ## Linux integration (planned)
 

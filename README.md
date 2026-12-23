@@ -1,16 +1,16 @@
-# CommSCraft
+# CommSCraft Connect
 
-<img src="assets/branding/CommSCraft-flat-icon.svg" width="152" alt="CommSCraft fox wearing a communications headset" />
+<img src="assets/branding/CommSCraft-flat-icon.svg" width="152" alt="CommSCraft Connect fox wearing a communications headset" />
 
 Clean-room, open-source Linux client for Skype for Business Server.
 
 | | |
 |---|---|
-| Version | 1.9.8 |
+| Version | 1.9.9 |
 | Servers | Skype for Business Server 2015, 2019, Subscription Edition; Lync Server 2013 |
 | Platform | Linux, Wayland |
 | Language | Rust |
-| Crates | 61 + 2 apps (`commscraft`, `commscraft-cli`) |
+| Crates | 61 + 2 apps (`commscraft`, `commscraft-connect-cli`) |
 | Tests | 1123 |
 | Parity with the Windows client | 100 % ([`docs/target-app-parity.md`](docs/target-app-parity.md)) |
 | Sources | Microsoft Open Specifications, IETF RFCs, ITU-T Recommendations |
@@ -22,7 +22,7 @@ Not affiliated with, endorsed or sponsored by Microsoft. "Skype for Business", "
 
 ## Screenshots
 
-Demo mode (`commscraft --demo --lang en`), made-up data, no network.
+Demo mode (`commscraft-connect --demo --lang en`), made-up data, no network.
 
 Window structure (default):
 
@@ -83,8 +83,8 @@ Local models (not bundled):
 
 - Installed only after confirmation in the setup assistant (first start, Options → Audio device → Local models).
 - Every file checked with SHA-256.
-- Location: `~/.local/share/CommSCraft/models/`; Flatpak `~/.var/app/io.github.NelvinBHV.CommSCraft/data/CommSCraft/models/`.
-- CLI: `commscraft-cli models list|install|remove`.
+- Location: `~/.local/share/CommSCraft-Connect/models/`; Flatpak `~/.var/app/io.github.CommSCraft_org.Connect/data/CommSCraft-Connect/models/`.
+- CLI: `commscraft-connect-cli models list|install|remove`.
 
 ## Not planned
 
@@ -112,15 +112,15 @@ Local models (not bundled):
 
 ```
 cargo build --release
-./target/release/commscraft                      # sign-in screen; --ca-file PEM for an enterprise CA
-./target/release/commscraft --demo               # made-up data, no network; --lang de|en
-./target/release/commscraft --layout modern      # Modern layout for this run
-./target/release/commscraft-cli audio-check      # local microphone and speaker check
-./target/release/commscraft-cli interactive --aor sip:USER@DOMAIN --user NTLM_USER --domain NTLM_DOMAIN --authorized
+./target/release/commscraft-connect                      # sign-in screen; --ca-file PEM for an enterprise CA
+./target/release/commscraft-connect --demo               # made-up data, no network; --lang de|en
+./target/release/commscraft-connect --layout modern      # Modern layout for this run
+./target/release/commscraft-connect-cli audio-check      # local microphone and speaker check
+./target/release/commscraft-connect-cli interactive --aor sip:USER@DOMAIN --user NTLM_USER --domain NTLM_DOMAIN --authorized
 ```
 
-- `commscraft-cli` connects only with `--authorized` (systems you may test).
-- `commscraft-cli` without arguments prints the usage.
+- `commscraft-connect-cli` connects only with `--authorized` (systems you may test).
+- `commscraft-connect-cli` without arguments prints the usage.
 - Installation packages (Flatpak, deb, rpm, Arch): [`docs/releases.md`](docs/releases.md).
 
 ## Documentation

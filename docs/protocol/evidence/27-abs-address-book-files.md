@@ -60,7 +60,7 @@ Source: [MS-ABS] "Address Book File Structure", edition 20250520, 79 pp. Product
 - **Disk cache:** on by default, as the Windows client keeps its copy. Directory 0700, file 0600, one compressed full file per host.
 
 ## Fixes (2026-11-09, issues #124 – #126)
-- **Cache per account (#124):** `$XDG_CACHE_HOME/CommSCraft/abs/ACCOUNT/HOST_PATH.lsabs` – one directory per signed-in account, one file per service URL; a file of the earlier layout (one per host) is removed.
+- **Cache per account (#124):** `$XDG_CACHE_HOME/CommSCraft-Connect/abs/ACCOUNT/HOST_PATH.lsabs` – one directory per signed-in account, one file per service URL; a file of the earlier layout (one per host) is removed.
 - **Linear delta application (#125):** deleted and known contacts are looked up in hash tables, the changed attributes of a compact delta likewise.
 - **Atomic delta application (#126):** the contact limit is checked before anything changes; a refused delta leaves the book as it was, and the cached book is then reported as "not updated", not as current.
 - **One-to-one cache names (#129):** account and service URL are encoded one-to-one (letters, digits, `@` and `-` stay, every other octet becomes `%XX`); a name over 200 octets means no cache instead of a shortened name. Directories of the earlier lossy names are removed.

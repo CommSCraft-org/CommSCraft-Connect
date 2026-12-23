@@ -14,7 +14,7 @@ This directory contains the independent fox-with-headset identity for CommSCraft
 | [export_icons.py](export_icons.py) | Generates the PNG app icons from the SVGs |
 | [BRAND-POLICY.md](BRAND-POLICY.md) | Terms of use for the logo and the name |
 
-**Important:** The original detailed raster illustration and the high-resolution transparent raster are not yet committed here. They have been prepared outside GitHub; see [tracking issue #85](https://github.com/NelvinBHV/CommSCraft/issues/85). The vector designs are simplified derivatives, not pixel-identical replicas.
+**Important:** The original detailed raster illustration and the high-resolution transparent raster are not yet committed here. They have been prepared outside GitHub; see [tracking issue #85](https://github.com/CommSCraft-org/CommSCraft-Connect/issues/85). The vector designs are simplified derivatives, not pixel-identical replicas.
 
 ## Brand colors
 

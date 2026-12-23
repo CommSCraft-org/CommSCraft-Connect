@@ -52,7 +52,7 @@ pub fn statusbar(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
-                        RichText::new(format!("CommSCraft {}", env!("CARGO_PKG_VERSION")))
+                        RichText::new(format!("CommSCraft Connect {}", env!("CARGO_PKG_VERSION")))
                             .size(theme::text::SMALL)
                             .color(pal.muted),
                     );

@@ -132,12 +132,12 @@ fn requests(conn: &zbus::Connection, ids: &Ids, rx: &Receiver<Request>) {
                 );
                 hints.insert(
                     "desktop-entry",
-                    zbus::Variant::from("io.github.NelvinBHV.CommSCraft"),
+                    zbus::Variant::from("io.github.CommSCraft_org.Connect"),
                 );
                 let args = (
-                    "CommSCraft",
+                    "CommSCraft Connect",
                     0u32,
-                    "io.github.NelvinBHV.CommSCraft",
+                    "io.github.CommSCraft_org.Connect",
                     s.summary.as_str(),
                     body.as_str(),
                     actions,

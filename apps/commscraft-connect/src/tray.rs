@@ -32,7 +32,7 @@ const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 const ICON_NAME: &str = "commscraft-tray-symbolic";
 const ICON_SVG: &str = include_str!("../../../assets/branding/tray/CommSCraft-tray-symbolic.svg");
 
-/// Writes the tray icon to `$XDG_DATA_HOME/CommSCraft/tray` (where the host, outside a sandbox
+/// Writes the tray icon to `$XDG_DATA_HOME/CommSCraft-Connect/tray` (where the host, outside a sandbox
 /// too, can read it) and gives that folder as the icon theme path; `None` if it cannot.
 fn icon_dir() -> Option<String> {
     let dir = commscraft_client::xdg::dir(commscraft_client::xdg::Kind::Data)?.join("tray");
@@ -281,11 +281,11 @@ impl Item {
     }
     #[zbus(property)]
     fn id(&self) -> &str {
-        "commscraft"
+        "commscraft-connect"
     }
     #[zbus(property)]
     fn title(&self) -> &str {
-        "CommSCraft"
+        "CommSCraft Connect"
     }
     #[zbus(property)]
     fn status(&self) -> &str {
@@ -328,7 +328,7 @@ impl Item {
         (
             String::new(),
             Vec::new(),
-            "CommSCraft".into(),
+            "CommSCraft Connect".into(),
             self.tip.clone(),
         )
     }

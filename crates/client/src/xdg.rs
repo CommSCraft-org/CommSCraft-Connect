@@ -1,15 +1,16 @@
 //! Where CommSCraft keeps its files: the XDG Base Directory Specification 0.8 (`$XDG_CONFIG_HOME`,
 //! `$XDG_CACHE_HOME`, `$XDG_DATA_HOME` with their default `~/.config`, `~/.cache`,
-//! `~/.local/share`), and in each a folder `CommSCraft`, so the files are easy to find (owner's
-//! rule). Earlier versions used `commscraft`; such a folder is renamed once when `CommSCraft`
-//! does not exist yet.
+//! `~/.local/share`), and in each a folder `CommSCraft-Connect`, so the files are easy to find
+//! (owner's rule). Earlier versions used `CommSCraft` and before that `commscraft`; such a
+//! folder is renamed once when `CommSCraft-Connect` does not exist yet. The same holds for the
+//! subfolders in the user's download, videos and documents folders ([`subfolder`]).
 
 use std::path::{Path, PathBuf};
 
 /// The folder name inside every XDG directory.
-pub const FOLDER: &str = "CommSCraft";
-/// The folder name of earlier versions.
-const OLD_FOLDER: &str = "commscraft";
+pub const FOLDER: &str = "CommSCraft-Connect";
+/// The folder names of earlier versions, the newest first.
+const OLD_FOLDERS: [&str; 2] = ["CommSCraft", "commscraft"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -46,19 +47,29 @@ fn base(kind: Kind) -> Option<PathBuf> {
         })
 }
 
-/// `<base>/CommSCraft`, after moving a folder of earlier versions there.
+/// `<parent>/CommSCraft-Connect` in a user folder (downloads, videos, documents), after moving
+/// a folder of earlier versions there.
+pub fn subfolder(parent: &Path) -> PathBuf {
+    migrate(parent);
+    parent.join(FOLDER)
+}
+
+/// `<base>/CommSCraft-Connect`, after moving a folder of earlier versions there.
 pub fn dir(kind: Kind) -> Option<PathBuf> {
     let base = base(kind)?;
     migrate(&base);
     Some(base.join(FOLDER))
 }
 
-/// Renames `<base>/commscraft` to `<base>/CommSCraft` once (a real folder only, no link).
+/// Renames the newest folder of earlier versions to `<base>/CommSCraft-Connect` once (a real
+/// folder only, no link; an existing new folder is never replaced).
 fn migrate(base: &Path) {
     let new = base.join(FOLDER);
-    let old = base.join(OLD_FOLDER);
+    if std::fs::symlink_metadata(&new).is_ok() {
+        return;
+    }
     let is_dir = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
-    if !new.exists() && is_dir(&old) {
+    if let Some(old) = OLD_FOLDERS.iter().map(|o| base.join(o)).find(|o| is_dir(o)) {
         let _ = std::fs::rename(&old, &new);
     }
 }
@@ -70,17 +81,42 @@ mod tests {
     #[test]
     fn old_folder_is_moved_once() {
         let base = std::env::temp_dir().join(format!("cs-xdg-{}", std::process::id()));
+        for old in OLD_FOLDERS {
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(base.join(old)).unwrap();
+            std::fs::write(base.join(old).join("desktop.conf"), "x").unwrap();
+            migrate(&base);
+            assert!(base.join(FOLDER).join("desktop.conf").exists(), "{old}");
+            assert!(!base.join(old).exists(), "{old}");
+            // An existing new folder is never replaced.
+            std::fs::create_dir_all(base.join(old)).unwrap();
+            migrate(&base);
+            assert!(base.join(old).exists());
+            assert!(base.join(FOLDER).join("desktop.conf").exists());
+        }
         let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(base.join(OLD_FOLDER)).unwrap();
-        std::fs::write(base.join(OLD_FOLDER).join("desktop.conf"), "x").unwrap();
-        migrate(&base);
-        assert!(base.join(FOLDER).join("desktop.conf").exists());
-        assert!(!base.join(OLD_FOLDER).exists());
-        // An existing new folder is never replaced.
-        std::fs::create_dir_all(base.join(OLD_FOLDER)).unwrap();
-        migrate(&base);
-        assert!(base.join(OLD_FOLDER).exists());
-        assert!(base.join(FOLDER).join("desktop.conf").exists());
+    }
+
+    /// The newest earlier folder wins; a link is never moved; a user folder's subfolder moves
+    /// the same way.
+    #[test]
+    fn the_newest_old_folder_moves_and_links_stay() {
+        let base = std::env::temp_dir().join(format!("cs-xdg-new-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
+        for old in OLD_FOLDERS {
+            std::fs::create_dir_all(base.join(old)).unwrap();
+            std::fs::write(base.join(old).join(old), "x").unwrap();
+        }
+        assert_eq!(subfolder(&base), base.join(FOLDER));
+        assert!(base.join(FOLDER).join("CommSCraft").exists());
+        assert!(base.join("commscraft").exists(), "the older one stays");
+        let links = std::env::temp_dir().join(format!("cs-xdg-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&links);
+        std::fs::create_dir_all(&links).unwrap();
+        std::os::unix::fs::symlink(&base, links.join("CommSCraft")).unwrap();
+        migrate(&links);
+        assert!(!links.join(FOLDER).exists(), "a link is not moved");
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&links);
     }
 }

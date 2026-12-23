@@ -17,7 +17,7 @@ concurrency:
   group: linux-packages-${{ github.ref }}
   cancel-in-progress: true
 env:
-  # The craft-fonts faces are required in a release (apps/commscraft/build.rs); the same pinned
+  # The craft-fonts faces are required in a release (apps/commscraft-connect/build.rs); the same pinned
   # commit as the Flatpak manifest.
   CRAFT_FONTS_COMMIT: 26a79230872f9b2acd3dd68500677e294350ab94
   # Fixed build inputs (issue #322): the Rust toolchain the CI tests with, installed by a rustup
@@ -94,7 +94,7 @@ jobs:
           CRAFT_FONTS_REQUIRED: "1"
         run: |
           . "$HOME/.cargo/env"
-          cargo build --release --locked -p commscraft -p commscraft-cli
+          cargo build --release --locked -p commscraft-connect -p commscraft-connect-cli
       - name: Build inputs
         run: |
           . "$HOME/.cargo/env"

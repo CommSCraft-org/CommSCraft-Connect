@@ -1,7 +1,7 @@
 //! The local models of the Modern Client Extensions and their setup (owner decision of
 //! 2026-11-30): a manifest shipped with each release names, per function, the model's files at
 //! a fixed revision with size and SHA-256; the setup assistant downloads them after the user's
-//! confirmation, checks every file, and installs them below `$XDG_DATA_HOME/CommSCraft/models/`.
+//! confirmation, checks every file, and installs them below `$XDG_DATA_HOME/CommSCraft-Connect/models/`.
 //! A newer manifest (a new release) offers the update; nothing else contacts the model host.
 //!
 //! Installation is atomic per model: the files go to `<name>.partial/`, a marker with the
@@ -191,7 +191,7 @@ pub fn model(name: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.name == name)
 }
 
-/// `$XDG_DATA_HOME/CommSCraft/models` (in the Flatpak the sandbox's data directory).
+/// `$XDG_DATA_HOME/CommSCraft-Connect/models` (in the Flatpak the sandbox's data directory).
 pub fn root() -> Option<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)

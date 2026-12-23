@@ -48,7 +48,7 @@ of the tested deployment.
 | IT-15 | RG-08, RG-50 | Version filter answers 403 + Warning 310/311 (MS-SIPREGE §3.4.2.5) | Does the server's client version policy accept the User-Agent `CommSCraft/<version>`? Which rule matches? | Report `VersionBlocked` to the user | M1 |
 | IT-16 | AD-10 | The Domain resource needs no authentication and contains SipAccess "if present" (MS-OCDISCWS §3.1.5.4) | Does the unauthenticated Domain resource of the server contain `SipClientInternalAccess`/`SipClientExternalAccess`? Does `https://lyncdiscover[internal].<domain>` answer with a valid certificate? | Fall back to DNS SRV | M1 |
 | IT-17 | O-RG-1 | Generic SIP redirect (RFC 3261); SIPE handles a 301 to REGISTER (secondary) | Does a pool that is not the user's home pool answer the authenticated REGISTER with 301 and a Contact `sip:host:port;transport=tls`, signed? | Follow only a signed TLS redirect; ask for foreign domains | M1 |
-| IT-18 | TLS ([SFB-TLS], evidence 02) | TLS 1.2 from SfB 2015 CU9 / 2019 CU1; ECDHE + AES-GCM suites in the supported order | Does the TLS handshake with your pool succeed (version and suite)? `commscraft-cli` prints the version | No TLS 1.0/1.1, no fallback | M1 |
+| IT-18 | TLS ([SFB-TLS], evidence 02) | TLS 1.2 from SfB 2015 CU9 / 2019 CU1; ECDHE + AES-GCM suites in the supported order | Does the TLS handshake with your pool succeed (version and suite)? `commscraft-connect-cli` prints the version | No TLS 1.0/1.1, no fallback | M1 |
 | IT-20 | Invitation INVITE of the Windows client (K-CI-3) | MS-SIPRE §3.9.5.1 (p. 58) names `application/ms-conf-invite` and an `audio` element; the body is in the archived Microsoft UCC API documentation (CI-30) and secondary sources (SIPE) | When a Windows client adds you to a conversation: does an INVITE with `application/ms-conf-invite+xml` arrive (element names `Conferencing`, `focus-uri`), or does the IM MCU call you (dial-out, `Ms-Focus-Uri`)? `interactive` prints "invitation N" or a new conversation | Invitation is only reported; joining with `/join N` | M2 |
 | IT-21 | Group IM against the conferencing server | addConference, addUser join/dial-out, roster, IM MCU, IMDN (CB-10 … CB-37, CI-01 … CI-12) | `interactive`, `/group sip:A sip:B`: is the conference created (`openAuthenticated`, authenticated users presenters), do the invitees get the invitation and join, are messages delivered (202 + IMDN)? | Invitations only as conference invitations, as the Windows client sends them | M2 |
 | IT-22 | STUN-02 checks with MI and FINGERPRINT (O-IC-2) | Length rule of RFC 5389 §15.4 applied to the legacy format | During a call with a client that sends IMPLEMENTATION-VERSION < 3: do our Binding Requests get Binding Responses (not 431)? | Length up to the end of MI | M3 |
@@ -67,15 +67,15 @@ of the tested deployment.
 | IT-35 | Meeting content (M7) | MS-PSOM (client tested offline against the examples), MS-CONFBAS addUser dial-in; | In a meeting a presenter adds a whiteboard, a poll and a PowerPoint deck: `/content`, then `/vote CONTENT N` – are all three listed, are poll results and slide changes shown, is the vote counted? | – | M7 |
 | IT-34 | Viewing shared screens (M6) | MS-CONFAS, MS-RTASPF, MS-RDPBCGR, MS-RDPEGFX; video-based sharing with H.264 UC (tested offline) | A colleague shares a window and then the desktop, 1:1 and in a meeting: `/view N` or `/viewconf N` – is the shared content shown, does it follow changes, does ending the sharing close the window? | – | M6 |
 | IT-36 | Desktop client (GUI) | the session engine as in the command-line tool; for sign-in, contacts and presence, 1:1 and group chat, address book search, outgoing calls with hold, answering incoming calls, blind transfer, TLS-DSK sign-in | Sign in with `commscraft`, chat with a colleague 1:1 and in a group, call and be called, answer, hold, hang up: are states, delivery and the call timer right, does sign-out leave nothing behind? | – | GUI |
-| IT-19 | Whole M1 flow | Everything in IT-07, IT-14 … IT-18 | `commscraft-cli sign-in … --authorized`: registration, keep-alive, provisioning summary, sign-out | – | M1 |
+| IT-19 | Whole M1 flow | Everything in IT-07, IT-14 … IT-18 | `commscraft-connect-cli sign-in … --authorized`: registration, keep-alive, provisioning summary, sign-out | – | M1 |
 | IT-13 | O-EX-3 (optional) | Folder and item type of the conversation history (OB-22) | Body layout written by the Windows client, so that both clients' entries look alike | Own layout | optional |
 
 ## Running the command-line tool (IT-19)
 
 ```
-cargo build --release -p commscraft-cli
-# 1. Discovery only (IT-16): no password, no sign-in./target/release/commscraft-cli sign-in --aor sip:alice@contoso.com --discover-only --authorized
-# 2. Complete run (IT-19); the server is discovered, or given with --server pool1.contoso.com:5061./target/release/commscraft-cli sign-in --aor sip:alice@contoso.com --user alice --domain CONTOSO \
+cargo build --release -p commscraft-connect-cli
+# 1. Discovery only (IT-16): no password, no sign-in./target/release/commscraft-connect-cli sign-in --aor sip:alice@contoso.com --discover-only --authorized
+# 2. Complete run (IT-19); the server is discovered, or given with --server pool1.contoso.com:5061./target/release/commscraft-connect-cli sign-in --aor sip:alice@contoso.com --user alice --domain CONTOSO \
     [--ca-file enterprise-root.pem] [--verbose] --authorized
 ```
 
@@ -84,13 +84,13 @@ Discovery order (OB-06): `https://lyncdiscoverinternal.<domain>`, then
 `_sipinternaltls._tcp` and `_sip._tls` via the name servers in `/etc/resolv.conf`, then
 `sipinternal`, `sip`, `sipexternal.<domain>:443`. Every step is printed. A target that Autodiscover names outside
 your SIP domain (hosted deployments) is used only after you trust its domain – interactively (the
-answer is remembered for this account only, in `~/.config/CommSCraft/trusted-domains.d/ACCOUNT`) or with `--trust-domain DOMAIN`,
+answer is remembered for this account only, in `~/.config/CommSCraft-Connect/trusted-domains.d/ACCOUNT`) or with `--trust-domain DOMAIN`,
 like `TrustModelData` of the Windows client. DNS SRV targets outside the SIP domain are never used. If Autodiscover uses a
 certificate from an enterprise CA that is not in the system trust store, add `--ca-file`.
 
 The password is asked without echo. `--verbose` prints the SIP messages with every
 authentication header and all bodies redacted; review the output before sharing it anyway (host
-names, user names and IP addresses remain). The EPID is kept in `~/.config/CommSCraft/epid`
+names, user names and IP addresses remain). The EPID is kept in `~/.config/CommSCraft-Connect/epid`
 (mode 0600). Without `--authorized` the tool refuses to connect.
 
 ## Not a test case

@@ -64,15 +64,15 @@ members = [
     "crates/net",
     "crates/client",
     "crates/ui",
-    "apps/commscraft",
-    "apps/commscraft-cli",
+    "apps/commscraft-connect",
+    "apps/commscraft-connect-cli",
 ]
 
 [workspace.package]
-version = "1.9.8"
+version = "1.9.9"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/NelvinBHV/CommSCraft"
+repository = "https://github.com/CommSCraft-org/CommSCraft-Connect"
 publish = false
 
 [workspace.lints.rust]

@@ -4,14 +4,14 @@
 # Licensing: CommSCraft (MIT OR Apache-2.0), its Rust dependencies and MIT Kerberos (MIT-style
 # licence) are built into the bundle. FFmpeg is not bundled: the freedesktop runtime provides it, and the runtime extension
 # org.freedesktop.Platform.ffmpeg-full (installed from Flathub on demand) adds H.264.
-app-id: io.github.NelvinBHV.CommSCraft
+app-id: io.github.CommSCraft_org.Connect
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
   - org.freedesktop.Sdk.Extension.llvm20
-command: commscraft
+command: commscraft-connect
 finish-args:
   - --share=network
   - --share=ipc
@@ -29,7 +29,7 @@ finish-args:
   # The notification area icon (StatusNotifierItem host).
   - --talk-name=org.kde.StatusNotifierWatcher
   # Meeting recordings (XDG videos folder).
-  - --filesystem=xdg-videos/CommSCraft:create
+  - --filesystem=xdg-videos/CommSCraft-Connect:create
   - --talk-name=org.gnome.Mutter.IdleMonitor
   - --talk-name=org.freedesktop.ScreenSaver
   # The screen reader bridge (AT-SPI): only to read whether assistive technology is on; the
@@ -66,16 +66,16 @@ modules:
         # newer releases (issue #256).
         url: https://kerberos.org/dist/krb5/1.22/krb5-1.22.5.tar.gz
         sha256: b46a99a5e56ea8f027e9315dd0a149f37b72257d56c61d415d6293d43674f43d
-  - name: commscraft
+  - name: commscraft-connect
     buildsystem: simple
     build-options:
       append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
       env:
-        CARGO_HOME: /run/build/commscraft/cargo-home
+        CARGO_HOME: /run/build/commscraft-connect/cargo-home
         CARGO_NET_OFFLINE: 'true'
         PKG_CONFIG_PATH: /app/lib/pkgconfig
         # The craft-fonts faces are required in a release (build.rs).
-        CRAFT_FONTS_DIR: /run/build/commscraft/craft-fonts
+        CRAFT_FONTS_DIR: /run/build/commscraft-connect/craft-fonts
         CRAFT_FONTS_REQUIRED: '1'
         LIBCLANG_PATH: /usr/lib/sdk/llvm20/lib
     build-commands:
@@ -83,22 +83,22 @@ modules:
       # scripts/generate_flatpak_cargo_sources.py from Cargo.lock in the workflow).
       - mkdir -p .cargo
       - cp cargo/config .cargo/config.toml
-      - cargo build --offline --locked --release -p commscraft
-      - install -Dm755 target/release/commscraft /app/bin/commscraft
-      - install -Dm644 packaging/flatpak/io.github.NelvinBHV.CommSCraft.desktop /app/share/applications/io.github.NelvinBHV.CommSCraft.desktop
-      - install -Dm644 packaging/flatpak/io.github.NelvinBHV.CommSCraft.metainfo.xml /app/share/metainfo/io.github.NelvinBHV.CommSCraft.metainfo.xml
-      - for s in 16 32 64 128 256 512; do install -Dm644 assets/branding/CommSCraft-icon-$s.png /app/share/icons/hicolor/${s}x${s}/apps/io.github.NelvinBHV.CommSCraft.png; done
-      - install -Dm644 LICENSE-MIT /app/share/licenses/io.github.NelvinBHV.CommSCraft/LICENSE-MIT
-      - install -Dm644 LICENSE-APACHE /app/share/licenses/io.github.NelvinBHV.CommSCraft/LICENSE-APACHE
+      - cargo build --offline --locked --release -p commscraft-connect
+      - install -Dm755 target/release/commscraft-connect /app/bin/commscraft-connect
+      - install -Dm644 packaging/flatpak/io.github.CommSCraft_org.Connect.desktop /app/share/applications/io.github.CommSCraft_org.Connect.desktop
+      - install -Dm644 packaging/flatpak/io.github.CommSCraft_org.Connect.metainfo.xml /app/share/metainfo/io.github.CommSCraft_org.Connect.metainfo.xml
+      - for s in 16 32 64 128 256 512; do install -Dm644 assets/branding/CommSCraft-icon-$s.png /app/share/icons/hicolor/${s}x${s}/apps/io.github.CommSCraft_org.Connect.png; done
+      - install -Dm644 LICENSE-MIT /app/share/licenses/io.github.CommSCraft_org.Connect/LICENSE-MIT
+      - install -Dm644 LICENSE-APACHE /app/share/licenses/io.github.CommSCraft_org.Connect/LICENSE-APACHE
       # Spell checking: Hunspell dictionaries as data files (LibreOffice dictionaries; German
       # GPL-2.0-or-3.0, English SCOWL), with their licences (ATTRIBUTION.md).
       - install -Dm644 dict/de_DE_frami.aff /app/share/hunspell/de_DE.aff
       - install -Dm644 dict/de_DE_frami.dic /app/share/hunspell/de_DE.dic
       - install -Dm644 dict/en_US.aff /app/share/hunspell/en_US.aff
       - install -Dm644 dict/en_US.dic /app/share/hunspell/en_US.dic
-      - install -Dm644 dict/COPYING_GPLv2 /app/share/licenses/io.github.NelvinBHV.CommSCraft/hunspell-de_DE-COPYING_GPLv2
-      - install -Dm644 dict/README_de_DE_frami.txt /app/share/licenses/io.github.NelvinBHV.CommSCraft/hunspell-de_DE-README.txt
-      - install -Dm644 dict/README_en_US.txt /app/share/licenses/io.github.NelvinBHV.CommSCraft/hunspell-en_US-README.txt
+      - install -Dm644 dict/COPYING_GPLv2 /app/share/licenses/io.github.CommSCraft_org.Connect/hunspell-de_DE-COPYING_GPLv2
+      - install -Dm644 dict/README_de_DE_frami.txt /app/share/licenses/io.github.CommSCraft_org.Connect/hunspell-de_DE-README.txt
+      - install -Dm644 dict/README_en_US.txt /app/share/licenses/io.github.CommSCraft_org.Connect/hunspell-en_US-README.txt
     sources:
       - type: dir
         path: ../..

@@ -13,7 +13,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MANIFEST = ROOT / "packaging" / "flatpak" / "io.github.NelvinBHV.CommSCraft.yml"
+MANIFEST = ROOT / "packaging" / "flatpak" / "io.github.CommSCraft_org.Connect.yml"
 DOC = ROOT / "docs" / "security.md"
 HEADING = "## Sandbox permissions (Flatpak)"
 NEVER = [

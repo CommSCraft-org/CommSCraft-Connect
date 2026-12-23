@@ -222,7 +222,7 @@ texts! {
     now_running: "Läuft gerade", "In progress";
     oof_on: "Automatische Antworten sind an", "Automatic replies are on";
     oof_no_text: "Ohne Antworttext.", "Without a reply text.";
-    about: "Über CommSCraft", "About CommSCraft";
+    about: "Über CommSCraft Connect", "About CommSCraft Connect";
     about_body: "Freier Linux-Client für Skype for Business Server, aus offenen Spezifikationen gebaut. Lizenz und Quellen: siehe Projektseite.", "Free Linux client for Skype for Business Server, built from open specifications. Licence and sources: see the project page.";
     add_contact: "Kontakt hinzufügen", "Add contact";
     add_contact_unavailable: "Kontakt hinzufügen – in dieser Oberfläche noch nicht", "Add contact – not in this interface yet";
@@ -278,11 +278,11 @@ texts! {
     opt_speaker: "Lautsprecher", "Speaker";
     opt_microphone: "Mikrofon", "Microphone";
     opt_ringer: "Klingeln", "Ringer";
-    audio_next_call: "Die Auswahl gilt nur für CommSCraft, auch sofort im laufenden Anruf (Lautsprecher und Mikrofon); die Standardgeräte des Systems bleiben unverändert.", "The choice applies to CommSCraft only, at once also in a running call (speaker and microphone); the system's default devices stay as they are.";
+    audio_next_call: "Die Auswahl gilt nur für CommSCraft Connect, auch sofort im laufenden Anruf (Lautsprecher und Mikrofon); die Standardgeräte des Systems bleiben unverändert.", "The choice applies to CommSCraft Connect only, at once also in a running call (speaker and microphone); the system's default devices stay as they are.";
     audio_default: "Standardgerät des Systems", "The system's default device";
     opt_audio_levels: "Geräte testen", "Test the devices";
     opt_voice: "Sprachverbesserung", "Voice enhancement";
-    setup_title: "CommSCraft einrichten", "Set up CommSCraft";
+    setup_title: "CommSCraft Connect einrichten", "Set up CommSCraft Connect";
     setup_intro: "Anmelden und Zusatzfunktionen wählen.", "Sign in and choose extra features.";
     setup_sign_in: "Anmeldung", "Sign-in";
     setup_signed_in: "Angemeldet als", "Signed in as";
@@ -354,7 +354,7 @@ texts! {
     opt_push_to_talk: "Push-to-Talk: im Anruf stumm, sprechen nur bei gedrückter Leertaste", "Push-to-talk: muted in a call, speak only while the space bar is held";
     opt_global_shortcuts: "Auch außerhalb des Fensters (Tastenkürzel des Desktops)", "Also outside the window (the desktop's shortcuts)";
     opt_keys_body: "Strg+M schaltet den Anruf stumm oder wieder laut. Die Tastenkürzel des Desktops (vorgeschlagen Strg+Umschalt+M und Strg+Umschalt+Leertaste) bestätigt und ändert man im Dialog des Desktops; nicht jeder Desktop bietet sie an.", "Ctrl+M mutes or unmutes the call. The desktop's shortcuts (proposed Ctrl+Shift+M and Ctrl+Shift+Space) are confirmed and changed in the desktop's own dialog; not every desktop offers them.";
-    key_mute: "CommSCraft: Anruf stumm/laut", "CommSCraft: mute or unmute the call";
+    key_mute: "CommSCraft Connect: Anruf stumm/laut", "CommSCraft Connect: mute or unmute the call";
     cmd_hint: "Befehl oder Person suchen …", "Find a command or a person …";
     cmd_none: "Nichts gefunden", "Nothing found";
     cmd_keys: "Enter ausführen · Pfeiltasten wählen · Esc schließen", "Enter runs · arrow keys choose · Esc closes";
@@ -364,7 +364,7 @@ texts! {
     cmd_off: "ausschalten", "off";
     pin_chat: "Oben anheften", "Pin to the top";
     opt_data_saver: "Sparmodus für schwache Verbindungen: kleineres Video mit 15 Bildern/s in beide Richtungen", "Data saver for weak connections: smaller video at 15 frames/s both ways";
-    opt_data_saver_body: "Ändert nur, was CommSCraft selbst sendet und erbittet; das eigene Video folgt sofort, das empfangene ab dem nächsten Video.", "Changes only what CommSCraft itself sends and asks for; the own video follows at once, the received one from the next video on.";
+    opt_data_saver_body: "Ändert nur, was CommSCraft Connect selbst sendet und erbittet; das eigene Video folgt sofort, das empfangene ab dem nächsten Video.", "Changes only what CommSCraft Connect itself sends and asks for; the own video follows at once, the received one from the next video on.";
     cmd_data_saver: "Sparmodus", "Data saver";
     opt_improve: "Bild verbessern", "Improve the picture";
     opt_framing: "Automatischer Bildausschnitt (Sie bleiben in der Bildmitte)", "Automatic framing (you stay in the middle of the picture)";
@@ -372,7 +372,7 @@ texts! {
     opt_improve_body: "Wird nur auf diesem Gerät berechnet; die Vorschau zeigt das Ergebnis.", "Computed on this device only; the preview shows the result.";
     unpin_chat: "Nicht mehr anheften", "Unpin";
     pinned: "Angeheftet", "Pinned";
-    key_talk: "CommSCraft: Push-to-Talk (halten)", "CommSCraft: push-to-talk (hold)";
+    key_talk: "CommSCraft Connect: Push-to-Talk (halten)", "CommSCraft Connect: push-to-talk (hold)";
     opt_voice_body: "Wird nur auf diesem Gerät berechnet und gilt sofort, auch im laufenden Anruf.", "Computed on this device only; applies at once, also in a running call.";
     opt_autostart: "Beim Anmelden am Computer starten", "Start when I log on to the computer";
     opt_away_group: "Abwesende, Offline- und unbekannte Kontakte gesondert gruppieren", "Group away, offline and unknown contacts separately";
@@ -417,8 +417,8 @@ texts! {
     opt_hide_my_picture: "Mein Bild nicht zeigen", "Do not show my picture";
     opt_picture_body: "Das Bild selbst kommt aus dem Verzeichnis oder aus Exchange; hier wird nur festgelegt, ob andere es sehen.", "The picture itself comes from the directory or Exchange; this only sets whether others see it.";
     opt_block_strangers_body: "Unterhaltungen von Personen außerhalb der eigenen Domäne, die nicht in der Kontaktliste stehen, werden abgelehnt.", "Conversations from people outside the own domain who are not in the contact list are declined.";
-    opt_files_body: "Empfangene Dateien speichert CommSCraft im Download-Ordner, im Unterordner „CommSCraft“. Eine vorhandene Datei wird nie überschrieben: Die neue bekommt einen freien Namen.", "CommSCraft saves received files in the download folder, in the subfolder “CommSCraft”. An existing file is never overwritten: the new one gets a free name.";
-    opt_recording_body: "Aufzeichnungen von Besprechungen werden im Ordner „Videos/CommSCraft“ gespeichert.", "Meeting recordings are saved in the folder “Videos/CommSCraft”.";
+    opt_files_body: "Empfangene Dateien speichert CommSCraft Connect im Download-Ordner, im Unterordner „CommSCraft-Connect“. Eine vorhandene Datei wird nie überschrieben: Die neue bekommt einen freien Namen.", "CommSCraft Connect saves received files in the download folder, in the subfolder “CommSCraft-Connect”. An existing file is never overwritten: the new one gets a free name.";
+    opt_recording_body: "Aufzeichnungen von Besprechungen werden im Ordner „Videos/CommSCraft-Connect“ gespeichert.", "Meeting recordings are saved in the folder “Videos/CommSCraft-Connect”.";
     opt_meeting_audio_ask: "Fragen, wie ich beitreten möchte", "Ask me how to join";
     opt_show_pictures: "Bilder von Kontakten zeigen", "Show pictures of contacts";
     opt_sounds: "Töne", "Sounds";
@@ -426,9 +426,9 @@ texts! {
     opt_spelling: "Rechtschreibung beim Tippen prüfen", "Check spelling as I type";
     opt_close_to_tray: "Beim Schließen im Infobereich weiterlaufen", "Keep running in the notification area when closed";
     opt_auto_sign_in: "Beim Start automatisch anmelden (Kennwort im Schlüsselbund)", "Sign in automatically at the start (password in the keyring)";
-    tray_open: "CommSCraft öffnen", "Open CommSCraft";
+    tray_open: "CommSCraft Connect öffnen", "Open CommSCraft Connect";
     tray_mute: "Benachrichtigungen aus", "Turn off notifications";
-    tray_quit: "CommSCraft beenden", "Quit CommSCraft";
+    tray_quit: "CommSCraft Connect beenden", "Quit CommSCraft Connect";
     spelling_no_suggestion: "Keine Vorschläge", "No suggestions";
     opt_status: "Status", "Status";
     opt_status_body: "Die Leerlaufzeit kommt vom Desktop (GNOME oder KDE); ohne sie bleibt der Status, wie Sie ihn wählen. 0 Minuten schaltet den Schritt ab.", "The idle time comes from the desktop (GNOME or KDE); without it the status stays as you choose it. 0 minutes turns the step off.";
@@ -717,7 +717,7 @@ texts! {
     end_meeting: "Besprechung beenden", "End meeting";
     start_recording: "Aufzeichnung starten", "Start recording";
     stop_recording: "Aufzeichnung beenden", "Stop recording";
-    recording_tip: "Zeichnet den Ton der Besprechung auf diesem Computer auf (Ordner Videos/CommSCraft); die anderen Teilnehmer sehen, dass Sie aufzeichnen.", "Records the meeting's audio on this computer (folder Videos/CommSCraft); the other participants see that you record.";
+    recording_tip: "Zeichnet den Ton der Besprechung auf diesem Computer auf (Ordner Videos/CommSCraft-Connect); die anderen Teilnehmer sehen, dass Sie aufzeichnen.", "Records the meeting's audio on this computer (folder Videos/CommSCraft-Connect); the other participants see that you record.";
     being_recorded: "Wird aufgezeichnet", "Being recorded";
     end_meeting_dots: "Besprechung beenden …", "End meeting …";
     end_meeting_question: "Damit endet die Besprechung für alle Teilnehmer. Fortfahren?", "This ends the meeting for all participants. Continue?";
@@ -808,7 +808,7 @@ texts! {
     high_contrast: "Hoher Kontrast", "High contrast";
     opt_theme: "Farbschema", "Colour scheme";
     opt_diagnostics: "Diagnose", "Diagnostics";
-    diag_intro: "Jeder Teil wird für sich bewertet – nur nach dem, was CommSCraft tatsächlich beobachtet hat. Von hier wird nichts gesendet, abgerufen oder verändert.", "Each part is judged on its own – only by what CommSCraft has actually observed. Nothing is sent, fetched or changed from here.";
+    diag_intro: "Jeder Teil wird für sich bewertet – nur nach dem, was CommSCraft Connect tatsächlich beobachtet hat. Von hier wird nichts gesendet, abgerufen oder verändert.", "Each part is judged on its own – only by what CommSCraft Connect has actually observed. Nothing is sent, fetched or changed from here.";
     diag_ok: "In Ordnung", "OK";
     diag_checking: "Wird geprüft", "Checking";
     diag_degraded: "Eingeschränkt", "Degraded";
@@ -938,7 +938,7 @@ texts! {
     sign_in_tls_dsk: "Mit Benutzerzertifikat (TLS-DSK)", "With a user certificate (TLS-DSK)";
     sign_in_compression: "SIP-Kompression", "SIP compression";
     sign_in_browser: "Im Browser anmelden (Organisationskonto)", "Sign in in the browser (organization account)";
-    sign_in_browser_tip: "Für einen CommSCraft-Core-Server mit Identitätsanbieter: Die Anmeldung läuft im Browser beim Anbieter Ihrer Organisation, CommSCraft sieht Ihr Kennwort nie.", "For a CommSCraft Core with an identity provider: you sign in in the browser at your organization's provider; CommSCraft never sees your password.";
+    sign_in_browser_tip: "Für einen CommSCraft-Core-Server mit Identitätsanbieter: Die Anmeldung läuft im Browser beim Anbieter Ihrer Organisation, CommSCraft Connect sieht Ihr Kennwort nie.", "For a CommSCraft Core with an identity provider: you sign in in the browser at your organization's provider; CommSCraft Connect never sees your password.";
     sign_in_compression_tip: "Bittet den Server, die Signalisierung zu komprimieren (für langsame Verbindungen). Lehnt er ab, geht es unkomprimiert weiter.", "Asks the server to compress the signalling (for slow links). If it declines, the connection goes on uncompressed.";
     sign_in_tls_dsk_tip: "Holt beim ersten Mal ein Zertifikat beim Zertifikatsdienst des Servers (mit dem Kennwort) und meldet sich danach damit an – ohne Kennwort, solange es gültig ist.", "Gets a certificate from the server's certificate service the first time (with the password) and signs in with it afterwards – without a password while it is valid.";
     trust_title: "Server außerhalb Ihrer Domäne", "Server outside your domain";

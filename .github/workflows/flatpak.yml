@@ -39,8 +39,8 @@ jobs:
       - name: Build the bundle
         run: |
           flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --force-clean \
-            --repo=repo build-dir packaging/flatpak/io.github.NelvinBHV.CommSCraft.yml
-          flatpak build-bundle repo CommSCraft.flatpak io.github.NelvinBHV.CommSCraft \
+            --repo=repo build-dir packaging/flatpak/io.github.CommSCraft_org.Connect.yml
+          flatpak build-bundle repo CommSCraft-Connect.flatpak io.github.CommSCraft_org.Connect \
             --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
       - name: Native components of the bundle (issue #256)
         run: |
@@ -52,7 +52,7 @@ jobs:
                 || echo "   not installed at build time (from Flathub at install)"
             done
             echo "== bundled from source"
-            grep -oE 'krb5-[0-9.]+[0-9]\.tar\.gz' packaging/flatpak/io.github.NelvinBHV.CommSCraft.yml
+            grep -oE 'krb5-[0-9.]+[0-9]\.tar\.gz' packaging/flatpak/io.github.CommSCraft_org.Connect.yml
             echo "== Rust dependencies: Cargo.lock sha256 $(sha256sum Cargo.lock | cut -d' ' -f1)"
           } > components.txt
           cat components.txt
@@ -62,19 +62,19 @@ jobs:
       - name: SBOM of the Rust dependencies (CycloneDX)
         run: |
           cargo install --locked cargo-cyclonedx --version 0.5.10 --root "$RUNNER_TEMP/cdx"
-          "$RUNNER_TEMP/cdx/bin/cargo-cyclonedx" cyclonedx --manifest-path apps/commscraft/Cargo.toml \
+          "$RUNNER_TEMP/cdx/bin/cargo-cyclonedx" cyclonedx --manifest-path apps/commscraft-connect/Cargo.toml \
             --format json --spec-version 1.6 --target x86_64-unknown-linux-gnu --override-filename sbom
-          cp apps/commscraft/sbom.json commscraft.cdx.json
-          cp apps/commscraft-cli/sbom.json commscraft-cli.cdx.json
-          python3 -I -c 'import json,sys; [print(f, json.load(open(f))["specVersion"], len(json.load(open(f))["components"]), "components") for f in sys.argv[1:]]' commscraft.cdx.json commscraft-cli.cdx.json
+          cp apps/commscraft-connect/sbom.json commscraft-connect.cdx.json
+          cp apps/commscraft-connect-cli/sbom.json commscraft-connect-cli.cdx.json
+          python3 -I -c 'import json,sys; [print(f, json.load(open(f))["specVersion"], len(json.load(open(f))["components"]), "components") for f in sys.argv[1:]]' commscraft-connect.cdx.json commscraft-connect-cli.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: CommSCraft-x86_64.flatpak
           path: |
-            CommSCraft.flatpak
+            CommSCraft-Connect.flatpak
             components.txt
-            commscraft.cdx.json
-            commscraft-cli.cdx.json
+            commscraft-connect.cdx.json
+            commscraft-connect-cli.cdx.json
           if-no-files-found: error
   # Build provenance for the release (issue #357): a separate job without the build, on tags
   # only, signs the bundle's digest with GitHub's artifact attestation (Sigstore, keyless). Only
@@ -97,7 +97,7 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            out/CommSCraft.flatpak
+            out/CommSCraft-Connect.flatpak
             out/components.txt
-            out/commscraft.cdx.json
-            out/commscraft-cli.cdx.json
+            out/commscraft-connect.cdx.json
+            out/commscraft-connect-cli.cdx.json

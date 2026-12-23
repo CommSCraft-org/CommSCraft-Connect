@@ -4,12 +4,12 @@
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 
-Name:           commscraft
+Name:           commscraft-connect
 Version:        @VERSION@
 Release:        @RELEASE@%{?dist}
 Summary:        @SUMMARY@
 License:        MIT OR Apache-2.0
-URL:            https://github.com/NelvinBHV/CommSCraft
+URL:            https://github.com/CommSCraft-org/CommSCraft-Connect
 Requires:       libwayland-client.so.0()(64bit)
 Requires:       libxkbcommon.so.0()(64bit)
 Requires:       libxkbcommon-x11.so.0()(64bit)
@@ -18,11 +18,14 @@ Requires:       libX11-xcb.so.1()(64bit)
 Requires:       libXcursor.so.1()(64bit)
 Requires:       libXi.so.6()(64bit)
 Requires:       libEGL.so.1()(64bit)
+# The package of versions before the name CommSCraft Connect.
+Obsoletes:      commscraft < @VERSION@
+Provides:       commscraft = @VERSION@
 Recommends:     @DICTS@ xdg-desktop-portal pipewire
 
 %description
 Chat, presence, audio and video calls, meetings and screen sharing with an on-premises Skype for
-Business Server, from Microsoft's open specifications. Includes commscraft-cli, the command-line
+Business Server, from Microsoft's open specifications. Includes commscraft-connect-cli, the command-line
 client.
 
 %install
@@ -30,11 +33,11 @@ mkdir -p %{buildroot}
 cp -a @STAGE@/usr %{buildroot}/
 
 %files
-%license /usr/share/licenses/commscraft/LICENSE-MIT
-%license /usr/share/licenses/commscraft/LICENSE-APACHE
-/usr/bin/commscraft
-/usr/bin/commscraft-cli
-/usr/share/applications/io.github.NelvinBHV.CommSCraft.desktop
-/usr/share/metainfo/io.github.NelvinBHV.CommSCraft.metainfo.xml
-/usr/share/icons/hicolor/*/apps/io.github.NelvinBHV.CommSCraft.png
-/usr/share/doc/commscraft
+%license /usr/share/licenses/commscraft-connect/LICENSE-MIT
+%license /usr/share/licenses/commscraft-connect/LICENSE-APACHE
+/usr/bin/commscraft-connect
+/usr/bin/commscraft-connect-cli
+/usr/share/applications/io.github.CommSCraft_org.Connect.desktop
+/usr/share/metainfo/io.github.CommSCraft_org.Connect.metainfo.xml
+/usr/share/icons/hicolor/*/apps/io.github.CommSCraft_org.Connect.png
+/usr/share/doc/commscraft-connect

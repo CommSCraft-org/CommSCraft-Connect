@@ -1,6 +1,6 @@
 //! Local recording of a meeting's audio ([MS-CONFBAS] §4.4.9: the client records, the focus is
 //! only told): a 16-bit mono WAV file of what the user hears with the user's own microphone
-//! mixed in, in `$XDG_VIDEOS_DIR/CommSCraft` (as the Windows client keeps its recordings in the
+//! mixed in, in `$XDG_VIDEOS_DIR/CommSCraft-Connect` (as the Windows client keeps its recordings in the
 //! Videos folder; inference about the place, [MS-CONFBAS] does not say).
 //!
 //! Security by design: the file is created new (never overwritten, mode 0600), its name is
@@ -41,7 +41,7 @@ pub fn folder() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home.join("Videos"));
-    Some(videos.join("CommSCraft"))
+    Some(crate::xdg::subfolder(&videos))
 }
 
 fn header(rate: u32, data: u32) -> [u8; 44] {

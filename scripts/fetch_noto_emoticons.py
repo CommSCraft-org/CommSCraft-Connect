@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetches the coloured pictures of the emoticons in crates/ui/src/emoticons.rs from Noto Color
 Emoji (googlefonts/noto-emoji at a pinned commit, image resources Apache-2.0), 72 px PNG, into
-assets/emoticons/, and writes the table apps/commscraft/src/emoticon_images.rs that embeds them.
+assets/emoticons/, and writes the table apps/commscraft-connect/src/emoticon_images.rs that embeds them.
 
 Usage: fetch_noto_emoticons.py   (from the repository root; needs network access once)
 """
@@ -16,7 +16,7 @@ BASE = f"https://raw.githubusercontent.com/googlefonts/noto-emoji/{COMMIT}/2D/pn
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TABLE = ROOT / "crates/ui/src/emoticons.rs"
 OUT = ROOT / "assets/emoticons"
-RUST = ROOT / "apps/commscraft/src/emoticon_images.rs"
+RUST = ROOT / "apps/commscraft-connect/src/emoticon_images.rs"
 # A PNG of the set is small; anything larger is refused.
 MAX_PNG = 64 * 1024
 

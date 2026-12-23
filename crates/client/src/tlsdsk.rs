@@ -30,7 +30,7 @@ pub fn account_dir_name(v: &str) -> Option<String> {
     (!out.is_empty() && out.len() <= 200).then_some(out)
 }
 
-/// `$XDG_DATA_HOME/CommSCraft/tlsdsk/ACCOUNT` (directory 0700, files 0600).
+/// `$XDG_DATA_HOME/CommSCraft-Connect/tlsdsk/ACCOUNT` (directory 0700, files 0600).
 pub fn identity_dir(aor: &str) -> Option<PathBuf> {
     let base = crate::xdg::dir(crate::xdg::Kind::Data)?;
     Some(

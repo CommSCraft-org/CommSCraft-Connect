@@ -1,5 +1,5 @@
 [package]
-name = "commscraft"
+name = "commscraft-connect"
 description = "CommSCraft desktop client for Linux (egui): the interface on top of the session engine"
 version.workspace = true
 edition.workspace = true
