@@ -2963,7 +2963,7 @@ fn interactive(
                                 )
                             });
                         match saved {
-                            Ok(()) => println!("* end-to-end encryption: member credential stored"),
+                            Ok(()) => println!("* end-to-end encryption: member and known keys stored"),
                             Err(e) => println!("* end-to-end encryption: the key could not be stored ({e})"),
                         }
                     }
@@ -3000,6 +3000,11 @@ fn interactive(
                                     members.len()
                                 );
                                 for m in members {
+                                    // The own entry has no number to compare.
+                                    if m.safety_number.is_empty() {
+                                        println!("    {} (you)", m.sip_uri);
+                                        continue;
+                                    }
                                     println!(
                                         "    {} safety number {}{}",
                                         m.sip_uri,
