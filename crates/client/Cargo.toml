@@ -13,6 +13,7 @@ getrandom.workspace = true
 commscraft-avedgea = { path = "../avedgea" }
 commscraft-call-media = { path = "../call-media" }
 commscraft-discovery = { path = "../discovery" }
+commscraft-e2ee = { path = "../e2ee" }
 commscraft-dlx = { path = "../dlx" }
 commscraft-ews = { path = "../ews" }
 commscraft-presence = { path = "../presence" }

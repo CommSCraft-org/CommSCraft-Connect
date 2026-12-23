@@ -103,6 +103,48 @@ pub fn generate() -> Result<(Zeroizing<Vec<u8>>, Vec<u8>), Error> {
     Ok((sk, pk))
 }
 
+/// The length of a root secret for [`from_seed`].
+pub const ROOT_SEED_LEN: usize = 32;
+
+/// A composite private key derived from a 256-bit root secret, for a service key kept as one
+/// key file (the CommSCraft Core's credential key). HKDF-SHA384 (RFC 5869; BSI TR-02102-1
+/// Table B.1) with the salt `"CommSCraft composite key v1"`: the ML-DSA-87 seed from the info
+/// `"ML-DSA-87"` (32 bytes), the P-384 scalar from `"ECDSA P-384" ‖ counter` (48 bytes), the
+/// next counter while the scalar is 0 or not below the group order (probability below 2^-190).
+pub fn from_seed(root: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+    use aws_lc_rs::hkdf;
+    struct Len(usize);
+    impl hkdf::KeyType for Len {
+        fn len(&self) -> usize {
+            self.0
+        }
+    }
+    if root.len() != ROOT_SEED_LEN {
+        return Err(Error::Length);
+    }
+    let prk = hkdf::Salt::new(hkdf::HKDF_SHA384, b"CommSCraft composite key v1").extract(root);
+    let mut seed = Zeroizing::new([0u8; MLDSA_SEED_LEN]);
+    prk.expand(&[b"ML-DSA-87"], Len(MLDSA_SEED_LEN))
+        .and_then(|o| o.fill(&mut *seed))
+        .map_err(|_| Error::Crypto)?;
+    for counter in 0u8..=255 {
+        let mut scalar = Zeroizing::new([0u8; P384_SCALAR_LEN]);
+        prk.expand(&[b"ECDSA P-384", &[counter]], Len(P384_SCALAR_LEN))
+            .and_then(|o| o.fill(&mut *scalar))
+            .map_err(|_| Error::Crypto)?;
+        let mut sk = Zeroizing::new(Vec::with_capacity(SECRET_KEY_LEN));
+        sk.extend_from_slice(&*seed);
+        sk.extend_from_slice(&EC_SK_HEAD);
+        sk.extend_from_slice(&*scalar);
+        sk.extend_from_slice(&EC_SK_TAIL);
+        // aws-lc refuses a scalar of 0 or not below the order.
+        if signing_keys(&sk).is_ok() {
+            return Ok(sk);
+        }
+    }
+    Err(Error::Rejected)
+}
+
 /// The public key of a composite private key.
 pub fn derive_public(sk: &[u8]) -> Result<Vec<u8>, Error> {
     let (mldsa, ecdsa) = signing_keys(sk)?;
@@ -205,6 +247,18 @@ mod tests {
     /// BSI TR-02102-1 Table 5.7 recommends ML-DSA in the "hedged" variant (fresh randomness in
     /// every signature, FIPS 204 Algorithm 2): two signatures of one message differ in the
     /// ML-DSA part, and both verify.
+    #[test]
+    fn a_key_derives_from_a_root_seed() {
+        let a = from_seed(&[7u8; ROOT_SEED_LEN]).unwrap();
+        assert_eq!(a.len(), SECRET_KEY_LEN);
+        assert_eq!(*a, *from_seed(&[7u8; ROOT_SEED_LEN]).unwrap());
+        assert_ne!(*a, *from_seed(&[8u8; ROOT_SEED_LEN]).unwrap());
+        let pk = derive_public(&a).unwrap();
+        let sig = sign(&a, b"m", b"ctx").unwrap();
+        verify(&pk, b"m", &sig, b"ctx").unwrap();
+        assert_eq!(from_seed(&[7u8; 31]).unwrap_err(), Error::Length);
+    }
+
     #[test]
     fn ml_dsa_signs_hedged() {
         let (sk, pk) = generate().unwrap();

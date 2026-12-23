@@ -2,13 +2,17 @@
 //!
 //! - [`wire`]: the messages between client and Core (credential request, delivery service);
 //! - [`ds`]: the Core's delivery service for one conference, sans I/O;
-//! - [`engine`]: the client's MLS group and SFrame keys, sans I/O.
+//! - [`engine`]: the client's MLS group and SFrame keys, sans I/O;
+//! - [`service`]: the Core's answer to a credential request;
+//! - [`store`]: what a member keeps between sessions.
 //!
 //! The MLS suite and the member credentials are in `commscraft-mls-suite`, SFrame in
 //! `commscraft-sframe`. Evidence: `docs/protocol/evidence/41-e2ee-mls-sframe.md`.
 
 pub mod ds;
 pub mod engine;
+pub mod service;
+pub mod store;
 pub mod wire;
 
 /// Members of an end-to-end encrypted conference at most. Measured with the post-quantum suite:
