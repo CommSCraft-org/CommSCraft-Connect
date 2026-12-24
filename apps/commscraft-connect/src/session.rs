@@ -1377,6 +1377,9 @@ struct Videos {
     conf_screen_video: BTreeMap<u32, u32>,
     /// The video ID of the meeting screen being viewed, by conversation (source changes).
     conf_viewing: BTreeMap<u32, u32>,
+    /// Screen streams of end-to-end meetings (shared or viewed): video ID → conversation,
+    /// for the keys of each new epoch (SR-104).
+    e2ee_screens: BTreeMap<u32, u32>,
     /// Viewing a meeting's shared window over RDP: RDP ID → conversation, and the viewer by
     /// conversation until its call is known.
     conf_rdp_pending: BTreeMap<u32, u32>,
@@ -1432,6 +1435,7 @@ impl Videos {
             conf_share_video: BTreeMap::new(),
             conf_screen_video: BTreeMap::new(),
             conf_viewing: BTreeMap::new(),
+            e2ee_screens: BTreeMap::new(),
             conf_rdp_pending: BTreeMap::new(),
             conf_rdp: BTreeMap::new(),
             conf_video: BTreeMap::new(),
@@ -2663,6 +2667,18 @@ impl Session {
         );
         self.v.handles.insert(vid, h);
         vid
+    }
+
+    /// An end-to-end meeting's screen stream `vid`: the keys known so far now, those of later
+    /// epochs as they come (SR-104).
+    fn screen_keys(&mut self, vid: u32, conversation: u32) {
+        self.v.e2ee_screens.insert(vid, conversation);
+        if let Some(h) = self.v.handles.get(&vid) {
+            for k in self.e2ee_keys.get(&conversation).into_iter().flatten() {
+                let _ =
+                    h.tx.send(video_call::ToVideo::E2eeKey(Box::new(k.to_epoch_key())));
+            }
+        }
     }
 
     /// The camera video of a meeting: SFrame with the keys known so far when the meeting is
@@ -4470,20 +4486,11 @@ impl Session {
             ToWorker::ShareConferenceRdp { conversation, .. }
                 if self.engine.conference_e2ee(conversation) =>
             {
-                // SR-104: a shared screen is not SFrame yet; it would reach the unit in clear.
+                // SR-104: RDP is not SFrame; it would reach the server in clear. The screen
+                // alone is shared end to end as video.
                 out.notice(
                     NoticeKind::Info,
-                    "This meeting is end-to-end encrypted: sharing is not available yet",
-                );
-                Vec::new()
-            }
-            ToWorker::ShareScreen {
-                conference: Some(conversation),
-                ..
-            } if self.engine.conference_e2ee(conversation) => {
-                out.notice(
-                    NoticeKind::Info,
-                    "This meeting is end-to-end encrypted: sharing is not available yet",
+                    "This meeting is end-to-end encrypted: share without giving control",
                 );
                 Vec::new()
             }
@@ -4616,11 +4623,14 @@ impl Session {
                 },
                 now(),
             ),
-            ToWorker::ViewMeetingScreen { session } if self.engine.conference_e2ee(session) => {
-                // SR-104: shared screens are not SFrame yet.
+            ToWorker::ViewMeetingScreen { session }
+                if self.engine.conference_e2ee(session)
+                    && !self.v.screen_source.contains_key(&session) =>
+            {
+                // SR-104: a window shared over RDP is not end to end; only shared screens are.
                 out.notice(
                     NoticeKind::Info,
-                    "This meeting is end-to-end encrypted: viewing shared screens is not available yet",
+                    "This meeting is end-to-end encrypted: only screens shared as video can be viewed",
                 );
                 Vec::new()
             }
@@ -4639,8 +4649,22 @@ impl Session {
                     self.v.conf_rdp.insert(session, (rid, h));
                     self.v.conf_rdp_pending.insert(rid, session);
                 } else if self.v.screen_source.contains_key(&session) {
-                    // A screen shared as video: a receive-only video stream.
-                    let vid = self.spawn_video(None, false, true);
+                    // A screen shared as video: a receive-only video stream; SFrame with the
+                    // meeting's screen keys when it is end to end (SR-104).
+                    let e2ee = self.engine.conference_e2ee(session);
+                    let vid = self.next_id();
+                    let relay = self.relay(true);
+                    let h = video_call::spawn_viewing(
+                        vid,
+                        self.local_ip,
+                        relay,
+                        e2ee,
+                        self.v.video_tx.clone(),
+                    );
+                    self.v.handles.insert(vid, h);
+                    if e2ee {
+                        self.screen_keys(vid, session);
+                    }
                     self.v.conf_screen_pending.insert(vid, session);
                 } else {
                     out.notice(NoticeKind::Info, "nobody shares in this meeting right now");
@@ -4718,15 +4742,21 @@ impl Session {
                 let vid = self.next_id();
                 // Sharing in a meeting goes to its conferencing server: IPv4 relay only.
                 let relay = self.relay(conference.is_some());
-                let h = video_call::spawn_sharing(
+                // SR-104: in an end-to-end meeting the screen is SFrame with its keys.
+                let e2ee = conference.is_some_and(|c| self.engine.conference_e2ee(c));
+                let h = video_call::spawn_sharing_with(
                     vid,
                     self.local_ip,
                     relay,
                     None,
                     capture.0,
+                    e2ee,
                     self.v.video_tx.clone(),
                 );
                 self.v.handles.insert(vid, h);
+                if let Some(c) = conference.filter(|_| e2ee) {
+                    self.screen_keys(vid, c);
+                }
                 self.v.pending_share.insert(vid, (to, conference));
                 Vec::new()
             }
@@ -6868,6 +6898,9 @@ impl Session {
                 }
             }
             E::E2eeKeys { conversation, keys } => {
+                // Screen streams that ended take no more keys.
+                let handles = &self.v.handles;
+                self.v.e2ee_screens.retain(|v, _| handles.contains_key(v));
                 let kept = self.e2ee_keys.entry(conversation).or_default();
                 for k in keys {
                     if let Some(media) = self
@@ -6902,6 +6935,14 @@ impl Session {
                                 .iter()
                                 .filter(|(a, _)| self.pending_conf.get(a) == Some(&conversation))
                                 .map(|(_, v)| *v),
+                        )
+                        // Its shared screens, ours and those we view.
+                        .chain(
+                            self.v
+                                .e2ee_screens
+                                .iter()
+                                .filter(|(_, c)| **c == conversation)
+                                .map(|(v, _)| *v),
                         )
                         .collect();
                     videos.sort_unstable();

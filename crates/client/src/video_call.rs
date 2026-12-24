@@ -472,6 +472,17 @@ pub fn spawn(
     spawn_with(id, local_ip, relay, bwm, camera, false, events)
 }
 
+/// End to end (SR-104): which SFrame key context a stream takes, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2ee {
+    /// Not end to end.
+    Off,
+    /// The meeting's camera video.
+    Camera,
+    /// A shared screen at a CommSCraft Core's sharing MCU (its own key context).
+    Screen,
+}
+
 /// [`spawn`], and with `e2ee` the meeting video of an end-to-end meeting (SR-104): SFrame
 /// with the group's keys ([`ToVideo::E2eeKey`]), never plaintext.
 pub fn spawn_with(
@@ -483,8 +494,36 @@ pub fn spawn_with(
     e2ee: bool,
     events: Sender<FromVideo>,
 ) -> VideoHandle {
+    let keys = if e2ee { E2ee::Camera } else { E2ee::Off };
     let (tx, rx) = mpsc::channel::<ToVideo>();
-    std::thread::spawn(move || run(id, local_ip, relay, bwm, camera, None, e2ee, rx, events));
+    std::thread::spawn(move || run(id, local_ip, relay, bwm, camera, None, keys, rx, events));
+    VideoHandle { tx }
+}
+
+/// Spawns the stream that views a meeting's shared screen (receive only, [`spawn`] with no
+/// camera); `e2ee`: an end-to-end meeting's screen, SFrame with the group's screen keys.
+pub fn spawn_viewing(
+    id: u32,
+    local_ip: IpAddr,
+    relay: Option<cm::Relay>,
+    e2ee: bool,
+    events: Sender<FromVideo>,
+) -> VideoHandle {
+    let keys = if e2ee { E2ee::Screen } else { E2ee::Off };
+    let (tx, rx) = mpsc::channel::<ToVideo>();
+    std::thread::spawn(move || {
+        run(
+            id,
+            local_ip,
+            relay,
+            None,
+            String::new(),
+            None,
+            keys,
+            rx,
+            events,
+        )
+    });
     VideoHandle { tx }
 }
 
@@ -498,6 +537,21 @@ pub fn spawn_sharing(
     capture: commscraft_screen_capture::Capture,
     events: Sender<FromVideo>,
 ) -> VideoHandle {
+    spawn_sharing_with(id, local_ip, relay, bwm, capture, false, events)
+}
+
+/// [`spawn_sharing`]; `e2ee`: in an end-to-end meeting, SFrame with the group's screen keys
+/// (SR-104), never plaintext.
+pub fn spawn_sharing_with(
+    id: u32,
+    local_ip: IpAddr,
+    relay: Option<cm::Relay>,
+    bwm: Option<cm::BwmConfig>,
+    capture: commscraft_screen_capture::Capture,
+    e2ee: bool,
+    events: Sender<FromVideo>,
+) -> VideoHandle {
+    let keys = if e2ee { E2ee::Screen } else { E2ee::Off };
     let (tx, rx) = mpsc::channel::<ToVideo>();
     std::thread::spawn(move || {
         run(
@@ -507,7 +561,7 @@ pub fn spawn_sharing(
             bwm,
             String::new(),
             Some(capture),
-            false,
+            keys,
             rx,
             events,
         )
@@ -544,7 +598,7 @@ fn run(
     bwm: Option<cm::BwmConfig>,
     camera: String,
     share: Option<commscraft_screen_capture::Capture>,
-    e2ee: bool,
+    e2ee: E2ee,
     rx: Receiver<ToVideo>,
     events: Sender<FromVideo>,
 ) {
@@ -571,9 +625,12 @@ fn run(
     if crate::calls::SFU.load(Ordering::Relaxed) && share.is_none() {
         media.allow_sources();
     }
-    // SR-104: an end-to-end meeting's video offers SFrame and is never sent in plaintext.
-    if e2ee {
-        media.enable_e2ee();
+    // SR-104: an end-to-end meeting's video offers SFrame and is never sent in plaintext; a
+    // shared screen with the member's screen keys.
+    match e2ee {
+        E2ee::Off => {}
+        E2ee::Camera => media.enable_e2ee(),
+        E2ee::Screen => media.enable_e2ee_screen(),
     }
     media.send_initial(first);
     while !media.gathered(now_ms()) {

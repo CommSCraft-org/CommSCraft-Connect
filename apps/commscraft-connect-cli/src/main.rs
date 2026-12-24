@@ -1702,6 +1702,13 @@ fn interactive(
     let mut pending_screen: BTreeMap<u32, u32> = BTreeMap::new();
     // Function 43: our screen being prepared for sharing (video id → whom).
     let mut pending_share: BTreeMap<u32, String> = BTreeMap::new();
+    // Our screen for a meeting's sharing MCU: stream → conversation while it is prepared, then
+    // conversation → stream until the call is known.
+    let mut pending_conf_share: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut conf_share_video: BTreeMap<u32, u32> = BTreeMap::new();
+    // SR-104: screen streams of end-to-end meetings (stream → conversation), for each epoch's
+    // keys.
+    let mut e2ee_screens: BTreeMap<u32, u32> = BTreeMap::new();
     // Function 43 over RDP: calls offering only RDP (a shared window), the viewer of each call
     // being viewed, and the viewers waiting for their data stream (id → call).
     let (rdp_tx, rdp_rx) = mpsc::channel::<rdp_call::FromRdp>();
@@ -1962,6 +1969,11 @@ fn interactive(
                         deferred.extend(engine.command(C::DeclineCallVideo { call }, now()));
                     }
                     E::ConferenceShare { conversation, call } => {
+                        // Our screen as video: the call starts the stream like a 1:1 share.
+                        if let Some(vid) = conf_share_video.remove(&conversation) {
+                            video_of_call.insert(call, vid);
+                            outgoing.insert(call);
+                        }
                         println!("* [{conversation}] presenting in the meeting (call {call})");
                     }
                     E::CallVideoControl { call, control } => {
@@ -3037,6 +3049,8 @@ fn interactive(
                                 .find(|(_, (c, _))| *c == conversation)
                                 .map(|(id, _)| *id)
                         });
+                        // Screen streams that ended take no more keys.
+                        e2ee_screens.retain(|v, _| video_handles.contains_key(v));
                         let kept = e2ee_keys.entry(conversation).or_default();
                         // SR-104: and to the meeting's video.
                         let video = conf_video.get(&conversation).map(|(v, _)| *v);
@@ -3048,6 +3062,14 @@ fn interactive(
                                 let _ = h.tx.send(video_call::ToVideo::E2eeKey(Box::new(
                                     k.to_epoch_key(),
                                 )));
+                            }
+                            // And to its shared screens, ours and those we view.
+                            for (vid, _) in e2ee_screens.iter().filter(|(_, c)| **c == conversation) {
+                                if let Some(h) = video_handles.get(vid) {
+                                    let _ = h.tx.send(video_call::ToVideo::E2eeKey(Box::new(
+                                        k.to_epoch_key(),
+                                    )));
+                                }
                             }
                             println!("* [{conversation}] end-to-end: epoch {} keys", k.epoch);
                             if kept.len() >= 2 {
@@ -3372,6 +3394,22 @@ fn interactive(
                         conf_screen_video.insert(conversation, vid);
                         outputs.extend(engine.command(
                             C::ViewConferenceScreen {
+                                conversation,
+                                video: local,
+                                policy,
+                            },
+                            now(),
+                        ));
+                    }
+                }
+                video_call::FromVideo::Ready(vid, local)
+                    if pending_conf_share.contains_key(&vid) =>
+                {
+                    if let Some(conversation) = pending_conf_share.remove(&vid) {
+                        let policy = calls::policy(services.as_ref().and_then(|s| s.av_encryption));
+                        conf_share_video.insert(conversation, vid);
+                        outputs.extend(engine.command(
+                            C::ShareConferenceScreen {
                                 conversation,
                                 video: local,
                                 policy,
@@ -3868,8 +3906,14 @@ fn interactive(
                 "/share" => {
                     // Function 43: the desktop's dialog picks the screen or window; a PipeWire
                     // node in COMMSCRAFT_SCREEN_NODE skips it (tests with a video test source).
-                    if !arg.starts_with("sip:") {
-                        println!("* /share sip:URI");
+                    // A number: the meeting of that conversation (its sharing MCU, as video).
+                    let meeting = arg.parse::<u32>().ok();
+                    if !arg.starts_with("sip:") && meeting.is_none() {
+                        println!("* /share sip:URI | /share N (a meeting)");
+                        continue;
+                    }
+                    if meeting.is_some_and(|m| engine.conference_sharing_uri(m).is_none()) {
+                        println!("* this meeting has no application sharing");
                         continue;
                     }
                     let capture = match std::env::var("COMMSCRAFT_SCREEN_NODE")
@@ -3885,19 +3929,44 @@ fn interactive(
                         Ok(c) => {
                             let vid = next_media;
                             next_media = next_media.wrapping_add(1).max(1);
-                            let relay = engine.media_relay().and_then(calls::relay_from);
-                            video_handles.insert(
+                            // A meeting's media: IPv4 relay only (the conferencing server
+                            // refuses IPv6).
+                            let relay =
+                                engine
+                                    .media_relay()
+                                    .and_then(calls::relay_from)
+                                    .map(|mut r| {
+                                        r.ipv4_only |= meeting.is_some();
+                                        r
+                                    });
+                            // SR-104: an end-to-end meeting's screen is SFrame, never plaintext.
+                            let e2ee = meeting.is_some_and(|m| engine.conference_e2ee(m));
+                            let h = video_call::spawn_sharing_with(
                                 vid,
-                                video_call::spawn_sharing(
-                                    vid,
-                                    local_ip,
-                                    relay,
-                                    None,
-                                    c,
-                                    video_tx.clone(),
-                                ),
+                                local_ip,
+                                relay,
+                                None,
+                                c,
+                                e2ee,
+                                video_tx.clone(),
                             );
-                            pending_share.insert(vid, arg.clone());
+                            if let Some(m) = meeting.filter(|_| e2ee) {
+                                for k in e2ee_keys.get(&m).into_iter().flatten() {
+                                    let _ = h.tx.send(video_call::ToVideo::E2eeKey(Box::new(
+                                        k.to_epoch_key(),
+                                    )));
+                                }
+                                e2ee_screens.insert(vid, m);
+                            }
+                            video_handles.insert(vid, h);
+                            match meeting {
+                                Some(m) => {
+                                    pending_conf_share.insert(vid, m);
+                                }
+                                None => {
+                                    pending_share.insert(vid, arg.clone());
+                                }
+                            }
                             println!("* preparing to share the screen …");
                         }
                         Err(e) => println!("* screen not shared: {e}"),
@@ -4162,6 +4231,15 @@ fn interactive(
                     // Function 43 over RDP: someone shares in the meeting, but no screen video
                     // is announced – a shared window, viewed through the application sharing
                     // MCU over RDP.
+                    // SR-104: a window shared over RDP is not end to end.
+                    Some(conversation)
+                        if sharing_announced.contains(&conversation)
+                            && !screen_source.contains_key(&conversation)
+                            && engine.conference_e2ee(conversation) =>
+                    {
+                        println!("* [{conversation}] end-to-end meeting: only screens shared as video can be viewed");
+                        None
+                    }
                     Some(conversation)
                         if sharing_announced.contains(&conversation)
                             && !screen_source.contains_key(&conversation) =>
@@ -4206,17 +4284,19 @@ fn interactive(
                                 });
                         let vid = next_media;
                         next_media = next_media.wrapping_add(1).max(1);
-                        video_handles.insert(
-                            vid,
-                            video_call::spawn(
-                                vid,
-                                local_ip,
-                                relay,
-                                None,
-                                String::new(),
-                                video_tx.clone(),
-                            ),
-                        );
+                        // SR-104: an end-to-end meeting's screen with its screen keys.
+                        let e2ee = engine.conference_e2ee(conversation);
+                        let h =
+                            video_call::spawn_viewing(vid, local_ip, relay, e2ee, video_tx.clone());
+                        if e2ee {
+                            for k in e2ee_keys.get(&conversation).into_iter().flatten() {
+                                let _ = h
+                                    .tx
+                                    .send(video_call::ToVideo::E2eeKey(Box::new(k.to_epoch_key())));
+                            }
+                            e2ee_screens.insert(vid, conversation);
+                        }
+                        video_handles.insert(vid, h);
                         pending_conf_screen.insert(vid, conversation);
                         println!("* [{conversation}] preparing to view the shared screen …");
                         None
@@ -4236,9 +4316,9 @@ fn interactive(
                         println!("* /sharerdp sip:URI | /sharerdp N (a meeting)");
                         continue;
                     }
-                    // SR-104: a shared screen is not SFrame yet; it would reach the unit in clear.
+                    // SR-104: RDP is not SFrame; it would reach the server in clear.
                     if meeting.is_some_and(|m| engine.conference_e2ee(m)) {
-                        println!("* end-to-end meeting: sharing is not available yet");
+                        println!("* end-to-end meeting: RDP is not end to end – /share N shares the screen");
                         continue;
                     }
                     // A PipeWire node in COMMSCRAFT_SCREEN_NODE skips the dialog (tests with a

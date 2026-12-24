@@ -483,6 +483,8 @@ pub struct CallMedia {
     /// End to end (SR-104): the SFrame keys of the conference's last epochs (at most two),
     /// applied to every audio core of this stream; `None`: not end to end.
     e2ee: Option<Vec<commscraft_sframe::media::EpochKey>>,
+    /// The video stream is a shared screen: end to end with the member's screen keys.
+    screen: bool,
     dtls: Option<dtls::Session>,
     /// Remote TCP-passive candidates (to know our role on a TCP relay connection).
     remote_passive: Vec<SocketAddr>,
@@ -833,6 +835,7 @@ impl CallMedia {
             sources: false,
             forwarding: false,
             e2ee: None,
+            screen: false,
             dtls: None,
             local_hold: false,
             hold_music: false,
@@ -1288,6 +1291,13 @@ impl CallMedia {
         }
     }
 
+    /// [`CallMedia::enable_e2ee`] for a shared screen (video-based sharing to a CommSCraft
+    /// Core's sharing MCU): its own SFrame key context, apart from the camera's (SR-104).
+    pub fn enable_e2ee_screen(&mut self) {
+        self.enable_e2ee();
+        self.screen = true;
+    }
+
     /// Whether this stream is end to end.
     pub fn e2ee(&self) -> bool {
         self.e2ee.is_some()
@@ -1517,6 +1527,9 @@ impl CallMedia {
                 return Err("the conference unit does not take end-to-end encrypted video".into());
             }
             video.enable_e2ee().map_err(|e| format!("{e:?}"))?;
+            if self.screen {
+                video.set_screen();
+            }
             for k in keys {
                 video.add_e2ee_key(k).map_err(|e| format!("{e:?}"))?;
             }

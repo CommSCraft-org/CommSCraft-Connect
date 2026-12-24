@@ -342,6 +342,14 @@ impl Video {
         }
     }
 
+    /// SR-104: this stream is a shared screen, keyed with the member's screen context
+    /// (`Stream::Screen`, apart from its camera's: draft-ietf-avtcore-rtp-sframe-03 §9.5).
+    pub fn set_screen(&mut self) {
+        if let Some(s) = self.sframe.as_mut() {
+            s.stream = commscraft_sframe::media::Stream::Screen;
+        }
+    }
+
     /// Whether this stream is SFrame.
     pub fn sframe(&self) -> bool {
         self.sframe.is_some()

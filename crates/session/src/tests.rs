@@ -637,8 +637,29 @@ fn group_without_av_mcu_falls_back_to_chat_once() {
     assert!(
         body.contains("entity=\"audio-video\"") && body.contains("entity=\"applicationsharing\"")
     );
-    // First refusal: once more without application sharing.
-    let refused0 = r#"<response xmlns="urn:ietf:params:xml:ns:cccp" C3PVersion="1" requestId="1" code="failure"><addConference reason="mcuTypeNotAvailable"/></response>"#;
+    assert!(body.contains("entity=\"data-conf\""));
+    // First refusal: once more without data conferencing (a CommSCraft Core shares screens but
+    // has no data conferencing).
+    let refused_data = r#"<response xmlns="urn:ietf:params:xml:ns:cccp" C3PVersion="1" requestId="1" code="failure"><addConference reason="mcuTypeNotAvailable"/></response>"#;
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &first,
+            200,
+            Some("application/cccp+xml"),
+            refused_data,
+            &[],
+        ),
+        NOW,
+    );
+    let first = find(&out, "SERVICE");
+    let body = String::from_utf8_lossy(&first.body).to_string();
+    assert!(
+        body.contains("entity=\"applicationsharing\"") && !body.contains("data-conf"),
+        "{body}"
+    );
+    // Second refusal: once more without application sharing.
+    let refused0 = r#"<response xmlns="urn:ietf:params:xml:ns:cccp" C3PVersion="1" requestId="2" code="failure"><addConference reason="mcuTypeNotAvailable"/></response>"#;
     let out = e.on_message(
         &answer(
             &mut server,
@@ -653,7 +674,7 @@ fn group_without_av_mcu_falls_back_to_chat_once() {
     let first = find(&out, "SERVICE");
     let body = String::from_utf8_lossy(&first.body).to_string();
     assert!(body.contains("entity=\"audio-video\"") && !body.contains("applicationsharing"));
-    let refused = r#"<response xmlns="urn:ietf:params:xml:ns:cccp" C3PVersion="1" requestId="2" code="failure"><addConference reason="mcuTypeNotAvailable"/></response>"#;
+    let refused = r#"<response xmlns="urn:ietf:params:xml:ns:cccp" C3PVersion="1" requestId="3" code="failure"><addConference reason="mcuTypeNotAvailable"/></response>"#;
     let out = e.on_message(
         &answer(
             &mut server,
@@ -671,7 +692,7 @@ fn group_without_av_mcu_falls_back_to_chat_once() {
     let second = find(&out, "SERVICE");
     let body = String::from_utf8_lossy(&second.body).to_string();
     assert!(body.contains("entity=\"chat\"") && !body.contains("audio-video"));
-    let refused2 = r#"<response xmlns="urn:ietf:params:xml:ns:cccp" C3PVersion="1" requestId="3" code="failure"><addConference reason="mcuTypeNotAvailable"/></response>"#;
+    let refused2 = r#"<response xmlns="urn:ietf:params:xml:ns:cccp" C3PVersion="1" requestId="4" code="failure"><addConference reason="mcuTypeNotAvailable"/></response>"#;
     let out = e.on_message(
         &answer(
             &mut server,

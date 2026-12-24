@@ -1180,6 +1180,54 @@ fn e2ee_video_passes_a_unit_without_keys() {
     assert_eq!((b.received_units, a.sent_units), (2, 3));
 }
 
+/// SR-104: a shared screen has its own SFrame key context. Through a unit without keys it
+/// decrypts at a member viewing the screen, never at a stream of the camera context: the same
+/// member's camera and screen never share a key and nonce (draft-ietf-avtcore-rtp-sframe-03
+/// §9.5).
+#[test]
+fn e2ee_screen_has_its_own_key_context() {
+    let mut a = sframe_video((100, 199), (200, 299), 1, 2);
+    let mut u = sframe_video((200, 299), (100, 199), 2, 1);
+    let mut w = sframe_video((300, 399), (400, 499), 3, 4);
+    let mut viewer = sframe_video((400, 499), (300, 399), 4, 3);
+    let mut camera = sframe_video((400, 499), (300, 399), 4, 3);
+    for (v, i) in [(&mut a, 0), (&mut viewer, 1), (&mut camera, 1)] {
+        v.enable_e2ee().unwrap();
+        v.add_e2ee_key(&video_epoch_key(i)).unwrap();
+    }
+    a.set_screen();
+    viewer.set_screen();
+    u.forward_sframe();
+    w.forward_sframe();
+    let idr = au(true, 3000);
+    let mut ct = Vec::new();
+    for p in &a.on_access_unit(&idr, 3000) {
+        for e in u.on_rtp(p, 0, 0) {
+            if let VideoEvent::AccessUnit { data, .. } = e {
+                ct = data;
+            }
+        }
+    }
+    assert!(!ct.is_empty());
+    let packets = w.on_sframe_unit(0, &ct, true, 3000);
+    let at_viewer: Vec<VideoEvent> = packets
+        .iter()
+        .flat_map(|p| viewer.on_rtp(p, 0, 0))
+        .collect();
+    match at_viewer.as_slice() {
+        [VideoEvent::AccessUnit { data, idr: true }] => assert_eq!(nals(data), nals(&idr)),
+        other => panic!("{other:?}"),
+    }
+    let at_camera: Vec<VideoEvent> = packets
+        .iter()
+        .flat_map(|p| camera.on_rtp(p, 0, 0))
+        .collect();
+    assert!(at_camera
+        .iter()
+        .all(|e| !matches!(e, VideoEvent::AccessUnit { .. })));
+    assert_eq!(camera.e2ee_dropped(), 1);
+}
+
 /// SR-104: without SFrame in the SDP there is no end-to-end video; a stream with it has no
 /// further simulcast stream and never takes the H.264 slot path.
 #[test]
