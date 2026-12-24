@@ -71,10 +71,12 @@ Source: [MS-CONFAS] "Centralized Conference Control Protocol: Application Sharin
   MCU asks the sharer for its stream with the viewers' terms and forwards it only to viewers whose
   limit it fits; it does not transcode (observed in the lab: a stream above a viewer's limit
   reached that viewer not at all, while a viewer with a higher limit saw it). The shared screen
-  is now sent at the requested bit rate, at least the request's smallest H.264 minimum bit rate
-  (capped at the start rate of 1.5 Mbit/s, which applies until the first request). A clearly
-  other bit rate (below 60 % or above 160 %) opens the encoder anew with a key frame, at most
-  every 10 s (design).
+  is now sent at a rate of its own from the request, not the camera's sizes and rates: per H.264
+  entry the lower edge of its bit rate histogram's highest requested level, the smallest of them,
+  within the path and at most 2.5 Mbit/s, and never below the entries' smallest minimum bit rate
+  (capped at the start rate of 1.5 Mbit/s, which applies until the first request; design). A
+  clearly other bit rate (below 60 % or above 160 %) opens the encoder anew with a key frame, at
+  most every 10 s; a new rate alone asks for no key frame (design).
 - **The viewer's estimate of its incoming path judges only loss on a shared screen (design):**
   a screen's key frames are large and, at a low rate, paced out over a long time; judged as
   queueing delay they lowered the viewer's estimate, the MCU lowered its request to the sharer
@@ -88,5 +90,6 @@ Source: [MS-CONFAS] "Centralized Conference Control Protocol: Application Sharin
   without RDP refuses the RDP share; `none` refuses both. Not reported means no limit (a
   CommSCraft Core reports none). Open: `singleApplication` (only a window, never the whole
   desktop) is not yet enforced.
-- **Viewer:** until the first parameter sets arrive, it asks for a key frame once a second also
-  while nothing arrives yet (RTCP PLI and SIP INFO `picture_fast_update`; design).
+- **Viewer:** until the first parameter sets arrive, it asks for a key frame also while nothing
+  arrives yet (RTCP PLI and SIP INFO `picture_fast_update`): first after 1 s, then the wait
+  doubles up to 32 s, so a stopped sharer or missing keys cost no request a second (design).

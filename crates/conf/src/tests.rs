@@ -1073,6 +1073,23 @@ fn roster_video_only_sharer() {
     assert_eq!(sharing(vr), (Some(false), Some(1), false));
     let rv = format!("{}{}", rdp("recvonly"), video("sendonly"));
     assert_eq!(sharing(rv), (Some(false), Some(1), false));
+    // A viewer who starts sharing (a later partial update), and stops again: the role follows.
+    let mut r = Roster::default();
+    assert!(r.apply(&roster(&video("recvonly")), FOCUS).unwrap());
+    for (version, dir, sharer) in [(2, "sendonly", true), (3, "recvonly", false)] {
+        let update = roster(&video(dir))
+            .replace(
+                "state=\"full\" version=\"1\"",
+                &format!("state=\"partial\" version=\"{version}\""),
+            )
+            .replace(
+                "<user entity=\"sip:bob@contoso.com\" state=\"full\">",
+                "<user entity=\"sip:bob@contoso.com\" state=\"partial\">",
+            )
+            .replace("state=\"full\" msci:", "state=\"partial\" msci:");
+        assert!(r.apply(&update, FOCUS).unwrap());
+        assert_eq!(r.screen_sharer().is_some(), sharer, "{dir}");
+    }
 }
 
 /// CB-36 ([MS-CONFBAS] §2.2.3.17, pp. 46–47): the addUser dial-in to the web conferencing MCU –

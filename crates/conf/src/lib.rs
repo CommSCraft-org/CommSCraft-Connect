@@ -1140,6 +1140,8 @@ impl Roster {
                 screen_source: None,
                 audio_ssrc: None,
             });
+            // This element names an `applicationsharing` media (its role wins over the video's).
+            let mut as_media = false;
             // §4.4.9: the focus's notification after modifyEndpoint carries the endpoint with its
             // two separators and `client-recording` once per recording, none when it stopped.
             // An endpoint element without separators (another partial update) leaves it as it
@@ -1195,12 +1197,15 @@ impl Roster {
                 // `applicationsharing` media, only its screen video, so that line's direction
                 // gives the role; an `applicationsharing` media of the endpoint still wins.
                 if let Some(s) = screen_status.filter(|s| s == "sendonly" || s == "recvonly") {
-                    e.sharing = e.sharing.or(Some(s == "sendonly"));
+                    if !as_media {
+                        e.sharing = Some(s == "sendonly");
+                    }
                 }
                 // CS-10 ([MS-CONFAS] §3.3.5.4, pp. 20–21): sendonly = sharer, recvonly = viewer.
                 if m.child("type")
                     .is_some_and(|t| t.text().trim() == "applicationsharing")
                 {
+                    as_media = true;
                     e.sharing = m
                         .child("status")
                         .map(|s| s.text().trim() == "sendonly")
