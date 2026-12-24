@@ -882,7 +882,7 @@ impl<R: Random> Engine<R> {
     /// `ShareConferenceScreen` (function 43): the sharer's INVITE to the conference's
     /// application sharing MCU (CS-01, dial-in only) with the sharer offer of video-based screen
     /// sharing – `m=applicationsharing` sharer with port 0, the screen video line send-only with
-    /// content flow `sendonly` (CS-02, CS-03). A sharer before us gets a BYE from the MCU (CS-07).
+    /// content flow `inactive` (CS-02, CS-03). A sharer before us gets a BYE from the MCU (CS-07).
     pub(crate) fn share_conference_screen(
         &mut self,
         id: ConversationId,
@@ -899,6 +899,14 @@ impl<R: Random> Engine<R> {
             }
             Some(g) if g.share_call.is_some() => {
                 out.push(Output::Event(Event::Notice("already presenting".into())));
+                return;
+            }
+            // CS-11: a server that takes no screen shared as video (RDP only, the way older
+            // servers share).
+            Some(g) if !g.roster.sharing.allows_video() => {
+                out.push(Output::Event(Event::Notice(
+                    "this meeting takes shared screens only over RDP".into(),
+                )));
                 return;
             }
             Some(g) => g.roster.as_uri.clone(),
@@ -1012,6 +1020,13 @@ impl<R: Random> Engine<R> {
             }
             Some(g) if g.share_call.is_some() => {
                 out.push(Output::Event(Event::Notice("already presenting".into())));
+                return;
+            }
+            // CS-11: a server that takes no sharing over RDP.
+            Some(g) if !g.roster.sharing.allows_rdp() => {
+                out.push(Output::Event(Event::Notice(
+                    "this meeting takes no sharing over RDP".into(),
+                )));
                 return;
             }
             Some(g) => g.roster.as_uri.clone(),

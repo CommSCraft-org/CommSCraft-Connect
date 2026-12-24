@@ -281,18 +281,28 @@ fn retarget(
     request: &[feedback::VsrEntry],
     path_bps: Option<u32>,
     layers: usize,
-    sending: bool,
+    sends: Sends,
 ) {
-    // Without a camera nothing is sent: no plan, no notice.
-    if !sending {
+    // Without a camera or a screen nothing is sent: no plan, no notice.
+    if sends == Sends::Nothing {
         return;
     }
     let saver = data_saver();
+    // A screen is one stream: its encoder sends layer 0 only, never simulcast.
+    let layers = if sends == Sends::Screen { 1 } else { layers };
     let (path_bps, layers) = saver_limits(path_bps, layers, saver);
     let mut t = plan(request, path_bps, layers);
     if saver {
         for x in &mut t {
             x.fps = x.fps.min(SAVER_FPS);
+        }
+    }
+    // A screen: at least the receiver's minimum bit rate ([MS-RTP] §2.2.12.2), as text needs
+    // it; its size follows the screen, not the camera steps.
+    if sends == Sends::Screen {
+        let floor = screen_floor(request);
+        for x in &mut t {
+            x.bitrate = x.bitrate.max(floor);
         }
     }
     if t.is_empty() || targets.lock().map_or(true, |cur| *cur == t) {
@@ -321,14 +331,35 @@ fn retarget(
             )
         })
         .collect();
-    let _ = events.send(FromVideo::Notice(
-        id,
-        format!(
+    let text = match (sends, t.first()) {
+        (Sends::Screen, Some(x)) => format!("sharing at {} kbit/s", x.bitrate / 1000),
+        _ => format!(
             "sending {}{}",
             sizes.join(" and "),
             if t.len() > 1 { " (simulcast)" } else { "" }
         ),
-    ));
+    };
+    let _ = events.send(FromVideo::Notice(id, text));
+}
+
+/// What a video stream sends: nothing (receive only), a camera or a shared screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sends {
+    Nothing,
+    Camera,
+    Screen,
+}
+
+/// The lowest bit rate a screen is sent at: the smallest minimum bit rate of the request's
+/// H.264 entries (the receiver's floor, [MS-RTP] §2.2.12.2), at most [`SCREEN_START_BPS`].
+fn screen_floor(request: &[feedback::VsrEntry]) -> u32 {
+    request
+        .iter()
+        .filter(|e| e.payload_type == sdp::video::H264UC_PT)
+        .map(|e| e.min_bitrate)
+        .min()
+        .unwrap_or(0)
+        .min(SCREEN_START_BPS)
 }
 
 /// The data saver for weak connections (MCE-03, local): our video at most [`SAVER_BPS`] and
@@ -624,8 +655,18 @@ fn run(
     // The avatar needs no camera (#249).
     let avatar = commscraft_video_effects::effect().is_avatar();
     let screen = camera.is_empty() && !sharing && !avatar;
+    if screen {
+        media.view_screen();
+    }
     let want = if screen { wanted_screen() } else { wanted() };
     let camera_works = !screen && !sharing && (avatar || camera_available(&camera));
+    let sends = if sharing {
+        Sends::Screen
+    } else if camera_works {
+        Sends::Camera
+    } else {
+        Sends::Nothing
+    };
     if !camera_works && !camera.is_empty() {
         let _ = events.send(FromVideo::Notice(
             id,
@@ -814,16 +855,21 @@ fn run(
             layers = max_layers(&simulcast_ok);
             saver_was = data_saver();
             retarget(
-                &mut media,
-                &targets,
-                &idr,
-                &events,
-                id,
-                &request,
-                path_bps,
-                layers,
-                camera_works,
+                &mut media, &targets, &idr, &events, id, &request, path_bps, layers, sends,
             );
+        }
+        // A shared screen's viewer asks for a key frame until the first parameter sets arrive,
+        // also while nothing arrives yet (design): a sharer whose screen stands still sends no
+        // new key frame of its own, so a viewer that joins late would otherwise wait.
+        if viewer_key_request_due(
+            screen && requested,
+            parameter_sets_seen,
+            now,
+            last_key_request,
+        ) {
+            last_key_request = now;
+            media.request_key_frame(now);
+            let _ = events.send(FromVideo::PictureUpdate(id));
         }
         // Slot requests once the path is there, only for slots that changed.
         if requested {
@@ -899,15 +945,7 @@ fn run(
                     // RT-30: the path changed – the same request at another bit rate.
                     path_bps = Some(bps);
                     retarget(
-                        &mut media,
-                        &targets,
-                        &idr,
-                        &events,
-                        id,
-                        &request,
-                        path_bps,
-                        layers,
-                        camera_works,
+                        &mut media, &targets, &idr, &events, id, &request, path_bps, layers, sends,
                     );
                 }
                 cm::Event::Video(VideoEvent::SourceRequested { msi, entries }) => {
@@ -934,15 +972,8 @@ fn run(
                         }
                         request = entries;
                         retarget(
-                            &mut media,
-                            &targets,
-                            &idr,
-                            &events,
-                            id,
-                            &request,
-                            path_bps,
-                            layers,
-                            camera_works,
+                            &mut media, &targets, &idr, &events, id, &request, path_bps, layers,
+                            sends,
                         );
                     }
                     // A VSR is repeated (RT-26): tell the user only when it changes.
@@ -988,6 +1019,38 @@ fn run(
 /// Camera → encoder (GPU if available) → access units for the media thread.
 /// How often a key frame is asked for while no parameter sets arrived (design).
 const KEY_REQUEST_MS: u64 = 1000;
+
+/// The bit rate of a shared screen: what the viewer's request allows ([MS-RTP] §2.2.12.2: the
+/// receiver's minimum bit rate and its bit rate histogram, `plan`), else, before any request,
+/// [`SCREEN_START_BPS`]. An application sharing MCU forwards our stream only to viewers whose
+/// limit it fits, it does not transcode (observed in the lab: a stream above a viewer's
+/// limit reached no one).
+fn screen_bitrate(t: Target) -> u32 {
+    if t == START {
+        SCREEN_START_BPS
+    } else {
+        t.bitrate
+    }
+}
+
+/// A shared screen's bit rate until a request comes (design: text stays sharp at 1080p).
+const SCREEN_START_BPS: u32 = 1_500_000;
+
+/// The least time between two encoders of a shared screen at the same size (design).
+const SCREEN_REBUILD_MS: u64 = 10_000;
+
+/// Whether a shared screen's encoder is opened anew for the bit rate `want`: when it differs
+/// clearly from `open` (below 60 % or above 160 %) and the last encoder is old enough.
+fn screen_rebuild_due(open: u32, want: u32, age_ms: u64) -> bool {
+    let (open, want) = (u64::from(open), u64::from(want));
+    age_ms >= SCREEN_REBUILD_MS && (want * 10 < open * 6 || want * 10 > open * 16)
+}
+
+/// Whether a screen's viewer asks for a key frame now: once its path is there and until the
+/// first parameter sets came, at most once per [`KEY_REQUEST_MS`].
+fn viewer_key_request_due(viewing: bool, parameter_sets_seen: bool, now: u64, last: u64) -> bool {
+    viewing && !parameter_sets_seen && now.saturating_sub(last) >= KEY_REQUEST_MS
+}
 
 /// Whether an access unit carries a sequence parameter set (NAL type 7, ITU-T H.264 Table 7-1),
 /// which a decoder needs to start.
@@ -1513,7 +1576,9 @@ fn spawn_screen(
         if vf::init().is_err() {
             return;
         }
-        let mut state: Option<((u32, u32), vf::RgbConverter, vf::Encoder)> = None;
+        // The encoder with the size and bit rate it was opened for.
+        let mut state: Option<((u32, u32, u32), vf::RgbConverter, vf::Encoder)> = None;
+        let mut opened_at = 0u64;
         let mut hardware = hardware_allowed();
         let mut next_due = 0u64;
         let mut announced = false;
@@ -1549,14 +1614,31 @@ fn spawn_screen(
             }
             next_due = now + 1000 / u64::from(fps) - 5;
             let size = screen_size((f.width, f.height), (t.width.max(1280), t.height.max(720)));
-            if state.as_ref().is_none_or(|(s, _, _)| *s != size) {
+            // A new encoder means a key frame: only for a new size or a clearly other rate, and
+            // not more often than every REBUILD_MS (a key frame's burst must not look like
+            // congestion to the viewer's estimate and lower the rate again).
+            let bitrate = match &state {
+                Some(((w, h, b), _, _))
+                    if (*w, *h) == size
+                        && !screen_rebuild_due(
+                            *b,
+                            screen_bitrate(t),
+                            now.saturating_sub(opened_at),
+                        ) =>
+                {
+                    *b
+                }
+                _ => screen_bitrate(t),
+            };
+            let key = (size.0, size.1, bitrate);
+            if state.as_ref().is_none_or(|(k, _, _)| *k != key) {
                 // The old encoder (and its GPU session) goes before the new one is opened.
                 drop(state.take());
                 let target = Target {
                     width: size.0,
                     height: size.1,
                     fps,
-                    bitrate: t.bitrate.max(1_500_000),
+                    bitrate,
                 };
                 let enc = encoder_for(codec, target, hardware).or_else(|_| {
                     hardware = false;
@@ -1571,7 +1653,8 @@ fn spawn_screen(
                                 format!("sharing the screen at {}x{}", size.0, size.1),
                             ));
                         }
-                        state = Some((size, c, e));
+                        state = Some((key, c, e));
+                        opened_at = now;
                         idr.store(true, Ordering::Relaxed);
                     }
                     (_, Err(e)) | (Err(e), _) => {
@@ -1725,6 +1808,61 @@ fn needs_rebuild(current: Target, wanted: Target, since_ms: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shared screen follows the request: before one at the start rate, then the planned
+    /// rate, never below the receiver's smallest H.264 minimum (capped at the start rate).
+    #[test]
+    fn a_shared_screen_follows_the_requested_bit_rate() {
+        assert_eq!(screen_bitrate(START), SCREEN_START_BPS);
+        let asked = Target {
+            bitrate: 700_000,
+            ..START
+        };
+        assert_eq!(screen_bitrate(asked), 700_000);
+        let entry = |pt, min| feedback::VsrEntry {
+            payload_type: pt,
+            min_bitrate: min,
+            ..wanted()
+        };
+        assert_eq!(screen_floor(&[]), 0);
+        assert_eq!(
+            screen_floor(&[
+                entry(sdp::video::H264UC_PT, 700_000),
+                entry(sdp::video::H264UC_PT, 4_000_000)
+            ]),
+            700_000
+        );
+        assert_eq!(
+            screen_floor(&[entry(sdp::video::H264UC_PT, 4_000_000)]),
+            SCREEN_START_BPS
+        );
+        assert_eq!(screen_floor(&[entry(0, 100_000)]), 0);
+    }
+
+    /// A shared screen's encoder opens anew only for a clearly other rate, and not too often.
+    #[test]
+    fn a_shared_screen_rebuilds_its_encoder_rarely() {
+        assert!(!screen_rebuild_due(1_000_000, 700_000, 60_000));
+        assert!(screen_rebuild_due(1_000_000, 500_000, 60_000));
+        assert!(screen_rebuild_due(1_000_000, 1_700_000, SCREEN_REBUILD_MS));
+        assert!(!screen_rebuild_due(1_000_000, 1_500_000, 60_000));
+        assert!(!screen_rebuild_due(
+            1_000_000,
+            100_000,
+            SCREEN_REBUILD_MS - 1
+        ));
+    }
+
+    /// A screen's viewer asks for a key frame before anything arrives, once a second, and stops
+    /// with the first parameter sets; a camera call never asks this way.
+    #[test]
+    fn a_screen_viewer_asks_for_a_key_frame_until_parameter_sets_come() {
+        assert!(viewer_key_request_due(true, false, 5_000, 0));
+        assert!(!viewer_key_request_due(true, false, 5_500, 5_000));
+        assert!(viewer_key_request_due(true, false, 6_000, 5_000));
+        assert!(!viewer_key_request_due(true, true, 9_000, 0));
+        assert!(!viewer_key_request_due(false, false, 9_000, 0));
+    }
 
     /// CA-13: the source a meeting names before our stream has started is not lost.
     #[test]

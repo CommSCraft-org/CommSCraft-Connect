@@ -75,6 +75,9 @@ pub struct Estimator {
     congestion: u8,
     /// The congestion bits changed and are not yet reported.
     changed: bool,
+    /// Queueing delay is not judged, only loss (a shared screen's stream, design: its key
+    /// frames are large and paced out at a low rate, which reads as queueing on a clean path).
+    delay_blind: bool,
 }
 
 /// What [`Estimator::update`] found for one interval.
@@ -109,7 +112,13 @@ impl Estimator {
             warming_up: false,
             congestion: 0,
             changed: false,
+            delay_blind: false,
         }
+    }
+
+    /// From now on, judge only loss, not queueing delay (see `delay_blind`).
+    pub fn ignore_delay(&mut self) {
+        self.delay_blind = true;
     }
 
     /// A received, authenticated packet: its size (without IP/UDP), sequence number, RTP
@@ -220,7 +229,9 @@ impl Estimator {
         } else {
             0
         };
-        let delay_bits = if self.delay_strikes >= DELAY_STRIKES {
+        let delay_bits = if self.delay_blind {
+            UNCONGESTED_DELAY
+        } else if self.delay_strikes >= DELAY_STRIKES {
             CONGESTED_DELAY
         } else if queueing_ms <= DELAY_CLEAN_MS {
             UNCONGESTED_DELAY

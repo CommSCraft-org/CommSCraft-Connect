@@ -53,8 +53,40 @@ Source: [MS-CONFAS] "Centralized Conference Control Protocol: Application Sharin
   application sharing MCU (`conf::Roster::as_uri`) with the sharer offer of video-based screen
   sharing (`sdp::screen::sharer_offer`, as in 1:1): `m=applicationsharing` in the sharer role
   with port 0, the screen video line `sendonly` labelled `applicationsharing-video`, content flow
-  `sendonly`; the MCU's answer starts the screen stream. One sharing call per conference; a
+  `inactive` (allowed with an active screen video line, CS-03); the MCU's answer starts the
+  screen stream. One sharing call per conference; a
   sharer before us gets a BYE from the MCU (CS-07).
 - **Desktop client:** Present → share desktop or a window in a meeting; the share is a call of
   its own with its own window and "stop presenting", not on the meeting's stage.
   desktop's screen dialog answered by the owner.
+
+## Implementation (2026-12-24, sharing and viewing video only in meetings, function 43)
+- **K-CS-4 (roster, observed in the lab):** a sharer that shares video only, without RDP, has no
+  `applicationsharing` media in the roster; its endpoint carries only the screen video,
+  `sendonly`. CS-10 names the sharer by the `applicationsharing` media, so such a sharer was not
+  found. Now the direction of the screen video gives the role when the endpoint has no
+  `applicationsharing` media; an `applicationsharing` media still decides (`conf::Roster`,
+  inference from the observation).
+- **The sharer follows the video requests ([MS-RTP] §2.2.12.2, VSR):** the application sharing
+  MCU asks the sharer for its stream with the viewers' terms and forwards it only to viewers whose
+  limit it fits; it does not transcode (observed in the lab: a stream above a viewer's limit
+  reached that viewer not at all, while a viewer with a higher limit saw it). The shared screen
+  is now sent at the requested bit rate, at least the request's smallest H.264 minimum bit rate
+  (capped at the start rate of 1.5 Mbit/s, which applies until the first request). A clearly
+  other bit rate (below 60 % or above 160 %) opens the encoder anew with a key frame, at most
+  every 10 s (design).
+- **The viewer's estimate of its incoming path judges only loss on a shared screen (design):**
+  a screen's key frames are large and, at a low rate, paced out over a long time; judged as
+  queueing delay they lowered the viewer's estimate, the MCU lowered its request to the sharer
+  and the rate fell step by step to a few dozen kbit/s (observed in the lab). With loss only,
+  the MCU kept its request at 1 Mbit/s and the viewer saw about 15 pictures a second.
+- **CS-11 (capabilities, [MS-CONFAS] §3.3.5.4; shape observed in the lab):** the application
+  sharing MCU's entity-view carries `entity-capabilities` with
+  `supports-application-desktop-sharing` (`desktop`, `singleApplication`, `none`),
+  `video-screen-sharing-enabled` and `rdp-support-enabled` (`conf::SharingCaps`). A meeting
+  whose MCU takes no screen shared as video refuses our video share with a notice (RDP only); one
+  without RDP refuses the RDP share; `none` refuses both. Not reported means no limit (a
+  CommSCraft Core reports none). Open: `singleApplication` (only a window, never the whole
+  desktop) is not yet enforced.
+- **Viewer:** until the first parameter sets arrive, it asks for a key frame once a second also
+  while nothing arrives yet (RTCP PLI and SIP INFO `picture_fast_update`; design).

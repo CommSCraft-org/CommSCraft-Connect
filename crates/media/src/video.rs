@@ -164,6 +164,8 @@ pub struct Video {
     /// Peer info until the peer reported a positive estimate for us (§3.2).
     peer_estimated: bool,
     limit_left: u8,
+    /// A shared screen is viewed on this stream (`set_screen_view`).
+    screen_view: bool,
     /// Packet pair fast rate (§3.2.2): started once by a report about our stream.
     fast_started: bool,
     fast_left: u32,
@@ -284,6 +286,7 @@ impl Video {
             reported_target: None,
             peer_estimated: false,
             limit_left: LIMIT_REPEATS,
+            screen_view: false,
             fast_started: false,
             fast_left: 0,
             lost_seq: None,
@@ -809,8 +812,19 @@ impl Video {
     /// The most we can receive (bit/s): the start value of our estimate and our receiver-side
     /// limit (default: our `x-mediabw` receive value).
     pub fn set_receive_capacity(&mut self, bps: u32) {
+        let blind = self.screen_view;
         self.estimator = Estimator::new(bps);
+        if blind {
+            self.estimator.ignore_delay();
+        }
         self.limit_left = LIMIT_REPEATS;
+    }
+
+    /// We view a shared screen on this stream: our estimate of the incoming path judges only
+    /// loss (`Estimator::ignore_delay`).
+    pub fn set_screen_view(&mut self) {
+        self.screen_view = true;
+        self.estimator.ignore_delay();
     }
 
     /// Our current estimate of the incoming path (bit/s).

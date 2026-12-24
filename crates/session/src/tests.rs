@@ -6452,6 +6452,90 @@ a=rtcp:51633\r\na=recvonly\r\na=rtpmap:122 X-H264UC/90000\r\na=fmtp:122 packetiz
     assert!(sends(&out).is_empty(), "already presenting");
 }
 
+/// CS-11: a server whose application sharing MCU takes no screen shared as video (its
+/// `video-screen-sharing-enabled` false) gets no such share; one without RDP no RDP share.
+#[test]
+fn meeting_sharing_follows_the_server() {
+    const ASMCU: &str = "sip:alice@contoso.com;gruu;opaque=app:conf:applicationsharing:id:FC275ECD12493E4E9C27C894FE91E104";
+    let (mut e, mut server, _) = signed_in();
+    let out = e.command(
+        Command::JoinConference {
+            focus: FOCUS.into(),
+        },
+        NOW,
+    );
+    let focus_invite = find(&out, "INVITE");
+    let granted = format!(
+        r#"<response xmlns="urn:ietf:params:xml:ns:cccp" requestId="1" C3PVersion="1" code="success"><addUser><conferenceKeys confEntity="{FOCUS}"/></addUser></response>"#
+    );
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &focus_invite,
+            200,
+            Some("application/cccp+xml"),
+            &granted,
+            &[],
+        ),
+        NOW,
+    );
+    let roster_sub = find(&out, "SUBSCRIBE");
+    let doc = format!(
+        r#"<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" xmlns:msci="http://schemas.microsoft.com/rtc/2005/08/confinfoextensions" xmlns:msas="http://schemas.microsoft.com/rtc/2005/08/asconfinfoextensions" xmlns:msmcu="http://schemas.microsoft.com/rtc/2005/08/mcuconfinfoextensions" entity="{FOCUS}" state="full" version="1"><conference-description><conf-uris><entry><uri>{ASMCU}</uri><purpose>applicationsharing</purpose></entry></conf-uris></conference-description><msci:conference-view><msci:entity-view entity="{ASMCU}"><msci:entity-capabilities><msas:capabilities><msas:supports-application-desktop-sharing>desktop</msas:supports-application-desktop-sharing><msmcu:video-screen-sharing-enabled>false</msmcu:video-screen-sharing-enabled><msmcu:rdp-support-enabled>false</msmcu:rdp-support-enabled></msas:capabilities></msci:entity-capabilities></msci:entity-view></msci:conference-view><users><user entity="sip:alice@contoso.com" state="full"><endpoint entity="{{F}}" msci:session-type="focus"><status>connected</status></endpoint></user></users></conference-info>"#
+    );
+    let out = e.on_message(
+        &answer(
+            &mut server,
+            &roster_sub,
+            200,
+            Some("application/conference-info+xml"),
+            &doc,
+            &[("Expires", "3600")],
+        ),
+        NOW,
+    );
+    let conversation = events(&out)
+        .iter()
+        .find_map(|ev| match ev {
+            Event::Participants { conversation, .. } => Some(*conversation),
+            Event::ConversationStarted { conversation, .. } => Some(*conversation),
+            _ => None,
+        })
+        .unwrap_or(1);
+    let notice = |out: &[Output]| {
+        events(out).iter().find_map(|ev| match ev {
+            Event::Notice(n) => Some(n.clone()),
+            _ => None,
+        })
+    };
+    let out = e.command(
+        Command::ShareConferenceScreen {
+            conversation,
+            video: Box::new(video_local(42004, 4)),
+            policy: commscraft_sdp::Encryption::Required,
+        },
+        NOW,
+    );
+    assert!(sends(&out).is_empty());
+    assert_eq!(
+        notice(&out).as_deref(),
+        Some("this meeting takes shared screens only over RDP")
+    );
+    let out = e.command(
+        Command::ShareConferenceRdp {
+            conversation,
+            local: Box::new(tcp_media_local(42008, 6)),
+            policy: commscraft_sdp::Encryption::Required,
+        },
+        NOW,
+    );
+    assert!(sends(&out).is_empty());
+    assert_eq!(
+        notice(&out).as_deref(),
+        Some("this meeting takes no sharing over RDP")
+    );
+}
+
 fn tcp_media_local(port: u16, key_byte: u8) -> commscraft_sdp::Local {
     let mut local = media_local(port, key_byte);
     if let Some(ice) = local.ice.as_mut() {

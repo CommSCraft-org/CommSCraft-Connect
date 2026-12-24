@@ -856,7 +856,8 @@ pub struct Endpoint {
     /// it (status sendrecv or sendonly) (CA-12; [MS-CONFAV] §2.2.2.1.2.3, example §4.1).
     pub video: Option<(u32, bool)>,
     /// Application sharing endpoint (function 43, CS-10): whether it shares (media type
-    /// `applicationsharing` with status `sendonly`, the sharer) or views.
+    /// `applicationsharing` with status `sendonly`, the sharer) or views; without that media
+    /// (video-based sharing only), the direction of the screen video.
     pub sharing: Option<bool>,
     /// The media source ID of the shared screen's video (media `video` labelled
     /// `applicationsharing-video` with status `sendonly`; observed in the lab): the source a
@@ -928,6 +929,32 @@ pub struct Roster {
     pub participants: Vec<Participant>,
     /// Lock state and meeting options (CB-43).
     pub settings: Settings,
+    /// What the application sharing MCU allows (CS-11).
+    pub sharing: SharingCaps,
+}
+
+/// The capabilities of the application sharing MCU (CS-11, [MS-CONFAS] §3.3.5.4: its
+/// entity-view's `entity-capabilities`). `None` = not reported (no limit known).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SharingCaps {
+    /// `video-screen-sharing-enabled`: sharing a screen as video (CS-03).
+    pub video: Option<bool>,
+    /// `rdp-support-enabled`: sharing over RDP.
+    pub rdp: Option<bool>,
+    /// `supports-application-desktop-sharing`: `desktop`, `singleApplication` or `none`.
+    pub desktop: Option<String>,
+}
+
+impl SharingCaps {
+    /// Whether the MCU takes a screen shared as video.
+    pub fn allows_video(&self) -> bool {
+        self.video != Some(false) && self.desktop.as_deref() != Some("none")
+    }
+
+    /// Whether the MCU takes sharing over RDP.
+    pub fn allows_rdp(&self) -> bool {
+        self.rdp != Some(false) && self.desktop.as_deref() != Some("none")
+    }
 }
 
 impl Roster {
@@ -991,6 +1018,26 @@ impl Roster {
                 if entity.eq_ignore_ascii_case(focus) {
                     if let Some(l) = state.and_then(|s| s.child("locked")) {
                         self.settings.locked = flag(Some(l));
+                    }
+                }
+                // CS-11: what the application sharing MCU allows.
+                if self
+                    .as_uri
+                    .as_deref()
+                    .is_some_and(|a| entity.eq_ignore_ascii_case(a))
+                {
+                    if let Some(c) = v
+                        .child("entity-capabilities")
+                        .and_then(|c| c.child("capabilities"))
+                    {
+                        self.sharing.video = flag(c.child("video-screen-sharing-enabled"));
+                        self.sharing.rdp = flag(c.child("rdp-support-enabled"));
+                        self.sharing.desktop = c
+                            .child("supports-application-desktop-sharing")
+                            .map(|d| d.text().trim().to_string())
+                            .filter(|d| {
+                                matches!(d.as_str(), "desktop" | "singleApplication" | "none")
+                            });
                     }
                 }
                 // CA-21: the A/V MCU's entry-exit-announcements.
@@ -1134,14 +1181,21 @@ impl Roster {
                 let is_screen_video = m.child("type").is_some_and(|t| t.text().trim() == "video")
                     && m.child("label")
                         .is_some_and(|l| l.text().trim() == "applicationsharing-video");
-                if is_screen_video
-                    && m.child("status")
-                        .is_some_and(|s| s.text().trim() == "sendonly")
-                {
+                let screen_status = m
+                    .child("status")
+                    .filter(|_| is_screen_video)
+                    .map(|s| s.text().trim().to_string());
+                if screen_status.as_deref() == Some("sendonly") {
                     e.screen_source = m
                         .child("media-source-id")
                         .and_then(|v| v.text().trim().parse::<u32>().ok())
                         .filter(|m| *m != 0 && *m < 0xffff_fffe);
+                }
+                // CS-10, video only (inference from the lab): a sharer without RDP has no
+                // `applicationsharing` media, only its screen video, so that line's direction
+                // gives the role; an `applicationsharing` media of the endpoint still wins.
+                if let Some(s) = screen_status.filter(|s| s == "sendonly" || s == "recvonly") {
+                    e.sharing = e.sharing.or(Some(s == "sendonly"));
                 }
                 // CS-10 ([MS-CONFAS] §3.3.5.4, pp. 20–21): sendonly = sharer, recvonly = viewer.
                 if m.child("type")
