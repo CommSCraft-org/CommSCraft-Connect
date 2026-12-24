@@ -327,12 +327,16 @@ impl<R: Random> Engine<R> {
                 // with the IM MCU only.
                 let refused = r.reason.as_deref() == Some("mcuTypeNotAvailable");
                 let factory = self.focus_factory.clone().filter(|_| refused);
-                let more = factory.is_some().then(|| self.group_mut(id)).flatten();
-                let more = more.filter(|g| !g.chat_only()).map(|g| {
+                // One step further, unless it is the last.
+                let mut chat_only = None;
+                if let Some(g) = self
+                    .group_mut(id)
+                    .filter(|g| factory.is_some() && !g.chat_only())
+                {
                     g.fallback += 1;
-                    g.chat_only()
-                });
-                if let (Some(chat_only), Some(factory)) = (more, factory) {
+                    chat_only = Some(g.chat_only());
+                }
+                if let (Some(chat_only), Some(factory)) = (chat_only, factory) {
                     if chat_only {
                         out.push(Output::Event(Event::Notice(
                             "the server offers no conference audio; chat only".into(),

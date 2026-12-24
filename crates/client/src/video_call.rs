@@ -469,7 +469,7 @@ pub fn spawn(
     camera: String,
     events: Sender<FromVideo>,
 ) -> VideoHandle {
-    spawn_with(id, local_ip, relay, bwm, camera, false, events)
+    spawn_with(id, local_ip, relay, bwm, camera, E2ee::Off, events)
 }
 
 /// End to end (SR-104): which SFrame key context a stream takes, if any.
@@ -483,75 +483,46 @@ pub enum E2ee {
     Screen,
 }
 
-/// [`spawn`], and with `e2ee` the meeting video of an end-to-end meeting (SR-104): SFrame
-/// with the group's keys ([`ToVideo::E2eeKey`]), never plaintext.
+impl E2ee {
+    /// `context` when `on`, else [`E2ee::Off`].
+    pub fn when(on: bool, context: E2ee) -> E2ee {
+        if on {
+            context
+        } else {
+            E2ee::Off
+        }
+    }
+}
+
+/// [`spawn`] with the SFrame key context `e2ee` of an end-to-end meeting (SR-104): its camera
+/// video, or viewing its shared screen (no camera). Then SFrame with the group's keys
+/// ([`ToVideo::E2eeKey`]), never plaintext.
 pub fn spawn_with(
     id: u32,
     local_ip: IpAddr,
     relay: Option<cm::Relay>,
     bwm: Option<cm::BwmConfig>,
     camera: String,
-    e2ee: bool,
+    e2ee: E2ee,
     events: Sender<FromVideo>,
 ) -> VideoHandle {
-    let keys = if e2ee { E2ee::Camera } else { E2ee::Off };
     let (tx, rx) = mpsc::channel::<ToVideo>();
-    std::thread::spawn(move || run(id, local_ip, relay, bwm, camera, None, keys, rx, events));
-    VideoHandle { tx }
-}
-
-/// Spawns the stream that views a meeting's shared screen (receive only, [`spawn`] with no
-/// camera); `e2ee`: an end-to-end meeting's screen, SFrame with the group's screen keys.
-pub fn spawn_viewing(
-    id: u32,
-    local_ip: IpAddr,
-    relay: Option<cm::Relay>,
-    e2ee: bool,
-    events: Sender<FromVideo>,
-) -> VideoHandle {
-    let keys = if e2ee { E2ee::Screen } else { E2ee::Off };
-    let (tx, rx) = mpsc::channel::<ToVideo>();
-    std::thread::spawn(move || {
-        run(
-            id,
-            local_ip,
-            relay,
-            None,
-            String::new(),
-            None,
-            keys,
-            rx,
-            events,
-        )
-    });
+    std::thread::spawn(move || run(id, local_ip, relay, bwm, camera, None, e2ee, rx, events));
     VideoHandle { tx }
 }
 
 /// Spawns the video stream that shares the own screen (function 43): send only, the frames of
-/// `capture` (the screen cast portal) encoded at the size the viewer asks for.
+/// `capture` (the screen cast portal) encoded at the size the viewer asks for; `e2ee`: in an
+/// end-to-end meeting [`E2ee::Screen`], SFrame with the group's screen keys (SR-104).
 pub fn spawn_sharing(
     id: u32,
     local_ip: IpAddr,
     relay: Option<cm::Relay>,
     bwm: Option<cm::BwmConfig>,
     capture: commscraft_screen_capture::Capture,
+    e2ee: E2ee,
     events: Sender<FromVideo>,
 ) -> VideoHandle {
-    spawn_sharing_with(id, local_ip, relay, bwm, capture, false, events)
-}
-
-/// [`spawn_sharing`]; `e2ee`: in an end-to-end meeting, SFrame with the group's screen keys
-/// (SR-104), never plaintext.
-pub fn spawn_sharing_with(
-    id: u32,
-    local_ip: IpAddr,
-    relay: Option<cm::Relay>,
-    bwm: Option<cm::BwmConfig>,
-    capture: commscraft_screen_capture::Capture,
-    e2ee: bool,
-    events: Sender<FromVideo>,
-) -> VideoHandle {
-    let keys = if e2ee { E2ee::Screen } else { E2ee::Off };
     let (tx, rx) = mpsc::channel::<ToVideo>();
     std::thread::spawn(move || {
         run(
@@ -561,7 +532,7 @@ pub fn spawn_sharing_with(
             bwm,
             String::new(),
             Some(capture),
-            keys,
+            e2ee,
             rx,
             events,
         )

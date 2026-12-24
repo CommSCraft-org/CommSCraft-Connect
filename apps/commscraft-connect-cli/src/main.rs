@@ -195,6 +195,14 @@ enum Command {
     Interactive,
 }
 
+/// SR-104: the keys of an end-to-end meeting known so far, to one of its video streams.
+fn send_known_keys(h: &video_call::VideoHandle, keys: Option<&Vec<commscraft_session::E2eeKey>>) {
+    for k in keys.into_iter().flatten() {
+        let _ =
+            h.tx.send(video_call::ToVideo::E2eeKey(Box::new(k.to_epoch_key())));
+    }
+}
+
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let command = match it.next().as_deref() {
@@ -3950,21 +3958,17 @@ fn interactive(
                                     });
                             // SR-104: an end-to-end meeting's screen is SFrame, never plaintext.
                             let e2ee = meeting.is_some_and(|m| engine.conference_e2ee(m));
-                            let h = video_call::spawn_sharing_with(
+                            let h = video_call::spawn_sharing(
                                 vid,
                                 local_ip,
                                 relay,
                                 None,
                                 c,
-                                e2ee,
+                                video_call::E2ee::when(e2ee, video_call::E2ee::Screen),
                                 video_tx.clone(),
                             );
                             if let Some(m) = meeting.filter(|_| e2ee) {
-                                for k in e2ee_keys.get(&m).into_iter().flatten() {
-                                    let _ = h.tx.send(video_call::ToVideo::E2eeKey(Box::new(
-                                        k.to_epoch_key(),
-                                    )));
-                                }
+                                send_known_keys(&h, e2ee_keys.get(&m));
                                 e2ee_screens.insert(vid, m);
                             }
                             video_handles.insert(vid, h);
@@ -4295,14 +4299,17 @@ fn interactive(
                         next_media = next_media.wrapping_add(1).max(1);
                         // SR-104: an end-to-end meeting's screen with its screen keys.
                         let e2ee = engine.conference_e2ee(conversation);
-                        let h =
-                            video_call::spawn_viewing(vid, local_ip, relay, e2ee, video_tx.clone());
+                        let h = video_call::spawn_with(
+                            vid,
+                            local_ip,
+                            relay,
+                            None,
+                            String::new(),
+                            video_call::E2ee::when(e2ee, video_call::E2ee::Screen),
+                            video_tx.clone(),
+                        );
                         if e2ee {
-                            for k in e2ee_keys.get(&conversation).into_iter().flatten() {
-                                let _ = h
-                                    .tx
-                                    .send(video_call::ToVideo::E2eeKey(Box::new(k.to_epoch_key())));
-                            }
+                            send_known_keys(&h, e2ee_keys.get(&conversation));
                             e2ee_screens.insert(vid, conversation);
                         }
                         video_handles.insert(vid, h);
@@ -5087,14 +5094,10 @@ fn interactive(
                                     relay,
                                     None,
                                     camera.clone(),
-                                    e2ee,
+                                    video_call::E2ee::when(e2ee, video_call::E2ee::Camera),
                                     video_tx.clone(),
                                 );
-                                for k in e2ee_keys.get(&conversation).into_iter().flatten() {
-                                    let _ = vh.tx.send(video_call::ToVideo::E2eeKey(Box::new(
-                                        k.to_epoch_key(),
-                                    )));
-                                }
+                                send_known_keys(&vh, e2ee_keys.get(&conversation));
                                 video_handles.insert(vid, vh);
                                 video_for_audio.insert(id, vid);
                                 conf_video.insert(conversation, (vid, None));

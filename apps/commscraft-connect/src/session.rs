@@ -2669,16 +2669,21 @@ impl Session {
         vid
     }
 
-    /// An end-to-end meeting's screen stream `vid`: the keys known so far now, those of later
-    /// epochs as they come (SR-104).
-    fn screen_keys(&mut self, vid: u32, conversation: u32) {
-        self.v.e2ee_screens.insert(vid, conversation);
+    /// The keys of the meeting `conversation` known so far to the video stream `vid`.
+    fn send_known_keys(&self, vid: u32, conversation: u32) {
         if let Some(h) = self.v.handles.get(&vid) {
             for k in self.e2ee_keys.get(&conversation).into_iter().flatten() {
                 let _ =
                     h.tx.send(video_call::ToVideo::E2eeKey(Box::new(k.to_epoch_key())));
             }
         }
+    }
+
+    /// An end-to-end meeting's screen stream `vid`: the keys known so far now, those of later
+    /// epochs as they come (SR-104).
+    fn screen_keys(&mut self, vid: u32, conversation: u32) {
+        self.v.e2ee_screens.insert(vid, conversation);
+        self.send_known_keys(vid, conversation);
     }
 
     /// The camera video of a meeting: SFrame with the keys known so far when the meeting is
@@ -2688,6 +2693,19 @@ impl Session {
         session: u32,
         bwm: Option<commscraft_call_media::BwmConfig>,
     ) -> u32 {
+        let camera = self.v.camera.clone();
+        self.spawn_meeting_stream(session, bwm, camera, video_call::E2ee::Camera)
+    }
+
+    /// A video stream of a meeting: its camera, or (no camera) viewing its shared screen. In
+    /// an end-to-end meeting with the key context `context` and the keys known so far.
+    fn spawn_meeting_stream(
+        &mut self,
+        session: u32,
+        bwm: Option<commscraft_call_media::BwmConfig>,
+        camera: String,
+        context: video_call::E2ee,
+    ) -> u32 {
         let e2ee = self.engine.conference_e2ee(session);
         let vid = self.next_id();
         let relay = self.relay(true);
@@ -2696,17 +2714,16 @@ impl Session {
             self.local_ip,
             relay,
             bwm,
-            self.v.camera.clone(),
-            e2ee,
+            camera,
+            video_call::E2ee::when(e2ee, context),
             self.v.video_tx.clone(),
         );
-        if e2ee {
-            for k in self.e2ee_keys.get(&session).into_iter().flatten() {
-                let _ =
-                    h.tx.send(video_call::ToVideo::E2eeKey(Box::new(k.to_epoch_key())));
-            }
-        }
         self.v.handles.insert(vid, h);
+        match (e2ee, context) {
+            (true, video_call::E2ee::Screen) => self.screen_keys(vid, session),
+            (true, _) => self.send_known_keys(vid, session),
+            _ => {}
+        }
         vid
     }
 
@@ -4554,6 +4571,7 @@ impl Session {
                     relay,
                     None,
                     for_video,
+                    video_call::E2ee::Off,
                     self.v.video_tx.clone(),
                 );
                 self.v.handles.insert(vid, vh);
@@ -4660,20 +4678,12 @@ impl Session {
                 } else if self.v.screen_source.contains_key(&session) {
                     // A screen shared as video: a receive-only video stream; SFrame with the
                     // meeting's screen keys when it is end to end (SR-104).
-                    let e2ee = self.engine.conference_e2ee(session);
-                    let vid = self.next_id();
-                    let relay = self.relay(true);
-                    let h = video_call::spawn_viewing(
-                        vid,
-                        self.local_ip,
-                        relay,
-                        e2ee,
-                        self.v.video_tx.clone(),
+                    let vid = self.spawn_meeting_stream(
+                        session,
+                        None,
+                        String::new(),
+                        video_call::E2ee::Screen,
                     );
-                    self.v.handles.insert(vid, h);
-                    if e2ee {
-                        self.screen_keys(vid, session);
-                    }
                     self.v.conf_screen_pending.insert(vid, session);
                 } else {
                     out.notice(NoticeKind::Info, "nobody shares in this meeting right now");
@@ -4753,13 +4763,13 @@ impl Session {
                 let relay = self.relay(conference.is_some());
                 // SR-104: in an end-to-end meeting the screen is SFrame with its keys.
                 let e2ee = conference.is_some_and(|c| self.engine.conference_e2ee(c));
-                let h = video_call::spawn_sharing_with(
+                let h = video_call::spawn_sharing(
                     vid,
                     self.local_ip,
                     relay,
                     None,
                     capture.0,
-                    e2ee,
+                    video_call::E2ee::when(e2ee, video_call::E2ee::Screen),
                     self.v.video_tx.clone(),
                 );
                 self.v.handles.insert(vid, h);
