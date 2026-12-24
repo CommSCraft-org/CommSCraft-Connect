@@ -2071,11 +2071,16 @@ impl<R: Random> Engine<R> {
                 if let Some(c) = self.calls.remove(&id) {
                     self.keep_left_transfer(id, c, now);
                 }
-                // A BYE because the server's media went (`Reason: SIP;cause=503`, RFC 3326 §2,
-                // as a CommSCraft Core sends it for a lost media node) ends with 503, so the
-                // meeting can be joined again; every other BYE is a normal hang-up.
-                let status = if bye_cause(req) == Some(503) { 503 } else { 0 };
-                Self::call_event(out, Event::CallEnded { call: id, status });
+                if bye_cause(req) == Some(503) {
+                    self.media_lost(id, now, out);
+                }
+                Self::call_event(
+                    out,
+                    Event::CallEnded {
+                        call: id,
+                        status: 0,
+                    },
+                );
             }
             "INVITE" if self.file_calls.contains_key(&id) => {
                 self.on_file_reinvite(id, req, now, out)
@@ -2524,11 +2529,40 @@ fn cancel_for(invite: &Message) -> Message {
     m
 }
 
+impl<R: Random> Engine<R> {
+    /// The server ended call `id` because its media went: if that is a joined meeting's audio
+    /// call, [`Event::ConferenceMediaLost`] (at most once per [`crate::MEDIA_LOST_GAP`]).
+    fn media_lost(&mut self, id: CallId, now: u64, out: &mut Vec<Output>) {
+        let Some(conversation) = self.convs.iter().find_map(|(conv, c)| {
+            let g = c.group.as_ref()?;
+            (g.av_call == Some(id) && g.focus.is_some()).then_some(*conv)
+        }) else {
+            return;
+        };
+        let due = self
+            .media_lost
+            .get(&conversation)
+            .is_none_or(|at| now.saturating_sub(*at) >= crate::MEDIA_LOST_GAP);
+        if due {
+            self.media_lost.insert(conversation, now);
+            Self::call_event(
+                out,
+                Event::ConferenceMediaLost {
+                    conversation,
+                    call: id,
+                },
+            );
+        }
+    }
+}
+
 /// The SIP cause of a request's `Reason` header (RFC 3326 §2: `protocol *(; params)`, the
 /// protocol `SIP`, the cause a status code); other protocols (`Q.850`) and bad values: none.
 pub(crate) fn bye_cause(req: &Message) -> Option<u16> {
     req.header_values("Reason").find_map(|v| {
-        v.split(',').find_map(|r| {
+        // Commas inside a quoted `text` do not split the list.
+        let list = commscraft_sip_msg::split_list(v).ok()?;
+        list.into_iter().find_map(|r| {
             let mut parts = r.split(';').map(str::trim);
             if !parts.next()?.eq_ignore_ascii_case("SIP") {
                 return None;

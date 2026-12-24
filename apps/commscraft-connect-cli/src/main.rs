@@ -1787,12 +1787,10 @@ fn interactive(
     conn.set_timeout(Duration::from_millis(250))
         .map_err(|e| e.to_string())?;
     let (tx, rx) = mpsc::channel::<String>();
-    // Commands the client gives itself (joining a meeting again after its media server was lost).
-    let own_tx = tx.clone();
-    // Meetings joined again that way → when (seconds), at most once a minute each.
-    let mut rejoined: BTreeMap<u32, u64> = BTreeMap::new();
-    // Calls the user muted or held; what a meeting joined again carries over (muted, held);
-    // new calls to hold once answered.
+    // Meeting calls whose media server was lost (call → conversation): joined again when they
+    // end. Calls the user muted or held; what a meeting joined again carries over (muted,
+    // held); new calls to hold once answered.
+    let mut media_lost: BTreeMap<u32, u32> = BTreeMap::new();
     let mut muted_calls: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     let mut held_calls: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     let mut carry: BTreeMap<u32, (bool, bool)> = BTreeMap::new();
@@ -2284,40 +2282,21 @@ fn interactive(
                         let (was_muted, was_held) =
                             (muted_calls.remove(&call), held_calls.remove(&call));
                         hold_when_answered.remove(&call);
-                        // The meeting's media server was lost (a CommSCraft Core's media node,
-                        // BYE with cause 503): the current meeting, still joined, gets its
-                        // audio (and video) again.
-                        if status == 503 && meeting_calls.contains(&call) {
-                            let conversation = conf_call
-                                .iter()
-                                .find(|(_, c)| **c == call)
-                                .map(|(conv, _)| *conv)
-                                .filter(|conv| current == Some(*conv))
-                                .filter(|conv| engine.conference_focus(*conv).is_some());
-                            let t = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_secs())
-                                .unwrap_or(0);
-                            if let Some(conv) = conversation.filter(|conv| {
-                                rejoined
-                                    .get(conv)
-                                    .is_none_or(|at| t.saturating_sub(*at) >= 60)
-                            }) {
-                                rejoined.insert(conv, t);
-                                conf_call.remove(&conv);
-                                // The microphone stays muted, the call held.
-                                carry.insert(
-                                    conv,
-                                    (was_muted, was_held),
-                                );
-                                let video = video_of_call.contains_key(&call);
-                                println!(
-                                    "* the meeting's media server was lost – joining the meeting again"
-                                );
-                                let _ = own_tx.send(
-                                    if video { "/confvideo" } else { "/confaudio" }.to_string(),
-                                );
-                            }
+                        // The meeting's media server was lost (the engine reported it, at most
+                        // once a minute): the current meeting gets its audio (and video) again,
+                        // the microphone still muted, the call still held.
+                        if let Some(conv) = media_lost
+                            .remove(&call)
+                            .filter(|conv| current == Some(*conv))
+                        {
+                            conf_call.remove(&conv);
+                            carry.insert(conv, (was_muted, was_held));
+                            let video = video_of_call.contains_key(&call);
+                            println!(
+                                "* the meeting's media server was lost – joining the meeting again"
+                            );
+                            let _ = self_tx
+                                .send(if video { "/confvideo" } else { "/confaudio" }.to_string());
                         }
                         cues.stop_ring(call);
                         early_ready.remove(&call);
@@ -2864,6 +2843,9 @@ fn interactive(
                             }
                         }
                         println!("* [{conversation}] viewing the shared screen (call {call})");
+                    }
+                    E::ConferenceMediaLost { conversation, call } => {
+                        media_lost.insert(call, conversation);
                     }
                     E::ConferenceAudio { conversation, call } => {
                         meeting_calls.insert(call);

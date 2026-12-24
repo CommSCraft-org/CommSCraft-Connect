@@ -7057,6 +7057,7 @@ fn the_sip_cause_of_a_bye() {
     assert_eq!(with(&["sip ; cause = 503"]), Some(503));
     assert_eq!(with(&["Q.850;cause=16", "SIP;cause=486"]), Some(486));
     assert_eq!(with(&["Q.850;cause=16, SIP;cause=503"]), Some(503));
+    assert_eq!(with(&["SIP;text=\"a, b\";cause=503"]), Some(503));
     for none in [
         &[][..],
         &["Q.850;cause=16"],
@@ -7067,4 +7068,106 @@ fn the_sip_cause_of_a_bye() {
     ] {
         assert_eq!(with(none), None, "{none:?}");
     }
+}
+
+/// The A/V MCU's audio call of `conversation`, answered: (call, the INVITE).
+fn answered_meeting_audio(
+    e: &mut Engine<Counter>,
+    server: &mut Server,
+    conversation: ConversationId,
+) -> (CallId, Message) {
+    let out = e.command(
+        Command::JoinConferenceAudio {
+            conversation,
+            local: Box::new(media_local(40000, 7)),
+            policy: commscraft_sdp::Encryption::Required,
+            language: None,
+        },
+        NOW,
+    );
+    let invite = find(&out, "INVITE");
+    let call = events(&out)
+        .iter()
+        .find_map(|ev| match ev {
+            Event::ConferenceAudio { call, .. } => Some(*call),
+            _ => None,
+        })
+        .expect("conference audio call");
+    let key = commscraft_sdp::Key::new(2, [9; 30]).attribute();
+    let (tag, rest) = key.split_once(' ').unwrap();
+    let mcu = format!(
+        "v=0\r\no=- 0 0 IN IP4 198.51.100.9\r\ns=session\r\nc=IN IP4 198.51.100.9\r\nt=0 0\r\nm=audio 7000 RTP/SAVP 9\r\na=cryptoscale:{tag} server {rest}\r\na=rtcp:7001\r\na=rtpmap:9 G722/8000\r\n"
+    );
+    let out = e.on_message(
+        &answer(server, &invite, 200, Some("application/sdp"), &mcu, &[]),
+        NOW,
+    );
+    assert!(events(&out)
+        .iter()
+        .any(|ev| matches!(ev, Event::CallAnswered { .. })));
+    (call, invite)
+}
+
+/// A BYE with `Reason: SIP;cause=503` (RFC 3326 §2) for a joined meeting's audio: the media
+/// server was lost, the meeting's media is joined again; at most once a minute, and never
+/// for an ordinary hang-up or a refused join.
+#[test]
+fn a_lost_media_server_is_reported_once_a_minute() {
+    let (mut e, mut server, _, conversation) = joined_meeting(PRESENTER_ROSTER);
+    let lost = |out: &[Output]| {
+        events(out).iter().find_map(|ev| match ev {
+            Event::ConferenceMediaLost { conversation, call } => Some((*conversation, *call)),
+            _ => None,
+        })
+    };
+    let ended = |out: &[Output]| {
+        events(out).iter().find_map(|ev| match ev {
+            Event::CallEnded { call, status } => Some((*call, *status)),
+            _ => None,
+        })
+    };
+    let bye = |server: &mut Server, invite: &Message, reason: Option<&str>| {
+        let extra: Vec<(&str, &str)> = reason.map(|r| ("Reason", r)).into_iter().collect();
+        peer_request(server, invite, "BYE", 2, None, "", &extra)
+    };
+    let (call, invite) = answered_meeting_audio(&mut e, &mut server, conversation);
+    let out = e.on_message(
+        &bye(
+            &mut server,
+            &invite,
+            Some("SIP;cause=503;text=\"media node lost\""),
+        ),
+        NOW,
+    );
+    assert_eq!(lost(&out), Some((conversation, call)));
+    // The call itself ends as a hang-up: status 0, not the cause.
+    assert_eq!(ended(&out), Some((call, 0)));
+    // Again within the minute: no second report, the meeting's audio just ends.
+    let (call2, invite2) = answered_meeting_audio(&mut e, &mut server, conversation);
+    let out = e.on_message(
+        &bye(&mut server, &invite2, Some("SIP;cause=503")),
+        NOW + MEDIA_LOST_GAP - 1,
+    );
+    assert_eq!((lost(&out), ended(&out)), (None, Some((call2, 0))));
+    // An ordinary hang-up of the MCU is no loss.
+    let (_, invite3) = answered_meeting_audio(&mut e, &mut server, conversation);
+    let out = e.on_message(&bye(&mut server, &invite3, None), NOW + MEDIA_LOST_GAP);
+    assert_eq!(lost(&out), None);
+    // A join the MCU refuses with 503 ends the call with 503, without a report.
+    let out = e.command(
+        Command::JoinConferenceAudio {
+            conversation,
+            local: Box::new(media_local(40000, 7)),
+            policy: commscraft_sdp::Encryption::Required,
+            language: None,
+        },
+        NOW + MEDIA_LOST_GAP,
+    );
+    let invite4 = find(&out, "INVITE");
+    let out = e.on_message(
+        &answer(&mut server, &invite4, 503, None, "", &[]),
+        NOW + MEDIA_LOST_GAP,
+    );
+    assert_eq!(lost(&out), None);
+    assert!(matches!(ended(&out), Some((_, 503))));
 }

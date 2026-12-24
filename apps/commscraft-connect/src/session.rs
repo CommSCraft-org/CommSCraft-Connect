@@ -613,28 +613,13 @@ fn signed_out_while_waiting(cmds: &Receiver<ToWorker>, secs: u64) -> bool {
     }
 }
 
-/// Seconds between two automatic rejoins of a meeting whose media server was lost.
-const REJOIN_GAP: u64 = 60;
-
-/// What the user set on a call, carried over to the meeting's new call when its media server
-/// was lost: the microphone stays muted, the call held, the camera off.
+/// What the user set on a meeting's call. A call joined again after the meeting's media
+/// server was lost keeps it: the microphone stays muted, the call held, the camera off.
 #[derive(Debug, Default, Clone, Copy)]
-struct CallChoice {
+struct MeetingChoice {
     muted: bool,
     held: bool,
     video_off: bool,
-}
-
-/// Whether a meeting call that ended with `status` is joined again at `t`: only for a lost
-/// media server (503) and at most once per [`REJOIN_GAP`] (`last`: the last time).
-fn rejoin_due(status: u16, last: Option<u64>, t: u64) -> bool {
-    status == 503 && last.is_none_or(|at| t.saturating_sub(at) >= REJOIN_GAP)
-}
-
-/// Whether the meeting joined again has video: only if the old call had it and the camera
-/// was on (never switched on by the client itself).
-fn video_again(had_video: bool, choice: CallChoice) -> bool {
-    had_video && !choice.video_off
 }
 
 fn now() -> u64 {
@@ -1015,13 +1000,11 @@ struct Session {
     pending_conf: BTreeMap<u32, u32>,
     /// The audio call of each meeting (conversation → call), for recording it.
     conf_call: BTreeMap<u32, u32>,
-    /// Meetings joined again after their media server was lost → when (seconds).
-    rejoined: BTreeMap<u32, u64>,
-    /// The user's choices per call; per meeting joined again, the ones it carries over; per
-    /// new call, the ones it takes once answered.
-    choices: BTreeMap<u32, CallChoice>,
-    carry: BTreeMap<u32, CallChoice>,
-    restore: BTreeMap<u32, CallChoice>,
+    /// What the user set on each meeting's call (conversation →), while its audio is joined.
+    meeting_choice: BTreeMap<u32, MeetingChoice>,
+    /// Meeting calls whose media server was lost (call → conversation): joined again when
+    /// they end.
+    media_lost: BTreeMap<u32, u32>,
     /// Meetings recorded (their call's audio is recorded when it starts).
     recorded: BTreeSet<u32>,
     /// A forwarding unit's participants: per conversation each one's audio SSRC (the roster's
@@ -1984,10 +1967,8 @@ fn run(
         pending_out: BTreeMap::new(),
         pending_conf: BTreeMap::new(),
         conf_call: BTreeMap::new(),
-        rejoined: BTreeMap::new(),
-        choices: BTreeMap::new(),
-        carry: BTreeMap::new(),
-        restore: BTreeMap::new(),
+        meeting_choice: BTreeMap::new(),
+        media_lost: BTreeMap::new(),
         recorded: BTreeSet::new(),
         audio_ssrcs: BTreeMap::new(),
         volumes: BTreeMap::new(),
@@ -2492,13 +2473,26 @@ impl Session {
         }
     }
 
-    /// The audio stream of a meeting: SFrame only when the meeting is end to end (SR-104),
-    /// with the keys known so far.
-    /// The meeting's new call `call` (joined again) takes what the user set on the old one.
-    /// Muted and held apply to its media at once, so that nothing is sent before the call is
-    /// answered; the rest follows then ([`Self::meeting_call_answered`]).
+    /// The meeting of call `call`, if it is a meeting's audio call.
+    fn meeting_of_call(&self, call: u32) -> Option<u32> {
+        self.conf_call
+            .iter()
+            .find(|(_, c)| **c == call)
+            .map(|(conv, _)| *conv)
+    }
+
+    /// What the user set on the call `id` of a meeting, changed by `f`.
+    fn meeting_choice(&mut self, id: u32, f: impl FnOnce(&mut MeetingChoice)) {
+        if let Some(conversation) = self.meeting_of_call(id) {
+            f(self.meeting_choice.entry(conversation).or_default());
+        }
+    }
+
+    /// The meeting's new call `call` takes what the user set on its call before (joined
+    /// again): muted and held apply to its media at once, so that nothing is sent before the
+    /// call is answered; the rest follows then ([`Self::meeting_call_answered`]).
     fn carry_over(&mut self, conversation: u32, call: u32) {
-        let Some(choice) = self.carry.remove(&conversation) else {
+        let Some(choice) = self.meeting_choice.get(&conversation).copied() else {
             return;
         };
         if choice.muted {
@@ -2513,40 +2507,35 @@ impl Session {
                 },
             );
         }
-        self.restore.insert(call, choice);
     }
 
     /// A meeting's call was answered: the volumes the user set and a running recording apply
     /// to its media; a call joined again is muted and held as the old one was (the MCU and
     /// the window are told as when the user does it).
     fn meeting_call_answered(&mut self, call: u32, out: &Out) -> Vec<Output> {
-        let Some(conversation) = self
-            .conf_call
-            .iter()
-            .find(|(_, c)| **c == call)
-            .map(|(conv, _)| *conv)
-        else {
+        let Some(conversation) = self.meeting_of_call(call) else {
             return Vec::new();
         };
-        let volumes: Vec<(u32, u16)> = self
-            .audio_ssrcs
-            .get(&conversation)
-            .into_iter()
-            .flatten()
-            .filter_map(|(uri, ssrc)| {
-                self.volumes
-                    .get(&(conversation, uri.clone()))
-                    .map(|p| (*ssrc, *p))
-            })
-            .collect();
-        let mut o = Vec::new();
-        for (ssrc, percent) in volumes {
-            self.to_media(call, calls::ToMedia::SourceVolume { ssrc, percent });
+        for (uri, ssrc) in self.audio_ssrcs.get(&conversation).into_iter().flatten() {
+            if let Some(&percent) = self.volumes.get(&(conversation, uri.clone())) {
+                self.to_media(
+                    call,
+                    calls::ToMedia::SourceVolume {
+                        ssrc: *ssrc,
+                        percent,
+                    },
+                );
+            }
         }
+        let mut o = Vec::new();
         if self.recorded.contains(&conversation) {
             self.to_media(call, calls::ToMedia::Record(true));
         }
-        let choice = self.restore.remove(&call).unwrap_or_default();
+        let choice = self
+            .meeting_choice
+            .get(&conversation)
+            .copied()
+            .unwrap_or_default();
         if choice.muted {
             o.extend(self.command(
                 ToWorker::Mute {
@@ -2568,6 +2557,8 @@ impl Session {
         o
     }
 
+    /// The audio stream of a meeting: SFrame only when the meeting is end to end (SR-104),
+    /// with the keys known so far.
     fn spawn_meeting_media(
         &mut self,
         session: u32,
@@ -4822,7 +4813,7 @@ impl Session {
             ToWorker::Hold { id, hold } => {
                 let music = self.cues.hold_music(false);
                 let with_music = music.is_some();
-                self.choices.entry(id).or_default().held = hold;
+                self.meeting_choice(id, |c| c.held = hold);
                 self.to_media(id, calls::ToMedia::Hold { hold, music });
                 self.to_video(id, video_call::ToVideo::Hold(hold));
                 out.event(AppEvent::CallHeld { id, held: hold });
@@ -4836,7 +4827,7 @@ impl Session {
                 )
             }
             ToWorker::CallVideo { id, on: true } => {
-                self.choices.entry(id).or_default().video_off = false;
+                self.meeting_choice(id, |c| c.video_off = false);
                 if self.v.of_call.contains_key(&id) {
                     // The stream is still there (video stopped before): send and receive again.
                     out.event(AppEvent::CallKind {
@@ -4880,7 +4871,7 @@ impl Session {
             ToWorker::CallVideo { id, on: false } => {
                 // Audio only: the video line inactive, the camera off; the stream stays for a
                 // later "add video" with the same line.
-                self.choices.entry(id).or_default().video_off = true;
+                self.meeting_choice(id, |c| c.video_off = true);
                 self.to_video(id, video_call::ToVideo::Hold(true));
                 out.event(AppEvent::CallKind {
                     id,
@@ -4893,7 +4884,7 @@ impl Session {
                 self.engine.command(C::StopCallVideo { call: id }, t)
             }
             ToWorker::Mute { id, muted } => {
-                self.choices.entry(id).or_default().muted = muted;
+                self.meeting_choice(id, |c| c.muted = muted);
                 self.to_media(id, calls::ToMedia::Mute(muted));
                 out.event(AppEvent::CallMuted { id, muted });
                 // In a meeting the A/V MCU is told too, so the roster shows us muted as in the
@@ -6069,6 +6060,8 @@ impl Session {
             }
             E::ConversationEnded { conversation } => {
                 self.started_with.remove(&conversation);
+                self.meeting_choice.remove(&conversation);
+                self.recorded.remove(&conversation);
                 // Function 49: the finished conversation into the Conversation History folder,
                 // as the server's policy says, else as the user chose.
                 if let Some(tr) = self.transcripts.remove(&conversation) {
@@ -6595,8 +6588,7 @@ impl Session {
                     }
                 };
                 self.to_media(call, m);
-                let o = self.meeting_call_answered(call, out);
-                more.extend(o);
+                more.extend(self.meeting_call_answered(call, out));
             }
             E::CallEarlyMedia { call, media } => self.to_media(
                 call,
@@ -6616,24 +6608,26 @@ impl Session {
             ),
             E::CallEarlyMediaEnded { call } => self.to_media(call, calls::ToMedia::EndEarly),
             E::CallUpdated { call, media } => self.to_media(call, calls::ToMedia::Update(media)),
+            E::ConferenceMediaLost { conversation, call } => {
+                self.media_lost.insert(call, conversation);
+            }
             E::CallEnded { call, status } => {
-                // The meeting's media server was lost (a CommSCraft Core's media node, BYE with
-                // cause 503): while the meeting stays joined, its audio (and video) is joined
-                // again, at most once a minute, so a server that keeps failing ends it.
-                let rejoin = self
-                    .conf_call
-                    .iter()
-                    .find(|(_, c)| **c == call)
-                    .map(|(conv, _)| *conv)
-                    .filter(|conv| rejoin_due(status, self.rejoined.get(conv).copied(), t))
-                    .filter(|conv| self.engine.conference_focus(*conv).is_some())
-                    .map(|conv| {
-                        let choice = self.choices.get(&call).copied().unwrap_or_default();
-                        let video = video_again(self.v.of_call.contains_key(&call), choice);
-                        (conv, video, choice)
-                    });
-                self.choices.remove(&call);
-                self.restore.remove(&call);
+                // The meeting's media server was lost (the engine reported it, at most once a
+                // minute): its audio is joined again, and its video if the camera was on (the
+                // client never turns it on by itself). Otherwise the user's choices for the
+                // meeting's call end with it.
+                let rejoin = match self.media_lost.remove(&call) {
+                    Some(conv) => {
+                        let off = self.meeting_choice.get(&conv).is_some_and(|c| c.video_off);
+                        Some((conv, self.v.of_call.contains_key(&call) && !off))
+                    }
+                    None => {
+                        if let Some(conv) = self.meeting_of_call(call) {
+                            self.meeting_choice.remove(&conv);
+                        }
+                        None
+                    }
+                };
                 if let Some(h) = self
                     .files
                     .of_call
@@ -6678,9 +6672,7 @@ impl Session {
                     status,
                     at: t,
                 });
-                if let Some((conversation, video, choice)) = rejoin {
-                    self.rejoined.insert(conversation, t);
-                    self.carry.insert(conversation, choice);
+                if let Some((conversation, video)) = rejoin {
                     self.conf_call.remove(&conversation);
                     out.notice(
                         NoticeKind::Info,
@@ -7067,23 +7059,6 @@ fn e2ee_view(state: commscraft_session::E2eeState) -> commscraft_ui::model::Meet
 
 #[cfg(test)]
 mod tests {
-    /// A meeting whose media server was lost is joined again at most once a minute; the
-    /// camera only comes back if it was on.
-    #[test]
-    fn a_meeting_is_joined_again_once_a_minute_with_what_the_user_chose() {
-        use super::{rejoin_due, video_again, CallChoice, REJOIN_GAP};
-        assert!(rejoin_due(503, None, 100));
-        assert!(!rejoin_due(0, None, 100) && !rejoin_due(480, None, 100));
-        assert!(!rejoin_due(503, Some(100), 100 + REJOIN_GAP - 1));
-        assert!(rejoin_due(503, Some(100), 100 + REJOIN_GAP));
-        let off = CallChoice {
-            video_off: true,
-            ..CallChoice::default()
-        };
-        assert!(video_again(true, CallChoice::default()));
-        assert!(!video_again(true, off) && !video_again(false, CallChoice::default()));
-    }
-
     /// The appointments are asked for again after 1, 2, 4, 8 and then every 15 minutes.
     #[test]
     fn calendar_retries_soon_after_a_failure() {
