@@ -1791,6 +1791,12 @@ fn interactive(
     let own_tx = tx.clone();
     // Meetings joined again that way → when (seconds), at most once a minute each.
     let mut rejoined: BTreeMap<u32, u64> = BTreeMap::new();
+    // Calls the user muted or held; what a meeting joined again carries over (muted, held);
+    // new calls to hold once answered.
+    let mut muted_calls: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+    let mut held_calls: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+    let mut carry: BTreeMap<u32, (bool, bool)> = BTreeMap::new();
+    let mut hold_when_answered: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     // Commands the client gives itself (answering a call that replaces another, RFC 3891).
     let self_tx = tx.clone();
     // Media prepared for a transfer we follow: media id → the transferred call.
@@ -2127,6 +2133,17 @@ fn interactive(
                         continues_early,
                     } => {
                         cues.stop_ring(call);
+                        if hold_when_answered.remove(&call) {
+                            held_calls.insert(call);
+                            deferred.extend(engine.command(
+                                C::Hold {
+                                    call,
+                                    hold: true,
+                                    music: false,
+                                },
+                                now(),
+                            ));
+                        }
                         println!(
                             "* call {call} connected ({:?}{})",
                             media.codec,
@@ -2264,6 +2281,9 @@ fn interactive(
                         );
                     }
                     E::CallEnded { call, status } => {
+                        let (was_muted, was_held) =
+                            (muted_calls.remove(&call), held_calls.remove(&call));
+                        hold_when_answered.remove(&call);
                         // The meeting's media server was lost (a CommSCraft Core's media node,
                         // BYE with cause 503): the current meeting, still joined, gets its
                         // audio (and video) again.
@@ -2285,6 +2305,11 @@ fn interactive(
                             }) {
                                 rejoined.insert(conv, t);
                                 conf_call.remove(&conv);
+                                // The microphone stays muted, the call held.
+                                carry.insert(
+                                    conv,
+                                    (was_muted, was_held),
+                                );
                                 let video = video_of_call.contains_key(&call);
                                 println!(
                                     "* the meeting's media server was lost – joining the meeting again"
@@ -2850,6 +2875,27 @@ fn interactive(
                             media_of_call.insert(call, m);
                             outgoing.insert(call);
                             current_call = Some(call);
+                        }
+                        // Joined again: muted and held at once (nothing is sent), the hold
+                        // itself once answered.
+                        if let Some((muted, held)) = carry.remove(&conversation) {
+                            if let Some(h) = media_of_call.get(&call).and_then(|m| handles.get(m)) {
+                                if muted {
+                                    let _ = h.tx.send(calls::ToMedia::Mute(true));
+                                }
+                                if held {
+                                    let _ = h.tx.send(calls::ToMedia::Hold {
+                                        hold: true,
+                                        music: None,
+                                    });
+                                }
+                            }
+                            if muted {
+                                muted_calls.insert(call);
+                            }
+                            if held {
+                                hold_when_answered.insert(call);
+                            }
                         }
                         println!("* [{conversation}] joining the meeting audio (call {call})");
                     }
@@ -4700,6 +4746,11 @@ fn interactive(
                 "/hold" | "/resume" => match current_call {
                     Some(call) => {
                         let hold = cmd == "/hold";
+                        if hold {
+                            held_calls.insert(call);
+                        } else {
+                            held_calls.remove(&call);
+                        }
                         let music = cues.hold_music(meeting_calls.contains(&call));
                         let with_music = music.is_some();
                         if let Some(h) = media_of_call.get(&call).and_then(|m| handles.get(m)) {
@@ -4857,6 +4908,13 @@ fn interactive(
                     None
                 }
                 "/mute" | "/unmute" => {
+                    if let Some(c) = current_call {
+                        if cmd == "/mute" {
+                            muted_calls.insert(c);
+                        } else {
+                            muted_calls.remove(&c);
+                        }
+                    }
                     if let Some(h) = current_call
                         .and_then(|c| media_of_call.get(&c))
                         .and_then(|m| handles.get(m))
