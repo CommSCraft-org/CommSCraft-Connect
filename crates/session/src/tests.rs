@@ -7041,3 +7041,30 @@ mod e2ee {
         assert_eq!(sends(&out)[0].status_code(), Some(488));
     }
 }
+
+/// RFC 3326 §2: the SIP cause of a BYE's Reason (a lost media node of a CommSCraft Core:
+/// 503); other protocols and bad values count as none.
+#[test]
+fn the_sip_cause_of_a_bye() {
+    let with = |values: &[&str]| {
+        let mut m = Message::request("BYE", "sip:alice@contoso.com");
+        for v in values {
+            m.push_header("Reason", v);
+        }
+        crate::call::bye_cause(&m)
+    };
+    assert_eq!(with(&["SIP;cause=503;text=\"media node lost\""]), Some(503));
+    assert_eq!(with(&["sip ; cause = 503"]), Some(503));
+    assert_eq!(with(&["Q.850;cause=16", "SIP;cause=486"]), Some(486));
+    assert_eq!(with(&["Q.850;cause=16, SIP;cause=503"]), Some(503));
+    for none in [
+        &[][..],
+        &["Q.850;cause=16"],
+        &["SIP;text=\"bye\""],
+        &["SIP;cause=200"],
+        &["SIP;cause=x"],
+        &["SIP;cause=99999"],
+    ] {
+        assert_eq!(with(none), None, "{none:?}");
+    }
+}

@@ -2071,13 +2071,11 @@ impl<R: Random> Engine<R> {
                 if let Some(c) = self.calls.remove(&id) {
                     self.keep_left_transfer(id, c, now);
                 }
-                Self::call_event(
-                    out,
-                    Event::CallEnded {
-                        call: id,
-                        status: 0,
-                    },
-                );
+                // A BYE because the server's media went (`Reason: SIP;cause=503`, RFC 3326 §2,
+                // as a CommSCraft Core sends it for a lost media node) ends with 503, so the
+                // meeting can be joined again; every other BYE is a normal hang-up.
+                let status = if bye_cause(req) == Some(503) { 503 } else { 0 };
+                Self::call_event(out, Event::CallEnded { call: id, status });
             }
             "INVITE" if self.file_calls.contains_key(&id) => {
                 self.on_file_reinvite(id, req, now, out)
@@ -2524,4 +2522,27 @@ fn cancel_for(invite: &Message) -> Message {
     let n = invite.cseq().ok().flatten().map_or(1, |c| c.number);
     m.push_header("CSeq", &format!("{n} CANCEL"));
     m
+}
+
+/// The SIP cause of a request's `Reason` header (RFC 3326 §2: `protocol *(; params)`, the
+/// protocol `SIP`, the cause a status code); other protocols (`Q.850`) and bad values: none.
+pub(crate) fn bye_cause(req: &Message) -> Option<u16> {
+    req.header_values("Reason").find_map(|v| {
+        v.split(',').find_map(|r| {
+            let mut parts = r.split(';').map(str::trim);
+            if !parts.next()?.eq_ignore_ascii_case("SIP") {
+                return None;
+            }
+            parts.find_map(|p| {
+                let (k, val) = p.split_once('=')?;
+                if !k.trim().eq_ignore_ascii_case("cause") {
+                    return None;
+                }
+                val.trim()
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|c| (300..700).contains(c))
+            })
+        })
+    })
 }

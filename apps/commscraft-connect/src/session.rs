@@ -613,6 +613,9 @@ fn signed_out_while_waiting(cmds: &Receiver<ToWorker>, secs: u64) -> bool {
     }
 }
 
+/// Seconds between two automatic rejoins of a meeting whose media server was lost.
+const REJOIN_GAP: u64 = 60;
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -991,6 +994,8 @@ struct Session {
     pending_conf: BTreeMap<u32, u32>,
     /// The audio call of each meeting (conversation → call), for recording it.
     conf_call: BTreeMap<u32, u32>,
+    /// Meetings joined again after their media server was lost → when (seconds).
+    rejoined: BTreeMap<u32, u64>,
     /// A forwarding unit's participants: per conversation each one's audio SSRC (the roster's
     /// `src-id`), and the volumes the user set (conversation, lower-case URI → percent).
     audio_ssrcs: BTreeMap<u32, BTreeMap<String, u32>>,
@@ -1951,6 +1956,7 @@ fn run(
         pending_out: BTreeMap::new(),
         pending_conf: BTreeMap::new(),
         conf_call: BTreeMap::new(),
+        rejoined: BTreeMap::new(),
         audio_ssrcs: BTreeMap::new(),
         volumes: BTreeMap::new(),
         phone_state: None,
@@ -6490,6 +6496,24 @@ impl Session {
             E::CallEarlyMediaEnded { call } => self.to_media(call, calls::ToMedia::EndEarly),
             E::CallUpdated { call, media } => self.to_media(call, calls::ToMedia::Update(media)),
             E::CallEnded { call, status } => {
+                // The meeting's media server was lost (a CommSCraft Core's media node, BYE with
+                // cause 503): while the meeting stays joined, its audio (and video) is joined
+                // again, at most once a minute, so a server that keeps failing ends it.
+                let rejoin = (status == 503)
+                    .then(|| {
+                        self.conf_call
+                            .iter()
+                            .find(|(_, c)| **c == call)
+                            .map(|(conv, _)| *conv)
+                    })
+                    .flatten()
+                    .filter(|conv| self.engine.conference_focus(*conv).is_some())
+                    .filter(|conv| {
+                        self.rejoined
+                            .get(conv)
+                            .is_none_or(|at| t.saturating_sub(*at) >= REJOIN_GAP)
+                    })
+                    .map(|conv| (conv, self.v.of_call.contains_key(&call)));
                 if let Some(h) = self
                     .files
                     .of_call
@@ -6533,7 +6557,21 @@ impl Session {
                     id: call,
                     status,
                     at: t,
-                })
+                });
+                if let Some((conversation, video)) = rejoin {
+                    self.rejoined.insert(conversation, t);
+                    self.conf_call.remove(&conversation);
+                    out.notice(
+                        NoticeKind::Info,
+                        "the meeting's media server was lost – joining the meeting again",
+                    );
+                    let (aid, bwm) = self.spawn_meeting_media(conversation);
+                    self.pending_conf.insert(aid, conversation);
+                    if video {
+                        let vid = self.spawn_meeting_video(conversation, bwm);
+                        self.v.for_audio.insert(aid, vid);
+                    }
+                }
             }
             E::TransferResult { call, status } => {
                 if (200..300).contains(&status) {
