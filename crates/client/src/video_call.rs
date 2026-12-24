@@ -469,18 +469,41 @@ pub fn spawn(
     camera: String,
     events: Sender<FromVideo>,
 ) -> VideoHandle {
-    spawn_with(id, local_ip, relay, bwm, camera, false, events)
+    spawn_with(id, local_ip, relay, bwm, camera, E2ee::Off, events)
 }
 
-/// [`spawn`], and with `e2ee` the meeting video of an end-to-end meeting (SR-104): SFrame
-/// with the group's keys ([`ToVideo::E2eeKey`]), never plaintext.
+/// End to end (SR-104): which SFrame key context a stream takes, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum E2ee {
+    /// Not end to end.
+    Off,
+    /// The meeting's camera video.
+    Camera,
+    /// A shared screen at a CommSCraft Core's sharing MCU (its own key context).
+    Screen,
+}
+
+impl E2ee {
+    /// `context` when `on`, else [`E2ee::Off`].
+    pub fn when(on: bool, context: E2ee) -> E2ee {
+        if on {
+            context
+        } else {
+            E2ee::Off
+        }
+    }
+}
+
+/// [`spawn`] with the SFrame key context `e2ee` of an end-to-end meeting (SR-104): its camera
+/// video, or viewing its shared screen (no camera). Then SFrame with the group's keys
+/// ([`ToVideo::E2eeKey`]), never plaintext.
 pub fn spawn_with(
     id: u32,
     local_ip: IpAddr,
     relay: Option<cm::Relay>,
     bwm: Option<cm::BwmConfig>,
     camera: String,
-    e2ee: bool,
+    e2ee: E2ee,
     events: Sender<FromVideo>,
 ) -> VideoHandle {
     let (tx, rx) = mpsc::channel::<ToVideo>();
@@ -489,13 +512,15 @@ pub fn spawn_with(
 }
 
 /// Spawns the video stream that shares the own screen (function 43): send only, the frames of
-/// `capture` (the screen cast portal) encoded at the size the viewer asks for.
+/// `capture` (the screen cast portal) encoded at the size the viewer asks for; `e2ee`: in an
+/// end-to-end meeting [`E2ee::Screen`], SFrame with the group's screen keys (SR-104).
 pub fn spawn_sharing(
     id: u32,
     local_ip: IpAddr,
     relay: Option<cm::Relay>,
     bwm: Option<cm::BwmConfig>,
     capture: commscraft_screen_capture::Capture,
+    e2ee: E2ee,
     events: Sender<FromVideo>,
 ) -> VideoHandle {
     let (tx, rx) = mpsc::channel::<ToVideo>();
@@ -507,7 +532,7 @@ pub fn spawn_sharing(
             bwm,
             String::new(),
             Some(capture),
-            false,
+            e2ee,
             rx,
             events,
         )
@@ -544,7 +569,7 @@ fn run(
     bwm: Option<cm::BwmConfig>,
     camera: String,
     share: Option<commscraft_screen_capture::Capture>,
-    e2ee: bool,
+    e2ee: E2ee,
     rx: Receiver<ToVideo>,
     events: Sender<FromVideo>,
 ) {
@@ -571,9 +596,12 @@ fn run(
     if crate::calls::SFU.load(Ordering::Relaxed) && share.is_none() {
         media.allow_sources();
     }
-    // SR-104: an end-to-end meeting's video offers SFrame and is never sent in plaintext.
-    if e2ee {
-        media.enable_e2ee();
+    // SR-104: an end-to-end meeting's video offers SFrame and is never sent in plaintext; a
+    // shared screen with the member's screen keys.
+    match e2ee {
+        E2ee::Off => {}
+        E2ee::Camera => media.enable_e2ee(),
+        E2ee::Screen => media.enable_e2ee_screen(),
     }
     media.send_initial(first);
     while !media.gathered(now_ms()) {

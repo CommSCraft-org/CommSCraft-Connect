@@ -125,8 +125,11 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
   both of them does not count as SFrame, and the stream fails. The forwarding unit reassembles
   the ciphertext and passes it on with the sender's I bit, without keys. The receiving member
   decrypts and judges a key frame by the decrypted picture, never by the I bit (E2-38). There
-  is no FEC and no further simulcast stream. Shared screens are not SFrame yet, so sharing and
-  viewing a shared screen are off in an end-to-end meeting.
+  is no FEC and no further simulcast stream. Shared screens (video-based sharing to a
+  CommSCraft Core's application sharing MCU) are SFrame the same way, under the member's own
+  screen key context (`Stream::Screen`, apart from the camera's: rtp-sframe §9.5, inference
+  for the choice of a third context). RDP is not SFrame, so sharing with control and viewing a
+  window over RDP stay off in an end-to-end meeting.
 
 **Recomputed:** the keys and ciphertexts of the ten vectors of concrete-hybrid-kems-04 Appendix
 B.3, and their shared secrets with the draft's combiner (kept in the tests only);

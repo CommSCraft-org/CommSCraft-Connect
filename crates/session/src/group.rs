@@ -72,10 +72,35 @@ pub(crate) struct Group {
     pub screen_call: Option<CallId>,
     /// Our sharing call to the application sharing MCU (function 43).
     pub share_call: Option<CallId>,
-    /// The focus factory refused the A/V MCU (`mcuTypeNotAvailable`): created with chat only.
-    pub chat_only: bool,
-    /// The focus factory refused the MCUs with application sharing: created without it.
-    pub without_sharing: bool,
+    /// How often the focus factory refused an MCU type (`mcuTypeNotAvailable`): an index into
+    /// [`MCU_STEPS`], the MCU types asked for in the next request.
+    pub fallback: usize,
+}
+
+/// The MCU types a new conference asks for, step by step after `mcuTypeNotAvailable` (PV-12):
+/// all; without data conferencing (a CommSCraft Core has none, but application sharing); without
+/// application sharing; the IM MCU only.
+const MCU_STEPS: [&[conf::McuType]; 4] = [
+    &[
+        conf::McuType::Chat,
+        conf::McuType::AudioVideo,
+        conf::McuType::ApplicationSharing,
+        conf::McuType::DataConf,
+    ],
+    &[
+        conf::McuType::Chat,
+        conf::McuType::AudioVideo,
+        conf::McuType::ApplicationSharing,
+    ],
+    &[conf::McuType::Chat, conf::McuType::AudioVideo],
+    &[conf::McuType::Chat],
+];
+
+impl Group {
+    /// Created with the IM MCU only.
+    fn chat_only(&self) -> bool {
+        self.fallback + 1 >= MCU_STEPS.len()
+    }
 }
 
 /// How long we wait in the lobby before leaving (CB-23 recommends an own timeout; design).
@@ -181,21 +206,11 @@ impl<R: Random> Engine<R> {
         now: u64,
         out: &mut Vec<Output>,
     ) {
-        let (chat_only, without_sharing) = self
-            .group_mut(id)
-            .map_or((false, false), |g| (g.chat_only, g.without_sharing));
-        let mcus: &[conf::McuType] = if chat_only {
-            &[conf::McuType::Chat]
-        } else if without_sharing {
-            &[conf::McuType::Chat, conf::McuType::AudioVideo]
-        } else {
-            &[
-                conf::McuType::Chat,
-                conf::McuType::AudioVideo,
-                conf::McuType::ApplicationSharing,
-                conf::McuType::DataConf,
-            ]
-        };
+        let step = self.group_mut(id).map_or(0, |g| g.fallback);
+        let mcus = MCU_STEPS
+            .get(step)
+            .copied()
+            .unwrap_or(&[conf::McuType::Chat]);
         let mut random = [0u8; 16];
         self.reg.fill_random(&mut random);
         let request_id = self.next_c3p();
@@ -308,21 +323,21 @@ impl<R: Random> Engine<R> {
                 }
             }
             Some(r) => {
-                // PV-12: an MCU type is not there – once more without application sharing,
-                // then with the IM MCU only.
+                // PV-12: an MCU type is not there – once more with fewer (MCU_STEPS), at last
+                // with the IM MCU only.
                 let refused = r.reason.as_deref() == Some("mcuTypeNotAvailable");
-                let step = self.group_mut(id).map(|g| (g.without_sharing, g.chat_only));
-                if let (true, Some((without_sharing, false)), Some(factory)) =
-                    (refused, step, self.focus_factory.clone())
+                let factory = self.focus_factory.clone().filter(|_| refused);
+                // One step further, unless it is the last.
+                let mut chat_only = None;
+                if let Some(g) = self
+                    .group_mut(id)
+                    .filter(|g| factory.is_some() && !g.chat_only())
                 {
-                    if let Some(g) = self.group_mut(id) {
-                        if without_sharing {
-                            g.chat_only = true;
-                        } else {
-                            g.without_sharing = true;
-                        }
-                    }
-                    if without_sharing {
+                    g.fallback += 1;
+                    chat_only = Some(g.chat_only());
+                }
+                if let (Some(chat_only), Some(factory)) = (chat_only, factory) {
+                    if chat_only {
                         out.push(Output::Event(Event::Notice(
                             "the server offers no conference audio; chat only".into(),
                         )));
@@ -574,7 +589,7 @@ impl<R: Random> Engine<R> {
         // Audio is announced only when the conference's audio is in use (we are in it): a chat
         // with an A/V MCU in reserve is shown by the invitee as a chat, as the Windows client
         // does it (interop, observed in the lab: an invitation with `audio` is shown as a call).
-        let audio = !g.chat_only && g.roster.av_uri.is_some() && g.av_call.is_some();
+        let audio = !g.chat_only() && g.roster.av_uri.is_some() && g.av_call.is_some();
         self.send_invitation(&focus, &invitee, audio, now, out);
     }
 
