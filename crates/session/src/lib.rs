@@ -632,6 +632,14 @@ pub enum Event {
     MeetingCancelled {
         conference_id: String,
     },
+    /// The meeting's media server was lost (a BYE with `Reason: SIP;cause=503`, RFC 3326 §2,
+    /// as a CommSCraft Core sends it for a lost media node) while the meeting stays joined: its
+    /// audio call `call` ends next ([`Event::CallEnded`]); join the audio (and video) again.
+    /// At most once per [`MEDIA_LOST_GAP`] per meeting, so a server that keeps failing ends it.
+    ConferenceMediaLost {
+        conversation: ConversationId,
+        call: CallId,
+    },
     /// The conference's audio call (an ordinary call to the A/V MCU) got this call ID.
     ConferenceAudio {
         conversation: ConversationId,
@@ -934,6 +942,9 @@ struct Conversation {
 }
 
 /// The engine of one account.
+/// Seconds between two [`Event::ConferenceMediaLost`] of one meeting at least.
+pub const MEDIA_LOST_GAP: u64 = 60;
+
 pub struct Engine<R: Random> {
     cfg: Config,
     /// The look of our messages (`SetMessageStyle`).
@@ -948,6 +959,8 @@ pub struct Engine<R: Random> {
     pending: HashMap<(String, u32), Pending>,
     subs: Vec<Subscription>,
     convs: HashMap<ConversationId, Conversation>,
+    /// Meetings whose media server was lost → when last (seconds), for [`MEDIA_LOST_GAP`].
+    media_lost: HashMap<ConversationId, u64>,
     next_conv: ConversationId,
     endpoint_versions: [u32; 2],
     status_versions: [u32; 2],
@@ -1112,6 +1125,7 @@ impl<R: Random> Engine<R> {
             pending: HashMap::new(),
             subs: Vec::new(),
             convs: HashMap::new(),
+            media_lost: HashMap::new(),
             next_conv: 1,
             endpoint_versions: [0, 0],
             status_versions: [0, 0],

@@ -1787,6 +1787,14 @@ fn interactive(
     conn.set_timeout(Duration::from_millis(250))
         .map_err(|e| e.to_string())?;
     let (tx, rx) = mpsc::channel::<String>();
+    // Meeting calls whose media server was lost (call → conversation): joined again when they
+    // end. Calls the user muted or held; what a meeting joined again carries over (muted,
+    // held); new calls to hold once answered.
+    let mut media_lost: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut muted_calls: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+    let mut held_calls: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+    let mut carry: BTreeMap<u32, (bool, bool)> = BTreeMap::new();
+    let mut hold_when_answered: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     // Commands the client gives itself (answering a call that replaces another, RFC 3891).
     let self_tx = tx.clone();
     // Media prepared for a transfer we follow: media id → the transferred call.
@@ -2123,6 +2131,17 @@ fn interactive(
                         continues_early,
                     } => {
                         cues.stop_ring(call);
+                        if hold_when_answered.remove(&call) {
+                            held_calls.insert(call);
+                            deferred.extend(engine.command(
+                                C::Hold {
+                                    call,
+                                    hold: true,
+                                    music: false,
+                                },
+                                now(),
+                            ));
+                        }
                         println!(
                             "* call {call} connected ({:?}{})",
                             media.codec,
@@ -2260,6 +2279,25 @@ fn interactive(
                         );
                     }
                     E::CallEnded { call, status } => {
+                        let (was_muted, was_held) =
+                            (muted_calls.remove(&call), held_calls.remove(&call));
+                        hold_when_answered.remove(&call);
+                        // The meeting's media server was lost (the engine reported it, at most
+                        // once a minute): the current meeting gets its audio (and video) again,
+                        // the microphone still muted, the call still held.
+                        if let Some(conv) = media_lost
+                            .remove(&call)
+                            .filter(|conv| current == Some(*conv))
+                        {
+                            conf_call.remove(&conv);
+                            carry.insert(conv, (was_muted, was_held));
+                            let video = video_of_call.contains_key(&call);
+                            println!(
+                                "* the meeting's media server was lost – joining the meeting again"
+                            );
+                            let _ = self_tx
+                                .send(if video { "/confvideo" } else { "/confaudio" }.to_string());
+                        }
                         cues.stop_ring(call);
                         early_ready.remove(&call);
                         let unused: Vec<u32> = early_in
@@ -2806,6 +2844,9 @@ fn interactive(
                         }
                         println!("* [{conversation}] viewing the shared screen (call {call})");
                     }
+                    E::ConferenceMediaLost { conversation, call } => {
+                        media_lost.insert(call, conversation);
+                    }
                     E::ConferenceAudio { conversation, call } => {
                         meeting_calls.insert(call);
                         conf_call.insert(conversation, call);
@@ -2816,6 +2857,27 @@ fn interactive(
                             media_of_call.insert(call, m);
                             outgoing.insert(call);
                             current_call = Some(call);
+                        }
+                        // Joined again: muted and held at once (nothing is sent), the hold
+                        // itself once answered.
+                        if let Some((muted, held)) = carry.remove(&conversation) {
+                            if let Some(h) = media_of_call.get(&call).and_then(|m| handles.get(m)) {
+                                if muted {
+                                    let _ = h.tx.send(calls::ToMedia::Mute(true));
+                                }
+                                if held {
+                                    let _ = h.tx.send(calls::ToMedia::Hold {
+                                        hold: true,
+                                        music: None,
+                                    });
+                                }
+                            }
+                            if muted {
+                                muted_calls.insert(call);
+                            }
+                            if held {
+                                hold_when_answered.insert(call);
+                            }
                         }
                         println!("* [{conversation}] joining the meeting audio (call {call})");
                     }
@@ -4666,6 +4728,11 @@ fn interactive(
                 "/hold" | "/resume" => match current_call {
                     Some(call) => {
                         let hold = cmd == "/hold";
+                        if hold {
+                            held_calls.insert(call);
+                        } else {
+                            held_calls.remove(&call);
+                        }
                         let music = cues.hold_music(meeting_calls.contains(&call));
                         let with_music = music.is_some();
                         if let Some(h) = media_of_call.get(&call).and_then(|m| handles.get(m)) {
@@ -4823,6 +4890,13 @@ fn interactive(
                     None
                 }
                 "/mute" | "/unmute" => {
+                    if let Some(c) = current_call {
+                        if cmd == "/mute" {
+                            muted_calls.insert(c);
+                        } else {
+                            muted_calls.remove(&c);
+                        }
+                    }
                     if let Some(h) = current_call
                         .and_then(|c| media_of_call.get(&c))
                         .and_then(|m| handles.get(m))

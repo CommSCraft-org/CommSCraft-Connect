@@ -2071,6 +2071,9 @@ impl<R: Random> Engine<R> {
                 if let Some(c) = self.calls.remove(&id) {
                     self.keep_left_transfer(id, c, now);
                 }
+                if bye_cause(req) == Some(503) {
+                    self.media_lost(id, now, out);
+                }
                 Self::call_event(
                     out,
                     Event::CallEnded {
@@ -2524,4 +2527,56 @@ fn cancel_for(invite: &Message) -> Message {
     let n = invite.cseq().ok().flatten().map_or(1, |c| c.number);
     m.push_header("CSeq", &format!("{n} CANCEL"));
     m
+}
+
+impl<R: Random> Engine<R> {
+    /// The server ended call `id` because its media went: if that is a joined meeting's audio
+    /// call, [`Event::ConferenceMediaLost`] (at most once per [`crate::MEDIA_LOST_GAP`]).
+    fn media_lost(&mut self, id: CallId, now: u64, out: &mut Vec<Output>) {
+        let Some(conversation) = self.convs.iter().find_map(|(conv, c)| {
+            let g = c.group.as_ref()?;
+            (g.av_call == Some(id) && g.focus.is_some()).then_some(*conv)
+        }) else {
+            return;
+        };
+        let due = self
+            .media_lost
+            .get(&conversation)
+            .is_none_or(|at| now.saturating_sub(*at) >= crate::MEDIA_LOST_GAP);
+        if due {
+            self.media_lost.insert(conversation, now);
+            Self::call_event(
+                out,
+                Event::ConferenceMediaLost {
+                    conversation,
+                    call: id,
+                },
+            );
+        }
+    }
+}
+
+/// The SIP cause of a request's `Reason` header (RFC 3326 §2: `protocol *(; params)`, the
+/// protocol `SIP`, the cause a status code); other protocols (`Q.850`) and bad values: none.
+pub(crate) fn bye_cause(req: &Message) -> Option<u16> {
+    req.header_values("Reason").find_map(|v| {
+        // Commas inside a quoted `text` do not split the list.
+        let list = commscraft_sip_msg::split_list(v).ok()?;
+        list.into_iter().find_map(|r| {
+            let mut parts = r.split(';').map(str::trim);
+            if !parts.next()?.eq_ignore_ascii_case("SIP") {
+                return None;
+            }
+            parts.find_map(|p| {
+                let (k, val) = p.split_once('=')?;
+                if !k.trim().eq_ignore_ascii_case("cause") {
+                    return None;
+                }
+                val.trim()
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|c| (300..700).contains(c))
+            })
+        })
+    })
 }
