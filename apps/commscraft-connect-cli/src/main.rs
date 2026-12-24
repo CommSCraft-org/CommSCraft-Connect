@@ -3407,15 +3407,24 @@ fn interactive(
                 {
                     if let Some(conversation) = pending_conf_share.remove(&vid) {
                         let policy = calls::policy(services.as_ref().and_then(|s| s.av_encryption));
-                        conf_share_video.insert(conversation, vid);
-                        outputs.extend(engine.command(
+                        let o = engine.command(
                             C::ShareConferenceScreen {
                                 conversation,
                                 video: local,
                                 policy,
                             },
                             now(),
-                        ));
+                        );
+                        // Refused at once (lobby, already presenting): the stream ends.
+                        if o.iter()
+                            .any(|x| matches!(x, Output::Event(E::ConferenceShare { .. })))
+                        {
+                            conf_share_video.insert(conversation, vid);
+                        } else if let Some(h) = video_handles.remove(&vid) {
+                            let _ = h.tx.send(video_call::ToVideo::Stop);
+                            e2ee_screens.remove(&vid);
+                        }
+                        outputs.extend(o);
                     }
                 }
                 video_call::FromVideo::Ready(vid, local) if pending_share.contains_key(&vid) => {

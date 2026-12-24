@@ -2942,9 +2942,8 @@ impl Session {
                 };
                 // In a meeting: to its application sharing MCU (function 43, CS-01 … CS-03).
                 if let Some(conversation) = conference {
-                    self.v.conf_share_video.insert(conversation, vid);
                     let policy = self.policy();
-                    return self.engine.command(
+                    let o = self.engine.command(
                         C::ShareConferenceScreen {
                             conversation,
                             video: local,
@@ -2952,6 +2951,16 @@ impl Session {
                         },
                         t,
                     );
+                    // Refused at once (lobby, already presenting): the stream ends.
+                    if o.iter()
+                        .any(|x| matches!(x, Output::Event(E::ConferenceShare { .. })))
+                    {
+                        self.v.conf_share_video.insert(conversation, vid);
+                    } else if let Some(h) = self.v.handles.remove(&vid) {
+                        let _ = h.tx.send(video_call::ToVideo::Stop);
+                        self.v.e2ee_screens.remove(&vid);
+                    }
+                    return o;
                 }
                 let call = self.engine.next_call_id();
                 self.v.of_call.insert(call, vid);
