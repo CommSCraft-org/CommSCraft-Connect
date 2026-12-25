@@ -1294,8 +1294,6 @@ impl CallMedia {
         }
     }
 
-    /// [`CallMedia::enable_e2ee`] for a shared screen (video-based sharing to a CommSCraft
-    /// Core's sharing MCU): its own SFrame key context, apart from the camera's (SR-104).
     /// The video stream views a shared screen: its estimate of the incoming path judges only
     /// loss, not queueing delay (a screen's large key frames, paced out at a low rate, read as
     /// queueing and pulled the sender's rate down step by step; observed in the lab).
@@ -1303,6 +1301,8 @@ impl CallMedia {
         self.screen_view = true;
     }
 
+    /// [`CallMedia::enable_e2ee`] for a shared screen (video-based sharing to a CommSCraft
+    /// Core's sharing MCU): its own SFrame key context, apart from the camera's (SR-104).
     pub fn enable_e2ee_screen(&mut self) {
         self.enable_e2ee();
         self.screen = true;

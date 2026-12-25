@@ -121,6 +121,11 @@ impl Estimator {
         self.delay_blind = true;
     }
 
+    /// Whether only loss is judged (`ignore_delay`).
+    pub fn ignores_delay(&self) -> bool {
+        self.delay_blind
+    }
+
     /// A received, authenticated packet: its size (without IP/UDP), sequence number, RTP
     /// timestamp, clock rate (Hz) and arrival time (ms, any origin).
     pub fn on_packet(

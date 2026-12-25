@@ -948,12 +948,17 @@ pub struct SharingCaps {
 impl SharingCaps {
     /// Whether the MCU takes a screen shared as video.
     pub fn allows_video(&self) -> bool {
-        self.video != Some(false) && self.desktop.as_deref() != Some("none")
+        self.video != Some(false) && !self.none()
     }
 
     /// Whether the MCU takes sharing over RDP.
     pub fn allows_rdp(&self) -> bool {
-        self.rdp != Some(false) && self.desktop.as_deref() != Some("none")
+        self.rdp != Some(false) && !self.none()
+    }
+
+    /// The MCU takes no sharing at all (`none`).
+    fn none(&self) -> bool {
+        self.desktop.as_deref() == Some("none")
     }
 }
 
@@ -1034,10 +1039,11 @@ impl Roster {
                         self.sharing.rdp = flag(c.child("rdp-support-enabled"));
                         self.sharing.desktop = c
                             .child("supports-application-desktop-sharing")
-                            .map(|d| d.text().trim().to_string())
+                            .map(|d| d.text())
                             .filter(|d| {
-                                matches!(d.as_str(), "desktop" | "singleApplication" | "none")
-                            });
+                                matches!(d.trim(), "desktop" | "singleApplication" | "none")
+                            })
+                            .map(|d| d.trim().to_string());
                     }
                 }
                 // CA-21: the A/V MCU's entry-exit-announcements.
@@ -1186,8 +1192,9 @@ impl Roster {
                 let screen_status = m
                     .child("status")
                     .filter(|_| is_screen_video)
-                    .map(|s| s.text().trim().to_string());
-                if screen_status.as_deref() == Some("sendonly") {
+                    .map(|s| s.text());
+                let screen_status = screen_status.as_deref().map(str::trim);
+                if screen_status == Some("sendonly") {
                     e.screen_source = m
                         .child("media-source-id")
                         .and_then(|v| v.text().trim().parse::<u32>().ok())
@@ -1196,7 +1203,7 @@ impl Roster {
                 // CS-10, video only (inference from the lab): a sharer without RDP has no
                 // `applicationsharing` media, only its screen video, so that line's direction
                 // gives the role; an `applicationsharing` media of the endpoint still wins.
-                if let Some(s) = screen_status.filter(|s| s == "sendonly" || s == "recvonly") {
+                if let Some(s) = screen_status.filter(|s| matches!(*s, "sendonly" | "recvonly")) {
                     if !as_media {
                         e.sharing = Some(s == "sendonly");
                     }

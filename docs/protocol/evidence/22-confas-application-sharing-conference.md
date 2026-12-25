@@ -75,8 +75,9 @@ Source: [MS-CONFAS] "Centralized Conference Control Protocol: Application Sharin
   entry the lower edge of its bit rate histogram's highest requested level, the smallest of them,
   within the path and at most 2.5 Mbit/s, and never below the entries' smallest minimum bit rate
   (capped at the start rate of 1.5 Mbit/s, which applies until the first request; design). A
-  clearly other bit rate (below 60 % or above 160 %) opens the encoder anew with a key frame, at
-  most every 10 s; a new rate alone asks for no key frame (design).
+  clearly lower bit rate (below 60 %) opens the encoder anew with a key frame at once, a clearly
+  higher one (above 160 %) at most 10 s after the last; a new rate alone asks for no key frame
+  (design).
 - **The viewer's estimate of its incoming path judges only loss on a shared screen (design):**
   a screen's key frames are large and, at a low rate, paced out over a long time; judged as
   queueing delay they lowered the viewer's estimate, the MCU lowered its request to the sharer
