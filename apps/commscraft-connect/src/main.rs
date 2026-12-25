@@ -8,6 +8,7 @@
 
 mod appearance;
 mod desktop;
+mod e2ee_content;
 mod emoticon_images;
 mod fonts;
 mod global_keys;

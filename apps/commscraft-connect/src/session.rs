@@ -1077,6 +1077,9 @@ struct Session {
     /// Content connections that are ready (cMeetingReady), and content waiting for one.
     content_ready: BTreeSet<u32>,
     pending_content: BTreeMap<u32, Vec<commscraft_psom::ocp::NewContent>>,
+    /// The content of end-to-end meetings (at a CommSCraft Core), by conversation: no
+    /// content server, the members' MLS group carries it.
+    e2ee_content: BTreeMap<u32, crate::e2ee_content::E2eeContent>,
     /// The thread that fetches contact photos (started once signed in).
     photos: Option<crate::photos::Photos>,
     photo_ntlm: mpsc::Sender<crate::photos::NtlmAsk>,
@@ -2017,6 +2020,7 @@ fn run(
         content_tx,
         content: BTreeMap::new(),
         content_ready: BTreeSet::new(),
+        e2ee_content: BTreeMap::new(),
         pending_content: BTreeMap::new(),
         photos: None,
         photo_ntlm: ntlm_tx,
@@ -3749,6 +3753,46 @@ impl Session {
         }
     }
 
+    /// The view's changes of an end-to-end meeting's content.
+    fn e2ee_changes(
+        &self,
+        session: u32,
+        changes: Vec<commscraft_ui::content::ContentChange>,
+        out: &Out,
+    ) {
+        for change in changes {
+            out.event(AppEvent::Content { session, change });
+        }
+    }
+
+    /// A user's action on an end-to-end meeting's content: its messages to the group, its
+    /// changes to the view; refused (beyond a bound, no such content) with a notice.
+    fn e2ee_done(
+        &mut self,
+        session: u32,
+        done: Option<(Vec<Vec<u8>>, Vec<commscraft_ui::content::ContentChange>)>,
+        t: u64,
+        out: &Out,
+    ) -> Vec<Output> {
+        let Some((sent, changes)) = done else {
+            out.notice(NoticeKind::Warning, "the meeting content did not take this");
+            return Vec::new();
+        };
+        self.e2ee_changes(session, changes, out);
+        let mut outputs = Vec::new();
+        for data in sent {
+            outputs.extend(self.engine.command(
+                C::E2eeSend {
+                    conversation: session,
+                    data,
+                    to: Vec::new(),
+                },
+                t,
+            ));
+        }
+        outputs
+    }
+
     /// What the meeting content reports, as changes for the interface.
     fn content_event(&mut self, c: meeting_content::FromContent, out: &Out) {
         use commscraft_psom::client::Event as P;
@@ -5004,6 +5048,16 @@ impl Session {
                 self.search(&text, out);
                 Vec::new()
             }
+            ToWorker::JoinContent { session } if self.e2ee_content.contains_key(&session) => {
+                let changes = self
+                    .e2ee_content
+                    .get_mut(&session)
+                    .map(|c| c.replay())
+                    .unwrap_or_default();
+                out.event(AppEvent::ContentConnecting { session });
+                self.e2ee_changes(session, changes, out);
+                Vec::new()
+            }
             ToWorker::JoinContent { session } => self.engine.command(
                 C::ConferenceControl {
                     conversation: session,
@@ -5018,6 +5072,39 @@ impl Session {
                     reason: "closed".into(),
                 });
                 Vec::new()
+            }
+            ToWorker::CreateContent { session, content }
+                if self.e2ee_content.contains_key(&session) =>
+            {
+                let id = random_id();
+                let done = match (self.e2ee_content.get_mut(&session), id) {
+                    (Some(c), Some(id)) => c.create(content, id).ok(),
+                    _ => None,
+                };
+                self.e2ee_done(session, done, t, out)
+            }
+            ToWorker::Draw {
+                session,
+                content,
+                draw,
+            } if self.e2ee_content.contains_key(&session) => {
+                let id = random_id();
+                let done = match (self.e2ee_content.get_mut(&session), id) {
+                    (Some(c), Some(id)) => c.draw(content, draw, id).ok(),
+                    _ => None,
+                };
+                self.e2ee_done(session, done, t, out)
+            }
+            ToWorker::Vote {
+                session,
+                content,
+                choice,
+            } if self.e2ee_content.contains_key(&session) => {
+                let done = self
+                    .e2ee_content
+                    .get_mut(&session)
+                    .and_then(|c| c.vote(content, choice).ok());
+                self.e2ee_done(session, done, t, out)
             }
             ToWorker::CreateContent { session, content } => {
                 use commscraft_psom::ocp::NewContent as N;
@@ -6103,6 +6190,9 @@ impl Session {
                 recipient,
                 status,
             }),
+            // An end-to-end meeting's content goes only through its group, never in clear.
+            E::MeetingContent { conversation, .. }
+                if self.e2ee_content.contains_key(&conversation) => {}
             E::MeetingContent {
                 conversation,
                 connection,
@@ -6120,6 +6210,7 @@ impl Session {
                 self.content.insert(conversation, (h, BTreeMap::new()));
             }
             E::ConversationEnded { conversation } => {
+                self.e2ee_content.remove(&conversation);
                 self.started_with.remove(&conversation);
                 self.meeting_choice.remove(&conversation);
                 self.recorded.remove(&conversation);
@@ -6990,6 +7081,42 @@ impl Session {
                     kept.push(k);
                 }
             }
+            E::E2eeContent {
+                conversation,
+                from,
+                data,
+                welcomer,
+            } => {
+                let changes = self
+                    .e2ee_content
+                    .get_mut(&conversation)
+                    .and_then(|c| c.receive(&from, &data, welcomer).ok());
+                if let Some(changes) = changes {
+                    self.e2ee_changes(conversation, changes, out);
+                }
+            }
+            E::E2eeJoined {
+                conversation,
+                members,
+            } => {
+                // The content so far to the members this member added (one sender: the
+                // committer that added them).
+                let parts = self
+                    .e2ee_content
+                    .get(&conversation)
+                    .map(|c| c.snapshot())
+                    .unwrap_or_default();
+                for data in parts {
+                    more.extend(self.engine.command(
+                        C::E2eeSend {
+                            conversation,
+                            data,
+                            to: members.clone(),
+                        },
+                        now(),
+                    ));
+                }
+            }
             E::E2ee {
                 conversation,
                 state,
@@ -6999,6 +7126,25 @@ impl Session {
                     commscraft_session::E2eeState::Full | commscraft_session::E2eeState::Failed
                 ) {
                     self.e2ee_keys.remove(&conversation);
+                    if self.e2ee_content.remove(&conversation).is_some() {
+                        out.event(AppEvent::ContentEnded {
+                            session: conversation,
+                            reason: "end-to-end encryption ended".into(),
+                        });
+                    }
+                }
+                if matches!(state, commscraft_session::E2eeState::Encrypted { .. })
+                    && !self.e2ee_content.contains_key(&conversation)
+                {
+                    // No content server in an end-to-end meeting: a content connection of
+                    // the meeting is closed, the group carries the content.
+                    self.stop_content(conversation);
+                    let (c, changes) = crate::e2ee_content::E2eeContent::new(self.engine.aor());
+                    self.e2ee_content.insert(conversation, c);
+                    out.event(AppEvent::ContentConnecting {
+                        session: conversation,
+                    });
+                    self.e2ee_changes(conversation, changes, out);
                 }
                 out.event(AppEvent::MeetingE2ee {
                     session: conversation,
@@ -7094,6 +7240,14 @@ fn draw_request(
         Draw::Erase(ids) => meeting_content::ToContent::RemoveAnnotations { content, ids },
         Draw::Clear => meeting_content::ToContent::ClearAnnotations { content },
     })
+}
+
+/// A new random ID for end-to-end meeting content (`None` if the OS gives no randomness).
+fn random_id() -> Option<[u8; 16]> {
+    // The ID of what is presented is all zeros: never taken for new content.
+    commscraft_oidc::random::<16>()
+        .ok()
+        .filter(|id| *id != commscraft_meeting_content::PRESENTED)
 }
 
 /// Random bytes from the OS (false if it fails: then nothing is sent).

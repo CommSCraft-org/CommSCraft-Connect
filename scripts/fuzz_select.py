@@ -27,6 +27,7 @@ TARGETS = {
     "mls_suite": "commscraft-mls-suite",
     "sframe": "commscraft-sframe",
     "e2ee": "commscraft-e2ee",
+    "meeting_content": "commscraft-meeting-content",
 }
 SHARED = ("fuzz/", ".github/workflows/fuzz.yml", "scripts/fuzz_select.py",
           "Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml")

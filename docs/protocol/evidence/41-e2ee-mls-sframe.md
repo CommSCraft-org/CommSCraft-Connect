@@ -54,6 +54,13 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
 | E2-38 | The payload type is not authenticated and can be rewritten: receivers cannot expect that decrypted data matches the format the payload type names and handle it as robustly as data from the network | draft-ietf-avtcore-rtp-sframe-03 §9.3 |
 | E2-39 | The same identifier MUST be used for the same offered extension in the answer | RFC 8285 §7 |
 | E2-23 | Unauthorised participation MUST be prevented, at least by confidential access data, removal by moderators or waiting rooms with identification | MST VK.2.5.04 |
+| E2-40 | PrivateMessage is signed and encrypted, PublicMessage only signed; applications MUST use PrivateMessage to encrypt application messages | RFC 9420 §6 |
+| E2-41 | Content is authenticated by the sender's signature over FramedContentTBS, with the signature key of the sender's leaf | RFC 9420 §6.1 |
+| E2-42 | Application messages MAY be padded against traffic analysis; the ciphertext length can leak the content | RFC 9420 §15.1 |
+| E2-43 | 503: the server is temporarily overloaded; it MAY say in Retry-After when to retry; without Retry-After the client MUST act as on 500; a client SHOULD NOT send other requests to that server for the time Retry-After names; Retry-After in delta-seconds | RFC 3261 §21.5.4, p. 191; §20.33, p. 176 |
+| E2-44 | The sender's leaf index is carried encrypted in the sender data; a leaf index names a member only within one epoch | RFC 9420 §6.3.2; §5.3.3 (leaf index per epoch) |
+| E2-45 | GroupInfo carries the signer's leaf index and its signature; the joiner verifies it with that member's key | RFC 9420 §12.4.3; §12.4.3.1 |
+| E2-46 | The AAD of a PrivateMessage's encryption holds group ID, epoch, content type and authenticated data | RFC 9420 §6.3.1 |
 
 ## Implementation (2026-12-23)
 

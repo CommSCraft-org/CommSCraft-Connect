@@ -7135,6 +7135,109 @@ mod e2ee {
         assert_eq!(sends(&out)[0].status_code(), Some(488));
     }
 
+    /// The meeting's content goes as an MLS application message in the focus dialog; a
+    /// refusal loses only that message, and without a group nothing is sent.
+    #[test]
+    fn meeting_content_goes_end_to_end() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let (mut e, server, _) = signed_in();
+        let issuer = issuer();
+        let mut member = Member::generate().unwrap();
+        let req = CredentialRequest::new(AOR, &member.secret, &member.public).unwrap();
+        let resp = issuer.issue(AOR, &req.encode(), now).unwrap();
+        (member.credential, member.core_keys) = resp
+            .accept(&issuer.fingerprints(), AOR, &member.public, now)
+            .unwrap();
+        e.command(
+            Command::E2eeSetup {
+                member: secret(&member),
+                announced: issuer.fingerprints(),
+            },
+            now,
+        );
+        let (mut e, mut server, invite, conversation) =
+            join_meeting_at(e, server, PRESENTER_ROSTER, "", now);
+        let send = |e: &mut Engine<Counter>| {
+            e.command(
+                Command::E2eeSend {
+                    conversation,
+                    data: b"stroke".to_vec(),
+                    to: vec![],
+                },
+                now,
+            )
+        };
+        // Not in the group yet: told, nothing sent.
+        let out = send(&mut e);
+        assert!(ds_sent(&out).is_empty());
+        assert!(events(&out).iter().any(|ev| matches!(ev, Event::Notice(_))));
+        let created = e.on_message(
+            &ds_info(&mut server, &invite, 10, DsMessage::Create.encode()),
+            now,
+        );
+        let created = find(&created, "INFO");
+        e.on_message(&answer(&mut server, &created, 200, None, "", &[]), now);
+        let out = send(&mut e);
+        let [DsMessage::Application { to, message, .. }] = &ds_sent(&out)[..] else {
+            panic!("{out:?}")
+        };
+        assert!(to.is_empty());
+        // The plain data is nowhere in the message.
+        assert!(!message.windows(6).any(|w| w == b"stroke"));
+        // The focus refuses it for now (its allowance): the group stays, and the same
+        // message goes again after a second, two, four, eight and sixteen, then it is lost.
+        let mut info = find(&out, "INFO");
+        let mut at = now;
+        // RFC 3261 §21.5.4: content sent during the pause waits behind it.
+        let out = e.on_message(
+            &answer(&mut server, &info, 503, None, "", &[("Retry-After", "1")]),
+            at,
+        );
+        assert!(events(&out).is_empty());
+        assert!(ds_sent(&send(&mut e)).is_empty());
+        assert!(sends(&e.on_tick(at)).is_empty());
+        let again = e.on_tick(at + 1);
+        let resent: Vec<Message> = sends(&again)
+            .into_iter()
+            .filter(|m| m.method() == Some("INFO"))
+            .collect();
+        assert_eq!(resent.len(), 2, "the refused one and the one that waited");
+        assert_eq!(resent[0].body, info.body);
+        // The one that waited goes through; the first is refused again, five times in all.
+        e.on_message(&answer(&mut server, &resent[1], 200, None, "", &[]), at + 1);
+        info = resent[0].clone();
+        // (Within the 32 seconds the meeting's own unanswered join waits.)
+        at += 1;
+        for wait in [2, 4, 8, 16] {
+            let out = e.on_message(
+                &answer(&mut server, &info, 503, None, "", &[("Retry-After", "1")]),
+                at,
+            );
+            assert!(events(&out).is_empty(), "{out:?}");
+            assert!(e.conference_e2ee(conversation));
+            assert!(sends(&e.on_tick(at + wait - 1)).is_empty());
+            at += wait;
+            let again = e.on_tick(at);
+            let next = find(&again, "INFO");
+            assert_eq!(next.body, info.body);
+            info = next;
+        }
+        let out = e.on_message(&answer(&mut server, &info, 503, None, "", &[]), at);
+        assert!(events(&out).iter().any(|ev| matches!(ev, Event::Notice(_))));
+        assert!(!events(&out)
+            .iter()
+            .any(|ev| matches!(ev, Event::E2ee { .. })));
+        // Refused otherwise: lost at once, the group stays.
+        let out = send(&mut e);
+        let info = find(&out, "INFO");
+        let out = e.on_message(&answer(&mut server, &info, 403, None, "", &[]), at);
+        assert!(events(&out).iter().any(|ev| matches!(ev, Event::Notice(_))));
+        assert!(e.conference_e2ee(conversation));
+    }
+
     #[test]
     fn a_full_group_is_told_and_a_plain_meeting_stays_plain() {
         // No setup: the meeting takes no delivery-service messages.

@@ -26,6 +26,7 @@ macro_rules! eprint {
     ($($t:tt)*) => { ::std::eprint!("{}", $crate::term::clean(&format!($($t)*))) };
 }
 
+mod e2ee_board;
 mod term;
 use commscraft_client::{
     file_call, meeting_content, rdp_call, rdp_share_call, video_call, video_window,
@@ -1740,6 +1741,8 @@ fn interactive(
     // Function 44: the content connection of each meeting (whiteboard, slides, polls).
     let (content_tx, content_rx) = mpsc::channel::<meeting_content::FromContent>();
     let mut content_handles: BTreeMap<u32, meeting_content::ContentHandle> = BTreeMap::new();
+    // The content of end-to-end meetings: through the group, never a content server.
+    let mut boards = e2ee_board::Boards::default();
     // Function 20: the persistent chat rooms listed, by number, and their names by URI.
     let mut room_list: Vec<String> = Vec::new();
     let mut room_names: BTreeMap<String, String> = BTreeMap::new();
@@ -2819,6 +2822,9 @@ fn interactive(
                             X::ChannelServer(_) => {}
                         }
                     }
+                    E::MeetingContent { conversation, .. } if boards.has(conversation) => {
+                        println!("* [{conversation}] the meeting content goes end to end, not through a content server");
+                    }
                     E::MeetingContent {
                         conversation,
                         connection,
@@ -2992,6 +2998,7 @@ fn interactive(
                         status,
                     } => println!("* [{conversation}] message not delivered ({status})"),
                     E::ConversationEnded { conversation } => {
+                        boards.end(conversation);
                         println!("* [{conversation}] ended");
                         if let Some(h) = content_handles.remove(&conversation) {
                             let _ = h.tx.send(meeting_content::ToContent::Stop);
@@ -3117,6 +3124,32 @@ fn interactive(
                         }
                         if matches!(state, S::Full | S::Failed) {
                             e2ee_keys.remove(&conversation);
+                            boards.end(conversation);
+                        }
+                        if matches!(state, S::Encrypted { .. }) && boards.start(conversation) {
+                            println!("* [{conversation}] meeting content end to end: /newboard, /newpoll, /draw, /vote, /board");
+                        }
+                    }
+                    E::E2eeContent {
+                        conversation,
+                        from,
+                        data,
+                        welcomer,
+                    } => {
+                        if let Some(line) = boards.receive(conversation, &from, &data, welcomer) {
+                            println!("* [{conversation}] {line}");
+                        }
+                    }
+                    E::E2eeJoined {
+                        conversation,
+                        members,
+                    } => {
+                        for data in boards.snapshot(conversation) {
+                            outputs_extra.push(C::E2eeSend {
+                                conversation,
+                                data,
+                                to: members.clone(),
+                            });
                         }
                     }
                 },
@@ -4111,6 +4144,12 @@ fn interactive(
                     None
                 }
                 "/content" => match arg.parse::<u32>().ok().or(current) {
+                    // An end-to-end meeting's content goes through its MLS group, never to a
+                    // content server.
+                    Some(conversation) if boards.has(conversation) => {
+                        println!("* [{conversation}] content end to end: /board");
+                        None
+                    }
                     Some(conversation) => Some(C::ConferenceControl {
                         conversation,
                         action: commscraft_session::ConferenceAction::JoinContent,
@@ -4121,6 +4160,50 @@ fn interactive(
                     }
                 },
                 // `/newboard [TITLE]`, `/newpoll QUESTION | CHOICE | CHOICE …`: new meeting content.
+                "/board" => match current.and_then(|c| boards.show(c)) {
+                    Some(lines) => {
+                        for l in lines {
+                            println!("  {l}");
+                        }
+                        None
+                    }
+                    None => {
+                        println!("* /board – no end-to-end meeting");
+                        None
+                    }
+                },
+                "/newboard" | "/newpoll" | "/draw" | "/vote"
+                    if current.is_some_and(|c| boards.has(c)) =>
+                {
+                    let conversation = current.unwrap_or_default();
+                    let me = engine.own_aor().to_string();
+                    // No new ID without the OS random source: nothing applied, nothing sent. The
+                    // all-zero ID is what is presented, never new content.
+                    let id = commscraft_oidc::random::<16>()
+                        .ok()
+                        .filter(|id| *id != commscraft_meeting_content::PRESENTED);
+                    let done = match id {
+                        Some(id) => boards.command(conversation, &me, cmd, &arg, id),
+                        None => Some(Err("no random source for a new ID".into())),
+                    };
+                    match done {
+                        Some(Ok(sent)) => {
+                            let mut sends = sent.into_iter().map(|data| C::E2eeSend {
+                                conversation,
+                                data,
+                                to: Vec::new(),
+                            });
+                            let first = sends.next();
+                            outputs_extra.extend(sends);
+                            first
+                        }
+                        Some(Err(why)) => {
+                            println!("* {why}");
+                            None
+                        }
+                        None => None,
+                    }
+                }
                 "/newboard" | "/newpoll" => {
                     use commscraft_psom::ocp::NewContent;
                     let content = if cmd == "/newboard" {

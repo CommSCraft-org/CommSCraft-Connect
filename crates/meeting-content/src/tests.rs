@@ -1,0 +1,757 @@
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use super::*;
+
+const A: &str = "sip:alice@example.test";
+const B: &str = "sip:bob@example.test";
+const C: &str = "sip:carol@example.test";
+
+/// The whiteboard the tests draw on (not created: strokes on an unknown board are kept).
+const WB: ObjectId = [0xee; 16];
+
+fn id(n: u8) -> ObjectId {
+    [n; 16]
+}
+
+fn stroke(x: i32) -> Object {
+    Object::Stroke {
+        board: WB,
+        tool: Tool::Pen,
+        colour: 0x00ff_0000,
+        width: 3,
+        points: vec![(x, 0), (x + 1, 2)],
+    }
+}
+
+fn poll() -> Object {
+    Object::Poll {
+        question: "Lunch?".into(),
+        choices: vec!["Yes".into(), "No".into()],
+        open: true,
+    }
+}
+
+fn set(n: u8, time: u64, object: Object) -> Op {
+    Op::Set {
+        id: id(n),
+        time,
+        object,
+    }
+}
+
+/// Every order of the same operations ends with the same board.
+#[test]
+fn every_order_ends_the_same() {
+    let ops = [
+        (A, set(1, 1, stroke(1))),
+        (B, set(1, 1, stroke(2))),
+        (C, Op::Delete { id: id(1), time: 2 }),
+        (B, set(1, 3, stroke(3))),
+        (A, set(2, 1, poll())),
+        (
+            B,
+            Op::Vote {
+                poll: id(2),
+                time: 2,
+                choice: 0,
+            },
+        ),
+        (
+            C,
+            Op::Vote {
+                poll: id(2),
+                time: 3,
+                choice: 1,
+            },
+        ),
+        (
+            B,
+            Op::Vote {
+                poll: id(2),
+                time: 4,
+                choice: 1,
+            },
+        ),
+    ];
+    let mut boards = Vec::new();
+    // All rotations and the reverse of each (the poll must come before its votes to count;
+    // a vote that arrives first is lost, as the poll is not there yet).
+    for r in 0..ops.len() {
+        for rev in [false, true] {
+            let mut order: Vec<_> = ops.iter().cycle().skip(r).take(ops.len()).collect();
+            if rev {
+                order.reverse();
+            }
+            let mut b = Board::new();
+            // The poll first, as a member sees it before voting.
+            b.apply(A, &ops[4].1).unwrap();
+            for (s, op) in order {
+                b.apply(s, op).unwrap();
+            }
+            let objects: Vec<_> = b.objects().map(|(i, o)| (*i, o.clone())).collect();
+            boards.push((objects, b.tally(&id(2))));
+        }
+    }
+    assert!(boards.windows(2).all(|w| w[0] == w[1]), "{boards:?}");
+    let (objects, tally) = &boards[0];
+    assert_eq!(objects[0], (id(1), stroke(3)));
+    assert_eq!(tally, &vec![0, 2]);
+}
+
+/// A tie of times goes to the larger address; an older write changes nothing.
+#[test]
+fn ties_go_to_the_larger_address_and_old_writes_lose() {
+    let mut b = Board::new();
+    assert!(b.apply(B, &set(1, 5, stroke(1))).unwrap());
+    assert!(!b.apply(A, &set(1, 5, stroke(2))).unwrap());
+    assert!(b.apply(C, &set(1, 5, stroke(3))).unwrap());
+    assert!(!b.apply(A, &set(1, 4, stroke(4))).unwrap());
+    assert_eq!(b.get(&id(1)), Some(&stroke(3)));
+}
+
+/// A poll belongs to its creator: others neither change nor delete it, nor turn an object of
+/// theirs into one under the same ID.
+#[test]
+fn a_poll_belongs_to_its_creator() {
+    let mut b = Board::new();
+    b.apply(A, &set(2, 1, poll())).unwrap();
+    assert!(!b.apply(B, &Op::Delete { id: id(2), time: 9 }).unwrap());
+    let mut closed = poll();
+    if let Object::Poll { open, .. } = &mut closed {
+        *open = false;
+    }
+    assert!(!b.apply(B, &set(2, 9, closed.clone())).unwrap());
+    b.apply(C, &set(3, 1, stroke(1))).unwrap();
+    assert!(!b.apply(B, &set(3, 9, poll())).unwrap());
+    // The creator closes it: votes no longer count.
+    assert!(b.apply(A, &set(2, 10, closed)).unwrap());
+    assert!(!b
+        .apply(
+            B,
+            &Op::Vote {
+                poll: id(2),
+                time: 11,
+                choice: 0
+            }
+        )
+        .unwrap());
+    assert_eq!(b.tally(&id(2)), vec![0, 0]);
+}
+
+/// One vote per member (its latest); a choice beyond the poll's does not count.
+#[test]
+fn a_member_votes_once() {
+    let mut b = Board::new();
+    b.apply(A, &set(2, 1, poll())).unwrap();
+    b.apply(
+        B,
+        &Op::Vote {
+            poll: id(2),
+            time: 2,
+            choice: 0,
+        },
+    )
+    .unwrap();
+    b.apply(
+        B,
+        &Op::Vote {
+            poll: id(2),
+            time: 3,
+            choice: 1,
+        },
+    )
+    .unwrap();
+    assert!(!b
+        .apply(
+            B,
+            &Op::Vote {
+                poll: id(2),
+                time: 1,
+                choice: 0
+            }
+        )
+        .unwrap());
+    assert!(!b
+        .apply(
+            C,
+            &Op::Vote {
+                poll: id(2),
+                time: 4,
+                choice: 2
+            }
+        )
+        .unwrap());
+    assert!(!b
+        .apply(
+            C,
+            &Op::Vote {
+                poll: id(9),
+                time: 4,
+                choice: 0
+            }
+        )
+        .unwrap());
+    assert_eq!(b.tally(&id(2)), vec![0, 1]);
+}
+
+/// Own operations take the next time past everything seen (Lamport).
+#[test]
+fn own_operations_come_after_what_was_seen() {
+    let mut b = Board::new();
+    b.apply(B, &set(1, 41, stroke(1))).unwrap();
+    let op = b.local(A, set(1, 0, stroke(2))).unwrap();
+    assert_eq!(op, set(1, 42, stroke(2)));
+    assert_eq!(b.get(&id(1)), Some(&stroke(2)));
+    assert_eq!(b.local(A, b.snapshot().remove(0)), Err(Error::Malformed));
+}
+
+/// A member who joins gets the same board from a snapshot, creators and votes included.
+#[test]
+fn a_snapshot_gives_the_same_board() {
+    let mut a = Board::new();
+    a.apply(A, &set(2, 1, poll())).unwrap();
+    a.apply(B, &set(1, 2, stroke(1))).unwrap();
+    a.apply(C, &Op::Delete { id: id(1), time: 3 }).unwrap();
+    a.apply(
+        B,
+        &Op::Vote {
+            poll: id(2),
+            time: 4,
+            choice: 1,
+        },
+    )
+    .unwrap();
+    let parts = a.snapshot();
+    assert_eq!(parts.len(), 1);
+    let mut j = Board::new();
+    // Only the member whose commit added this one gives the board: anyone else's snapshot
+    // changes nothing (it could claim others' writes and votes).
+    j.welcomed_by(A);
+    assert!(!j.apply(B, &parts[0]).unwrap());
+    assert_eq!(j.objects().count(), 0);
+    for p in &parts {
+        let p = Op::decode(&p.encode()).unwrap();
+        j.apply(A, &p).unwrap();
+    }
+    assert_eq!(j.objects().count(), 1);
+    assert_eq!(j.tally(&id(2)), vec![0, 1]);
+    // The poll's creator came with it: only alice changes it at the newcomer too.
+    assert!(!j.apply(B, &Op::Delete { id: id(2), time: 9 }).unwrap());
+    // A later own operation comes after every time seen (the refused deletion's 9 too).
+    assert!(matches!(
+        j.local(C, set(5, 0, stroke(5))).unwrap(),
+        Op::Set { time: 10, .. }
+    ));
+}
+
+/// A large board goes in several snapshots, each within the message bound.
+#[test]
+fn a_large_board_takes_several_snapshots() {
+    let mut b = Board::new();
+    let big = |x: i32| Object::Stroke {
+        board: WB,
+        tool: Tool::Line,
+        colour: 0,
+        width: 1,
+        points: (0..MAX_POINTS as i32).map(|p| (x, p)).collect(),
+    };
+    for n in 1..=60u8 {
+        b.apply(A, &set(n, 1, big(i32::from(n)))).unwrap();
+    }
+    let parts = b.snapshot();
+    assert!(parts.len() > 1);
+    let mut j = Board::new();
+    j.welcomed_by(A);
+    for p in &parts {
+        let e = p.encode();
+        assert!(e.len() <= MAX_MESSAGE);
+        j.apply(A, &Op::decode(&e).unwrap()).unwrap();
+    }
+    assert_eq!(j.objects().count(), 60);
+}
+
+/// The board's bounds: objects, octets, and objects beyond their own bounds.
+#[test]
+fn the_board_stays_within_its_bounds() {
+    let mut b = Board::new();
+    for n in 0..MAX_OBJECTS {
+        let mut i = [1u8; 16];
+        i[..8].copy_from_slice(&(n as u64).to_be_bytes());
+        b.apply(
+            A,
+            &Op::Set {
+                id: i,
+                time: 1,
+                object: stroke(1),
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(b.apply(A, &set(0xff, 1, stroke(1))), Err(Error::Full));
+    // A deletion of a live object frees its place.
+    let mut first = [1u8; 16];
+    first[..8].copy_from_slice(&0u64.to_be_bytes());
+    b.apply(A, &Op::Delete { id: first, time: 2 }).unwrap();
+    b.apply(A, &set(0xff, 1, stroke(1))).unwrap();
+    let mut b = Board::new();
+    let note = Object::Note {
+        title: String::new(),
+        text: "x".repeat(MAX_TEXT),
+    };
+    let mut full = false;
+    for n in 0..MAX_OBJECTS as u16 {
+        let mut i = [1u8; 16];
+        i[..2].copy_from_slice(&n.to_be_bytes());
+        let op = Op::Set {
+            id: i,
+            time: 1,
+            object: note.clone(),
+        };
+        if b.apply(A, &op) == Err(Error::Full) {
+            // Within the octets: about MAX_BOARD / MAX_TEXT notes.
+            assert!(usize::from(n) >= MAX_BOARD / (MAX_TEXT + 16) - 1);
+            full = true;
+            break;
+        }
+    }
+    assert!(full);
+    let bad = [
+        Object::Stroke {
+            board: WB,
+            tool: Tool::Pen,
+            colour: 0,
+            width: 1,
+            points: vec![],
+        },
+        Object::Text {
+            board: WB,
+            at: (0, 0),
+            colour: 0,
+            size: 1,
+            text: String::new(),
+        },
+        Object::Poll {
+            question: "q".into(),
+            choices: vec!["only".into()],
+            open: true,
+        },
+        Object::Note {
+            title: "t".repeat(MAX_LABEL + 1),
+            text: String::new(),
+        },
+    ];
+    for o in bad {
+        assert_eq!(Board::new().apply(A, &set(1, 1, o)), Err(Error::Malformed));
+    }
+    assert_eq!(
+        Board::new().apply("", &set(1, 1, stroke(1))),
+        Err(Error::Malformed)
+    );
+}
+
+/// Every operation survives encoding; hostile encodings are refused before they allocate.
+#[test]
+fn operations_round_trip_and_hostile_ones_are_refused() {
+    let ops = [
+        set(1, 7, stroke(-5)),
+        set(
+            2,
+            8,
+            Object::Text {
+                board: WB,
+                at: (1, -1),
+                colour: 0xabcdef,
+                size: 12,
+                text: "Grüße".into(),
+            },
+        ),
+        set(3, 9, poll()),
+        set(
+            4,
+            10,
+            Object::Note {
+                title: String::new(),
+                text: "notes".into(),
+            },
+        ),
+        Op::Delete {
+            id: id(5),
+            time: 11,
+        },
+        Op::Vote {
+            poll: id(3),
+            time: 12,
+            choice: 1,
+        },
+    ];
+    for op in &ops {
+        assert_eq!(&Op::decode(&op.encode()).unwrap(), op);
+        let e = op.encode();
+        // Every truncation and an extra octet are refused.
+        for n in 0..e.len() {
+            assert!(Op::decode(&e[..n]).is_err());
+        }
+        let mut long = e.clone();
+        long.push(0);
+        assert!(Op::decode(&long).is_err());
+    }
+    // A count far beyond what is left: refused without allocating.
+    let mut huge = vec![SNAPSHOT_KIND];
+    huge.extend(u32::MAX.to_be_bytes());
+    assert!(Op::decode(&huge).is_err());
+    let mut points = set(1, 1, stroke(1)).encode();
+    let at = 1 + 16 + 8 + 1 + 16 + 1 + 4 + 2;
+    points[at..at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert!(Op::decode(&points).is_err());
+    // Unknown kinds, tools and flags; invalid UTF-8; beyond the message bound.
+    assert!(Op::decode(&[9]).is_err());
+    let mut tool = set(1, 1, stroke(1)).encode();
+    tool[1 + 16 + 8 + 1 + 16] = 7;
+    assert!(Op::decode(&tool).is_err());
+    let mut flag = set(3, 1, poll()).encode();
+    *flag.last_mut().unwrap() = 2;
+    assert!(Op::decode(&flag).is_err());
+    let mut utf = set(
+        4,
+        1,
+        Object::Note {
+            title: "ab".into(),
+            text: String::new(),
+        },
+    )
+    .encode();
+    utf[1 + 16 + 8 + 1 + 4] = 0xff;
+    assert!(Op::decode(&utf).is_err());
+    assert!(Op::decode(&vec![0u8; MAX_MESSAGE + 1]).is_err());
+}
+
+const SNAPSHOT_KIND: u8 = 4;
+
+fn board(title: &str, cleared: u64) -> Object {
+    Object::Whiteboard {
+        title: title.into(),
+        cleared,
+    }
+}
+
+/// A clear removes the whiteboard's strokes up to its time for good, in any order, and drops
+/// what comes later from before it; a later stroke stays.
+#[test]
+fn a_clear_removes_what_came_before_in_any_order() {
+    let ops = [
+        (A, set(0xee, 1, board("Plan", 0))),
+        (B, set(1, 2, stroke(1))),
+        (C, set(2, 3, stroke(2))),
+        (A, set(0xee, 4, board("Plan", 4))),
+        (B, set(3, 5, stroke(3))),
+        // A rename that knew nothing of the clear: the clear still holds.
+        (C, set(0xee, 6, board("Plan B", 0))),
+    ];
+    let mut seen = Vec::new();
+    for r in 0..ops.len() {
+        let mut b = Board::new();
+        for (s, op) in ops.iter().cycle().skip(r).take(ops.len()) {
+            b.apply(s, op).unwrap();
+        }
+        let objects: Vec<_> = b.objects().map(|(i, o)| (*i, o.clone())).collect();
+        seen.push(objects);
+    }
+    assert!(seen.windows(2).all(|w| w[0] == w[1]), "{seen:?}");
+    assert_eq!(seen[0], vec![(id(3), stroke(3)), (WB, board("Plan B", 4))]);
+    // Cleared strokes leave nothing behind, not even a tombstone.
+    let mut b = Board::new();
+    for (s, op) in &ops {
+        b.apply(s, op).unwrap();
+    }
+    assert_eq!(b.snapshot().len(), 1);
+    let Op::Snapshot(snap) = &b.snapshot()[0] else {
+        panic!()
+    };
+    assert_eq!(snap.objects.len(), 2);
+    // An own clear takes the board's time.
+    let op = b.local(A, set(0xee, 0, board("Plan B", u64::MAX))).unwrap();
+    assert_eq!(op, set(0xee, 7, board("Plan B", 7)));
+    assert_eq!(b.objects().count(), 1);
+}
+
+/// A deleted whiteboard takes its strokes and texts along, also older ones that come later.
+#[test]
+fn a_deleted_whiteboard_takes_its_strokes_along() {
+    let mut b = Board::new();
+    b.apply(A, &set(0xee, 1, board("Plan", 0))).unwrap();
+    b.apply(B, &set(1, 2, stroke(1))).unwrap();
+    b.apply(A, &Op::Delete { id: WB, time: 3 }).unwrap();
+    // Older strokes stay gone; a later one is not shown on the deleted whiteboard.
+    assert!(!b.apply(C, &set(3, 2, stroke(3))).unwrap());
+    b.apply(C, &set(2, 9, stroke(2))).unwrap();
+    assert_eq!(b.objects().count(), 0);
+    // Something that is no whiteboard holds no strokes.
+    b.apply(A, &set(5, 1, poll())).unwrap();
+    let on_poll = Op::Set {
+        id: id(6),
+        time: 2,
+        object: Object::Stroke {
+            board: id(5),
+            tool: Tool::Pen,
+            colour: 0,
+            width: 1,
+            points: vec![(0, 0)],
+        },
+    };
+    // Something that is no whiteboard shows no strokes (they are kept hidden, so the board
+    // is the same whatever came first).
+    b.apply(B, &on_poll).unwrap();
+    assert_eq!(b.get(&id(6)), None);
+    assert_eq!(b.objects().count(), 1);
+}
+
+/// A whiteboard deleted and set again keeps its deletion as a clear: what came before it
+/// stays gone, whatever order the writes come in, and what came after shows.
+#[test]
+fn a_whiteboard_and_its_strokes_in_any_order() {
+    let on = |x: i32| Object::Stroke {
+        board: WB,
+        tool: Tool::Pen,
+        colour: 0,
+        width: 1,
+        points: vec![(x, x)],
+    };
+    let ops = [
+        (A, set(0xee, 1, board("Plan", 0))),
+        (B, set(1, 2, on(1))),
+        (C, Op::Delete { id: WB, time: 3 }),
+        (A, set(0xee, 4, board("Plan again", 0))),
+        (B, set(2, 5, on(2))),
+        (C, set(3, 2, on(3))),
+    ];
+    let mut seen = Vec::new();
+    let mut order: Vec<usize> = (0..ops.len()).collect();
+    // Every order (Heap's algorithm).
+    let mut c = vec![0usize; ops.len()];
+    let mut run = |order: &[usize]| {
+        let mut b = Board::new();
+        for &i in order {
+            b.apply(ops[i].0, &ops[i].1).unwrap();
+        }
+        let objects: Vec<_> = b.objects().map(|(i, o)| (*i, o.clone())).collect();
+        seen.push(objects);
+    };
+    run(&order);
+    let mut i = 0;
+    while i < ops.len() {
+        if c[i] < i {
+            if i % 2 == 0 {
+                order.swap(0, i);
+            } else {
+                order.swap(c[i], i);
+            }
+            run(&order);
+            c[i] += 1;
+            i = 0;
+        } else {
+            c[i] = 0;
+            i += 1;
+        }
+    }
+    assert_eq!(seen.len(), 720);
+    assert!(seen.windows(2).all(|w| w[0] == w[1]), "{:?}", seen[0]);
+    assert_eq!(seen[0], vec![(id(2), on(2)), (WB, board("Plan again", 3))]);
+}
+
+/// A vote that comes before its poll counts once the poll is there.
+#[test]
+fn a_vote_before_its_poll_counts_once_the_poll_comes() {
+    let mut b = Board::new();
+    let vote = Op::Vote {
+        poll: id(2),
+        time: 2,
+        choice: 1,
+    };
+    assert!(!b.apply(B, &vote).unwrap());
+    assert_eq!(b.tally(&id(2)), Vec::<u32>::new());
+    b.apply(A, &set(2, 1, poll())).unwrap();
+    assert_eq!(b.tally(&id(2)), vec![0, 1]);
+    assert_eq!(b.vote_of(&id(2), B), Some(1));
+}
+
+/// Times are bounded: none past the largest or far past the board's clock, and no whiteboard
+/// cleared after it was written – so no write can stop the board's clock or a whiteboard.
+#[test]
+fn times_far_ahead_are_refused() {
+    let mut b = Board::new();
+    assert_eq!(
+        b.apply(A, &set(1, u64::MAX, stroke(1))),
+        Err(Error::Malformed)
+    );
+    assert_eq!(
+        b.apply(A, &set(1, MAX_AHEAD + 1, stroke(1))),
+        Err(Error::Malformed)
+    );
+    assert!(b.apply(A, &set(1, MAX_AHEAD, stroke(1))).unwrap());
+    assert_eq!(
+        b.apply(A, &set(0xee, 5, board("Plan", 6))),
+        Err(Error::Malformed)
+    );
+    assert_eq!(
+        b.apply(A, &set(0xee, 5, board("Plan", u64::MAX))),
+        Err(Error::Malformed)
+    );
+    let mut snap = Snapshot::default();
+    snap.objects.push(Entry {
+        id: id(3),
+        creator: A.into(),
+        time: MAX_TIME + 1,
+        writer: A.into(),
+        object: Some(stroke(3)),
+    });
+    b.welcomed_by(A);
+    assert_eq!(
+        b.apply(A, &Op::Snapshot(Box::new(snap))),
+        Err(Error::Malformed)
+    );
+    // The own clock stops at the largest time instead of running over.
+    let mut c = Board::new();
+    c.clock = MAX_TIME;
+    assert_eq!(c.local(A, set(1, 0, stroke(1))), Err(Error::Full));
+}
+
+/// What is presented is one object under its own ID; nothing else goes there, and it goes
+/// nowhere else. A deleted poll's votes go with it.
+#[test]
+fn the_presented_content_has_its_own_place() {
+    let mut b = Board::new();
+    let present = |content| Object::Presented { content };
+    assert!(b
+        .apply(
+            A,
+            &Op::Set {
+                id: PRESENTED,
+                time: 1,
+                object: present(WB)
+            }
+        )
+        .unwrap());
+    assert!(b
+        .apply(
+            B,
+            &Op::Set {
+                id: PRESENTED,
+                time: 2,
+                object: present(id(2))
+            }
+        )
+        .unwrap());
+    assert_eq!(b.get(&PRESENTED), Some(&present(id(2))));
+    assert_eq!(
+        b.apply(
+            A,
+            &Op::Set {
+                id: PRESENTED,
+                time: 3,
+                object: poll()
+            }
+        ),
+        Err(Error::Malformed)
+    );
+    assert_eq!(
+        b.apply(
+            A,
+            &Op::Set {
+                id: id(1),
+                time: 3,
+                object: present(WB)
+            }
+        ),
+        Err(Error::Malformed)
+    );
+    b.apply(A, &set(2, 4, poll())).unwrap();
+    b.apply(
+        B,
+        &Op::Vote {
+            poll: id(2),
+            time: 5,
+            choice: 0,
+        },
+    )
+    .unwrap();
+    b.apply(A, &Op::Delete { id: id(2), time: 6 }).unwrap();
+    let Op::Snapshot(snap) = &b.snapshot()[0] else {
+        panic!()
+    };
+    assert!(snap.votes.is_empty());
+}
+
+/// Deletions are bounded on their own: beyond the bound the oldest is forgotten, and what it
+/// deleted does not come back – also at a member who joins later.
+#[test]
+fn old_deletions_are_forgotten() {
+    let mut b = Board::new();
+    let at = |n: usize| {
+        let mut i = [2u8; 16];
+        i[..8].copy_from_slice(&(n as u64).to_be_bytes());
+        i
+    };
+    for n in 0..=MAX_TOMBSTONES {
+        let time = n as u64 + 1;
+        assert!(b.apply(A, &Op::Delete { id: at(n), time }).unwrap());
+    }
+    assert_eq!(b.graves.len(), MAX_TOMBSTONES);
+    assert_eq!(b.horizon, 1);
+    // The forgotten deletion's object written at its old time stays gone.
+    assert!(!b.apply(B, &set(9, 1, stroke(1))).unwrap());
+    let old = Op::Set {
+        id: at(0),
+        time: 1,
+        object: stroke(1),
+    };
+    assert!(!b.apply(B, &old).unwrap());
+    // Live objects still fit next to the deletions, and later writes count.
+    assert!(b.apply(A, &set(1, 2, stroke(1))).unwrap());
+    let mut j = Board::new();
+    j.welcomed_by(A);
+    for p in b.snapshot() {
+        j.apply(A, &Op::decode(&p.encode()).unwrap()).unwrap();
+    }
+    assert_eq!(j.horizon, 1);
+    assert!(!j.apply(B, &old).unwrap());
+    assert_eq!(j.objects().count(), 1);
+}
+
+/// A poll closed after the votes keeps them, also at a member who joins later.
+#[test]
+fn a_closed_poll_keeps_its_votes_in_a_snapshot() {
+    let mut b = Board::new();
+    b.apply(A, &set(2, 1, poll())).unwrap();
+    b.apply(
+        B,
+        &Op::Vote {
+            poll: id(2),
+            time: 2,
+            choice: 1,
+        },
+    )
+    .unwrap();
+    let mut closed = poll();
+    if let Object::Poll { open, .. } = &mut closed {
+        *open = false;
+    }
+    b.apply(A, &set(2, 3, closed)).unwrap();
+    assert_eq!(b.tally(&id(2)), vec![0, 1]);
+    let mut j = Board::new();
+    j.welcomed_by(C);
+    for p in b.snapshot() {
+        j.apply(C, &p).unwrap();
+    }
+    assert_eq!(j.tally(&id(2)), vec![0, 1]);
+    // A new vote on the closed poll still does not count.
+    assert!(!j
+        .apply(
+            C,
+            &Op::Vote {
+                poll: id(2),
+                time: 4,
+                choice: 0
+            }
+        )
+        .unwrap());
+}

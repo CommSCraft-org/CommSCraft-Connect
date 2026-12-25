@@ -34,6 +34,8 @@ commscraft-psom = { path = "../../crates/psom" }
 commscraft-call-media = { path = "../../crates/call-media" }
 commscraft-session = { path = "../../crates/session" }
 commscraft-e2ee = { path = "../../crates/e2ee" }
+# The content of end-to-end meetings at a CommSCraft Core.
+commscraft-meeting-content = { path = "../../crates/meeting-content" }
 commscraft-im = { path = "../../crates/im" }
 commscraft-sip-msg = { path = "../../crates/sip-msg" }
 commscraft-sipae = { path = "../../crates/sipae" }

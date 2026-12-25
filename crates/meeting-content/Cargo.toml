@@ -1,0 +1,11 @@
+[package]
+name = "commscraft-meeting-content"
+description = "End-to-end meeting content at a CommSCraft Core: whiteboard, polls and notes as operations a meeting's members merge without a server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
