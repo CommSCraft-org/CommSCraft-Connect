@@ -1725,6 +1725,10 @@ fn run(
         )
         .map_err(fail)?
     } else {
+        // A server named by hand: no discovery says where the client is, so inside (an earlier
+        // sign-in of this process may have set outside). A home pool keeps the location of the
+        // discovery that led to it.
+        commscraft_client::calls::OUTSIDE.store(false, std::sync::atomic::Ordering::Relaxed);
         vec![parse_server(&form.server).ok_or_else(|| fail("server: host:port expected".into()))?]
     };
     if targets.is_empty() {

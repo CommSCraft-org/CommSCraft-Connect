@@ -388,6 +388,14 @@ pub fn discover_websocket(
             if sfu {
                 log("well-known: conferences with a selective forwarding unit");
             }
+            // SR-86: the relay to try first follows where the client signs in, as Autodiscover
+            // tells it at Skype for Business (`discover`).
+            let external =
+                d::wellknown::parse_access(&resp.body) == Some(d::AccessLocation::External);
+            if external {
+                log("well-known: signed in through the edge, media relay towards the internet");
+            }
+            crate::calls::OUTSIDE.store(external, std::sync::atomic::Ordering::Relaxed);
             let e2ee = d::wellknown::parse_e2ee(&resp.body).unwrap_or_default();
             if !e2ee.is_empty() {
                 log("well-known: end-to-end encrypted meetings");
