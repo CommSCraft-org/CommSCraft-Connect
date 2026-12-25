@@ -266,6 +266,12 @@ pub fn video_codec_available(codec: VideoCodec) -> bool {
             .any(|n| ff::decoder::find_by_name(n).is_some())
 }
 
+/// Whether a shared screen can go in AV1 with screen content tools: SVT-AV1 to encode and an
+/// AV1 decoder (libaom and rav1e have no such tools in real time and overshoot their rate).
+pub fn screen_av1_available() -> bool {
+    ff::encoder::find_by_name("libsvtav1").is_some() && video_codec_available(VideoCodec::Av1)
+}
+
 /// Encoder settings for one H.264 UC layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncoderConfig {
@@ -330,8 +336,10 @@ impl Encoder {
         {
             return Err(Error::BadParameter("encoder settings"));
         }
-        // A screen in AV1 on the CPU: SVT-AV1's screen content tools beat the GPU's encoder.
-        if config.hardware && !(config.screen && codec == VideoCodec::Av1) {
+        // A screen in AV1 on the CPU when SVT-AV1 is there: its screen content tools beat the
+        // GPU's encoder (without it the GPU first, as for the camera).
+        let svt_screen = config.screen && codec == VideoCodec::Av1 && screen_av1_available();
+        if config.hardware && !svt_screen {
             // The GPU if it works, otherwise the CPU – never no video.
             if let Ok(e) = Encoder::new_vaapi(codec, config) {
                 return Ok(e);
@@ -406,17 +414,19 @@ impl Encoder {
                 opts.set("row-mt", "1");
                 opts.set("error-resilient", "1");
             }
-            // Low-delay prediction structure needs constant bit rate (SVT-AV1 refuses it
-            // otherwise); no look-ahead then. A screen: preset 10 with the screen content tools
-            // (`scm=1`): on 1080p text about a quarter of H.264's bit rate for a better
-            // picture, still far above real time (measured, see the protocol evidence).
-            "libsvtav1" if config.screen => {
-                opts.set("preset", "10");
-                opts.set("svtav1-params", "pred-struct=1:rc=2:scm=1");
-            }
             "libsvtav1" => {
-                opts.set("preset", "12");
-                opts.set("svtav1-params", "pred-struct=1:rc=2");
+                // Low-delay prediction structure needs constant bit rate (SVT-AV1 refuses it
+                // otherwise); no look-ahead then. A screen: preset 10 with the screen content
+                // tools (`scm=1`): on 1080p text about a quarter of H.264's bit rate for a
+                // better picture, still far above real time (measured, see the protocol
+                // evidence).
+                let (preset, params) = if config.screen {
+                    ("10", "pred-struct=1:rc=2:scm=1")
+                } else {
+                    ("12", "pred-struct=1:rc=2")
+                };
+                opts.set("preset", preset);
+                opts.set("svtav1-params", params);
             }
             "libaom-av1" => {
                 opts.set("usage", "realtime");

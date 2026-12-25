@@ -98,15 +98,16 @@ Source: [MS-CONFAS] "Centralized Conference Control Protocol: Application Sharin
 ## Implementation (2026-12-25, AV1 for shared screens, function 43)
 
 - **Offer:** a shared screen's video line, shared or viewed, offers AV1 (RFC payload format
-  `AV1/90000`, PT 99) before H.264 UC when this FFmpeg encodes and decodes AV1
-  (`sdp::video::offered_section`). The answer's first format we take wins, as on the camera's
+  `AV1/90000`, PT 99) before H.264 UC when this FFmpeg has SVT-AV1 and an AV1 decoder
+  (`video_ffmpeg::screen_av1_available`, `sdp::video::offered_section`); without SVT-AV1 the
+  screen stays H.264 UC. The answer's first format we take wins, as on the camera's
   line. A Skype for Business application sharing MCU and the Windows client answer H.264 UC
   (observed in the lab: the meeting and the 1:1 share work as before), so nothing changes there.
   A CommSCraft Core answers AV1 while every screen leg of the meeting takes it (its unit does not
   transcode, so one codec per meeting's screen).
 - **Encoder (design, recomputed):** a screen in AV1 is encoded by SVT-AV1 at preset 10 with its
-  screen content tools (`scm=1`: palette mode, intra block copy), always on the CPU, because the
-  GPU's AV1 encoders have no such tools. Measured on synthetic 1080p screen content (a scrolling
+  screen content tools (`scm=1`: palette mode, intra block copy), on the CPU, because the GPU's
+  AV1 encoders have no such tools. Measured on synthetic 1080p screen content (a scrolling
   document with a sidebar and title bar, 15 fps, 20 s), against the H.264 settings used for the
   screen until now (constrained baseline, `veryfast`, `zerolatency`):
 

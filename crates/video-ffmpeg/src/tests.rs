@@ -729,7 +729,7 @@ fn vp9_and_av1_round_trip() {
             Err(e) => panic!("{codec:?}: {e:?}"),
         };
         assert_eq!(enc.codec(), codec);
-        if screen {
+        if screen && screen_av1_available() {
             assert_eq!(enc.backend(), Backend::Software, "a screen on the CPU");
         }
         let mut dec = Decoder::for_codec(codec, false).unwrap();

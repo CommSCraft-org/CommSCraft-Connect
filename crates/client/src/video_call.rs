@@ -1407,8 +1407,8 @@ fn spawn_camera(
             };
             // What is asked for already (a request may come before the camera is open).
             let first = wanted_now().first().copied().unwrap_or(START);
-            let enc =
-                encoder_for(codec, first, hardware_allowed()).map_err(|e| format!("{e:?}"))?;
+            let enc = encoder_for(codec, first, hardware_allowed(), false)
+                .map_err(|e| format!("{e:?}"))?;
             Ok((cam, enc, first))
         });
         let (mut cam, enc, first) = match setup {
@@ -1448,20 +1448,20 @@ fn spawn_camera(
                 // The old encoder (and its GPU session) goes before the new one is opened.
                 layers.truncate(i);
                 let built = if i == 0 {
-                    encoder_for(codec, *w, hardware).or_else(|e| {
+                    encoder_for(codec, *w, hardware, false).or_else(|e| {
                         if hardware {
                             hardware = false;
                             let _ = events.send(FromVideo::Notice(
                                 id,
                                 format!("GPU encoder failed ({e:?}), encoding on the CPU"),
                             ));
-                            encoder_for(codec, *w, false)
+                            encoder_for(codec, *w, false, false)
                         } else {
                             Err(e)
                         }
                     })
                 } else {
-                    encoder_for(codec, *w, false)
+                    encoder_for(codec, *w, false, false)
                 };
                 match built {
                     Ok(e) => layers.push(LayerEncoder::new(*w, e)),
@@ -1679,9 +1679,9 @@ fn spawn_screen(
                     fps,
                     bitrate,
                 };
-                let enc = screen_encoder(codec, target, hardware).or_else(|_| {
+                let enc = encoder_for(codec, target, hardware, true).or_else(|_| {
                     hardware = false;
-                    screen_encoder(codec, target, false)
+                    encoder_for(codec, target, false, true)
                 });
                 match (vf::RgbConverter::new(size), enc) {
                     (Ok(c), Ok(e)) => {
@@ -1773,11 +1773,12 @@ pub fn video_codecs() -> Vec<sdp::video::VideoCodec> {
         .clone()
 }
 
-/// The codecs a shared screen offers besides H.264 UC: AV1 if this FFmpeg codes it.
+/// The codecs a shared screen offers besides H.264 UC: AV1 if it is offered at all and
+/// SVT-AV1 with its screen content tools encodes it (`vf::screen_av1_available`).
 fn screen_codecs() -> Vec<sdp::video::VideoCodec> {
     video_codecs()
         .into_iter()
-        .filter(|c| *c == sdp::video::VideoCodec::Av1)
+        .filter(|c| *c == sdp::video::VideoCodec::Av1 && vf::screen_av1_available())
         .collect()
 }
 
@@ -1790,37 +1791,26 @@ fn vf_codec(c: sdp::video::VideoCodec) -> vf::VideoCodec {
     }
 }
 
-/// An encoder for a target (GPU first).
-fn encoder_for(codec: vf::VideoCodec, t: Target, hardware: bool) -> Result<vf::Encoder, vf::Error> {
-    vf::Encoder::for_codec(codec, encoder_config(t, hardware))
-}
-
-/// An encoder for a shared screen: as [`encoder_for`], with the screen content tools.
-fn screen_encoder(
+/// An encoder for a target (GPU first); a shared screen (`screen`) with the screen content
+/// tools.
+fn encoder_for(
     codec: vf::VideoCodec,
     t: Target,
     hardware: bool,
+    screen: bool,
 ) -> Result<vf::Encoder, vf::Error> {
     vf::Encoder::for_codec(
         codec,
         vf::EncoderConfig {
-            screen: true,
-            ..encoder_config(t, hardware)
+            width: t.width,
+            height: t.height,
+            fps: t.fps.max(5),
+            bitrate: t.bitrate,
+            idr_interval: 300,
+            hardware,
+            screen,
         },
     )
-}
-
-/// The encoder settings for a target.
-fn encoder_config(t: Target, hardware: bool) -> vf::EncoderConfig {
-    vf::EncoderConfig {
-        width: t.width,
-        height: t.height,
-        fps: t.fps.max(5),
-        bitrate: t.bitrate,
-        idr_interval: 300,
-        hardware,
-        screen: false,
-    }
 }
 
 /// Failed camera reads in a row after which the camera counts as gone (design value: about a
