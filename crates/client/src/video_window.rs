@@ -1351,6 +1351,7 @@ mod tests {
                 bitrate: 300_000,
                 idr_interval: 30,
                 hardware: false,
+                screen: false,
             })
         }) else {
             eprintln!("no H.264 encoder here; skipping");
@@ -1406,6 +1407,7 @@ mod tests {
             bitrate: 300_000,
             idr_interval: 30,
             hardware: false,
+            screen: false,
         })
         .unwrap();
         let mut out = Vec::new();

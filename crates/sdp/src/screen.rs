@@ -107,11 +107,9 @@ pub fn viewer_offer(video: &VideoLocal, policy: Encryption) -> Result<String, Er
         "a=x-mediabw:{SCREEN_VIDEO_LABEL} send={SCREEN_MEDIABW_KBPS};recv={SCREEN_MEDIABW_KBPS}\r\n"
     ));
     out.push_str("m=applicationsharing 0 TCP/RTP/AVP 127\r\na=x-applicationsharing-role:viewer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:inactive\r\na=rtpmap:127 x-data/90000\r\n");
-    out.push_str(&super::video::labelled_video_section(
+    out.push_str(&super::video::offered_section(
         &v,
         proto,
-        super::video::H264UC_PT,
-        Some(super::video::ULPFEC_PT),
         SCREEN_VIDEO_LABEL,
     )?);
     Ok(out)
@@ -140,11 +138,9 @@ pub fn sharer_offer(video: &VideoLocal, policy: Encryption) -> Result<String, Er
         "a=x-mediasettings:{SCREEN_VIDEO_LABEL}=required\r\n"
     ));
     out.push_str("m=applicationsharing 0 TCP/RTP/AVP 127\r\na=x-applicationsharing-role:sharer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:inactive\r\na=rtpmap:127 x-data/90000\r\n");
-    out.push_str(&super::video::labelled_video_section(
+    out.push_str(&super::video::offered_section(
         &v,
         proto,
-        super::video::H264UC_PT,
-        Some(super::video::ULPFEC_PT),
         SCREEN_VIDEO_LABEL,
     )?);
     Ok(out)
@@ -422,7 +418,8 @@ fn rdp_section(local: &Local, policy: Encryption, sharer: bool) -> Result<(Local
 /// Our offer as sharer of the own screen when the viewer may ask for control, 1:1 (function 43):
 /// as the Windows client offers a shared desktop (observed in the lab) – the RDP line of
 /// [`rdp_sharer_offer`] (our data stream: ICE-TCP, key, sharer role, content flow sendonly) and
-/// the screen video line of [`sharer_offer`] in one description. The Windows viewer takes both:
+/// the screen video line of [`sharer_offer`], in H.264 UC only (it is made for the Windows
+/// client, which takes no AV1), in one description. The Windows viewer takes both:
 /// the RDP line with content flow inactive – the RDP session runs, without a picture, and
 /// carries the request for control – and the picture as video; once control is given it
 /// re-invites with RDP alone ([`switch_answer`]). A viewer that rejects the RDP line (port 0)

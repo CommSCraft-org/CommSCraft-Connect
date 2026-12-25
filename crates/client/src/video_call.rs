@@ -713,9 +713,14 @@ fn run(
             ..d
         },
         ssrc_range: range,
-        // AV1/VP9 only for the camera, when this FFmpeg codes them; screen sharing over video
-        // stays H.264 UC.
-        codecs: if sharing { Vec::new() } else { video_codecs() },
+        // AV1/VP9 when this FFmpeg codes them; a shared screen, shared or viewed, AV1 only
+        // (with its screen content tools; a Skype for Business server answers H.264 UC, a
+        // CommSCraft Core AV1).
+        codecs: if sharing || screen {
+            screen_codecs()
+        } else {
+            video_codecs()
+        },
     };
     let _ = events.send(FromVideo::Ready(
         id,
@@ -1402,8 +1407,8 @@ fn spawn_camera(
             };
             // What is asked for already (a request may come before the camera is open).
             let first = wanted_now().first().copied().unwrap_or(START);
-            let enc =
-                encoder_for(codec, first, hardware_allowed()).map_err(|e| format!("{e:?}"))?;
+            let enc = encoder_for(codec, first, hardware_allowed(), false)
+                .map_err(|e| format!("{e:?}"))?;
             Ok((cam, enc, first))
         });
         let (mut cam, enc, first) = match setup {
@@ -1443,20 +1448,20 @@ fn spawn_camera(
                 // The old encoder (and its GPU session) goes before the new one is opened.
                 layers.truncate(i);
                 let built = if i == 0 {
-                    encoder_for(codec, *w, hardware).or_else(|e| {
+                    encoder_for(codec, *w, hardware, false).or_else(|e| {
                         if hardware {
                             hardware = false;
                             let _ = events.send(FromVideo::Notice(
                                 id,
                                 format!("GPU encoder failed ({e:?}), encoding on the CPU"),
                             ));
-                            encoder_for(codec, *w, false)
+                            encoder_for(codec, *w, false, false)
                         } else {
                             Err(e)
                         }
                     })
                 } else {
-                    encoder_for(codec, *w, false)
+                    encoder_for(codec, *w, false, false)
                 };
                 match built {
                     Ok(e) => layers.push(LayerEncoder::new(*w, e)),
@@ -1674,9 +1679,9 @@ fn spawn_screen(
                     fps,
                     bitrate,
                 };
-                let enc = encoder_for(codec, target, hardware).or_else(|_| {
+                let enc = encoder_for(codec, target, hardware, true).or_else(|_| {
                     hardware = false;
-                    encoder_for(codec, target, false)
+                    encoder_for(codec, target, false, true)
                 });
                 match (vf::RgbConverter::new(size), enc) {
                     (Ok(c), Ok(e)) => {
@@ -1768,6 +1773,15 @@ pub fn video_codecs() -> Vec<sdp::video::VideoCodec> {
         .clone()
 }
 
+/// The codecs a shared screen offers besides H.264 UC: AV1 if it is offered at all and
+/// SVT-AV1 with its screen content tools encodes it (`vf::screen_av1_available`).
+fn screen_codecs() -> Vec<sdp::video::VideoCodec> {
+    video_codecs()
+        .into_iter()
+        .filter(|c| *c == sdp::video::VideoCodec::Av1 && vf::screen_av1_available())
+        .collect()
+}
+
 /// The adapter's codec for a negotiated one.
 fn vf_codec(c: sdp::video::VideoCodec) -> vf::VideoCodec {
     match c {
@@ -1777,8 +1791,14 @@ fn vf_codec(c: sdp::video::VideoCodec) -> vf::VideoCodec {
     }
 }
 
-/// An encoder for a target (GPU first).
-fn encoder_for(codec: vf::VideoCodec, t: Target, hardware: bool) -> Result<vf::Encoder, vf::Error> {
+/// An encoder for a target (GPU first); a shared screen (`screen`) with the screen content
+/// tools.
+fn encoder_for(
+    codec: vf::VideoCodec,
+    t: Target,
+    hardware: bool,
+    screen: bool,
+) -> Result<vf::Encoder, vf::Error> {
     vf::Encoder::for_codec(
         codec,
         vf::EncoderConfig {
@@ -1788,6 +1808,7 @@ fn encoder_for(codec: vf::VideoCodec, t: Target, hardware: bool) -> Result<vf::E
             bitrate: t.bitrate,
             idr_interval: 300,
             hardware,
+            screen,
         },
     )
 }

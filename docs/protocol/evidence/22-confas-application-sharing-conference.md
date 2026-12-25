@@ -94,3 +94,31 @@ Source: [MS-CONFAS] "Centralized Conference Control Protocol: Application Sharin
 - **Viewer:** until the first parameter sets arrive, it asks for a key frame also while nothing
   arrives yet (RTCP PLI and SIP INFO `picture_fast_update`): first after 1 s, then the wait
   doubles up to 32 s, so a stopped sharer or missing keys cost no request a second (design).
+
+## Implementation (2026-12-25, AV1 for shared screens, function 43)
+
+- **Offer:** a shared screen's video line, shared or viewed, offers AV1 (RFC payload format
+  `AV1/90000`, PT 99) before H.264 UC when this FFmpeg has SVT-AV1 and an AV1 decoder
+  (`video_ffmpeg::screen_av1_available`, `sdp::video::offered_section`); without SVT-AV1 the
+  screen stays H.264 UC. The answer's first format we take wins, as on the camera's
+  line. A Skype for Business application sharing MCU and the Windows client answer H.264 UC
+  (observed in the lab: the meeting and the 1:1 share work as before), so nothing changes there.
+  A CommSCraft Core answers AV1 while every screen leg of the meeting takes it (its unit does not
+  transcode, so one codec per meeting's screen).
+- **Encoder (design, recomputed):** a screen in AV1 is encoded by SVT-AV1 at preset 10 with its
+  screen content tools (`scm=1`: palette mode, intra block copy), on the CPU, because the GPU's
+  AV1 encoders have no such tools. Measured on synthetic 1080p screen content (a scrolling
+  document with a sidebar and title bar, 15 fps, 20 s), against the H.264 settings used for the
+  screen until now (constrained baseline, `veryfast`, `zerolatency`):
+
+  | Encoder | Target rate | Actual rate | PSNR | SSIM |
+  |---|---|---|---|---|
+  | H.264 constrained baseline | 1.5 Mbit/s | 909 kbit/s | 41.5 dB | 0.9973 |
+  | SVT-AV1 preset 12, no screen tools | 1.5 Mbit/s | 599 kbit/s | 44.2 dB | 0.9972 |
+  | SVT-AV1 preset 10, `scm=1` | 300 kbit/s | 262 kbit/s | 44.8 dB | 0.9978 |
+  | SVT-AV1 preset 10, `scm=1` | 1 Mbit/s | 482 kbit/s | 53.7 dB | 0.9996 |
+
+  AV1 with the screen tools gives a better picture at about a quarter of H.264's rate. Encoding
+  ran at about 178 frames per second on four threads, far above the 15 frames per second
+  shared. libaom with `tune-content=screen` overshot its target by about 2× in real-time mode
+  and is not used for screens.
