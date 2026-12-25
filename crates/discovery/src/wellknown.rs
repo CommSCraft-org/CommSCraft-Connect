@@ -214,30 +214,33 @@ pub fn parse_e2ee(body: &[u8]) -> Option<Vec<[u8; E2EE_FINGERPRINT_LEN]>> {
 
 /// Reads `sip.access` (SR-86): `"external"` where the document comes from the server's edge,
 /// so the client signs in from outside and takes the media relay towards the internet first
-/// ([MS-AVEDGEA] 20250520 §1.5, the TURN server with two interfaces). Anything else: inside.
-pub fn parse_external(body: &[u8]) -> bool {
-    if body.len() > MAX_BODY {
-        return false;
+/// ([MS-AVEDGEA] 20250520 §1.5, the TURN server with two interfaces); `"internal"` or nothing:
+/// inside. The values as Autodiscover's `AccessLocation`, in any case.
+pub fn parse_access(body: &[u8]) -> Option<crate::AccessLocation> {
+    let v = field(body, "sip", "access")?;
+    let a = v.as_str()?;
+    if a.eq_ignore_ascii_case("external") {
+        Some(crate::AccessLocation::External)
+    } else if a.eq_ignore_ascii_case("internal") {
+        Some(crate::AccessLocation::Internal)
+    } else {
+        None
     }
-    serde_json::from_slice::<serde_json::Value>(body)
-        .ok()
-        .and_then(|d| {
-            d.get("sip")?
-                .get("access")?
-                .as_str()
-                .map(|a| a == "external")
-        })
-        == Some(true)
+}
+
+/// `section.name` of the document, if it is one.
+fn field(body: &[u8], section: &str, name: &str) -> Option<serde_json::Value> {
+    if body.len() > MAX_BODY {
+        return None;
+    }
+    let mut d = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+    d.get_mut(section)?
+        .get_mut(name)
+        .map(serde_json::Value::take)
 }
 
 fn media_flag(body: &[u8], name: &str) -> bool {
-    if body.len() > MAX_BODY {
-        return false;
-    }
-    serde_json::from_slice::<serde_json::Value>(body)
-        .ok()
-        .and_then(|d| d.get("media")?.get(name)?.as_bool())
-        == Some(true)
+    field(body, "media", name).and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// `wss://host[:port]/path` ([RFC 6455] §3): DNS host name only (no IP literal, no user info),
@@ -435,17 +438,29 @@ mod tests {
     /// SR-86: the edge's document says the client is outside; anything else is inside.
     #[test]
     fn outside_only_when_the_edge_says_so() {
-        assert!(parse_external(
-            br#"{"version":1,"sip":{"websocket":"wss://edge.example.test/sip","access":"external"}}"#
-        ));
+        use crate::AccessLocation::{External, Internal};
+        assert_eq!(
+            parse_access(
+                br#"{"version":1,"sip":{"websocket":"wss://edge.example.test/sip","access":"external"}}"#
+            ),
+            Some(External)
+        );
+        assert_eq!(
+            parse_access(br#"{"sip":{"access":"External"}}"#),
+            Some(External)
+        );
+        assert_eq!(
+            parse_access(br#"{"sip":{"access":"internal"}}"#),
+            Some(Internal)
+        );
         for no in [
             &br#"{"sip":{"websocket":"wss://a.example.test/sip"}}"#[..],
-            br#"{"sip":{"access":"External"}}"#,
+            br#"{"sip":{"access":"outside"}}"#,
             br#"{"sip":{"access":true}}"#,
             br#"{"access":"external"}"#,
             b"not json",
         ] {
-            assert!(!parse_external(no));
+            assert_eq!(parse_access(no), None);
         }
     }
 

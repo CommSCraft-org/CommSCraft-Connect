@@ -1725,6 +1725,10 @@ fn run(
         )
         .map_err(fail)?
     } else {
+        // A server named by hand: no discovery says where the client is, so inside (an earlier
+        // sign-in of this process may have set outside). A home pool keeps the location of the
+        // discovery that led to it.
+        commscraft_client::calls::OUTSIDE.store(false, std::sync::atomic::Ordering::Relaxed);
         vec![parse_server(&form.server).ok_or_else(|| fail("server: host:port expected".into()))?]
     };
     if targets.is_empty() {
@@ -1748,11 +1752,6 @@ fn run(
     // ICE after RFC 8445 at a CommSCraft Core (MS-ICE2 at Skype for Business).
     commscraft_client::calls::ICE_RFC8445
         .store(commscraft.is_some(), std::sync::atomic::Ordering::Relaxed);
-    // At a CommSCraft Core its edge says where the client is (Autodiscover does at Skype for
-    // Business).
-    if let Some(c) = &commscraft {
-        commscraft_client::calls::OUTSIDE.store(c.external, std::sync::atomic::Ordering::Relaxed);
-    }
     commscraft_client::calls::SFU.store(
         commscraft.as_ref().is_some_and(|c| c.sfu),
         std::sync::atomic::Ordering::Relaxed,
