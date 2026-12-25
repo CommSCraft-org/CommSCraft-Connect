@@ -28,7 +28,10 @@ pub fn ews_call(
     log: &mut dyn FnMut(&str),
 ) -> Result<String, String> {
     let base = settings
-        .https_url(&["InternalEwsUrl", "ExternalEwsUrl"])
+        .https_url(&crate::calls::own_side_first(
+            "InternalEwsUrl",
+            "ExternalEwsUrl",
+        ))
         .ok_or("Exchange named no web services URL")?;
     let url = commscraft_url::parse_https(base).ok_or("unusable EWS URL")?;
     let own = aor.rsplit('@').next().unwrap_or_default();

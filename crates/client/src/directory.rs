@@ -212,17 +212,17 @@ pub fn dlx_call(
     if c.dlx_enabled == Some(false) {
         return Err("the address book web service is disabled by the server".into());
     }
-    let mut candidates: Vec<&ServiceUrl> = [
-        &c.dlx_internal,
-        &c.dlx_external,
-        &c.abwq_internal,
-        &c.abwq_external,
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    // The service that answered last is asked first: outside the company network the internal
-    // URL cannot be reached, and every request would wait for it before the external one.
+    // The client's own side first (internal inside, external outside the company network).
+    let mut candidates: Vec<&ServiceUrl> =
+        crate::calls::own_side_first(&c.dlx_internal, &c.dlx_external)
+            .into_iter()
+            .chain(crate::calls::own_side_first(
+                &c.abwq_internal,
+                &c.abwq_external,
+            ))
+            .flatten()
+            .collect();
+    // The service that answered last is asked first (also where the location is wrong).
     if let Some(last) = ANSWERED.lock().ok().and_then(|l| l.clone()) {
         if let Some(i) = candidates.iter().position(|s| s.url == last) {
             let s = candidates.remove(i);
@@ -232,10 +232,15 @@ pub fn dlx_call(
     if candidates.is_empty() {
         return Err("the server announced no address book web service".into());
     }
-    let mut last = String::from("no usable service");
+    // Every service's error: outside the company network the own side's comes first, and an
+    // unreachable internal URL tried after it does not hide it.
+    let mut errors: Vec<String> = Vec::new();
     for s in candidates {
         if !s.in_user_domain && !trust.trusts(&s.host) {
-            last = format!("{} is outside your SIP domain and not trusted", s.host);
+            errors.push(format!(
+                "{} is outside your SIP domain and not trusted",
+                s.host
+            ));
             continue;
         }
         let Some(url) = commscraft_url::parse_https(&s.url) else {
@@ -262,10 +267,14 @@ pub fn dlx_call(
                 }
                 return Ok((r.status, String::from_utf8_lossy(&r.body).to_string()));
             }
-            Err(e) => last = e,
+            Err(e) => errors.push(e),
         }
     }
-    Err(last)
+    Err(if errors.is_empty() {
+        "no usable service".to_string()
+    } else {
+        errors.join("; ")
+    })
 }
 
 /// The URL of the address book web service that answered last (for this process).
