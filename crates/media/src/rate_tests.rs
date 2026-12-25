@@ -142,6 +142,28 @@ fn queueing_delay() {
     assert_eq!(bits, CONGESTED_DELAY | UNCONGESTED_LOSS);
 }
 
+/// A shared screen's estimate judges only loss: the same lasting queue is no congestion and
+/// the estimate does not drop; loss still counts.
+#[test]
+fn a_screen_estimate_ignores_queueing_delay() {
+    let mut e = Estimator::new(CAP);
+    e.ignore_delay();
+    let mut seq = 0;
+    e.update(0);
+    for k in 0..4u64 {
+        second(&mut e, &mut seq, k * 1000, 5, 0);
+        e.update((k + 1) * 1000);
+    }
+    assert!(!e.congested());
+    assert_eq!(e.estimate(), CAP);
+    for k in 4..7u64 {
+        second(&mut e, &mut seq, k * 1000, 5, 5);
+        e.update((k + 1) * 1000);
+    }
+    assert!(e.congested(), "a fifth of the packets lost");
+    assert!(e.estimate() < CAP);
+}
+
 /// Hostile and odd input: huge sizes, clocks that jump back or to the end, timestamps that
 /// wrap – no panic, the estimate stays within floor and capacity.
 #[test]

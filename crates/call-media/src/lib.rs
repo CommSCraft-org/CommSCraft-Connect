@@ -485,6 +485,8 @@ pub struct CallMedia {
     e2ee: Option<Vec<commscraft_sframe::media::EpochKey>>,
     /// The video stream is a shared screen: end to end with the member's screen keys.
     screen: bool,
+    /// A shared screen is viewed on the video stream (its estimate judges only loss).
+    screen_view: bool,
     dtls: Option<dtls::Session>,
     /// Remote TCP-passive candidates (to know our role on a TCP relay connection).
     remote_passive: Vec<SocketAddr>,
@@ -836,6 +838,7 @@ impl CallMedia {
             forwarding: false,
             e2ee: None,
             screen: false,
+            screen_view: false,
             dtls: None,
             local_hold: false,
             hold_music: false,
@@ -1291,6 +1294,13 @@ impl CallMedia {
         }
     }
 
+    /// The video stream views a shared screen: its estimate of the incoming path judges only
+    /// loss, not queueing delay (a screen's large key frames, paced out at a low rate, read as
+    /// queueing and pulled the sender's rate down step by step; observed in the lab).
+    pub fn view_screen(&mut self) {
+        self.screen_view = true;
+    }
+
     /// [`CallMedia::enable_e2ee`] for a shared screen (video-based sharing to a CommSCraft
     /// Core's sharing MCU): its own SFrame key context, apart from the camera's (SR-104).
     pub fn enable_e2ee_screen(&mut self) {
@@ -1535,6 +1545,9 @@ impl CallMedia {
             }
         } else if n.sframe && self.forwarding {
             video.forward_sframe();
+        }
+        if self.screen_view {
+            video.set_screen_view();
         }
         self.video = Some(video);
         self.remote_direction = n.direction;

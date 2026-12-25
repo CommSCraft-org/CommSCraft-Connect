@@ -994,6 +994,104 @@ fn roster_screen_sharing() {
     assert_ne!(carol.endpoints[0].sharing, Some(true));
 }
 
+/// CS-11 ([MS-CONFAS] §3.3.5.4): the application sharing MCU's capabilities in its
+/// entity-view (shape as a Skype for Business Server sends it, observed in the lab); not
+/// reported = no limit; another MCU's entity-view does not count.
+#[test]
+fn roster_sharing_capabilities() {
+    const AS: &str = "sip:alice@contoso.com;gruu;opaque=app:conf:applicationsharing:id:AB12";
+    let doc = |entity: &str, caps: &str| {
+        format!(
+            r#"<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" xmlns:msci="http://schemas.microsoft.com/rtc/2005/08/confinfoextensions" xmlns:msas="http://schemas.microsoft.com/rtc/2005/08/asconfinfoextensions" xmlns:msmcu="http://schemas.microsoft.com/rtc/2005/08/mcuconfinfoextensions" xmlns:cis="urn:ietf:params:xml:ns:conference-info-separator" entity="{FOCUS}" state="full" version="1">
+<conference-description><conf-uris><entry><uri>{AS}</uri><purpose>applicationsharing</purpose></entry></conf-uris></conference-description>
+<msci:conference-view><msci:entity-view entity="{entity}"><msci:entity-capabilities><cis:separator/><msas:capabilities>{caps}</msas:capabilities></msci:entity-capabilities></msci:entity-view></msci:conference-view>
+</conference-info>"#
+        )
+    };
+    let caps = |entity: &str, caps: &str| {
+        let mut r = Roster::default();
+        assert!(r.apply(&doc(entity, caps), FOCUS).unwrap());
+        r.sharing
+    };
+    let all = "<msas:supports-application-desktop-sharing>desktop</msas:supports-application-desktop-sharing><cis:separator/><msmcu:video-screen-sharing-enabled>true</msmcu:video-screen-sharing-enabled><cis:separator/><msmcu:rdp-support-enabled>true</msmcu:rdp-support-enabled>";
+    let c = caps(AS, all);
+    assert_eq!(c.video, Some(true));
+    assert_eq!(c.rdp, Some(true));
+    assert_eq!(c.desktop.as_deref(), Some("desktop"));
+    assert!(c.allows_video() && c.allows_rdp());
+    let c = caps(
+        AS,
+        "<msmcu:video-screen-sharing-enabled>false</msmcu:video-screen-sharing-enabled>",
+    );
+    assert!(!c.allows_video() && c.allows_rdp());
+    let c = caps(AS, "<msas:supports-application-desktop-sharing>none</msas:supports-application-desktop-sharing>");
+    assert!(!c.allows_video() && !c.allows_rdp());
+    let c = caps(AS, "<msas:supports-application-desktop-sharing>everything</msas:supports-application-desktop-sharing>");
+    assert_eq!(c.desktop, None);
+    let c = caps(
+        "sip:alice@contoso.com;gruu;opaque=app:conf:audio-video:id:AB12",
+        "<msmcu:video-screen-sharing-enabled>false</msmcu:video-screen-sharing-enabled>",
+    );
+    assert_eq!(c, SharingCaps::default());
+}
+
+/// CS-10, video only: a sharer that shares without RDP has no `applicationsharing` media in
+/// the roster, only its screen video `sendonly`; it is the sharer all the same. An
+/// `applicationsharing` media of the endpoint still decides, in either order.
+#[test]
+fn roster_video_only_sharer() {
+    let roster = |media: &str| {
+        format!(
+            r#"<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" xmlns:msci="http://schemas.microsoft.com/rtc/2005/08/confinfoextensions" entity="{FOCUS}" state="full" version="1">
+<users>
+<user entity="sip:bob@contoso.com" state="full">
+<endpoint entity="{{10B6CEAA}}" state="full" msci:session-type="applicationsharing">
+<status>connected</status>
+{media}
+</endpoint></user>
+</users></conference-info>"#
+        )
+    };
+    let video = |dir: &str| {
+        format!(
+            "<media id=\"1\"><type>video</type><label>applicationsharing-video</label><status>{dir}</status><msci:media-source-id>1</msci:media-source-id></media>"
+        )
+    };
+    let rdp = |dir: &str| {
+        format!("<media id=\"2\"><type>applicationsharing</type><status>{dir}</status></media>")
+    };
+    let sharing = |media: String| {
+        let mut r = Roster::default();
+        assert!(r.apply(&roster(&media), FOCUS).unwrap());
+        let e = &r.participants[0].endpoints[0];
+        (e.sharing, e.screen_source, r.screen_sharer().is_some())
+    };
+    assert_eq!(sharing(video("sendonly")), (Some(true), Some(1), true));
+    assert_eq!(sharing(video("recvonly")), (Some(false), None, false));
+    assert_eq!(sharing(video("inactive")), (None, None, false));
+    let vr = format!("{}{}", video("sendonly"), rdp("recvonly"));
+    assert_eq!(sharing(vr), (Some(false), Some(1), false));
+    let rv = format!("{}{}", rdp("recvonly"), video("sendonly"));
+    assert_eq!(sharing(rv), (Some(false), Some(1), false));
+    // A viewer who starts sharing (a later partial update), and stops again: the role follows.
+    let mut r = Roster::default();
+    assert!(r.apply(&roster(&video("recvonly")), FOCUS).unwrap());
+    for (version, dir, sharer) in [(2, "sendonly", true), (3, "recvonly", false)] {
+        let update = roster(&video(dir))
+            .replace(
+                "state=\"full\" version=\"1\"",
+                &format!("state=\"partial\" version=\"{version}\""),
+            )
+            .replace(
+                "<user entity=\"sip:bob@contoso.com\" state=\"full\">",
+                "<user entity=\"sip:bob@contoso.com\" state=\"partial\">",
+            )
+            .replace("state=\"full\" msci:", "state=\"partial\" msci:");
+        assert!(r.apply(&update, FOCUS).unwrap());
+        assert_eq!(r.screen_sharer().is_some(), sharer, "{dir}");
+    }
+}
+
 /// CB-36 ([MS-CONFBAS] §2.2.3.17, pp. 46–47): the addUser dial-in to the web conferencing MCU –
 /// the requester as user, the role asked for, joining-method dialed-in, the MCU as mcuUri.
 #[test]

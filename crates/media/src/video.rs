@@ -809,8 +809,18 @@ impl Video {
     /// The most we can receive (bit/s): the start value of our estimate and our receiver-side
     /// limit (default: our `x-mediabw` receive value).
     pub fn set_receive_capacity(&mut self, bps: u32) {
+        let blind = self.estimator.ignores_delay();
         self.estimator = Estimator::new(bps);
+        if blind {
+            self.estimator.ignore_delay();
+        }
         self.limit_left = LIMIT_REPEATS;
+    }
+
+    /// We view a shared screen on this stream: our estimate of the incoming path judges only
+    /// loss (`Estimator::ignore_delay`).
+    pub fn set_screen_view(&mut self) {
+        self.estimator.ignore_delay();
     }
 
     /// Our current estimate of the incoming path (bit/s).

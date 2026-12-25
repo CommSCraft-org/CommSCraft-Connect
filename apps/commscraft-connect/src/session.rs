@@ -3245,16 +3245,24 @@ impl Session {
                 let Some(conversation) = self.v.rdp_share_conf.remove(&id) else {
                     return Vec::new();
                 };
-                self.v.conf_rdp_share.insert(conversation, id);
                 let policy = self.policy();
-                self.engine.command(
+                let o = self.engine.command(
                     C::ShareConferenceRdp {
                         conversation,
                         local,
                         policy,
                     },
                     t,
-                )
+                );
+                // Refused at once (the meeting takes no RDP, lobby, …): the capture stops.
+                if o.iter()
+                    .any(|x| matches!(x, Output::Event(E::ConferenceShare { .. })))
+                {
+                    self.v.conf_rdp_share.insert(conversation, id);
+                } else if let Some(h) = self.v.rdp_shares.remove(&id) {
+                    let _ = h.tx.send(rdp_share_call::ToShare::Stop);
+                }
+                o
             }
             S::Ready(id, local) => {
                 let Some(to) = self.v.rdp_share_to.remove(&id) else {
