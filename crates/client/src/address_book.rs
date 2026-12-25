@@ -102,8 +102,8 @@ fn abs_cache_read(path: &std::path::Path) -> Option<Vec<u8>> {
 }
 
 /// The offline address book (function 13; [MS-ABS] AB-01, AB-10) from the provisioned address
-/// book service (internal first, then external); only hosts in the user's SIP domain or a
-/// trusted domain get credentials; NTLM over HTTP as for the search.
+/// book service (the client's own side first, see [`address_book_bases`]); only hosts in the
+/// user's SIP domain or a trusted domain get credentials; NTLM over HTTP as for the search.
 ///
 /// With the disk cache (default; `--no-address-book-cache` turns it off) and a cached full file
 /// F-XXXX the newest delta D-XXXX-YYYY of the last [`ADDRESS_BOOK_DAYS`] days is fetched and applied (the server makes deltas from each full
@@ -129,13 +129,15 @@ pub fn fetch(
     if bases.is_empty() {
         return Err("the server announced no address book service".into());
     }
-    let mut last = String::from("no usable service");
+    // Every service's error: outside the company network the own side's comes first, and an
+    // unreachable internal URL tried after it does not hide it.
+    let mut errors: Vec<String> = Vec::new();
     'bases: for base in bases {
         if !base.in_user_domain && !trust.trusts(&base.host) {
-            last = format!(
+            errors.push(format!(
                 "{} is outside your SIP domain; add --trust-domain to use it",
                 base.host
-            );
+            ));
             continue;
         }
         // The disk cache unless the user turned it off (`--no-address-book-cache`).
@@ -172,7 +174,7 @@ pub fn fetch(
                     }
                     Ok(None) => continue,
                     Err(e) => {
-                        last = e;
+                        errors.push(e);
                         continue 'bases;
                     }
                 }
@@ -191,7 +193,7 @@ pub fn fetch(
                     }
                     Ok(None) => continue,
                     Err(e) => {
-                        last = e;
+                        errors.push(e);
                         continue 'bases;
                     }
                 }
@@ -218,13 +220,17 @@ pub fn fetch(
                 // Not (yet) written for this day: the day before.
                 Ok(None) => continue,
                 Err(e) => {
-                    last = e;
+                    errors.push(e);
                     break;
                 }
             }
         }
     }
-    Err(last)
+    Err(if errors.is_empty() {
+        "no usable service".to_string()
+    } else {
+        errors.join("; ")
+    })
 }
 
 /// Today as an address book day number: days since 2001-01-01 (day 11 323 since 1970-01-01).
@@ -232,11 +238,13 @@ pub fn abs_today(now: u64) -> Option<u16> {
     u16::try_from((now / 86_400).checked_sub(11_323)?).ok()
 }
 
-/// The provisioned address book services, internal first.
+/// The provisioned address book services, those of the client's own side first: internal
+/// inside the company network, external outside it (where the internal URL cannot be reached
+/// and every request would wait for it first).
 pub fn address_book_bases(
     c: &commscraft_provisioning::ServerConfiguration,
 ) -> Vec<&commscraft_provisioning::ServiceUrl> {
-    [&c.abs_internal, &c.abs_external]
+    crate::calls::own_side_first(&c.abs_internal, &c.abs_external)
         .into_iter()
         .flatten()
         .collect()

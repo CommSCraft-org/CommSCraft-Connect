@@ -337,13 +337,11 @@ pub fn exchange_photo(
     log: &mut dyn FnMut(&str),
 ) -> Result<Option<PathBuf>, String> {
     use commscraft_ews::PhotoAnswer as A;
+    // The client's own side first, the photo service before the web services.
+    let [p1, p2] = crate::calls::own_side_first("InternalPhotosUrl", "ExternalPhotosUrl");
+    let [e1, e2] = crate::calls::own_side_first("InternalEwsUrl", "ExternalEwsUrl");
     let base = settings
-        .https_url(&[
-            "InternalPhotosUrl",
-            "ExternalPhotosUrl",
-            "InternalEwsUrl",
-            "ExternalEwsUrl",
-        ])
+        .https_url(&[p1, p2, e1, e2])
         .ok_or("Exchange named no web services URL")?;
     let full = commscraft_ews::photo_url(base, email, commscraft_ews::PhotoSize::Hr240)
         .map_err(|e| format!("{e:?}"))?;
@@ -503,7 +501,7 @@ pub fn fetch(
         }
     }
     let mut last = String::from("no usable service");
-    for b in [&c.abs_internal, &c.abs_external].into_iter().flatten() {
+    for b in crate::address_book::address_book_bases(c) {
         if !b.in_user_domain && !trust.trusts(&b.host) {
             last = format!("{} is outside your SIP domain and not trusted", b.host);
             continue;

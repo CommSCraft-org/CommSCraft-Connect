@@ -110,8 +110,27 @@ fn now_ms() -> u64 {
 }
 
 /// Whether the client is outside the company network (Autodiscover's access location
-/// `External`): set at sign-in, read when a call picks its media relay.
+/// `External`): set at sign-in, read when a call picks its media relay and when a web service
+/// (address book, search, Exchange) is chosen between its internal and external URL.
 pub static OUTSIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `internal` and `external` in the order of the client's location ([`OUTSIDE`]): outside the
+/// company network the internal one cannot be reached, and every request would wait for it.
+pub(crate) fn own_side_first<T>(internal: T, external: T) -> [T; 2] {
+    side_first(
+        internal,
+        external,
+        OUTSIDE.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
+fn side_first<T>(internal: T, external: T, outside: bool) -> [T; 2] {
+    if outside {
+        [external, internal]
+    } else {
+        [internal, external]
+    }
+}
 
 /// The first relay of the MS-AVEDGEA answer that resolves, those of the client's own side first:
 /// internet relays outside the company network, intranet relays inside it. MRAS hands out both
@@ -906,6 +925,13 @@ mod tests {
         assert_eq!(r.password.len(), 20);
         assert_eq!(r.server, "192.0.2.40:3478".parse().unwrap());
         assert!(super::relay_from(&creds("not base64!")).is_none());
+    }
+
+    /// Outside the company network the external service comes first.
+    #[test]
+    fn the_own_side_comes_first() {
+        assert_eq!(super::side_first("in", "out", false), ["in", "out"]);
+        assert_eq!(super::side_first("in", "out", true), ["out", "in"]);
     }
 
     /// The relay of the client's own side comes first: intranet inside, internet outside.
