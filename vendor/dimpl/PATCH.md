@@ -37,6 +37,7 @@ Every change is marked `CommSCraft patch` in the code.
 | `src/certificate.rs` | Self-signed certificates on P-384 with SHA-384 (was P-256): CCN-STIC 807 §4 keeps a protocol with classical authentication "Recommended" only with EC keys of at least 384 bits; BSI TR-02102-2 Table 11 recommends `ecdsa_secp384r1_sha384` |
 | `src/dtls12/engine.rs`, `src/dtls13/engine.rs` | A full queue logs the count only, never the queued records (SR-10: nothing of the records reaches a log; CommSCraft installs no `log` backend anyway) |
 | `src/lib.rs` | One `needless_bool` rewritten for the workspace's clippy |
+| `src/dtls12/message/id.rs`, `src/dtls13/message/id.rs` | `try_from_instead_of_from_str` allowed on the `TryFrom<&str>` impls (Clippy 1.101); the upstream API stays |
 | removed | The RustCrypto backend (`src/crypto/rust_crypto`, the `rust-crypto` feature) |
 
 ## The hybrid groups (draft-ietf-tls-ecdhe-mlkem-03)

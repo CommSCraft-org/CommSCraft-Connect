@@ -114,6 +114,8 @@ macro_rules! var_array {
             }
         }
 
+        // CommSCraft patch: Clippy 1.101 lint, the upstream API stays.
+        #[allow(unknown_lints, clippy::try_from_instead_of_from_str)]
         impl<'a> TryFrom<&'a str> for $name {
             type Error = InvalidLength;
 
