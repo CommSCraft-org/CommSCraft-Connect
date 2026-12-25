@@ -212,6 +212,24 @@ pub fn parse_e2ee(body: &[u8]) -> Option<Vec<[u8; E2EE_FINGERPRINT_LEN]>> {
         .collect()
 }
 
+/// Reads `sip.access` (SR-86): `"external"` where the document comes from the server's edge,
+/// so the client signs in from outside and takes the media relay towards the internet first
+/// ([MS-AVEDGEA] 20250520 §1.5, the TURN server with two interfaces). Anything else: inside.
+pub fn parse_external(body: &[u8]) -> bool {
+    if body.len() > MAX_BODY {
+        return false;
+    }
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|d| {
+            d.get("sip")?
+                .get("access")?
+                .as_str()
+                .map(|a| a == "external")
+        })
+        == Some(true)
+}
+
 fn media_flag(body: &[u8], name: &str) -> bool {
     if body.len() > MAX_BODY {
         return false;
@@ -411,6 +429,23 @@ mod tests {
             "not json",
         ] {
             assert_eq!(parse_e2ee(no.as_bytes()), None, "{no}");
+        }
+    }
+
+    /// SR-86: the edge's document says the client is outside; anything else is inside.
+    #[test]
+    fn outside_only_when_the_edge_says_so() {
+        assert!(parse_external(
+            br#"{"version":1,"sip":{"websocket":"wss://edge.example.test/sip","access":"external"}}"#
+        ));
+        for no in [
+            &br#"{"sip":{"websocket":"wss://a.example.test/sip"}}"#[..],
+            br#"{"sip":{"access":"External"}}"#,
+            br#"{"sip":{"access":true}}"#,
+            br#"{"access":"external"}"#,
+            b"not json",
+        ] {
+            assert!(!parse_external(no));
         }
     }
 

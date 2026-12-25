@@ -1748,6 +1748,11 @@ fn run(
     // ICE after RFC 8445 at a CommSCraft Core (MS-ICE2 at Skype for Business).
     commscraft_client::calls::ICE_RFC8445
         .store(commscraft.is_some(), std::sync::atomic::Ordering::Relaxed);
+    // At a CommSCraft Core its edge says where the client is (Autodiscover does at Skype for
+    // Business).
+    if let Some(c) = &commscraft {
+        commscraft_client::calls::OUTSIDE.store(c.external, std::sync::atomic::Ordering::Relaxed);
+    }
     commscraft_client::calls::SFU.store(
         commscraft.as_ref().is_some_and(|c| c.sfu),
         std::sync::atomic::Ordering::Relaxed,
