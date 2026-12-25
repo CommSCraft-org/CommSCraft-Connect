@@ -333,3 +333,134 @@ fn stored_members_meet_with_issued_credentials() {
     let ct = ka.encrypt(Stream::Audio, b"hi").unwrap();
     assert_eq!(kb.decrypt(Stream::Audio, &ct).unwrap(), b"hi");
 }
+
+/// The meeting's content as MLS application messages: to all or to some, the sender as MLS
+/// authenticated it, the service forwarding only on the current epoch to members – and a
+/// message refused over an epoch change sent again on the new epoch.
+#[test]
+fn application_messages_reach_the_members() {
+    let (sk, pk) = hybrid_sig::generate().unwrap();
+    let core = Core {
+        sk: sk.to_vec(),
+        pk,
+    };
+    let mut f = Focus::new();
+    let (a, b, c) = (uri("alice"), uri("bob"), uri("carol"));
+    f.enter(&a, client(&core, &core, &a));
+    f.enter(&b, client(&core, &core, &b));
+    f.enter(&c, client(&core, &core, &c));
+    // Alice committed both joins: the board's snapshot goes to them.
+    assert_eq!(f.engine(&a).take_joined(), [b.clone(), c.clone()]);
+    assert!(f.engine(&b).take_joined().is_empty());
+    // Each joiner knows who added it (its snapshot is the one that counts).
+    assert_eq!(f.engine(&b).welcomer(), Some(a.as_str()));
+    assert_eq!(f.engine(&c).welcomer(), Some(a.as_str()));
+    assert_eq!(f.engine(&a).welcomer(), None);
+
+    let m = f.engine(&b).send(b"stroke", vec![]).unwrap();
+    f.up.push_back((b.clone(), m));
+    f.run();
+    for x in [&a, &c] {
+        assert_eq!(
+            f.engine(x).take_content(),
+            [(b.clone(), b"stroke".to_vec())]
+        );
+    }
+    assert!(f.engine(&b).take_content().is_empty());
+
+    // To carol only.
+    let m = f.engine(&a).send(b"snapshot", vec![c.clone()]).unwrap();
+    f.up.push_back((a.clone(), m));
+    f.run();
+    assert_eq!(
+        f.engine(&c).take_content(),
+        [(a.clone(), b"snapshot".to_vec())]
+    );
+    assert!(f.engine(&b).take_content().is_empty());
+
+    // Not from someone outside the group, and not under another member's name: the service
+    // forwards only for members, and the receiver takes the sender from MLS.
+    let epoch = f.engine(&a).epoch().unwrap();
+    let outs = f.ds.receive(
+        &uri("mallory"),
+        DsMessage::Application {
+            epoch,
+            to: vec![],
+            message: vec![1, 2, 3],
+        },
+    );
+    // Nothing goes on, and nothing comes back that could be sent again.
+    assert!(matches!(outs.as_deref(), Some([])));
+    let mut m = f.engine(&b).send(b"forged", vec![]).unwrap();
+    if let DsMessage::Application { message, .. } = &mut m {
+        let last = message.last_mut().unwrap();
+        *last ^= 1;
+    }
+    let outs = f.ds.receive(&b, m).unwrap();
+    assert_eq!(outs.len(), 2);
+    for o in outs {
+        // Dropped and counted; the group and its media go on.
+        assert_eq!(f.engine(&o.to).handle(o.message).unwrap(), vec![]);
+        assert_eq!(f.engine(&o.to).dropped(), 1);
+        assert!(f.engine(&o.to).take_content().is_empty());
+    }
+    f.talk(&a, b"still end to end");
+    // Something that is no PrivateMessage (here a KeyPackage) is not processed either, and a
+    // Later on the epoch the message was sent on is not sent again: it is lost and counted.
+    let dave = uri("dave");
+    let mut d = Engine::new(client(&core, &core, &dave), &dave).unwrap();
+    let DsMessage::Join { key_package } = d.join().unwrap() else {
+        panic!()
+    };
+    let before = f.engine(&b).dropped();
+    let epoch = f.engine(&b).epoch().unwrap();
+    let not_content = DsMessage::Application {
+        epoch,
+        to: vec![],
+        message: key_package,
+    };
+    assert_eq!(f.engine(&b).handle(not_content).unwrap(), vec![]);
+    assert_eq!(f.engine(&b).dropped(), before + 1);
+    let sent = f.engine(&b).send(b"x", vec![]).unwrap();
+    let DsMessage::Application { epoch, message, .. } = sent else {
+        panic!()
+    };
+    assert_eq!(
+        f.engine(&b)
+            .handle(DsMessage::Later {
+                epoch,
+                message: message.clone()
+            })
+            .unwrap(),
+        vec![]
+    );
+    assert_eq!(f.engine(&b).take_lost(), 1);
+    assert_eq!(
+        f.engine(&b)
+            .handle(DsMessage::Later { epoch, message })
+            .unwrap(),
+        vec![]
+    );
+    assert_eq!(f.engine(&b).take_lost(), 1);
+
+    // Bob sends while carol's leave is being committed: the service is ahead, refuses, and
+    // bob sends it again once the commit is in.
+    let stale = f.engine(&b).send(b"late", vec![]).unwrap();
+    for o in f.ds.leave(&c) {
+        f.down.push_back((o.to, o.message));
+    }
+    f.clients.remove(&c);
+    // The commit to bob waits behind his message.
+    let to_bob: Vec<_> = f.down.drain(..).collect();
+    f.up.push_back((b.clone(), stale));
+    // Alice commits the leave; the service moves on before bob's message arrives.
+    for (to, m) in to_bob {
+        let replies = f.engine(&to).handle(m).unwrap();
+        for r in replies {
+            f.up.push_front((to.clone(), r));
+        }
+    }
+    f.run();
+    assert_eq!(f.engine(&a).members().len(), 2);
+    assert_eq!(f.engine(&a).take_content(), [(b.clone(), b"late".to_vec())]);
+}

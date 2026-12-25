@@ -154,6 +154,13 @@ pub enum Command {
         conversation: ConversationId,
         sip_uri: String,
     },
+    /// The meeting's content (`commscraft_meeting_content`, encoded) to the members named in
+    /// `to` (all when empty), as an MLS application message of the end-to-end group.
+    E2eeSend {
+        conversation: ConversationId,
+        data: Vec<u8>,
+        to: Vec<String>,
+    },
     SetStatus(pres::UserStatus),
     /// Back to the state the server works out from machine and calendar (removes the manual
     /// state).
@@ -541,6 +548,20 @@ pub enum Event {
         conversation: ConversationId,
         keys: Vec<E2eeKey>,
     },
+    /// The meeting's content from a member of the end-to-end group, `from` as MLS
+    /// authenticated it.
+    E2eeContent {
+        conversation: ConversationId,
+        from: String,
+        data: Vec<u8>,
+        /// `from` is the member whose commit added this one: only its snapshot counts.
+        welcomer: bool,
+    },
+    /// This member added these members to the end-to-end group: they get the content so far.
+    E2eeJoined {
+        conversation: ConversationId,
+        members: Vec<String>,
+    },
     Registered(Registration),
     SignedOut,
     /// The registration ended without the user asking (deregistered by the server, lost, failed).
@@ -899,6 +920,9 @@ enum Purpose {
     E2eeCredential,
     /// A delivery-service message to a meeting's focus.
     E2eeDs(ConversationId),
+    /// An INFO with the meeting's content, and how often it was sent again: refused, it is
+    /// sent again a little later or lost; the group stays.
+    E2eeContent(ConversationId, u8),
     /// CI-30: our invitation INVITE to an invitee.
     ConfInvitation,
     /// The INVITE to the persistent chat pool or channel server.
@@ -1023,6 +1047,9 @@ pub struct Engine<R: Random> {
     /// The MLS groups of end-to-end conferences.
     e2ee_confs:
         std::collections::BTreeMap<ConversationId, Box<dyn commscraft_e2ee::engine::Conference>>,
+    /// Content the focus refused for now (503), to send again: (when, conversation, tries,
+    /// the delivery-service message).
+    e2ee_retry: Vec<(u64, ConversationId, u8, Vec<u8>)>,
     /// QoE URI from provisioning (qosUri, QE-01) and the dialog data of recent calls.
     qos_uri: Option<String>,
     quality_calls: Vec<(CallId, qoe::Kept)>,
@@ -1159,6 +1186,7 @@ impl<R: Random> Engine<R> {
             rooms: None,
             e2ee: None,
             e2ee_confs: std::collections::BTreeMap::new(),
+            e2ee_retry: Vec::new(),
             qos_uri: None,
             quality_calls: Vec::new(),
             c3p_request: 0,
@@ -2732,6 +2760,11 @@ impl<R: Random> Engine<R> {
                 conversation,
                 sip_uri,
             } => self.e2ee_accept_key(conversation, &sip_uri, &mut out),
+            Command::E2eeSend {
+                conversation,
+                data,
+                to,
+            } => self.e2ee_send(conversation, &data, to, now, &mut out),
             Command::ScheduleMeeting {
                 subject,
                 minutes,
@@ -3062,6 +3095,7 @@ impl<R: Random> Engine<R> {
         }
         self.group_tick(now, &mut out);
         self.call_tick(now, &mut out);
+        self.e2ee_tick(now, &mut out);
         if self.media_relay_refresh_at.is_some_and(|t| now >= t) {
             self.media_relay_refresh_at = None;
             self.fetch_media_relay(now, &mut out);
@@ -3218,6 +3252,11 @@ impl<R: Random> Engine<R> {
                     self.on_contacts_moved(i, out);
                     return;
                 }
+            }
+            if let Purpose::E2eeContent(id, tries) = p.purpose {
+                let retry = e2ee::retry_after(resp);
+                self.e2ee_content_refused(id, tries, &p.request.body, code, retry, now, out);
+                return;
             }
             self.on_failure(p, code, now, out);
         }
@@ -3564,7 +3603,7 @@ impl<R: Random> Engine<R> {
             }
             Purpose::JoinFocus(id) => self.on_focus_joined(id, &p.request, resp, now, out),
             Purpose::E2eeCredential => self.on_e2ee_credential(resp, now, out),
-            Purpose::E2eeDs(_) => {}
+            Purpose::E2eeDs(_) | Purpose::E2eeContent(..) => {}
             Purpose::Roster(id) => self.on_roster_subscribed(id, &p.request, resp, now, out),
             Purpose::C3p(id) => {
                 if resp.status_code() == Some(200) && !resp.body.is_empty() {
@@ -3701,6 +3740,10 @@ impl<R: Random> Engine<R> {
                 "[{id}] conference command failed ({code})"
             )))),
             Purpose::E2eeCredential => self.on_e2ee_credential_failed(code, out),
+            // No answer: lost, the group stays.
+            Purpose::E2eeContent(id, tries) => {
+                self.e2ee_content_refused(id, tries, &p.request.body, code, None, now, out)
+            }
             Purpose::E2eeDs(id) => {
                 if self.e2ee_confs.remove(&id).is_some() {
                     out.push(Output::Event(Event::E2ee {

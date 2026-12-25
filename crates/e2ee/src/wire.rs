@@ -273,6 +273,18 @@ pub enum DsMessage {
     Welcome { welcome: Vec<u8> },
     /// Client → Core (after `Create`): the group exists at `epoch`.
     Created { epoch: u64 },
+    /// Client → Core: an MLS application message (RFC 9420 §6.3.1, a PrivateMessage) of
+    /// `epoch` for the members named in `to` (all others when empty) – the meeting's content.
+    /// Core → member: the message as it came. The service never reads it; who sent it the
+    /// receiver learns from MLS (§6.3.2), not from the service.
+    Application {
+        epoch: u64,
+        to: Vec<String>,
+        message: Vec<u8>,
+    },
+    /// Core → member (reply to `Application`): `message` was not sent, the group is at
+    /// `epoch`; send it again once there.
+    Later { epoch: u64, message: Vec<u8> },
 }
 
 impl DsMessage {
@@ -339,6 +351,19 @@ impl DsMessage {
                 w.u64(*epoch);
                 w.0
             }
+            Self::Application { epoch, to, message } => {
+                let mut w = Writer::new(13);
+                w.u64(*epoch);
+                w.uris(to);
+                w.bytes(message);
+                w.0
+            }
+            Self::Later { epoch, message } => {
+                let mut w = Writer::new(14);
+                w.u64(*epoch);
+                w.bytes(message);
+                w.0
+            }
         }
     }
 
@@ -383,6 +408,15 @@ impl DsMessage {
                 welcome: r.bytes(max)?,
             },
             12 => Self::Created { epoch: r.u64()? },
+            13 => Self::Application {
+                epoch: r.u64()?,
+                to: r.uris()?,
+                message: r.bytes(max)?,
+            },
+            14 => Self::Later {
+                epoch: r.u64()?,
+                message: r.bytes(max)?,
+            },
             _ => return Err(Error::Malformed),
         };
         r.end()?;
@@ -423,6 +457,20 @@ mod tests {
             DsMessage::Stale { epoch: 9 },
             DsMessage::Welcome { welcome: vec![1] },
             DsMessage::Created { epoch: 0 },
+            DsMessage::Application {
+                epoch: 4,
+                to: vec![u("sip:b@example.com")],
+                message: vec![5, 6],
+            },
+            DsMessage::Application {
+                epoch: 4,
+                to: vec![],
+                message: vec![],
+            },
+            DsMessage::Later {
+                epoch: 5,
+                message: vec![5, 6],
+            },
         ]
     }
 

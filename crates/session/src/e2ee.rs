@@ -19,6 +19,20 @@ use zeroize::Zeroizing;
 
 use crate::{header_token, response_to, ConversationId, Engine, Event, Output, Purpose};
 
+/// How often refused content goes again, and how much of it waits at most.
+const MAX_CONTENT_TRIES: u8 = 5;
+const MAX_CONTENT_RETRIES: usize = 64;
+/// The longest Retry-After taken for content, in seconds (a longer one is cut to it).
+const MAX_RETRY_AFTER: u64 = 60;
+
+/// The seconds of a response's Retry-After ([RFC 3261] §20.33: delta-seconds, comment and
+/// parameters after it ignored).
+pub(crate) fn retry_after(resp: &Message) -> Option<u64> {
+    let v = resp.single("Retry-After").ok().flatten()?;
+    let digits: String = v.trim().chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
 /// A credential is renewed when it runs out within a day.
 pub const RENEW_AHEAD_SECS: u64 = 24 * 3600;
 
@@ -202,10 +216,26 @@ impl<R: Random> Engine<R> {
 
     pub(crate) fn e2ee_leave(&mut self, id: ConversationId) {
         self.e2ee_confs.remove(&id);
+        self.e2ee_retry.retain(|(_, c, ..)| *c != id);
     }
 
     fn send_ds(&mut self, id: ConversationId, msg: &DsMessage, now: u64, out: &mut Vec<Output>) {
-        let body = msg.encode();
+        let purpose = if matches!(msg, DsMessage::Application { .. }) {
+            Purpose::E2eeContent(id, 0)
+        } else {
+            Purpose::E2eeDs(id)
+        };
+        self.send_ds_body(id, msg.encode(), purpose, now, out);
+    }
+
+    fn send_ds_body(
+        &mut self,
+        id: ConversationId,
+        body: Vec<u8>,
+        purpose: Purpose,
+        now: u64,
+        out: &mut Vec<Output>,
+    ) {
         if body.len() > MAX_DS_MESSAGE {
             return;
         }
@@ -220,7 +250,92 @@ impl<R: Random> Engine<R> {
         self.complete(&mut m);
         m.push_header("Content-Type", DS_TYPE);
         m.body = body;
-        self.send_request(m, Purpose::E2eeDs(id), now, out);
+        self.send_request(m, purpose, now, out);
+    }
+
+    /// The focus refused content. For now – 503 with Retry-After (RFC 3261 §21.5.4: without
+    /// it, a 503 counts as 500), as a CommSCraft Core answers beyond a member's allowance –
+    /// it goes again after the time the focus asks for, at least 1, 2, 4, 8 and 16 seconds
+    /// for the five tries; otherwise, or after that, it is lost and the user told.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn e2ee_content_refused(
+        &mut self,
+        id: ConversationId,
+        tries: u8,
+        body: &[u8],
+        code: u16,
+        retry: Option<u64>,
+        now: u64,
+        out: &mut Vec<Output>,
+    ) {
+        if let (503, Some(after)) = (code, retry) {
+            if tries < MAX_CONTENT_TRIES
+                && self.e2ee_retry.len() < MAX_CONTENT_RETRIES
+                && self.e2ee_confs.contains_key(&id)
+            {
+                let wait = after.clamp(1u64 << tries, MAX_RETRY_AFTER);
+                let at = now.saturating_add(wait);
+                // RFC 3261 §21.5.4: nothing more to the focus until then; content sent in the
+                // meantime waits for that time too.
+                self.e2ee_retry.push((at, id, tries + 1, body.to_vec()));
+                return;
+            }
+        }
+        out.push(Output::Event(Event::Notice(format!(
+            "[{id}] meeting content not sent ({code})"
+        ))));
+    }
+
+    /// Refused content that is due goes again (as it was: a changed epoch is answered with
+    /// Later, and the engine sends it anew).
+    pub(crate) fn e2ee_tick(&mut self, now: u64, out: &mut Vec<Output>) {
+        if self.e2ee_retry.is_empty() {
+            return;
+        }
+        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.e2ee_retry)
+            .into_iter()
+            .partition(|(at, ..)| *at <= now);
+        self.e2ee_retry = later;
+        for (_, id, tries, body) in due {
+            if self.e2ee_confs.contains_key(&id) {
+                self.send_ds_body(id, body, Purpose::E2eeContent(id, tries), now, out);
+            }
+        }
+    }
+
+    /// `E2eeSend`: the content to the group's members, once this member is in the group.
+    pub(crate) fn e2ee_send(
+        &mut self,
+        id: ConversationId,
+        data: &[u8],
+        to: Vec<String>,
+        now: u64,
+        out: &mut Vec<Output>,
+    ) {
+        let sent = self.e2ee_confs.get_mut(&id).map(|c| c.send(data, to));
+        match sent {
+            Some(Ok(m)) => {
+                // The focus asked for a pause (503 with Retry-After): this waits behind it.
+                let pause = self
+                    .e2ee_retry
+                    .iter()
+                    .filter(|(at, c, ..)| *c == id && *at > now)
+                    .map(|(at, ..)| *at)
+                    .max();
+                match pause {
+                    Some(at) if self.e2ee_retry.len() < MAX_CONTENT_RETRIES => {
+                        self.e2ee_retry.push((at, id, 0, m.encode()));
+                    }
+                    Some(_) => out.push(Output::Event(Event::Notice(format!(
+                        "[{id}] meeting content not sent (too much waiting)"
+                    )))),
+                    None => self.send_ds(id, &m, now, out),
+                }
+            }
+            Some(Err(_)) | None => out.push(Output::Event(Event::Notice(format!(
+                "[{id}] meeting content not sent (not in the end-to-end group)"
+            )))),
+        }
     }
 
     /// An INFO of the focus with a delivery-service message; true if it was one.
@@ -269,12 +384,35 @@ impl<R: Random> Engine<R> {
         true
     }
 
-    /// New keys to the media path, the members to the UI, new contacts pinned.
+    /// New keys to the media path, the members to the UI, new contacts pinned; the content
+    /// that arrived and the members this member added.
     fn e2ee_report(&mut self, id: ConversationId, out: &mut Vec<Output>) {
         let aor = self.e2ee_uri();
         let Some(c) = self.e2ee_confs.get_mut(&id) else {
             return;
         };
+        for (from, data) in c.take_content() {
+            let welcomer = c.welcomer() == Some(from.as_str());
+            out.push(Output::Event(Event::E2eeContent {
+                conversation: id,
+                from,
+                data,
+                welcomer,
+            }));
+        }
+        let lost = c.take_lost();
+        if lost > 0 {
+            out.push(Output::Event(Event::Notice(format!(
+                "[{id}] meeting content not delivered ({lost} item(s))"
+            ))));
+        }
+        let members = c.take_joined();
+        if !members.is_empty() {
+            out.push(Output::Event(Event::E2eeJoined {
+                conversation: id,
+                members,
+            }));
+        }
         let keys: Vec<E2eeKey> = c
             .take_keys()
             .into_iter()

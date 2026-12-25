@@ -9,10 +9,11 @@
 use commscraft_mls_suite::credential::MemberCredential;
 use commscraft_sframe::mls::{EXPORTER_CONTEXT, EXPORTER_LABEL, EXPORTER_LEN};
 use mls_rs::client_builder::MlsConfig;
+use mls_rs::group::ContentType;
 use mls_rs::group::ReceivedMessage;
 use mls_rs::identity::Credential;
 use mls_rs::mls_rs_codec::{MlsDecode, MlsEncode};
-use mls_rs::{Client, Group, MlsMessage};
+use mls_rs::{Client, Group, MlsMessage, MlsMessageDescription};
 
 pub use crate::media::Stream;
 use crate::media::{EpochKey, MediaKeys};
@@ -32,6 +33,26 @@ struct Pending {
     removed: Vec<String>,
 }
 
+/// An own application message: (its key, epoch, to, data).
+type Sent = (SentKey, u64, Vec<String>, Vec<u8>);
+
+/// What finds an own message again in a [`DsMessage::Later`] that echoes it: its length and
+/// last octets (the AEAD tag and what comes before it), not the whole ciphertext. A message
+/// the service forges to match one only sends that data again to whom it was for.
+type SentKey = (usize, [u8; 32]);
+
+fn sent_key(message: &[u8]) -> SentKey {
+    let mut tail = [0u8; 32];
+    let n = message.len().min(32);
+    if let (Some(t), Some(m)) = (
+        tail.get_mut(..n),
+        message.get(message.len().saturating_sub(n)..),
+    ) {
+        t.copy_from_slice(m);
+    }
+    (message.len(), tail)
+}
+
 /// One member's state in one conference.
 pub struct Engine<C: MlsConfig> {
     client: Client<C>,
@@ -44,7 +65,27 @@ pub struct Engine<C: MlsConfig> {
     pending: Option<Pending>,
     adds: Vec<(String, Vec<u8>)>,
     removes: Vec<String>,
+    /// Application data that arrived: (MLS-authenticated sender, data), the oldest first.
+    content: std::collections::VecDeque<(String, Vec<u8>)>,
+    /// Own application messages recently sent: (key, epoch, to, data), for a
+    /// [`DsMessage::Later`] that names one.
+    sent: std::collections::VecDeque<Sent>,
+    /// Own data the service refused, to send once this member is at `epoch`: (epoch, to, data).
+    waiting: Vec<(u64, Vec<String>, Vec<u8>)>,
+    /// Members this committer added since the last [`Engine::take_joined`].
+    joined: Vec<String>,
+    /// Application messages dropped (did not decode or decrypt, or no content).
+    dropped: u64,
+    /// Own application data lost (refused and no longer kept, or refused on its own epoch).
+    lost: u64,
+    /// The member whose commit added this one (GroupInfo.signer of its Welcome, RFC 9420 §12.4.3).
+    welcomer: Option<String>,
 }
+
+/// Application data kept for the caller, and own data kept for sending again (bounded).
+const MAX_CONTENT: usize = 256;
+/// Above the session's retries of refused content (64), so a Later after them finds its data.
+const MAX_SENT: usize = 128;
 
 impl<C: MlsConfig> std::fmt::Debug for Engine<C> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -81,6 +122,13 @@ impl<C: MlsConfig> Engine<C> {
             pending: None,
             adds: Vec::new(),
             removes: Vec::new(),
+            content: std::collections::VecDeque::new(),
+            sent: std::collections::VecDeque::new(),
+            waiting: Vec::new(),
+            joined: Vec::new(),
+            dropped: 0,
+            lost: 0,
+            welcomer: None,
         })
     }
 
@@ -121,6 +169,12 @@ impl<C: MlsConfig> Engine<C> {
                 })
             })
             .collect()
+    }
+
+    /// The address of the member at a leaf, as its credential names it.
+    fn uri_at(&self, index: u32) -> Option<String> {
+        let m = self.group.as_ref()?.member_at_index(index)?;
+        uri_of(&m.signing_identity.credential)
     }
 
     /// Feeds the current epoch's exporter secret into SFrame.
@@ -174,8 +228,11 @@ impl<C: MlsConfig> Engine<C> {
                     return Err(Error::State);
                 }
                 let msg = mls(MlsMessage::mls_decode(&mut &*welcome))?;
-                let (group, _) = mls(self.client.join_group(None, &msg, None))?;
+                let (group, info) = mls(self.client.join_group(None, &msg, None))?;
                 self.group = Some(group);
+                // The committer that added this member: the one whose snapshot of the content
+                // counts (the GroupInfo of the Welcome is signed by it, RFC 9420 §12.4.3).
+                self.welcomer = self.uri_at(info.sender);
                 self.key()?;
                 Ok(vec![])
             }
@@ -204,9 +261,13 @@ impl<C: MlsConfig> Engine<C> {
             DsMessage::Accepted { .. } => {
                 let g = self.group.as_mut().ok_or(Error::State)?;
                 mls(g.apply_pending_commit())?;
-                self.pending = None;
+                if let Some(p) = self.pending.take() {
+                    self.joined.extend(p.added);
+                }
                 self.key()?;
-                self.commit_queued()
+                let mut out = self.send_waiting()?;
+                out.extend(self.commit_queued()?);
+                Ok(out)
             }
             DsMessage::Stale { epoch } => {
                 let g = self.group.as_mut().ok_or(Error::State)?;
@@ -240,12 +301,124 @@ impl<C: MlsConfig> Engine<C> {
                     // Removed: the group is over for this member.
                     self.group = None;
                     self.committer = false;
+                    self.waiting.clear();
                     return Ok(vec![]);
                 }
-                self.commit_queued()
+                let mut out = self.send_waiting()?;
+                out.extend(self.commit_queued()?);
+                Ok(out)
+            }
+            DsMessage::Application { message, .. } => {
+                // Content travels as PrivateMessage of the application content type only
+                // (RFC 9420 §6; §6.3.1: the content type is authenticated with the ciphertext);
+                // anything else – a commit or proposal in disguise – is not processed, so no
+                // member can move the group or end it this way. Before a group: dropped too.
+                let msg = MlsMessage::mls_decode(&mut &*message).ok().filter(|m| {
+                    matches!(
+                        m.description(),
+                        MlsMessageDescription::PrivateProtocolMessage {
+                            content_type: ContentType::Application,
+                            ..
+                        }
+                    )
+                });
+                let (Some(msg), Some(g)) = (msg, self.group.as_mut()) else {
+                    self.dropped = self.dropped.saturating_add(1);
+                    return Ok(vec![]);
+                };
+                // Content that does not decrypt (another epoch, altered on the way) is dropped
+                // and counted: it changes no group state, and the meeting's media go on.
+                let Ok(received) = g.process_incoming_message(msg) else {
+                    self.dropped = self.dropped.saturating_add(1);
+                    return Ok(vec![]);
+                };
+                let ReceivedMessage::ApplicationMessage(m) = received else {
+                    self.dropped = self.dropped.saturating_add(1);
+                    return Ok(vec![]);
+                };
+                // The sender as MLS authenticated it: its leaf's credential (RFC 9420 §6.3.2).
+                let sender = self.uri_at(m.sender_index).ok_or(Error::Mls)?;
+                if self.content.len() >= MAX_CONTENT {
+                    self.content.pop_front();
+                }
+                self.content.push_back((sender, m.data().to_vec()));
+                Ok(vec![])
+            }
+            DsMessage::Later { epoch, message } => {
+                // Sent on an epoch the group has left: again, on the current one – now, or
+                // once the commit that gets this member there is in.
+                // Refused on the epoch it was sent on: this member is no longer one at the
+                // service, and sending it again would only be refused again.
+                let key = sent_key(&message);
+                let found = self
+                    .sent
+                    .iter()
+                    .position(|(k, ..)| *k == key)
+                    .and_then(|i| self.sent.remove(i));
+                match found {
+                    Some((_, sent, to, data)) if sent != epoch && self.waiting.len() < MAX_SENT => {
+                        self.waiting.push((epoch, to, data));
+                    }
+                    _ => self.lost = self.lost.saturating_add(1),
+                }
+                self.send_waiting()
             }
             DsMessage::Join { .. } | DsMessage::Created { .. } => Err(Error::State),
         }
+    }
+
+    /// Application data for the members named in `to` (all when empty): encrypted for the
+    /// group's current epoch, kept for a [`DsMessage::Later`].
+    pub fn send(&mut self, data: &[u8], to: Vec<String>) -> Result<DsMessage, Error> {
+        let g = self.group.as_mut().ok_or(Error::State)?;
+        let epoch = g.current_epoch();
+        let message =
+            mls(mls(g.encrypt_application_message(data, Vec::new()))?.mls_encode_to_vec())?;
+        if self.sent.len() >= MAX_SENT {
+            self.sent.pop_front();
+        }
+        self.sent
+            .push_back((sent_key(&message), epoch, to.clone(), data.to_vec()));
+        Ok(DsMessage::Application { epoch, to, message })
+    }
+
+    /// The refused data whose epoch this member has reached, sent again.
+    fn send_waiting(&mut self) -> Result<Vec<DsMessage>, Error> {
+        let Some(now) = self.epoch() else {
+            return Ok(vec![]);
+        };
+        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|(e, _, _)| *e <= now);
+        self.waiting = later;
+        due.into_iter()
+            .map(|(_, to, data)| self.send(&data, to))
+            .collect()
+    }
+
+    /// Application data that arrived, with its MLS-authenticated sender, the oldest first.
+    pub fn take_content(&mut self) -> Vec<(String, Vec<u8>)> {
+        self.content.drain(..).collect()
+    }
+
+    /// Application messages dropped so far (did not decode or decrypt, or no content).
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    /// Own application data lost (refused and not sent again) since the last call.
+    pub fn take_lost(&mut self) -> u64 {
+        std::mem::take(&mut self.lost)
+    }
+
+    /// The member whose commit added this one, if it joined by a Welcome.
+    pub fn welcomer(&self) -> Option<&str> {
+        self.welcomer.as_deref()
+    }
+
+    /// Members this member added as committer since the last call (for the board's snapshot).
+    pub fn take_joined(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.joined)
     }
 
     /// As committer, commits the queued joins and leaves (one commit at a time).
@@ -345,6 +518,11 @@ pub trait Conference: std::fmt::Debug + Send {
     fn is_committer(&self) -> bool;
     fn members(&self) -> Vec<Member>;
     fn take_keys(&mut self) -> Vec<EpochKey>;
+    fn send(&mut self, data: &[u8], to: Vec<String>) -> Result<DsMessage, Error>;
+    fn take_content(&mut self) -> Vec<(String, Vec<u8>)>;
+    fn take_joined(&mut self) -> Vec<String>;
+    fn take_lost(&mut self) -> u64;
+    fn welcomer(&self) -> Option<&str>;
 }
 
 impl<C: MlsConfig + Send> Conference for Engine<C>
@@ -368,6 +546,21 @@ where
     }
     fn take_keys(&mut self) -> Vec<EpochKey> {
         Engine::take_keys(self)
+    }
+    fn send(&mut self, data: &[u8], to: Vec<String>) -> Result<DsMessage, Error> {
+        Engine::send(self, data, to)
+    }
+    fn take_content(&mut self) -> Vec<(String, Vec<u8>)> {
+        Engine::take_content(self)
+    }
+    fn take_joined(&mut self) -> Vec<String> {
+        Engine::take_joined(self)
+    }
+    fn take_lost(&mut self) -> u64 {
+        Engine::take_lost(self)
+    }
+    fn welcomer(&self) -> Option<&str> {
+        Engine::welcomer(self)
     }
 }
 

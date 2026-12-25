@@ -167,6 +167,9 @@ impl Ds {
     /// messages to send, the reply to `uri` first. `None` for a message that is not for the
     /// service (the focus refuses it).
     pub fn receive(&mut self, uri: &str, message: DsMessage) -> Option<Vec<Out>> {
+        if let DsMessage::Application { epoch, to, message } = message {
+            return Some(self.application(uri, epoch, &to, message));
+        }
         let (reply, outs) = match message {
             DsMessage::Join { key_package } => self.join(uri, key_package),
             DsMessage::Created { epoch } => return Some(self.created(uri, epoch)),
@@ -185,6 +188,46 @@ impl Ds {
         }];
         all.extend(outs);
         Some(all)
+    }
+
+    /// A member's application message (the meeting's content): to the other members it names
+    /// (all when it names none), on the group's current epoch only – a member behind or ahead
+    /// gets [`DsMessage::Later`] and sends again once it is there. Nothing back on success; for a
+    /// participant that is no member nothing goes on and nothing comes back.
+    pub fn application(
+        &mut self,
+        uri: &str,
+        epoch: u64,
+        to: &[String],
+        message: Vec<u8>,
+    ) -> Vec<Out> {
+        // Not (or no longer) a member: nothing goes on and nothing comes back – a Later would
+        // only be sent again on the same epoch.
+        if !self.members.iter().any(|m| m == uri) {
+            return Vec::new();
+        }
+        let current = self.epoch.unwrap_or(0);
+        if self.epoch != Some(epoch) {
+            return vec![Out {
+                to: uri.to_string(),
+                message: DsMessage::Later {
+                    epoch: current,
+                    message,
+                },
+            }];
+        }
+        self.members
+            .iter()
+            .filter(|m| *m != uri && (to.is_empty() || to.contains(m)))
+            .map(|m| Out {
+                to: m.clone(),
+                message: DsMessage::Application {
+                    epoch,
+                    to: Vec::new(),
+                    message: message.clone(),
+                },
+            })
+            .collect()
     }
 
     /// A member sends a commit. Returns the reply and the messages for the others.
