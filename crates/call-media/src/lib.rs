@@ -730,10 +730,12 @@ impl CallMedia {
         let mut first = Vec::new();
         if let Some(r) = relay {
             for _ in 0..2 {
-                let socket = bind(if r.server.is_ipv4() {
-                    IpAddr::from([0, 0, 0, 0])
-                } else {
-                    local_ip
+                // The relay's family: an IPv6 relay from a client signed in over IPv4 binds the
+                // unspecified IPv6 address (the system picks the source).
+                let socket = bind(match (r.server.is_ipv4(), local_ip.is_ipv6()) {
+                    (true, _) => IpAddr::from([0, 0, 0, 0]),
+                    (false, true) => local_ip,
+                    (false, false) => IpAddr::from([0u16; 8]),
                 })?;
                 let mut client = udp_client(r, stream);
                 if let Some(w) = client.start(now) {

@@ -145,6 +145,19 @@ pub fn relay_from(creds: &commscraft_avedgea::Credentials) -> Option<cm::Relay> 
     relay_for(creds, OUTSIDE.load(std::sync::atomic::Ordering::Relaxed))
 }
 
+/// A relay's address among those its name resolves to, and whether this host has a route to it
+/// (`routed`): of the routed ones IPv4 first (a meeting's media take IPv4 only), else IPv6 – so a
+/// client on an IPv6-only network reaches a relay named with both; without a route, IPv4 first.
+fn relay_address(
+    addrs: impl IntoIterator<Item = SocketAddr>,
+    routed: impl Fn(SocketAddr) -> bool,
+) -> Option<(std::net::IpAddr, bool)> {
+    addrs
+        .into_iter()
+        .map(|a| (a.ip(), routed(a)))
+        .min_by_key(|(ip, routed)| (!routed, ip.is_ipv6()))
+}
+
 fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<cm::Relay> {
     let own = if outside {
         commscraft_avedgea::Location::Internet
@@ -153,18 +166,30 @@ fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<c
     };
     let mut relays: Vec<&commscraft_avedgea::Relay> = creds.relays.iter().collect();
     relays.sort_by_key(|r| r.location != Some(own));
-    let resolve = |r: &commscraft_avedgea::Relay, port: u16| match &r.host {
-        commscraft_avedgea::RelayHost::Address(a) => Some(SocketAddr::new(*a, port)),
-        commscraft_avedgea::RelayHost::Name(n) => (n.as_str(), port)
-            .to_socket_addrs()
-            .ok()?
-            .find(SocketAddr::is_ipv4),
+    // One lookup per relay: its UDP and TCP ports then take the same address (and family).
+    let routed = |a: SocketAddr| commscraft_net::route_source(a).is_some();
+    let address = |r: &commscraft_avedgea::Relay| match &r.host {
+        commscraft_avedgea::RelayHost::Address(a) => {
+            Some((*a, routed(SocketAddr::new(*a, r.udp_port.unwrap_or(1)))))
+        }
+        commscraft_avedgea::RelayHost::Name(n) => {
+            relay_address((n.as_str(), 0).to_socket_addrs().ok()?, routed)
+        }
     };
     // The media go over UDP; a relay without a UDP port is skipped, one without a TCP port gets
-    // no TCP allocation (both ports are optional, AV-04).
-    let (relay, server) = relays
+    // no TCP allocation (both ports are optional, AV-04). The first relay this host has a route
+    // to, in the order above; else the first that resolves.
+    let found: Vec<(&commscraft_avedgea::Relay, SocketAddr, bool)> = relays
         .iter()
-        .find_map(|r| resolve(r, r.udp_port?).map(|s| (*r, s)))?;
+        .filter_map(|r| {
+            let (ip, routed) = address(r)?;
+            Some((*r, SocketAddr::new(ip, r.udp_port?), routed))
+        })
+        .collect();
+    let (relay, server, _) = *found
+        .iter()
+        .find(|(_, _, routed)| *routed)
+        .or_else(|| found.first())?;
     if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
         let all: Vec<String> = relays
             .iter()
@@ -183,7 +208,7 @@ fn relay_for(creds: &commscraft_avedgea::Credentials, outside: bool) -> Option<c
     let password = zeroize::Zeroizing::new(commscraft_sipae::base64::decode(&creds.password).ok()?);
     Some(cm::Relay {
         server,
-        tcp_server: relay.tcp_port.and_then(|p| resolve(relay, p)),
+        tcp_server: relay.tcp_port.map(|p| SocketAddr::new(server.ip(), p)),
         username,
         password,
         ipv4_only: false,
@@ -925,6 +950,25 @@ mod tests {
         assert_eq!(r.password.len(), 20);
         assert_eq!(r.server, "192.0.2.40:3478".parse().unwrap());
         assert!(super::relay_from(&creds("not base64!")).is_none());
+    }
+
+    /// Of the relay's addresses with a route, IPv4 first, else IPv6: on an IPv6-only network a
+    /// relay named with both is reached over IPv6; without any route, IPv4 first.
+    #[test]
+    fn relays_resolve_to_a_routed_address_ipv4_first() {
+        use super::relay_address as pick;
+        let a = |t: &str| t.parse::<SocketAddr>().unwrap();
+        let ip = |t: &str| t.parse::<std::net::IpAddr>().unwrap();
+        let both = [a("[2001:db8::40]:0"), a("192.0.2.40:0")];
+        assert_eq!(pick(both, |_| true), Some((ip("192.0.2.40"), true)));
+        assert_eq!(
+            pick(both, |s| s.is_ipv6()),
+            Some((ip("2001:db8::40"), true))
+        );
+        assert_eq!(pick(both, |_| false), Some((ip("192.0.2.40"), false)));
+        let v6 = [a("[2001:db8::40]:0"), a("[2001:db8::41]:0")];
+        assert_eq!(pick(v6, |_| true), Some((ip("2001:db8::40"), true)));
+        assert_eq!(pick([], |_| true), None);
     }
 
     /// Outside the company network the external service comes first.
