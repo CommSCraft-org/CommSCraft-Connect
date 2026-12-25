@@ -720,6 +720,44 @@ fn screen_viewer_offer() {
     assert!(o.contains("a=recvonly\r\n"));
 }
 
+/// A shared screen offers AV1 before H.264 UC when we take it: an answer with AV1 (a
+/// CommSCraft Core) gives AV1, one with H.264 UC only (Skype for Business) H.264 UC.
+#[test]
+fn screen_offer_takes_av1_first() {
+    let mut v = video_local();
+    v.codecs = vec![video::VideoCodec::Av1];
+    for o in [
+        screen::sharer_offer(&v, Encryption::Required).unwrap(),
+        screen::viewer_offer(&v, Encryption::Required).unwrap(),
+    ] {
+        let pt = video::AV1_PT;
+        assert!(
+            o.contains(&format!("m=video 40002 RTP/SAVP {pt} 122 123\r\n")),
+            "{o}"
+        );
+        assert!(o.contains(&format!("a=rtpmap:{pt} AV1/90000\r\n")), "{o}");
+    }
+    let mut ours = video_local();
+    ours.media.rtp_port = 40010;
+    ours.media.key = Some(Key::new(1, [7; 30]));
+    ours.ssrc_range = (2001, 2100);
+    let offer = screen::sharer_offer(&v, Encryption::Required).unwrap();
+    for (codecs, want) in [
+        (vec![video::VideoCodec::Av1], video::VideoCodec::Av1),
+        (Vec::new(), video::VideoCodec::H264Uc),
+    ] {
+        ours.codecs = codecs;
+        let (_, n) = screen::answer(
+            offer.as_bytes(),
+            &ours,
+            Key::new(1, [5; 30]),
+            Encryption::Required,
+        )
+        .unwrap();
+        assert_eq!(n.codec, want);
+    }
+}
+
 /// Function 43 over RDP: a sharer's window-sharing offer (RDP only, observed in the lab shape,
 /// addresses and keys replaced) answered as viewer.
 #[test]

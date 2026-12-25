@@ -36,6 +36,7 @@ fn config() -> EncoderConfig {
         bitrate: 400_000,
         idr_interval: 300,
         hardware: false,
+        screen: false,
     }
 }
 
@@ -696,10 +697,13 @@ fn opus_round_trip() {
 fn vp9_and_av1_round_trip() {
     use commscraft_video_payload as vp;
     init().unwrap();
-    for (codec, pcodec, hardware) in [
-        (VideoCodec::Vp9, vp::Codec::Vp9, false),
-        (VideoCodec::Av1, vp::Codec::Av1, false),
-        (VideoCodec::Av1, vp::Codec::Av1, true),
+    // A screen in AV1 stays on the CPU (SVT-AV1's screen content tools) even when the GPU
+    // is allowed.
+    for (codec, pcodec, hardware, screen) in [
+        (VideoCodec::Vp9, vp::Codec::Vp9, false, false),
+        (VideoCodec::Av1, vp::Codec::Av1, false, false),
+        (VideoCodec::Av1, vp::Codec::Av1, true, false),
+        (VideoCodec::Av1, vp::Codec::Av1, true, true),
     ] {
         if !video_codec_available(codec) {
             eprintln!("{codec:?}: not in this FFmpeg");
@@ -714,16 +718,20 @@ fn vp9_and_av1_round_trip() {
                 bitrate: 300_000,
                 idr_interval: 300,
                 hardware,
+                screen,
             },
         ) {
             Ok(e) => e,
-            Err(e) if hardware => {
+            Err(e) if hardware && !screen => {
                 eprintln!("{codec:?} on the GPU: {e:?}");
                 continue;
             }
             Err(e) => panic!("{codec:?}: {e:?}"),
         };
         assert_eq!(enc.codec(), codec);
+        if screen {
+            assert_eq!(enc.backend(), Backend::Software, "a screen on the CPU");
+        }
         let mut dec = Decoder::for_codec(codec, false).unwrap();
         let mut packetizer = vp::Packetizer::new(pcodec, 1200, 1).unwrap();
         let mut depacketizer = vp::Depacketizer::new(pcodec);

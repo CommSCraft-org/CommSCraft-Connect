@@ -279,6 +279,10 @@ pub struct EncoderConfig {
     pub idr_interval: u32,
     /// Try the GPU first (VA-API); without usable hardware libx264 is used.
     pub hardware: bool,
+    /// Screen content (text, lines, flat areas): SVT-AV1 with its screen content tools
+    /// (palette, intra block copy), on the CPU even when `hardware` (the GPU's AV1 encoders
+    /// have no such tools).
+    pub screen: bool,
 }
 
 /// Where video is encoded or decoded.
@@ -326,7 +330,8 @@ impl Encoder {
         {
             return Err(Error::BadParameter("encoder settings"));
         }
-        if config.hardware {
+        // A screen in AV1 on the CPU: SVT-AV1's screen content tools beat the GPU's encoder.
+        if config.hardware && !(config.screen && codec == VideoCodec::Av1) {
             // The GPU if it works, otherwise the CPU – never no video.
             if let Ok(e) = Encoder::new_vaapi(codec, config) {
                 return Ok(e);
@@ -401,10 +406,16 @@ impl Encoder {
                 opts.set("row-mt", "1");
                 opts.set("error-resilient", "1");
             }
+            // Low-delay prediction structure needs constant bit rate (SVT-AV1 refuses it
+            // otherwise); no look-ahead then. A screen: preset 10 with the screen content tools
+            // (`scm=1`): on 1080p text about a quarter of H.264's bit rate for a better
+            // picture, still far above real time (measured, see the protocol evidence).
+            "libsvtav1" if config.screen => {
+                opts.set("preset", "10");
+                opts.set("svtav1-params", "pred-struct=1:rc=2:scm=1");
+            }
             "libsvtav1" => {
                 opts.set("preset", "12");
-                // Low-delay prediction structure needs constant bit rate (SVT-AV1 refuses it
-                // otherwise); no look-ahead then.
                 opts.set("svtav1-params", "pred-struct=1:rc=2");
             }
             "libaom-av1" => {

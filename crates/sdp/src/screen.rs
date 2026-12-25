@@ -107,11 +107,10 @@ pub fn viewer_offer(video: &VideoLocal, policy: Encryption) -> Result<String, Er
         "a=x-mediabw:{SCREEN_VIDEO_LABEL} send={SCREEN_MEDIABW_KBPS};recv={SCREEN_MEDIABW_KBPS}\r\n"
     ));
     out.push_str("m=applicationsharing 0 TCP/RTP/AVP 127\r\na=x-applicationsharing-role:viewer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:inactive\r\na=rtpmap:127 x-data/90000\r\n");
-    out.push_str(&super::video::labelled_video_section(
+    // Our codecs first: a CommSCraft Core answers AV1, Skype for Business H.264 UC.
+    out.push_str(&super::video::offered_section(
         &v,
         proto,
-        super::video::H264UC_PT,
-        Some(super::video::ULPFEC_PT),
         SCREEN_VIDEO_LABEL,
     )?);
     Ok(out)
@@ -140,11 +139,10 @@ pub fn sharer_offer(video: &VideoLocal, policy: Encryption) -> Result<String, Er
         "a=x-mediasettings:{SCREEN_VIDEO_LABEL}=required\r\n"
     ));
     out.push_str("m=applicationsharing 0 TCP/RTP/AVP 127\r\na=x-applicationsharing-role:sharer\r\na=x-applicationsharing-media-type:rdp\r\na=x-applicationsharing-contentflow:inactive\r\na=rtpmap:127 x-data/90000\r\n");
-    out.push_str(&super::video::labelled_video_section(
+    // Our codecs first: a CommSCraft Core answers AV1, Skype for Business H.264 UC.
+    out.push_str(&super::video::offered_section(
         &v,
         proto,
-        super::video::H264UC_PT,
-        Some(super::video::ULPFEC_PT),
         SCREEN_VIDEO_LABEL,
     )?);
     Ok(out)

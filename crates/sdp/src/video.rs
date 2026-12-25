@@ -257,6 +257,27 @@ pub(crate) fn labelled_video_section(
     )
 }
 
+/// An offered video section with `label`: our codecs first (AV1, VP9 as far as we take them),
+/// H.264 UC for Skype for Business, then its FEC.
+pub(crate) fn offered_section(v: &VideoLocal, proto: &str, label: &str) -> Result<String, Error> {
+    let codecs: Vec<(VideoCodec, u8)> = v
+        .codecs
+        .iter()
+        .copied()
+        .filter(|c| *c != VideoCodec::H264Uc)
+        .chain([VideoCodec::H264Uc])
+        .map(|c| (c, c.payload_type()))
+        .collect();
+    codec_section(
+        v,
+        proto,
+        &codecs,
+        Some(ULPFEC_PT),
+        label,
+        crate::FRAME_MARKING_ID,
+    )
+}
+
 /// A video section with these formats in this order (and FEC after them). `frame_marking` is
 /// the extension ID of Video Frame Marking with SFrame: ours in an offer, the offer's in an
 /// answer (RFC 8285 §7).
@@ -354,23 +375,7 @@ pub fn offer_with_video(
         v.media.gcm = None;
     }
     offer_dtls(&mut v);
-    // Our codecs first (AV1, VP9 as far as we take them), H.264 UC for SfB, then its FEC.
-    let codecs: Vec<(VideoCodec, u8)> = v
-        .codecs
-        .iter()
-        .copied()
-        .filter(|c| *c != VideoCodec::H264Uc)
-        .chain([VideoCodec::H264Uc])
-        .map(|c| (c, c.payload_type()))
-        .collect();
-    s.push_str(&codec_section(
-        &v,
-        proto,
-        &codecs,
-        Some(ULPFEC_PT),
-        MAIN_VIDEO_LABEL,
-        crate::FRAME_MARKING_ID,
-    )?);
+    s.push_str(&offered_section(&v, proto, MAIN_VIDEO_LABEL)?);
     Ok(with_mediabw(s))
 }
 

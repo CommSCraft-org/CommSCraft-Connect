@@ -29,6 +29,7 @@ fn gpu_pictures_on_the_screen() {
         bitrate: 3_000_000,
         idr_interval: 300,
         hardware: false,
+        screen: false,
     })
     .unwrap();
     let mut seed = 1u32;

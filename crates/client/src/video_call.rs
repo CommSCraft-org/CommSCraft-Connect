@@ -713,9 +713,14 @@ fn run(
             ..d
         },
         ssrc_range: range,
-        // AV1/VP9 only for the camera, when this FFmpeg codes them; screen sharing over video
-        // stays H.264 UC.
-        codecs: if sharing { Vec::new() } else { video_codecs() },
+        // AV1/VP9 when this FFmpeg codes them; a shared screen, shared or viewed, AV1 only
+        // (with its screen content tools; a Skype for Business server answers H.264 UC, a
+        // CommSCraft Core AV1).
+        codecs: if sharing || screen {
+            screen_codecs()
+        } else {
+            video_codecs()
+        },
     };
     let _ = events.send(FromVideo::Ready(
         id,
@@ -1674,9 +1679,9 @@ fn spawn_screen(
                     fps,
                     bitrate,
                 };
-                let enc = encoder_for(codec, target, hardware).or_else(|_| {
+                let enc = screen_encoder(codec, target, hardware).or_else(|_| {
                     hardware = false;
-                    encoder_for(codec, target, false)
+                    screen_encoder(codec, target, false)
                 });
                 match (vf::RgbConverter::new(size), enc) {
                     (Ok(c), Ok(e)) => {
@@ -1768,6 +1773,14 @@ pub fn video_codecs() -> Vec<sdp::video::VideoCodec> {
         .clone()
 }
 
+/// The codecs a shared screen offers besides H.264 UC: AV1 if this FFmpeg codes it.
+fn screen_codecs() -> Vec<sdp::video::VideoCodec> {
+    video_codecs()
+        .into_iter()
+        .filter(|c| *c == sdp::video::VideoCodec::Av1)
+        .collect()
+}
+
 /// The adapter's codec for a negotiated one.
 fn vf_codec(c: sdp::video::VideoCodec) -> vf::VideoCodec {
     match c {
@@ -1779,17 +1792,35 @@ fn vf_codec(c: sdp::video::VideoCodec) -> vf::VideoCodec {
 
 /// An encoder for a target (GPU first).
 fn encoder_for(codec: vf::VideoCodec, t: Target, hardware: bool) -> Result<vf::Encoder, vf::Error> {
+    vf::Encoder::for_codec(codec, encoder_config(t, hardware))
+}
+
+/// An encoder for a shared screen: as [`encoder_for`], with the screen content tools.
+fn screen_encoder(
+    codec: vf::VideoCodec,
+    t: Target,
+    hardware: bool,
+) -> Result<vf::Encoder, vf::Error> {
     vf::Encoder::for_codec(
         codec,
         vf::EncoderConfig {
-            width: t.width,
-            height: t.height,
-            fps: t.fps.max(5),
-            bitrate: t.bitrate,
-            idr_interval: 300,
-            hardware,
+            screen: true,
+            ..encoder_config(t, hardware)
         },
     )
+}
+
+/// The encoder settings for a target.
+fn encoder_config(t: Target, hardware: bool) -> vf::EncoderConfig {
+    vf::EncoderConfig {
+        width: t.width,
+        height: t.height,
+        fps: t.fps.max(5),
+        bitrate: t.bitrate,
+        idr_interval: 300,
+        hardware,
+        screen: false,
+    }
 }
 
 /// Failed camera reads in a row after which the camera counts as gone (design value: about a
