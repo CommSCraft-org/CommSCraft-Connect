@@ -6984,6 +6984,7 @@ mod e2ee {
     use commscraft_e2ee::store::Member;
     use commscraft_e2ee::wire::{
         CredentialRequest, DsMessage, CREDENTIAL_REQUEST_TYPE, CREDENTIAL_RESPONSE_TYPE, DS_TYPE,
+        MAX_DS_MESSAGE,
     };
 
     fn issuer() -> Issuer {
@@ -7117,8 +7118,25 @@ mod e2ee {
             Event::E2ee { state: E2eeState::Encrypted { members, .. }, .. } if members.len() == 1
         )));
         assert!(e.conference_e2ee(conversation));
-        // A hostile message ends end-to-end encryption for this conference, nothing else.
-        let out = e.on_message(&ds_info(&mut server, &invite, 11, vec![0xff]), now);
+        // SR-108: a message above one SIP message comes in parts, each answered; it is taken
+        // once all are in (KeyPackages that do not decode: nothing to commit).
+        let add = DsMessage::Add {
+            members: vec!["sip:bob@example.com".into()],
+            key_packages: vec![vec![0; 3 * MAX_DS_MESSAGE / 2]],
+        };
+        let parts = add.encode_parts(1).unwrap();
+        assert_eq!(parts.len(), 2);
+        for (i, p) in parts.into_iter().enumerate() {
+            let out = e.on_message(&ds_info(&mut server, &invite, 20 + i as u32, p), now);
+            assert_eq!(sends(&out)[0].status_code(), Some(200));
+            assert!(ds_sent(&out).is_empty());
+            assert!(e.conference_e2ee(conversation), "part {i}");
+        }
+        // A hostile message (a lone part too) ends end-to-end encryption for this conference,
+        // nothing else.
+        let mut lone = vec![commscraft_e2ee::wire::PART_KIND];
+        lone.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 1, 1]);
+        let out = e.on_message(&ds_info(&mut server, &invite, 30, lone), now);
         assert!(events(&out).iter().any(|e| matches!(
             e,
             Event::E2ee {

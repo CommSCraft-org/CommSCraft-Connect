@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use commscraft_e2ee::ds::Ds;
 use commscraft_e2ee::engine::{Engine, Stream};
-use commscraft_e2ee::wire::DsMessage;
+use commscraft_e2ee::wire::{Assembler, DsMessage, MAX_DS_MESSAGE};
 use commscraft_mls_suite::credential::{issue, signing_identity, CoreIdentityProvider};
 use commscraft_mls_suite::hybrid_sig;
 use commscraft_mls_suite::provider::{SuiteCryptoProvider, CIPHER_SUITE};
@@ -62,6 +62,11 @@ struct Focus<C: MlsConfig> {
     up: VecDeque<(String, DsMessage)>,
     /// Messages towards clients.
     down: VecDeque<(String, DsMessage)>,
+    /// Parts on the way, by sender and receiver.
+    parts: BTreeMap<(bool, String), Assembler>,
+    /// The largest SIP message body seen.
+    largest: usize,
+    next_id: u64,
 }
 
 impl<C: MlsConfig> Focus<C> {
@@ -71,7 +76,24 @@ impl<C: MlsConfig> Focus<C> {
             clients: BTreeMap::new(),
             up: VecDeque::new(),
             down: VecDeque::new(),
+            parts: BTreeMap::new(),
+            largest: 0,
+            next_id: 0,
         }
+    }
+
+    /// Through the wire format, as over SIP: in parts where it does not fit one message.
+    fn wire(&mut self, up: bool, peer: &str, m: &DsMessage) -> DsMessage {
+        self.next_id += 1;
+        let parts = m.encode_parts(self.next_id).expect("within the bound");
+        let a = self.parts.entry((up, peer.to_owned())).or_default();
+        let mut whole = None;
+        for p in parts {
+            assert!(p.len() <= MAX_DS_MESSAGE);
+            self.largest = self.largest.max(p.len());
+            whole = a.receive(&p).unwrap();
+        }
+        whole.expect("all parts in")
     }
 
     fn enter(&mut self, uri: &str, client: Client<C>) {
@@ -93,8 +115,7 @@ impl<C: MlsConfig> Focus<C> {
     fn run(&mut self) {
         for _ in 0..10_000 {
             if let Some((from, m)) = self.up.pop_front() {
-                // Through the wire format, as over SIP.
-                let m = DsMessage::decode(&m.encode()).unwrap();
+                let m = self.wire(true, &from, &m);
                 let outs = self
                     .ds
                     .receive(&from, m)
@@ -103,7 +124,7 @@ impl<C: MlsConfig> Focus<C> {
                     self.down.push_back((o.to, o.message));
                 }
             } else if let Some((to, m)) = self.down.pop_front() {
-                let m = DsMessage::decode(&m.encode()).unwrap();
+                let m = self.wire(false, &to, &m);
                 let Some(e) = self.clients.get_mut(&to) else {
                     continue;
                 };
@@ -511,4 +532,69 @@ fn application_data_is_padded_to_its_bucket() {
         .engine(&a)
         .send(&vec![0; commscraft_e2ee::engine::MAX_PADDED], vec![])
         .is_err());
+}
+
+/// A group of the most members forms: its welcomes outgrow one SIP message and go in parts;
+/// one more is refused. With `E2EE_MEASURE=1` (and `--nocapture`) it prints the sizes.
+#[test]
+fn the_most_members_meet() {
+    let (sk, pk) = hybrid_sig::generate().unwrap();
+    let core = Core {
+        sk: sk.to_vec(),
+        pk,
+    };
+    let mut f = Focus::new();
+    let measure = std::env::var_os("E2EE_MEASURE").is_some();
+    for i in 0..commscraft_e2ee::MAX_MEMBERS {
+        let u = uri(&format!("m{i}"));
+        f.enter(&u, client(&core, &core, &u));
+        if measure && (i + 1) % 10 == 0 {
+            println!("{} members: largest SIP body {} octets", i + 1, f.largest);
+        }
+    }
+    assert!(f.largest > 900 * 1024, "parts were needed");
+    assert_eq!(f.ds.members().len(), commscraft_e2ee::MAX_MEMBERS);
+    let last = uri(&format!("m{}", commscraft_e2ee::MAX_MEMBERS - 1));
+    assert_eq!(
+        f.engine(&last).members().len(),
+        commscraft_e2ee::MAX_MEMBERS
+    );
+    f.talk(&last, b"all here");
+    // One more: the group is full.
+    let extra = uri("extra");
+    let mut e = Engine::new(client(&core, &core, &extra), &extra).unwrap();
+    let join = e.join().unwrap();
+    let outs = f.ds.receive(&extra, join).unwrap();
+    assert_eq!(outs.first().map(|o| &o.message), Some(&DsMessage::Full));
+}
+
+/// Many join at once: the service offers them in one message, the committer adds them in
+/// commits of at most `MAX_COMMIT_ADDS`, one after the other, and all end in one epoch's group.
+#[test]
+fn many_join_at_once() {
+    let (sk, pk) = hybrid_sig::generate().unwrap();
+    let core = Core {
+        sk: sk.to_vec(),
+        pk,
+    };
+    let mut f = Focus::new();
+    let first = uri("first");
+    f.enter(&first, client(&core, &core, &first));
+    let n = 70;
+    for i in 0..n {
+        let u = uri(&format!("m{i}"));
+        let mut e = Engine::new(client(&core, &core, &u), &u).unwrap();
+        let join = e.join().unwrap();
+        f.clients.insert(u.clone(), e);
+        f.up.push_back((u, join));
+    }
+    f.run();
+    assert_eq!(f.ds.members().len(), n + 1);
+    let epoch = f.engine(&first).epoch();
+    for i in 0..n {
+        let u = uri(&format!("m{i}"));
+        assert_eq!(f.engine(&u).epoch(), epoch, "{u}");
+        assert_eq!(f.engine(&u).members().len(), n + 1);
+    }
+    f.talk(&uri("m69"), b"all in");
 }

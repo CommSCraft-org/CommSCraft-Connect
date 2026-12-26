@@ -17,10 +17,13 @@ pub mod service;
 pub mod store;
 pub mod wire;
 
-/// Members of an end-to-end encrypted conference at most. Measured with the post-quantum suite:
-/// a welcome grows by about 18 KB per member (about 915 KB at 50), and the delivery runs over
-/// SIP messages of at most 1 MiB; at 32 members it stays near 600 KB.
-pub const MAX_MEMBERS: usize = 32;
+/// Members of an end-to-end encrypted conference at most. Measured with the post-quantum suite
+/// (`measure_the_messages_of_a_growing_group`): a welcome grows by about 17 KB per member,
+/// 539 KB at 32, so about 1.7 MB at 100; above one SIP message it goes in parts
+/// ([`wire::DsMessage::Part`]) of at most [`wire::MAX_ASSEMBLED`] together, which also bounds
+/// the commit that adds many at once. More would outgrow what the Core queues for one
+/// connection (4 MiB).
+pub const MAX_MEMBERS: usize = 100;
 
 /// Errors of the end-to-end layer. They carry no key material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

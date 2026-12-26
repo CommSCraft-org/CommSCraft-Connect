@@ -1,9 +1,9 @@
 //! The messages of end-to-end conferences with hostile input: delivery-service messages,
-//! credential requests and responses, stored member files and SFrame RTP fragments, and the delivery service fed with them.
+//! parts put together again, credential requests and responses, stored member files and SFrame RTP fragments, and the delivery service fed with them.
 #![no_main]
 use commscraft_e2ee::ds::Ds;
 use commscraft_e2ee::store::Member;
-use commscraft_e2ee::wire::{CredentialRequest, CredentialResponse, DsMessage};
+use commscraft_e2ee::wire::{Assembler, CredentialRequest, CredentialResponse, DsMessage};
 use commscraft_sframe::rtp::Depacketizer;
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| {
@@ -28,6 +28,14 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
                     _ => {}
                 }
                 let _ = ds.leave("sip:a@example.com");
+            }
+            // The input as bodies of several messages from one peer, parts among them.
+            let mut a = Assembler::default();
+            for body in rest.split(|&b| b == 0xfe) {
+                if let Ok(Some(m)) = a.receive(body) {
+                    // A message put together encodes as itself.
+                    assert!(m.encode_parts(1).is_some());
+                }
             }
         }
         1 => {

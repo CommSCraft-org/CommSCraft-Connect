@@ -1050,6 +1050,8 @@ pub struct Engine<R: Random> {
     /// Content the focus refused for now (503), to send again: (when, conversation, tries,
     /// the delivery-service message).
     e2ee_retry: Vec<(u64, ConversationId, u8, Vec<u8>)>,
+    /// The ID of the next message this client sends in parts.
+    e2ee_part_id: u64,
     /// QoE URI from provisioning (qosUri, QE-01) and the dialog data of recent calls.
     qos_uri: Option<String>,
     quality_calls: Vec<(CallId, qoe::Kept)>,
@@ -1187,6 +1189,7 @@ impl<R: Random> Engine<R> {
             e2ee: None,
             e2ee_confs: std::collections::BTreeMap::new(),
             e2ee_retry: Vec::new(),
+            e2ee_part_id: 0,
             qos_uri: None,
             quality_calls: Vec::new(),
             c3p_request: 0,
@@ -1317,7 +1320,19 @@ impl<R: Random> Engine<R> {
     }
 
     /// Signs and sends a request and remembers it as a client transaction.
-    fn send_request(&mut self, mut m: Message, purpose: Purpose, now: u64, out: &mut Vec<Output>) {
+    fn send_request(&mut self, m: Message, purpose: Purpose, now: u64, out: &mut Vec<Output>) {
+        self.send_request_until(m, purpose, now, now + TRANSACTION_TIMEOUT, out);
+    }
+
+    /// [`Self::send_request`] with its own deadline for the answer.
+    fn send_request_until(
+        &mut self,
+        mut m: Message,
+        purpose: Purpose,
+        now: u64,
+        deadline: u64,
+        out: &mut Vec<Output>,
+    ) {
         if self.reg.sign_request(&mut m).is_err() {
             out.push(Output::Event(Event::Notice(
                 "could not sign a request".into(),
@@ -1331,7 +1346,7 @@ impl<R: Random> Engine<R> {
                     Pending {
                         purpose,
                         request: m.clone(),
-                        deadline: now + TRANSACTION_TIMEOUT,
+                        deadline,
                     },
                 );
             }

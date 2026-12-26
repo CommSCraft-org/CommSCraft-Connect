@@ -107,8 +107,12 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
   (sans I/O): a commit only on the current epoch, the first wins, the others are told the
   epoch and wait (E2-28); the welcome goes out only with the accepted commit and only to
   participants that asked to join; the earliest member commits joins and leaves, the next one
-  takes over when it leaves; at most 32 members (**recomputed:** with the suite a welcome
-  grows by about 18 KB per member, 915 KB at 50, against the 1 MiB SIP message bound). The
+  takes over when it leaves; at most 100 members (**recomputed** with
+  `e2ee::the_most_members_meet`: with the suite a KeyPackage is about 23 KB and a welcome grows
+  by about 17 KB per member, 539 KB at 32, about 1.7 MB at 100). A message above one SIP message
+  (960 KiB) goes in parts of our own format (**inference:** RFC 6086 §4.2 leaves INFO bodies to
+  the package; RFC 9420 §12.4.3.1 lets the welcome carry the ratchet tree), at most 4 MiB in
+  five parts, put together by the receiver within those bounds. The
   client engine builds a commit as pending and applies it only when the service accepts it
   (E2-28); KeyPackages the group refuses are dropped; each media stream has its own KID
   context and is bound as SFrame metadata (E2-27).
