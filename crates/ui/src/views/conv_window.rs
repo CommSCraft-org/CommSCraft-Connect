@@ -1727,6 +1727,23 @@ fn new_whiteboard(app: &mut CommsUi, key: ConvKey) {
     });
 }
 
+/// New shared notes in an end-to-end meeting, shown at once.
+fn new_notes(app: &mut CommsUi, key: ConvKey) {
+    let t = app.t;
+    if let Some(c) = app.state.conversation_mut(key) {
+        if c.content.is_none() {
+            c.content = Some(crate::content::MeetingContent::default());
+        }
+    }
+    app.board_closed.remove(&key);
+    app.emit(UiIntent::CreateContent {
+        key,
+        content: crate::content::NewContent::Notes {
+            title: t.content_start_notes.to_string(),
+        },
+    });
+}
+
 /// "What would you like to start?": a whiteboard or a poll, as the Windows client's choice
 /// over the stage.
 fn start_picker(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
@@ -1748,18 +1765,29 @@ fn start_picker(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
                     .color(light),
             );
             ui.add_space(14.0);
+            // Shared notes only in an end-to-end meeting (its own content through the MLS group;
+            // a Skype for Business meeting's notes live in OneNote).
+            let e2ee = app.state.conversation(key).is_some_and(|c| {
+                matches!(c.e2ee, Some(crate::model::MeetingE2ee::Encrypted { .. }))
+            });
             ui.horizontal(|ui| {
-                for (label, board) in [(t.content_start_board, true), (t.content_start_poll, false)]
-                {
+                let mut choices = vec![(t.content_start_board, 0), (t.content_start_poll, 1)];
+                if e2ee {
+                    choices.push((t.content_start_notes, 2));
+                }
+                for (label, what) in choices {
                     let b = egui::Button::new(RichText::new(label).color(light))
                         .min_size(egui::vec2(120.0, 90.0))
                         .fill(egui::Color32::from_gray(64));
                     if ui.add(b).clicked() {
                         app.start_picker = None;
-                        if board {
-                            new_whiteboard(app, key);
-                        } else {
-                            app.poll_dialog = Some((key, String::new(), vec![String::new(); 3]));
+                        match what {
+                            0 => new_whiteboard(app, key),
+                            1 => {
+                                app.poll_dialog =
+                                    Some((key, String::new(), vec![String::new(); 3]));
+                            }
+                            _ => new_notes(app, key),
                         }
                     }
                 }

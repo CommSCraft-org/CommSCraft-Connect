@@ -12,6 +12,8 @@ pub const MAX_CHOICES: usize = 16;
 pub const MAX_SHAPES: usize = 2048;
 /// Points kept per shape.
 pub const MAX_SHAPE_POINTS: usize = 4096;
+/// Characters of shared notes kept (and edited).
+pub const MAX_NOTE: usize = 256 * 1024;
 
 /// What a whiteboard shape is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +89,18 @@ pub enum NewContent {
         question: String,
         choices: Vec<String>,
     },
+    /// Shared notes (end-to-end meetings at a CommSCraft Core).
+    Notes {
+        title: String,
+    },
+}
+
+/// Shared notes as shown: their lines and the version they are at (it grows with every change,
+/// so an edit names the text it started from).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NoteView {
+    pub text: String,
+    pub version: u64,
 }
 
 /// What the user draws on a whiteboard, in whiteboard units.
@@ -170,6 +184,8 @@ pub struct ContentItem {
     pub shapes: Vec<Shape>,
     /// File name and size in bytes.
     pub file: Option<(String, i64)>,
+    /// Shared notes (notes only).
+    pub note: Option<NoteView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -242,6 +258,12 @@ pub enum ContentChange {
         ids: Vec<i64>,
         all: bool,
     },
+    /// The text of shared notes, at `version`.
+    NoteText {
+        id: i64,
+        text: String,
+        version: u64,
+    },
 }
 
 impl MeetingContent {
@@ -270,6 +292,7 @@ impl MeetingContent {
                         annotations: 0,
                         shapes: Vec::new(),
                         file: None,
+                        note: None,
                     });
                 }
             }
@@ -352,6 +375,14 @@ impl MeetingContent {
                     } else {
                         i.shapes.retain(|s| !ids.contains(&s.id));
                     }
+                }
+            }
+            ContentChange::NoteText { id, text, version } => {
+                if let Some(i) = self.item(id) {
+                    i.note = Some(NoteView {
+                        text: clean(&text, MAX_NOTE, true),
+                        version,
+                    });
                 }
             }
         }

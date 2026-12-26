@@ -136,12 +136,17 @@ fn entry(
             }
         ));
     }
-    if item.kind == ContentKind::Whiteboard
-        && crate::views::whiteboard::board_of(app, key) != Some(item.id)
-        && ui.button(t.board_show).clicked()
-    {
-        app.board_open.insert(key, item.id);
-        app.board_closed.remove(&key);
+    let shown = |app: &CommsUi| on_stage(app, key).map(|s| s.0) == Some(item.id);
+    let show = match item.kind {
+        ContentKind::Whiteboard => Some(t.board_show),
+        ContentKind::Notes if item.note.is_some() => Some(t.notes_show),
+        _ => None,
+    };
+    if let Some(label) = show {
+        if !shown(app) && ui.button(label).clicked() {
+            app.board_open.insert(key, item.id);
+            app.board_closed.remove(&key);
+        }
     }
     if let Some((name, size)) = &item.file {
         facts.push(format!("{name} ({})", crate::format::bytes(*size)));
@@ -206,6 +211,18 @@ pub fn on_stage(app: &CommsUi, key: ConvKey) -> Option<(i64, ContentKind)> {
         return Some((id, ContentKind::Whiteboard));
     }
     let m = app.state.conversation(key)?.content.as_ref()?;
+    // Notes the user opened, else presented notes.
+    let is_notes = |id: i64| {
+        m.items
+            .iter()
+            .any(|i| i.id == id && i.kind == ContentKind::Notes && i.note.is_some())
+    };
+    if let Some(id) = app.board_open.get(&key).copied().filter(|id| is_notes(*id)) {
+        return Some((id, ContentKind::Notes));
+    }
+    if !app.board_closed.contains(&key) && is_notes(m.presented) {
+        return Some((m.presented, ContentKind::Notes));
+    }
     let poll = m
         .items
         .iter()
@@ -223,8 +240,109 @@ pub fn stage(
 ) {
     match shown.1 {
         ContentKind::Whiteboard => crate::views::whiteboard::stage(app, ui, pal, key, shown.0),
+        ContentKind::Notes => notes_stage(app, ui, pal, key, shown.0),
         _ => poll_stage(app, ui, key, shown.0),
     }
+}
+
+/// Shared notes on the stage: the text to edit, applied as a whole (each paragraph merged on
+/// its own with what others changed meanwhile), or discarded.
+fn notes_stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, content: i64) {
+    let t = app.t;
+    let Some((title, note)) = app
+        .state
+        .conversation(key)
+        .and_then(|c| c.content.as_ref())
+        .and_then(|m| m.items.iter().find(|i| i.id == content))
+        .and_then(|i| Some((i.title.clone(), i.note.clone()?)))
+    else {
+        return;
+    };
+    let draft_key = (key, content);
+    let (base, mut text) = app
+        .note_drafts
+        .get(&draft_key)
+        .cloned()
+        .unwrap_or_else(|| (note.version, note.text.clone()));
+    let rect = egui::Rect::from_min_size(
+        ui.max_rect().min,
+        ui.max_rect().size().max(egui::vec2(420.0, 300.0)),
+    );
+    ui.painter().rect_filled(rect, 0.0, pal.surface);
+    let mut area = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(egui::vec2(18.0, 14.0)))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let ui_n = &mut area;
+    ui_n.label(
+        RichText::new(if title.is_empty() {
+            t.content_start_notes
+        } else {
+            title.as_str()
+        })
+        .size(theme::text::HEADING)
+        .color(pal.ink),
+    );
+    ui_n.label(
+        RichText::new(t.notes_hint)
+            .size(theme::text::SMALL)
+            .color(pal.muted),
+    );
+    ui_n.add_space(6.0);
+    let edited = egui::ScrollArea::vertical()
+        .max_height((rect.height() - 120.0).max(120.0))
+        .show(ui_n, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut text)
+                    .char_limit(crate::content::MAX_NOTE)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(12),
+            )
+            .changed()
+        })
+        .inner;
+    let dirty = text != note.text || base != note.version;
+    if edited || app.note_drafts.contains_key(&draft_key) {
+        if dirty {
+            app.note_drafts.insert(draft_key, (base, text.clone()));
+        } else {
+            app.note_drafts.remove(&draft_key);
+        }
+    }
+    if base != note.version && app.note_drafts.contains_key(&draft_key) {
+        ui_n.label(
+            RichText::new(t.notes_changed)
+                .size(theme::text::SMALL)
+                .color(pal.warning),
+        );
+    }
+    ui_n.horizontal(|ui| {
+        let pending = app.note_drafts.contains_key(&draft_key);
+        if ui
+            .add_enabled(pending, egui::Button::new(t.notes_apply))
+            .clicked()
+        {
+            app.note_drafts.remove(&draft_key);
+            app.emit(UiIntent::EditNote {
+                key,
+                content,
+                version: base,
+                text,
+            });
+        }
+        if ui
+            .add_enabled(pending, egui::Button::new(t.notes_discard))
+            .clicked()
+        {
+            app.note_drafts.remove(&draft_key);
+        }
+        if ui.small_button(t.board_close).clicked() {
+            app.board_open.remove(&key);
+            app.board_closed.insert(key);
+        }
+    });
+    ui.advance_cursor_after_rect(rect);
 }
 
 /// A presented poll on the stage, as the Windows client shows it: the question, each choice with

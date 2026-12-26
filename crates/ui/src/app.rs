@@ -355,6 +355,13 @@ pub enum UiIntent {
         content: i64,
         draw: crate::content::Draw,
     },
+    /// The new text of shared notes, edited from the text at `version`.
+    EditNote {
+        key: ConvKey,
+        content: i64,
+        version: u64,
+        text: String,
+    },
     /// Persistent chat: connect to the chat server, list our rooms and join them.
     LoadRooms,
     /// A message to a persistent chat room.
@@ -849,6 +856,9 @@ pub struct CommsUi {
     pub(crate) gallery_pin: std::collections::BTreeMap<ConvKey, String>,
     /// Whiteboards the user opened per conversation.
     pub(crate) board_open: std::collections::BTreeMap<ConvKey, i64>,
+    /// Shared notes being edited: (conversation, content) → (the version the edit started
+    /// from, the text as edited).
+    pub(crate) note_drafts: std::collections::BTreeMap<(ConvKey, i64), (u64, String)>,
     /// Conversations whose presented whiteboard the user closed.
     pub(crate) board_closed: BTreeSet<ConvKey>,
     /// Conversations whose content pane is open ("Manage content").
@@ -1002,6 +1012,7 @@ impl CommsUi {
             stage_hidden: BTreeSet::new(),
             gallery_pin: std::collections::BTreeMap::new(),
             board_open: std::collections::BTreeMap::new(),
+            note_drafts: std::collections::BTreeMap::new(),
             board_closed: BTreeSet::new(),
             content_pane: BTreeSet::new(),
             content_asked: BTreeSet::new(),

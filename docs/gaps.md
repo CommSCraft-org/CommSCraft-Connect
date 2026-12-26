@@ -89,7 +89,7 @@ first; from outside, through the server's edge, the media relay of its internet 
 post-quantum key exchange and signatures) SFrame (SR-99), the member credentials (SR-100), the delivery service and SFrame over RTP (SR-101), issuing and keeping the credentials (SR-102) and their use in the client with SFrame audio and the display (SR-103, SR-104) exist; the Core's side and SFrame for video and shared screens do not yet – and Skype for
 Business peers, which stay classical (interop).
 Missing: application sharing over RDP with DTLS-SRTP (it keeps SDES; video and video-based sharing use DTLS-SRTP); ice-lite peers and IPv6 candidates in `a=candidate` for a conference server (ICE after RFC 8445 itself is there between CommSCraft clients); the simulcast layer choice per receiver of the CommSCraft Core's forwarding unit (conference audio through it is there, with a volume per forwarded participant, and video of up to four participants at once in the gallery), optional
-end-to-end encryption (in place for meeting audio, video, shared screens, whiteboards and polls at a CommSCraft Core; sharing with control over RDP stays off in such meetings; shared notes of such meetings are in the content model but not yet shown); the Windows and macOS ports.
+end-to-end encryption (in place for meeting audio, video, shared screens, whiteboards, polls and shared notes at a CommSCraft Core; sharing with control over RDP stays off in such meetings); the Windows and macOS ports.
 
 ## Not planned for now
 

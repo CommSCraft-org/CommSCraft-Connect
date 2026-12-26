@@ -994,6 +994,17 @@ impl DesktopApp {
                     draw,
                 })
             }
+            UiIntent::EditNote {
+                key,
+                content,
+                version,
+                text,
+            } => session_of(key).map(|session| ToWorker::EditNote {
+                session,
+                content,
+                version,
+                text,
+            }),
             UiIntent::AcceptInvitation { index } => {
                 if index < state.invitations.len() {
                     let inv = state.invitations.remove(index);

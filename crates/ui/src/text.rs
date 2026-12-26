@@ -899,6 +899,12 @@ texts! {
     content_start_what: "Was möchten Sie starten?", "What would you like to start?";
     content_start_board: "Whiteboard", "Whiteboard";
     content_start_poll: "Umfrage", "Poll";
+    content_start_notes: "Gemeinsame Notizen", "Shared notes";
+    notes_show: "Notizen zeigen", "Show the notes";
+    notes_apply: "Übernehmen", "Apply";
+    notes_discard: "Verwerfen", "Discard";
+    notes_changed: "Inzwischen haben andere die Notizen geändert. Beim Übernehmen bleiben ihre Änderungen an anderen Absätzen erhalten; an demselben Absatz gilt Ihre.", "Others changed the notes meanwhile. Applying keeps their changes to other paragraphs; in the same paragraph yours counts.";
+    notes_hint: "Jeder Absatz (jede Zeile) wird einzeln abgeglichen: Mehrere können gleichzeitig an verschiedenen Absätzen schreiben.", "Each paragraph (each line) is merged on its own: several people can write in different paragraphs at the same time.";
     content_show_tip: "Verbindet mit dem Webkonferenz-Server dieser Besprechung: Whiteboards, Folien, Umfragen", "Connects to this meeting's web conferencing server: whiteboards, slides, polls";
     content_connecting: "Verbindung wird aufgebaut …", "Connecting …";
     content_none: "Keine Inhalte in dieser Besprechung.", "No content in this meeting.";

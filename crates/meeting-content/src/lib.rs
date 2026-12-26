@@ -112,8 +112,16 @@ pub enum Object {
         choices: Vec<String>,
         open: bool,
     },
-    /// Shared notes.
+    /// Shared notes: their text is in their paragraphs ([`Object::Paragraph`], see
+    /// [`notes`]); `text` is kept for the wire format and stays empty.
     Note { title: String, text: String },
+    /// One paragraph of a note, in the order of `pos` (then of the ID): members change
+    /// different paragraphs at the same time without losing each other's words.
+    Paragraph {
+        note: ObjectId,
+        pos: u64,
+        text: String,
+    },
     /// What is presented to everybody (under [`PRESENTED`]; [`PRESENTED`] itself: nothing).
     Presented { content: ObjectId },
 }
@@ -125,6 +133,28 @@ impl Object {
             Object::Stroke { board, .. } | Object::Text { board, .. } => Some(board),
             _ => None,
         }
+    }
+
+    /// The object this one is part of: a stroke's or text's whiteboard, a paragraph's note.
+    pub fn parent(&self) -> Option<&ObjectId> {
+        match self {
+            Object::Paragraph { note, .. } => Some(note),
+            o => o.board(),
+        }
+    }
+
+    /// Whether `self` may hold `part` (a whiteboard its strokes and texts, a note its
+    /// paragraphs).
+    fn holds(&self, part: &Object) -> bool {
+        match part {
+            Object::Paragraph { .. } => matches!(self, Object::Note { .. }),
+            _ => matches!(self, Object::Whiteboard { .. }),
+        }
+    }
+
+    /// Whether this object holds parts (a whiteboard or a note).
+    fn container(&self) -> bool {
+        matches!(self, Object::Whiteboard { .. } | Object::Note { .. })
     }
 }
 
@@ -209,14 +239,29 @@ impl Board {
         self.welcomer = Some(member.to_string());
     }
 
-    /// Strokes and texts are shown on a whiteboard (or one not seen yet); on anything else, or
-    /// a deleted one, they stay hidden.
+    /// Strokes and texts are shown on a whiteboard, paragraphs in a note (or one not seen
+    /// yet); on anything else, or a deleted one, they stay hidden.
     fn shown(&self, o: &Object) -> bool {
-        o.board().is_none_or(|b| {
+        o.parent().is_none_or(|b| {
             self.objects
                 .get(b)
-                .is_none_or(|e| matches!(e.object, Some(Object::Whiteboard { .. })))
+                .is_none_or(|e| e.object.as_ref().is_some_and(|p| p.holds(o)))
         })
+    }
+
+    /// The paragraphs of a note shown, in their order: (ID, position, text).
+    pub fn paragraphs(&self, note: &ObjectId) -> Vec<(ObjectId, u64, &str)> {
+        let mut v: Vec<(ObjectId, u64, &str)> = self
+            .entries()
+            .filter_map(|e| match &e.object {
+                Some(Object::Paragraph { note: n, pos, text }) if n == note => {
+                    Some((e.id, *pos, text.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        v.sort_by_key(|a| (a.1, a.0));
+        v
     }
 
     fn object(&self, id: &ObjectId) -> Option<&Object> {
@@ -341,8 +386,8 @@ impl Board {
         time <= self.horizon && !self.objects.contains_key(id)
     }
 
-    /// The time up to which a whiteboard's strokes and texts are gone: its clear, or its
-    /// deletion (a deleted whiteboard set again keeps it). It only grows.
+    /// The time up to which a whiteboard's strokes and texts (a note's paragraphs) are gone: its
+    /// clear, or its deletion (a deleted whiteboard set again keeps it). It only grows.
     fn floor(&self, board: &ObjectId) -> u64 {
         match self.objects.get(board) {
             Some(Entry {
@@ -363,15 +408,15 @@ impl Board {
         writer: &str,
         object: Option<Object>,
     ) -> Result<bool, Error> {
-        // A stroke or text up to its whiteboard's clear or deletion is dropped: that time
-        // only grows, so this holds in any order.
-        if let Some(b) = object.as_ref().and_then(Object::board) {
+        // A stroke, text or paragraph up to its whiteboard's clear or its container's deletion is
+        // dropped: that time only grows, so this holds in any order.
+        if let Some(b) = object.as_ref().and_then(Object::parent) {
             if time <= self.floor(b) {
                 return Ok(false);
             }
         }
         let live = self.objects.len().saturating_sub(self.graves.len());
-        let board = |o: Option<&Object>| matches!(o, Some(Object::Whiteboard { .. }));
+        let board = |o: Option<&Object>| o.is_some_and(Object::container);
         let was_board = board(self.object(&id));
         let was_poll = matches!(self.object(&id), Some(Object::Poll { .. }));
         let known = self.objects.contains_key(&id);
@@ -463,8 +508,8 @@ impl Board {
             }
             _ => {}
         }
-        // What a whiteboard no longer holds goes: when it became one, or its floor (clear,
-        // deletion) grew.
+        // What a whiteboard or note no longer holds goes: when it became one, or its floor
+        // (clear, deletion) grew.
         if (was_board || is_board) && (!was_board || self.floor(&id) > floor) {
             self.purge(id);
         }
@@ -484,7 +529,8 @@ impl Board {
         }
     }
 
-    /// Removes for good the strokes and texts of `board` up to its floor.
+    /// Removes for good the parts of `board` (a whiteboard's strokes and texts, a note's
+    /// paragraphs) up to its floor.
     fn purge(&mut self, board: ObjectId) {
         let upto = self.floor(&board);
         if upto == 0 {
@@ -493,7 +539,9 @@ impl Board {
         let gone: Vec<ObjectId> = self
             .objects
             .values()
-            .filter(|e| e.object.as_ref().and_then(Object::board) == Some(&board) && e.time <= upto)
+            .filter(|e| {
+                e.object.as_ref().and_then(Object::parent) == Some(&board) && e.time <= upto
+            })
             .map(|e| e.id)
             .collect();
         for id in gone {
@@ -663,6 +711,8 @@ fn check(id: ObjectId, time: u64, o: &Object) -> Result<(), Error> {
                     .all(|c| !c.is_empty() && c.len() <= MAX_LABEL)
         }
         Object::Note { title, text } => title.len() <= MAX_LABEL && text.len() <= MAX_TEXT,
+        // One line: a line break would make a second paragraph.
+        Object::Paragraph { text, .. } => text.len() <= MAX_TEXT && !text.contains(['\n', '\r']),
     };
     if ok {
         Ok(())
@@ -671,4 +721,5 @@ fn check(id: ObjectId, time: u64, o: &Object) -> Result<(), Error> {
     }
 }
 
+pub mod notes;
 pub mod wire;
