@@ -1050,6 +1050,10 @@ pub struct Engine<R: Random> {
     /// Content the focus refused for now (503), to send again: (when, conversation, tries,
     /// the delivery-service message).
     e2ee_retry: Vec<(u64, ConversationId, u8, Vec<u8>)>,
+    /// Delivery-service messages coming in parts, by conference (SR-108).
+    e2ee_parts: std::collections::BTreeMap<ConversationId, commscraft_e2ee::wire::Assembler>,
+    /// The ID of the next message this client sends in parts.
+    e2ee_part_id: u64,
     /// QoE URI from provisioning (qosUri, QE-01) and the dialog data of recent calls.
     qos_uri: Option<String>,
     quality_calls: Vec<(CallId, qoe::Kept)>,
@@ -1187,6 +1191,8 @@ impl<R: Random> Engine<R> {
             e2ee: None,
             e2ee_confs: std::collections::BTreeMap::new(),
             e2ee_retry: Vec::new(),
+            e2ee_parts: std::collections::BTreeMap::new(),
+            e2ee_part_id: 0,
             qos_uri: None,
             quality_calls: Vec::new(),
             c3p_request: 0,
@@ -3745,6 +3751,7 @@ impl<R: Random> Engine<R> {
                 self.e2ee_content_refused(id, tries, &p.request.body, code, None, now, out)
             }
             Purpose::E2eeDs(id) => {
+                self.e2ee_parts.remove(&id);
                 if self.e2ee_confs.remove(&id).is_some() {
                     out.push(Output::Event(Event::E2ee {
                         conversation: id,

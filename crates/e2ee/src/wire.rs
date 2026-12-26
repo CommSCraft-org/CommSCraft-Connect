@@ -26,6 +26,14 @@ pub const DS_TYPE: &str = "application/vnd.commscraft.mls";
 /// The largest delivery-service message: below the 1 MiB SIP message bound of the stack, with
 /// room for the SIP headers.
 pub const MAX_DS_MESSAGE: usize = 960 * 1024;
+/// The largest message made of parts ([`DsMessage::Part`]): a welcome grows by about
+/// 17 KB a member with the post-quantum suite, about 1.7 MB at [`crate::MAX_MEMBERS`]; a
+/// commit that adds many at once carries their KeyPackages (about 23 KB each) besides.
+pub const MAX_ASSEMBLED: usize = 4 * 1024 * 1024;
+/// The data of one part: a part with its fields stays within [`MAX_DS_MESSAGE`].
+pub const PART_DATA: usize = MAX_DS_MESSAGE - 64;
+/// Parts of one message at most.
+pub const MAX_PARTS: usize = MAX_ASSEMBLED.div_ceil(PART_DATA);
 /// The longest URI in a message.
 pub const MAX_URI: usize = 256;
 /// URIs one message may name.
@@ -41,6 +49,9 @@ impl Writer {
     }
     fn u64(&mut self, v: u64) {
         self.0.extend_from_slice(&v.to_be_bytes());
+    }
+    fn u8(&mut self, v: u8) {
+        self.0.push(v);
     }
     fn bytes(&mut self, b: &[u8]) {
         self.0.extend_from_slice(&(b.len() as u32).to_be_bytes());
@@ -66,6 +77,9 @@ impl<'a> Reader<'a> {
         let mut a = [0u8; 4];
         a.copy_from_slice(self.take(4)?);
         usize::try_from(u32::from_be_bytes(a)).map_err(|_| Error::Malformed)
+    }
+    fn u8(&mut self) -> Result<u8, Error> {
+        self.take(1)?.first().copied().ok_or(Error::Malformed)
     }
     fn u64(&mut self) -> Result<u64, Error> {
         let mut a = [0u8; 8];
@@ -285,6 +299,16 @@ pub enum DsMessage {
     /// Core → member (reply to `Application`): `message` was not sent, the group is at
     /// `epoch`; send it again once there.
     Later { epoch: u64, message: Vec<u8> },
+    /// Both ways: part `index` of `count` of a message above [`MAX_DS_MESSAGE`] (our own
+    /// format, inference: SIP INFO carries at most what the stack takes, RFC 6086 §4.2), the
+    /// encoded message cut at [`PART_DATA`]; parts of one message share `id` and come in any
+    /// order. Never inside another message ([`Assembler`]).
+    Part {
+        id: u64,
+        index: u8,
+        count: u8,
+        data: Vec<u8>,
+    },
 }
 
 impl DsMessage {
@@ -364,16 +388,61 @@ impl DsMessage {
                 w.bytes(message);
                 w.0
             }
+            Self::Part {
+                id,
+                index,
+                count,
+                data,
+            } => {
+                let mut w = Writer::new(15);
+                w.u64(*id);
+                w.u8(*index);
+                w.u8(*count);
+                w.bytes(data);
+                w.0
+            }
         }
     }
 
+    /// The message as it goes on the wire: itself when it fits one SIP message, else its parts
+    /// under `id` (which the sender does not repeat soon); `None` above [`MAX_ASSEMBLED`].
+    pub fn encode_parts(&self, id: u64) -> Option<Vec<Vec<u8>>> {
+        let body = self.encode();
+        if body.len() <= MAX_DS_MESSAGE {
+            return Some(vec![body]);
+        }
+        if body.len() > MAX_ASSEMBLED {
+            return None;
+        }
+        let count = u8::try_from(body.len().div_ceil(PART_DATA)).ok()?;
+        let parts = body
+            .chunks(PART_DATA)
+            .zip(0u8..)
+            .map(|(data, index)| {
+                Self::Part {
+                    id,
+                    index,
+                    count,
+                    data: data.to_vec(),
+                }
+                .encode()
+            })
+            .collect();
+        Some(parts)
+    }
+
+    /// One SIP message's body, at most [`MAX_DS_MESSAGE`].
     pub fn decode(data: &[u8]) -> Result<Self, Error> {
         if data.len() > MAX_DS_MESSAGE {
             return Err(Error::TooLarge);
         }
+        Self::decode_within(data, MAX_DS_MESSAGE)
+    }
+
+    /// A message of `max` octets at most, its byte strings too.
+    fn decode_within(data: &[u8], max: usize) -> Result<Self, Error> {
         let mut r = Reader(data);
-        let kind = *r.take(1)?.first().ok_or(Error::Malformed)?;
-        let max = MAX_DS_MESSAGE;
+        let kind = r.u8()?;
         let m = match kind {
             1 => Self::Join {
                 key_package: r.bytes(max)?,
@@ -417,10 +486,75 @@ impl DsMessage {
                 epoch: r.u64()?,
                 message: r.bytes(max)?,
             },
+            // Parts only as their own SIP message, never assembled from parts.
+            15 if max == MAX_DS_MESSAGE => Self::Part {
+                id: r.u64()?,
+                index: r.u8()?,
+                count: r.u8()?,
+                data: r.bytes(PART_DATA)?,
+            },
             _ => return Err(Error::Malformed),
         };
         r.end()?;
         Ok(m)
+    }
+}
+
+/// Puts a peer's parts together again: one message at a time (a part of another `id` drops
+/// the one begun), at most [`MAX_PARTS`] parts and [`MAX_ASSEMBLED`] octets, and the message
+/// made of them may not be a part itself (SR-108 in the client, SRV-SR-62 on the Core).
+#[derive(Debug, Default)]
+pub struct Assembler {
+    id: u64,
+    count: u8,
+    parts: std::collections::BTreeMap<u8, Vec<u8>>,
+    octets: usize,
+}
+
+impl Assembler {
+    /// One SIP message's body: a whole message as it is, a part kept – and the message once
+    /// all its parts are in.
+    pub fn receive(&mut self, body: &[u8]) -> Result<Option<DsMessage>, Error> {
+        let m = DsMessage::decode(body)?;
+        let DsMessage::Part {
+            id,
+            index,
+            count,
+            data,
+        } = m
+        else {
+            return Ok(Some(m));
+        };
+        if !(2..=MAX_PARTS).contains(&usize::from(count)) || index >= count || data.is_empty() {
+            return Err(Error::Malformed);
+        }
+        if (id, count) != (self.id, self.count) {
+            *self = Self {
+                id,
+                count,
+                ..Self::default()
+            };
+        }
+        let before = self.parts.get(&index).map_or(0, Vec::len);
+        let octets = self
+            .octets
+            .saturating_sub(before)
+            .saturating_add(data.len());
+        if octets > MAX_ASSEMBLED {
+            *self = Self::default();
+            return Err(Error::TooLarge);
+        }
+        self.octets = octets;
+        self.parts.insert(index, data);
+        if self.parts.len() < usize::from(count) {
+            return Ok(None);
+        }
+        let whole: Vec<u8> = std::mem::take(&mut self.parts)
+            .into_values()
+            .flatten()
+            .collect();
+        *self = Self::default();
+        DsMessage::decode_within(&whole, MAX_ASSEMBLED).map(Some)
     }
 }
 
@@ -471,7 +605,91 @@ mod tests {
                 epoch: 5,
                 message: vec![5, 6],
             },
+            DsMessage::Part {
+                id: 6,
+                index: 1,
+                count: 2,
+                data: vec![7],
+            },
         ]
+    }
+
+    fn welcome(n: usize) -> DsMessage {
+        DsMessage::Welcome {
+            welcome: (0..n).map(|i| i as u8).collect(),
+        }
+    }
+
+    #[test]
+    fn large_messages_go_in_parts_and_come_together() {
+        // One that fits goes whole.
+        let small = welcome(10);
+        assert_eq!(small.encode_parts(1), Some(vec![small.encode()]));
+        let mut a = Assembler::default();
+        assert_eq!(a.receive(&small.encode()), Ok(Some(small.clone())));
+        // The largest in parts, in any order, a whole message between them.
+        let big = welcome(MAX_ASSEMBLED - 5);
+        let mut parts = big.encode_parts(7).unwrap();
+        assert_eq!(parts.len(), MAX_PARTS);
+        assert!(parts.iter().all(|p| p.len() <= MAX_DS_MESSAGE));
+        parts.reverse();
+        let last = parts.pop().unwrap();
+        for p in &parts {
+            assert_eq!(a.receive(p), Ok(None));
+        }
+        assert_eq!(a.receive(&small.encode()), Ok(Some(small.clone())));
+        assert_eq!(a.receive(&last), Ok(Some(big.clone())));
+        // Above the bound: not sent.
+        assert_eq!(welcome(MAX_ASSEMBLED).encode_parts(1), None);
+        // A part of another message drops the one begun; a part again replaces itself.
+        let two = welcome(MAX_DS_MESSAGE + 10).encode_parts(8).unwrap();
+        let three = welcome(2 * MAX_DS_MESSAGE).encode_parts(9).unwrap();
+        assert_eq!(a.receive(&three[0]), Ok(None));
+        assert_eq!(a.receive(&two[0]), Ok(None));
+        assert_eq!(a.receive(&two[0]), Ok(None));
+        assert_eq!(a.receive(&three[1]), Ok(None));
+        assert_eq!(a.receive(&three[2]), Ok(None));
+        assert_eq!(a.receive(&three[0]), Ok(Some(welcome(2 * MAX_DS_MESSAGE))));
+    }
+
+    #[test]
+    fn hostile_parts_are_refused() {
+        let part = |index: u8, count: u8, data: Vec<u8>| {
+            DsMessage::Part {
+                id: 1,
+                index,
+                count,
+                data,
+            }
+            .encode()
+        };
+        let mut a = Assembler::default();
+        // One part only, past its count, empty, too many parts, a part too long.
+        assert!(a.receive(&part(0, 1, vec![1])).is_err());
+        assert!(a.receive(&part(2, 2, vec![1])).is_err());
+        assert!(a.receive(&part(0, 2, vec![])).is_err());
+        assert!(a.receive(&part(0, MAX_PARTS as u8 + 1, vec![1])).is_err());
+        assert!(a.receive(&part(0, 2, vec![1; PART_DATA + 1])).is_err());
+        // Parts that make a part, or nothing whole.
+        let inner = part(0, 2, vec![1]);
+        let mut cut = inner.chunks(inner.len() / 2 + 1);
+        assert_eq!(
+            a.receive(&part(0, 2, cut.next().unwrap().to_vec())),
+            Ok(None)
+        );
+        assert!(a
+            .receive(&part(1, 2, cut.next().unwrap().to_vec()))
+            .is_err());
+        assert_eq!(a.receive(&part(0, 2, vec![99])), Ok(None));
+        assert!(a.receive(&part(1, 2, vec![1])).is_err());
+        // More octets than a message may have: refused, and what was begun dropped.
+        let mut a = Assembler::default();
+        let full = |index: u8| part(index, MAX_PARTS as u8, vec![0; PART_DATA]);
+        for i in 0..MAX_PARTS as u8 - 1 {
+            assert_eq!(a.receive(&full(i)), Ok(None));
+        }
+        assert_eq!(a.receive(&full(MAX_PARTS as u8 - 1)), Err(Error::TooLarge));
+        assert_eq!(a.parts.len(), 0);
     }
 
     #[test]

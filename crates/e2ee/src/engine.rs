@@ -399,7 +399,10 @@ impl<C: MlsConfig> Engine<C> {
                 }
                 self.send_waiting()
             }
-            DsMessage::Join { .. } | DsMessage::Created { .. } => Err(Error::State),
+            // Parts are put together before (`wire::Assembler`).
+            DsMessage::Join { .. } | DsMessage::Created { .. } | DsMessage::Part { .. } => {
+                Err(Error::State)
+            }
         }
     }
 

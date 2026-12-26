@@ -218,16 +218,21 @@ impl<R: Random> Engine<R> {
 
     pub(crate) fn e2ee_leave(&mut self, id: ConversationId) {
         self.e2ee_confs.remove(&id);
+        self.e2ee_parts.remove(&id);
         self.e2ee_retry.retain(|(_, c, ..)| *c != id);
     }
 
     fn send_ds(&mut self, id: ConversationId, msg: &DsMessage, now: u64, out: &mut Vec<Output>) {
-        let purpose = if matches!(msg, DsMessage::Application { .. }) {
-            Purpose::E2eeContent(id, 0)
-        } else {
-            Purpose::E2eeDs(id)
-        };
-        self.send_ds_body(id, msg.encode(), purpose, now, out);
+        if matches!(msg, DsMessage::Application { .. }) {
+            // Within one SIP message by its padding (engine::MAX_PADDED).
+            self.send_ds_body(id, msg.encode(), Purpose::E2eeContent(id, 0), now, out);
+            return;
+        }
+        // A commit with a large welcome goes in parts, each in its own INFO.
+        self.e2ee_part_id = self.e2ee_part_id.wrapping_add(1);
+        for body in msg.encode_parts(self.e2ee_part_id).unwrap_or_default() {
+            self.send_ds_body(id, body, Purpose::E2eeDs(id), now, out);
+        }
     }
 
     fn send_ds_body(
@@ -361,7 +366,6 @@ impl<R: Random> Engine<R> {
         if header_token(req, "Content-Type").as_deref() != Some(DS_TYPE) {
             return false;
         }
-        let msg = DsMessage::decode(&req.body);
         if !self.e2ee_confs.contains_key(&id) {
             let r = response_to(req, 488, "Not Acceptable Here");
             self.send_plain(r, now, out);
@@ -369,6 +373,12 @@ impl<R: Random> Engine<R> {
         }
         let r = response_to(req, 200, "OK");
         self.send_plain(r, now, out);
+        // SR-108: a part waits for the others; the message once all are in.
+        let msg = match self.e2ee_parts.entry(id).or_default().receive(&req.body) {
+            Ok(None) => return true,
+            Ok(Some(m)) => Ok(m),
+            Err(e) => Err(e),
+        };
         let full = msg == Ok(DsMessage::Full);
         let replies = match self.e2ee_confs.get_mut(&id) {
             Some(c) => msg.and_then(|m| c.handle(m)),
@@ -386,6 +396,7 @@ impl<R: Random> Engine<R> {
         };
         if let Some(state) = state {
             self.e2ee_confs.remove(&id);
+            self.e2ee_parts.remove(&id);
             out.push(Output::Event(Event::E2ee {
                 conversation: id,
                 state,
