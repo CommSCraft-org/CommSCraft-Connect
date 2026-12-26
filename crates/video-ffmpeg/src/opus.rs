@@ -47,10 +47,12 @@ impl OpusEncoder {
         enc.set_time_base((1, RATE as i32));
         enc.set_bit_rate(BITRATE);
         let mut opts = ff::Dictionary::new();
-        // Speech, 20 ms frames (our ptime), variable rate.
+        // Speech, 20 ms frames (our ptime), a constant rate: with a variable one the sizes of
+        // the encrypted packets let an observer guess phrases (RFC 6562 §3, §5: CBR SHOULD be
+        // used; RFC 7587 §3.1.2), here also the forwarding unit of an end-to-end meeting.
         opts.set("application", "voip");
         opts.set("frame_duration", "20");
-        opts.set("vbr", "on");
+        opts.set("vbr", "off");
         let enc = enc.open_as_with(codec, opts)?;
         if enc.frame_size() as usize != FRAME {
             return Err(Error::BadParameter("opus frame size"));

@@ -13,6 +13,9 @@ use zeroize::Zeroizing;
 
 use crate::Error;
 
+/// The padding's version in the metadata of padded streams.
+const PADDED: u8 = 1;
+
 /// Low epoch bits in the KID: 16 epochs could be in flight; two are kept.
 pub const EPOCH_BITS: u32 = 4;
 
@@ -80,14 +83,40 @@ impl MediaKeys {
         self.sframe.current_epoch()
     }
 
-    /// Encrypts one media frame of `stream`.
+    /// Encrypts one media frame of `stream`. Video and screen frames are padded first
+    /// ([`crate::pad::padme`]), so the forwarding unit learns only their rough size; audio is
+    /// sent at a constant rate instead (RFC 6562 §5), its frames are not padded.
     pub fn encrypt(&mut self, stream: Stream, frame: &[u8]) -> Result<Vec<u8>, Error> {
-        self.sframe.encrypt(stream as u64, &[stream as u8], frame)
+        match stream {
+            Stream::Audio => self.sframe.encrypt(stream as u64, &metadata(stream), frame),
+            Stream::Video | Stream::Screen => {
+                let size = crate::pad::padme(frame.len().saturating_add(1));
+                let padded = crate::pad::pad(frame, size).ok_or(Error::Padding)?;
+                self.sframe
+                    .encrypt(stream as u64, &metadata(stream), &padded)
+            }
+        }
     }
 
-    /// Decrypts one SFrame ciphertext of `stream` from another member.
+    /// Decrypts one SFrame ciphertext of `stream` from another member; a padded frame
+    /// without its marker is refused.
     pub fn decrypt(&mut self, stream: Stream, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
-        self.sframe.decrypt(&[stream as u8], ciphertext)
+        let plain = self.sframe.decrypt(&metadata(stream), ciphertext)?;
+        match stream {
+            Stream::Audio => Ok(plain),
+            Stream::Video | Stream::Screen => crate::pad::unpad(&plain)
+                .map(<[u8]>::to_vec)
+                .ok_or(Error::Padding),
+        }
+    }
+}
+
+/// The SFrame metadata of a stream: the stream, and for padded streams the padding's version,
+/// so a frame of a member that does not pad fails authentication instead of reaching a decoder.
+fn metadata(stream: Stream) -> Vec<u8> {
+    match stream {
+        Stream::Audio => vec![stream as u8],
+        Stream::Video | Stream::Screen => vec![stream as u8, PADDED],
     }
 }
 
@@ -133,5 +162,44 @@ mod tests {
         assert!(b.decrypt(Stream::Video, &v).is_err());
         assert_eq!(b.decrypt(Stream::Screen, &v).unwrap(), b"s");
         assert_eq!(b.epoch(), Some(4));
+    }
+
+    /// Video and screen frames are padded inside the encryption: frames of nearby sizes give
+    /// the same ciphertext size; audio is not padded (it goes at a constant rate); a frame of
+    /// a member that does not pad fails authentication.
+    #[test]
+    fn video_frames_are_padded_inside_the_encryption() {
+        let (mut a, mut b) = (MediaKeys::new().unwrap(), MediaKeys::new().unwrap());
+        a.add(&key(1, 0)).unwrap();
+        b.add(&key(1, 1)).unwrap();
+        let sizes: Vec<usize> = [19_500usize, 19_900, 20_200]
+            .iter()
+            .map(|n| {
+                let ct = a.encrypt(Stream::Video, &vec![7; *n]).unwrap();
+                assert_eq!(b.decrypt(Stream::Video, &ct).unwrap(), vec![7; *n]);
+                ct.len()
+            })
+            .collect();
+        assert!(sizes.iter().all(|s| *s == sizes[0]), "{sizes:?}");
+        let audio = [
+            a.encrypt(Stream::Audio, &[1; 80]).unwrap().len(),
+            a.encrypt(Stream::Audio, &[1; 81]).unwrap().len(),
+        ];
+        assert_eq!(audio[1], audio[0] + 1);
+        // A member without padding: its metadata is the stream alone.
+        let unpadded = a
+            .sframe
+            .encrypt(Stream::Video as u64, &[Stream::Video as u8], b"frame")
+            .unwrap();
+        assert!(b.decrypt(Stream::Video, &unpadded).is_err());
+        // A padded frame without its marker is refused.
+        let no_mark = a
+            .sframe
+            .encrypt(Stream::Video as u64, &metadata(Stream::Video), &[0; 16])
+            .unwrap();
+        assert!(matches!(
+            b.decrypt(Stream::Video, &no_mark),
+            Err(Error::Padding)
+        ));
     }
 }

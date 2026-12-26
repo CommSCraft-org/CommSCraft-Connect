@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 pub mod header;
 pub mod media;
 pub mod mls;
+pub mod pad;
 pub mod rtp;
 
 pub use header::Header;
@@ -65,6 +66,8 @@ pub enum Error {
     Epoch,
     /// The AEAD or HKDF implementation failed.
     Crypto,
+    /// A frame that does not fit its padding, or a padded frame without its marker.
+    Padding,
 }
 
 impl std::fmt::Display for Error {
@@ -80,6 +83,7 @@ impl std::fmt::Display for Error {
             Self::Layout => f.write_str("value does not fit the SFrame KID layout"),
             Self::Epoch => f.write_str("MLS epoch not newer than the current one"),
             Self::Crypto => f.write_str("SFrame cryptography failed"),
+            Self::Padding => f.write_str("SFrame frame without its padding"),
         }
     }
 }
