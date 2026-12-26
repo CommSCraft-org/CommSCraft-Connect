@@ -26,6 +26,9 @@ const MAX_CONTENT_RETRIES: usize = 1024;
 const MAX_RETRY_OCTETS: usize = 24 * 1024 * 1024;
 /// The longest Retry-After taken for content, in seconds (a longer one is cut to it).
 const MAX_RETRY_AFTER: u64 = 60;
+/// The slowest uplink a member's parts are given time for, in octets a second (256 kbit/s): the
+/// answer to a part may come that much later for the octets queued before and with it.
+const SLOW_UPLINK: usize = 32 * 1024;
 
 /// The seconds of a response's Retry-After ([RFC 3261] §20.33: delta-seconds, comment and
 /// parameters after it ignored).
@@ -218,29 +221,46 @@ impl<R: Random> Engine<R> {
 
     pub(crate) fn e2ee_leave(&mut self, id: ConversationId) {
         self.e2ee_confs.remove(&id);
-        self.e2ee_parts.remove(&id);
         self.e2ee_retry.retain(|(_, c, ..)| *c != id);
     }
 
     fn send_ds(&mut self, id: ConversationId, msg: &DsMessage, now: u64, out: &mut Vec<Output>) {
-        if matches!(msg, DsMessage::Application { .. }) {
-            // Within one SIP message by its padding (engine::MAX_PADDED).
-            self.send_ds_body(id, msg.encode(), Purpose::E2eeContent(id, 0), now, out);
-            return;
-        }
-        // A commit with a large welcome goes in parts, each in its own INFO.
+        let purpose = if matches!(msg, DsMessage::Application { .. }) {
+            Purpose::E2eeContent(id, 0)
+        } else {
+            Purpose::E2eeDs(id)
+        };
+        // A commit with a large welcome goes in parts, each in its own INFO (SR-108).
         self.e2ee_part_id = self.e2ee_part_id.wrapping_add(1);
-        for body in msg.encode_parts(self.e2ee_part_id).unwrap_or_default() {
-            self.send_ds_body(id, body, Purpose::E2eeDs(id), now, out);
+        let Some(bodies) = msg.encode_parts(self.e2ee_part_id) else {
+            // Beyond what a receiver puts together: the group could not go on without it.
+            if self.e2ee_confs.remove(&id).is_some() {
+                out.push(Output::Event(Event::E2ee {
+                    conversation: id,
+                    state: E2eeState::Failed,
+                }));
+            }
+            return;
+        };
+        // Parts go out one after the other: each one's answer may wait for the ones before it
+        // on a slow uplink.
+        let mut queued = 0usize;
+        for body in bodies {
+            queued = queued.saturating_add(body.len());
+            let late = u64::try_from(queued / SLOW_UPLINK).unwrap_or(u64::MAX);
+            self.send_ds_body(id, body, purpose.clone(), now, late, out);
         }
     }
 
+    /// Sends `body` in the focus dialog; its answer may come `late` seconds after the usual
+    /// transaction time.
     fn send_ds_body(
         &mut self,
         id: ConversationId,
         body: Vec<u8>,
         purpose: Purpose,
         now: u64,
+        late: u64,
         out: &mut Vec<Output>,
     ) {
         if body.len() > MAX_DS_MESSAGE {
@@ -257,7 +277,10 @@ impl<R: Random> Engine<R> {
         self.complete(&mut m);
         m.push_header("Content-Type", DS_TYPE);
         m.body = body;
-        self.send_request(m, purpose, now, out);
+        let deadline = now
+            .saturating_add(crate::TRANSACTION_TIMEOUT)
+            .saturating_add(late);
+        self.send_request_until(m, purpose, now, deadline, out);
     }
 
     /// The focus refused content. For now – 503 with Retry-After (RFC 3261 §21.5.4: without
@@ -311,7 +334,7 @@ impl<R: Random> Engine<R> {
         self.e2ee_retry = later;
         for (_, id, tries, body) in due {
             if self.e2ee_confs.contains_key(&id) {
-                self.send_ds_body(id, body, Purpose::E2eeContent(id, tries), now, out);
+                self.send_ds_body(id, body, Purpose::E2eeContent(id, tries), now, 0, out);
             }
         }
     }
@@ -374,10 +397,12 @@ impl<R: Random> Engine<R> {
         let r = response_to(req, 200, "OK");
         self.send_plain(r, now, out);
         // SR-108: a part waits for the others; the message once all are in.
-        let msg = match self.e2ee_parts.entry(id).or_default().receive(&req.body) {
-            Ok(None) => return true,
-            Ok(Some(m)) => Ok(m),
-            Err(e) => Err(e),
+        let Some(msg) = self
+            .e2ee_confs
+            .get_mut(&id)
+            .and_then(|c| c.assemble(&req.body).transpose())
+        else {
+            return true;
         };
         let full = msg == Ok(DsMessage::Full);
         let replies = match self.e2ee_confs.get_mut(&id) {
@@ -396,7 +421,6 @@ impl<R: Random> Engine<R> {
         };
         if let Some(state) = state {
             self.e2ee_confs.remove(&id);
-            self.e2ee_parts.remove(&id);
             out.push(Output::Event(Event::E2ee {
                 conversation: id,
                 state,

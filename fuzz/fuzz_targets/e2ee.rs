@@ -33,7 +33,8 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
             let mut a = Assembler::default();
             for body in rest.split(|&b| b == 0xfe) {
                 if let Ok(Some(m)) = a.receive(body) {
-                    assert!(!matches!(m, DsMessage::Part { .. }));
+                    // A message put together encodes as itself.
+                    assert!(m.encode_parts(1).is_some());
                 }
             }
         }

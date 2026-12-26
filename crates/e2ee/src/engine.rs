@@ -83,12 +83,18 @@ pub struct Engine<C: MlsConfig> {
     unpadded: u64,
     /// The member whose commit added this one (GroupInfo.signer of its Welcome, RFC 9420 §12.4.3).
     welcomer: Option<String>,
+    /// The service's messages that come in parts (SR-108).
+    parts: crate::wire::Assembler,
 }
 
 /// Application data kept for the caller, and own data kept for sending again (bounded).
 const MAX_CONTENT: usize = 256;
 /// Above the session's retries of refused content (64), so a Later after them finds its data.
 const MAX_SENT: usize = 128;
+
+/// Members one commit adds at most: their KeyPackages (about 23 KB each) and a welcome of
+/// [`crate::MAX_MEMBERS`] (about 1.7 MB) stay well within [`crate::wire::MAX_ASSEMBLED`].
+pub const MAX_COMMIT_ADDS: usize = 32;
 
 /// The largest padded application data: below [`crate::wire::MAX_DS_MESSAGE`] with room for
 /// the MLS framing, the member's signature and the delivery service's recipients.
@@ -155,6 +161,7 @@ impl<C: MlsConfig> Engine<C> {
             lost: 0,
             unpadded: 0,
             welcomer: None,
+            parts: crate::wire::Assembler::default(),
         })
     }
 
@@ -399,10 +406,7 @@ impl<C: MlsConfig> Engine<C> {
                 }
                 self.send_waiting()
             }
-            // Parts are put together before (`wire::Assembler`).
-            DsMessage::Join { .. } | DsMessage::Created { .. } | DsMessage::Part { .. } => {
-                Err(Error::State)
-            }
+            DsMessage::Join { .. } | DsMessage::Created { .. } => Err(Error::State),
         }
     }
 
@@ -491,7 +495,10 @@ impl<C: MlsConfig> Engine<C> {
             })
             .collect();
         let mut adds: Vec<(String, MlsMessage)> = Vec::new();
-        for (u, kp) in std::mem::take(&mut self.adds) {
+        // At most MAX_COMMIT_ADDS a commit, so commit and welcome stay within what goes in
+        // parts; the others wait for the next one.
+        let rest = self.adds.split_off(self.adds.len().min(MAX_COMMIT_ADDS));
+        for (u, kp) in std::mem::replace(&mut self.adds, rest) {
             if members.iter().any(|m| m.sip_uri == u) {
                 continue;
             }
@@ -563,6 +570,8 @@ impl<C: MlsConfig> Engine<C> {
 /// One member's conference, without the `mls-rs` configuration type (for the session).
 pub trait Conference: std::fmt::Debug + Send {
     fn join(&mut self) -> Result<DsMessage, Error>;
+    /// One SIP message's body from the service: the message, once all its parts are in.
+    fn assemble(&mut self, body: &[u8]) -> Result<Option<DsMessage>, Error>;
     fn handle(&mut self, message: DsMessage) -> Result<Vec<DsMessage>, Error>;
     fn epoch(&self) -> Option<u64>;
     fn is_committer(&self) -> bool;
@@ -582,6 +591,9 @@ where
 {
     fn join(&mut self) -> Result<DsMessage, Error> {
         Engine::join(self)
+    }
+    fn assemble(&mut self, body: &[u8]) -> Result<Option<DsMessage>, Error> {
+        self.parts.receive(body)
     }
     fn handle(&mut self, message: DsMessage) -> Result<Vec<DsMessage>, Error> {
         Engine::handle(self, message)

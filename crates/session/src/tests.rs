@@ -7134,13 +7134,9 @@ mod e2ee {
         }
         // A hostile message (a lone part too) ends end-to-end encryption for this conference,
         // nothing else.
-        let lone = DsMessage::Part {
-            id: 2,
-            index: 0,
-            count: 1,
-            data: vec![1],
-        };
-        let out = e.on_message(&ds_info(&mut server, &invite, 30, lone.encode()), now);
+        let mut lone = vec![commscraft_e2ee::wire::PART_KIND];
+        lone.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 1, 1]);
+        let out = e.on_message(&ds_info(&mut server, &invite, 30, lone), now);
         assert!(events(&out).iter().any(|e| matches!(
             e,
             Event::E2ee {

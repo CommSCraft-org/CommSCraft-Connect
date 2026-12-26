@@ -567,3 +567,34 @@ fn the_most_members_meet() {
     let outs = f.ds.receive(&extra, join).unwrap();
     assert_eq!(outs.first().map(|o| &o.message), Some(&DsMessage::Full));
 }
+
+/// Many join at once: the service offers them in one message, the committer adds them in
+/// commits of at most `MAX_COMMIT_ADDS`, one after the other, and all end in one epoch's group.
+#[test]
+fn many_join_at_once() {
+    let (sk, pk) = hybrid_sig::generate().unwrap();
+    let core = Core {
+        sk: sk.to_vec(),
+        pk,
+    };
+    let mut f = Focus::new();
+    let first = uri("first");
+    f.enter(&first, client(&core, &core, &first));
+    let n = 70;
+    for i in 0..n {
+        let u = uri(&format!("m{i}"));
+        let mut e = Engine::new(client(&core, &core, &u), &u).unwrap();
+        let join = e.join().unwrap();
+        f.clients.insert(u.clone(), e);
+        f.up.push_back((u, join));
+    }
+    f.run();
+    assert_eq!(f.ds.members().len(), n + 1);
+    let epoch = f.engine(&first).epoch();
+    for i in 0..n {
+        let u = uri(&format!("m{i}"));
+        assert_eq!(f.engine(&u).epoch(), epoch, "{u}");
+        assert_eq!(f.engine(&u).members().len(), n + 1);
+    }
+    f.talk(&uri("m69"), b"all in");
+}
