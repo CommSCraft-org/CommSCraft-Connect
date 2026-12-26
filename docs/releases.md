@@ -44,8 +44,9 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
    the release notes; `SHA256SUMS.txt`, made when publishing, carries no attestation of its own
    and is listed as such.
 7. **Signature:** the `sign` workflow (started from `main` with the tag) downloads the release
-   again, checks every file against `SHA256SUMS.txt` (each entry matching, each file listed) and
-   signs it with the release signing subkey; the maintainer checks the signature against the
+   again, checks every file against `SHA256SUMS.txt` (each entry matching, each file listed by
+   its exact name) and against its build provenance attestation for the tag, and signs it with
+   the release signing subkey (an environment secret only `main` can use); the maintainer checks the signature against the
    published key and attaches `SHA256SUMS.txt.asc`. The workflow stays read-only like every
    other one: the signature leaves it only as a workflow artifact.
 
@@ -69,7 +70,9 @@ name. `SHA256SUMS.txt` itself is made when the release is assembled and has no a
 ### OpenPGP signature
 Since 2.1.0 every release also carries `SHA256SUMS.txt.asc`, a detached OpenPGP signature of
 `SHA256SUMS.txt`; it covers every file of the release through its checksum, and needs no GitHub
-account to check. The key is Ed25519 (RFC 9580; BSI TR-02102-1 lists EdDSA), the same for
+account to check. The key is Ed25519 (EdDSA over Curve25519; BSI TR-02102-1 lists EdDSA) in the
+version 4 key format GnuPG makes (algorithm 22; RFC 9580 keeps it for existing keys and names
+version 6 keys with algorithm 27 for new ones, which GnuPG does not make yet), the same for
 CommSCraft Connect and CommSCraft Core:
 
 - primary key (certifies only, kept offline): `306F BF41 9E79 C8A9 04E6  F233 D24B 2F93 279E 4753`
@@ -78,9 +81,12 @@ CommSCraft Connect and CommSCraft Core:
 The public key is [`release-signing-key.asc`](release-signing-key.asc). Compare the fingerprint
 with the one above (and with the one in the CommSCraft Core repository) before you trust it:
 
+In a keyring of its own, so no other key you hold can pass, and bound to the subkey above:
+
 ```sh
-gpg --import release-signing-key.asc
-gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+gpg --dearmor < release-signing-key.asc > release-signing-key.gpg
+gpgv --keyring ./release-signing-key.gpg --status-fd 1 SHA256SUMS.txt.asc SHA256SUMS.txt \
+  | grep "VALIDSIG 153F505A7C9AF5F71715B14664BD2B8EF4C3D7C4 "
 sha256sum -c --ignore-missing SHA256SUMS.txt
 ```
 

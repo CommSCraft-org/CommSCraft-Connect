@@ -2,9 +2,12 @@
 # maintainer published the release. Read-only like every workflow here (issue #92): the job
 # downloads the public release assets, checks every entry of SHA256SUMS.txt against them, signs
 # the file and keeps the detached signature as a workflow artifact; the maintainer's release
-# script checks it against the published key and attaches it. The key and its passphrase are
-# repository secrets, imported into a temporary keyring that is removed at the end. Free
-# GitHub-hosted runner only.
+# script checks it against the published key and attaches it. Before signing, every file must
+# carry the build provenance attestation of this repository's workflow for the tag, so a file
+# swapped on the release page is never signed. The key (the signing subkey only) and its
+# passphrase are secrets of the environment `release-signing`, which only `main` may use, and
+# are imported into a temporary keyring that is removed at the end. Free GitHub-hosted runner
+# only.
 name: sign
 on:
   workflow_dispatch:
@@ -19,8 +22,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sums:
-    # Only from main, so a branch cannot run its own steps with the key.
+    # Only from main: the environment's deployment branches are `main` alone, so a branch's
+    # workflow cannot reach the key.
     if: github.ref == 'refs/heads/main'
+    environment: release-signing
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -28,18 +33,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.tag }}
+        shell: bash
         run: |
-          set -eu
-          case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "not a release tag: $TAG"; exit 1;; esac
+          set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $TAG"; exit 1; }
           mkdir assets
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D assets
           cd assets
           rm -f SHA256SUMS.txt.asc
-          # Every entry present and matching, and every asset listed.
+          # Every entry present and matching, and every asset listed by its exact name.
           sha256sum -c --strict SHA256SUMS.txt
+          shopt -s dotglob nullglob
           for f in *; do
             [ "$f" = SHA256SUMS.txt ] && continue
-            grep -qF "  $f" SHA256SUMS.txt || { echo "not in SHA256SUMS.txt: $f"; exit 1; }
+            cut -c67- SHA256SUMS.txt | grep -qxF -- "$f" || { echo "not in SHA256SUMS.txt: $f"; exit 1; }
+            # Built by this repository's workflow from the tag (issue #357).
+            gh attestation verify "$f" -R "$GITHUB_REPOSITORY" --source-ref "refs/tags/$TAG" >/dev/null \
+              || { echo "not attested: $f"; exit 1; }
           done
       - name: Sign SHA256SUMS.txt
         env:
@@ -51,7 +61,9 @@ jobs:
           mkdir -m 700 "$GNUPGHOME"
           trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
           printf '%s\n' "$KEY" | gpg --batch --import
-          # The signing subkey only (its primary key is offline).
+          # The signing subkey only: the primary key must be a stub (kept offline).
+          gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "sec" && $15 != "#" { bad = 1 } END { exit bad }' \
+            || { echo "the secret holds the primary key"; exit 1; }
           printf '%s' "$PASSPHRASE" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 \
             --local-user 153F505A7C9AF5F71715B14664BD2B8EF4C3D7C4! --digest-algo SHA512 \
             --armor --detach-sign --output SHA256SUMS.txt.asc assets/SHA256SUMS.txt
