@@ -1710,16 +1710,20 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
     }
 }
 
-/// New content in the meeting, shown at once: a whiteboard (MS-PSOM §3.2.4.1.4) or, in an
-/// end-to-end meeting, shared notes.
-fn new_content(app: &mut CommsUi, key: ConvKey, content: crate::content::NewContent) {
+/// New content in the meeting, shown at once (`intent` starts it): a whiteboard (MS-PSOM
+/// §3.2.4.1.4) or, in an end-to-end meeting, shared notes or a presentation.
+fn start_content(app: &mut CommsUi, key: ConvKey, intent: UiIntent) {
     if let Some(c) = app.state.conversation_mut(key) {
         if c.content.is_none() {
             c.content = Some(crate::content::MeetingContent::default());
         }
     }
     app.board_closed.remove(&key);
-    app.emit(UiIntent::CreateContent { key, content });
+    app.emit(intent);
+}
+
+fn new_content(app: &mut CommsUi, key: ConvKey, content: crate::content::NewContent) {
+    start_content(app, key, UiIntent::CreateContent { key, content });
 }
 
 /// "What would you like to start?": a whiteboard or a poll, as the Windows client's choice
@@ -1762,13 +1766,7 @@ fn start_picker(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
                     new_content(app, key, NewContent::Notes { title });
                 };
                 let presentation: fn(&mut CommsUi, ConvKey) = |app, key| {
-                    if let Some(c) = app.state.conversation_mut(key) {
-                        if c.content.is_none() {
-                            c.content = Some(crate::content::MeetingContent::default());
-                        }
-                    }
-                    app.board_closed.remove(&key);
-                    app.emit(UiIntent::SharePresentation { key });
+                    start_content(app, key, UiIntent::SharePresentation { key });
                 };
                 let mut choices =
                     vec![(t.content_start_board, board), (t.content_start_poll, poll)];

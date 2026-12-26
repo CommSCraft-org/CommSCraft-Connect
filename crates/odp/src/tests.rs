@@ -362,3 +362,17 @@ fn damaged_presentations_never_panic() {
         }
     }
 }
+
+/// A table row of more text than a paragraph's runs take stays within the bounds.
+#[test]
+fn long_table_rows_stay_within_the_bounds() {
+    let cell = "x".repeat(4096);
+    let row: String = (0..300)
+        .map(|_| format!("<table:table-cell><text:p>{cell}</text:p></table:table-cell>"))
+        .collect();
+    let doc = format!(
+        r#"<office:document {NS}><office:body><office:presentation><draw:page><draw:frame svg:width="10cm" svg:height="5cm"><table:table><table:table-row>{row}</table:table-row></table:table></draw:frame></draw:page></office:presentation></office:body></office:document>"#
+    );
+    let p = read(doc.as_bytes()).unwrap();
+    assert!(p.pages[0].slide.check());
+}

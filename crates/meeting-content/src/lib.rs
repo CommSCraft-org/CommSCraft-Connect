@@ -320,6 +320,41 @@ impl Board {
         MAX_BOARD.saturating_sub(self.octets)
     }
 
+    /// The presentations to remove before `objects` new objects of `octets` octets fit: the
+    /// oldest first, as few as needed; `None` when they do not fit even without any.
+    pub fn room_for(&self, objects: usize, octets: usize) -> Option<Vec<ObjectId>> {
+        let mut live = self.objects.len().saturating_sub(self.graves.len());
+        let mut used = self.octets;
+        let mut decks: Vec<&Entry> = self
+            .objects
+            .values()
+            .filter(|e| matches!(e.object, Some(Object::Deck { .. })))
+            .collect();
+        decks.sort_by_key(|e| (e.time, e.id));
+        let fits = |live: usize, used: usize| {
+            live.saturating_add(objects) <= MAX_OBJECTS && used.saturating_add(octets) <= MAX_BOARD
+        };
+        let mut gone = Vec::new();
+        for d in decks {
+            if fits(live, used) {
+                break;
+            }
+            // The presentation becomes a deletion; its parts go with it.
+            let parts = self
+                .objects
+                .values()
+                .filter(|e| e.object.as_ref().and_then(Object::parent) == Some(&d.id));
+            for p in parts {
+                live = live.saturating_sub(1);
+                used = used.saturating_sub(size(p.object.as_ref()));
+            }
+            live = live.saturating_sub(1);
+            used = used.saturating_sub(size(d.object.as_ref()));
+            gone.push(d.id);
+        }
+        fits(live, used).then_some(gone)
+    }
+
     /// The objects shown: not deleted, strokes and texts on a whiteboard.
     pub fn objects(&self) -> impl Iterator<Item = (&ObjectId, &Object)> {
         self.entries()
@@ -767,16 +802,27 @@ fn check(id: ObjectId, time: u64, o: &Object) -> Result<(), Error> {
             at,
             cleared,
         } => {
-            title.len() <= MAX_LABEL
+            // A presentation's ID ends in 0 ([`slides::deck_id`]), so no part has it.
+            id[13] == 0
+                && title.len() <= MAX_LABEL
                 && (1..=slides::MAX_SLIDES).contains(slides)
                 && at < slides
                 && *cleared <= time
         }
-        Object::Slide { index, slide, .. } => {
-            *index < slides::MAX_SLIDES && slide.check() && wire::object_len(o) <= slides::MAX_SLIDE
+        // A part's ID is its presentation's and place's, so a place holds one part only.
+        Object::Slide { deck, index, slide } => {
+            id == slides::part_id(deck, slides::SLIDE, *index)
+                && *index < slides::MAX_SLIDES
+                && slide.check()
+                && wire::object_len(o) <= slides::MAX_SLIDE
         }
-        Object::Picture { index, picture, .. } => {
-            *index < slides::MAX_PICTURES
+        Object::Picture {
+            deck,
+            index,
+            picture,
+        } => {
+            id == slides::part_id(deck, slides::PICTURE, *index)
+                && *index < slides::MAX_PICTURES
                 && picture.plausible()
                 && wire::object_len(o) <= slides::MAX_SLIDE
         }

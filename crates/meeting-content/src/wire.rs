@@ -528,6 +528,22 @@ pub fn object_len(o: &Object) -> usize {
     w.0.len()
 }
 
+/// The encoded length of a presentation's slide as an object, without building the object.
+pub fn slide_object_len(s: &Slide) -> usize {
+    let mut w = Writer(Vec::new());
+    w.slide(s);
+    // Kind, presentation and place.
+    w.0.len() + 1 + 16 + 2
+}
+
+/// The encoded length of a presentation's shared picture as an object, its data not copied.
+pub fn picture_object_len(p: &Picture) -> usize {
+    let mut w = Writer(Vec::new());
+    w.u8(0);
+    w.count(p.data.len());
+    w.0.len() + p.data.len() + 1 + 16 + 2
+}
+
 impl Op {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer(Vec::new());

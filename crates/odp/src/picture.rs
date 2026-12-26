@@ -24,6 +24,9 @@ const MAX_ALLOC: u64 = 512 * 1024 * 1024;
 pub const MAX_SHOWN: u32 = 4096;
 /// Octets a member's decoder may allocate for one picture.
 const MAX_SHOWN_ALLOC: u64 = 96 * 1024 * 1024;
+/// Pixels of decoded pictures kept while the slides are fitted (beyond them a picture is
+/// decoded again for each step): 64 Mi, at most 256 MiB as RGBA.
+const MAX_KEPT_PIXELS: u64 = 64 * 1024 * 1024;
 /// Width of a slide at the first step.
 const WIDTH: f64 = 1920.0;
 /// The steps: scale and JPEG quality.
@@ -74,15 +77,21 @@ pub fn decode(format: Format, data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 
 /// Encodes `img` to fit `w` × `h` pixels.
 fn encode(img: &DynamicImage, w: u32, h: u32, quality: u8) -> Option<Picture> {
+    let resized;
     let img = if img.width() > w || img.height() > h {
-        img.resize(w.max(1), h.max(1), image::imageops::FilterType::Triangle)
+        resized = img.resize(w.max(1), h.max(1), image::imageops::FilterType::Triangle);
+        &resized
     } else {
-        img.clone()
+        img
     };
-    let rgba = img.to_rgba8();
-    let transparent = rgba.pixels().any(|p| p.0[3] < 255);
+    // Only a picture with an alpha channel can be transparent somewhere.
+    let rgba = img
+        .color()
+        .has_alpha()
+        .then(|| img.to_rgba8())
+        .filter(|rgba| rgba.pixels().any(|p| p.0[3] < 255));
     let mut out = Vec::new();
-    if transparent {
+    if let Some(rgba) = rgba {
         use image::ImageEncoder;
         image::codecs::png::PngEncoder::new_with_quality(
             &mut out,
@@ -101,7 +110,7 @@ fn encode(img: &DynamicImage, w: u32, h: u32, quality: u8) -> Option<Picture> {
             data: out,
         })
     } else {
-        let rgb = DynamicImage::ImageRgba8(rgba).to_rgb8();
+        let rgb = img.to_rgb8();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
             .encode_image(&rgb)
             .ok()?;
@@ -115,8 +124,32 @@ fn encode(img: &DynamicImage, w: u32, h: u32, quality: u8) -> Option<Picture> {
 /// Pictures encoded so far: (data, width, height, quality) → picture.
 type Cache = BTreeMap<(usize, u32, u32, u8), Option<Picture>>;
 
-/// Decoded pictures by their data.
-type Decoded = BTreeMap<usize, Option<Rc<DynamicImage>>>;
+/// Decoded pictures by their data, within [`MAX_KEPT_PIXELS`] in all.
+#[derive(Default)]
+struct Decoded {
+    kept: BTreeMap<usize, Option<Rc<DynamicImage>>>,
+    pixels: u64,
+}
+
+impl Decoded {
+    fn get(&mut self, raw: &Raw) -> Option<Rc<DynamicImage>> {
+        let k = key(raw);
+        if let Some(d) = self.kept.get(&k) {
+            return d.clone();
+        }
+        let d = format_of(&raw.data)
+            .and_then(|f| decode_as(&raw.data, f, MAX_PIXELS, MAX_ALLOC))
+            .map(Rc::new);
+        let n = d
+            .as_ref()
+            .map_or(0, |i| u64::from(i.width()) * u64::from(i.height()));
+        if self.pixels.saturating_add(n) <= MAX_KEPT_PIXELS {
+            self.pixels += n;
+            self.kept.insert(k, d.clone());
+        }
+        d
+    }
+}
 
 /// The slides and the pictures they share, ready to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,17 +176,9 @@ fn encoded(
     decoded: &mut Decoded,
     cache: &mut Cache,
 ) -> Option<Picture> {
-    let k = key(raw);
     cache
-        .entry((k, w, h, quality))
-        .or_insert_with(|| {
-            let img = decoded.entry(k).or_insert_with(|| {
-                format_of(&raw.data)
-                    .and_then(|f| decode_as(&raw.data, f, MAX_PIXELS, MAX_ALLOC))
-                    .map(Rc::new)
-            });
-            img.as_ref().and_then(|img| encode(img, w, h, quality))
-        })
+        .entry((key(raw), w, h, quality))
+        .or_insert_with(|| decoded.get(raw).and_then(|img| encode(&img, w, h, quality)))
         .clone()
 }
 
@@ -178,7 +203,7 @@ impl Fitter<'_> {
     fn slide(&mut self, i: usize, step: (f64, u8)) -> Option<Slide> {
         let page = self.p.pages.get(i)?;
         let mut slide = page.slide.clone();
-        let mut dropped = Vec::new();
+        let mut dropped = std::collections::BTreeSet::new();
         for raw in &page.pictures {
             let Some(Item::Picture { rect, source }) = slide.items.get_mut(raw.item) else {
                 continue;
@@ -190,24 +215,24 @@ impl Fitter<'_> {
             let size = pixels(&page.slide, rect, step);
             match encoded(raw, size, step.1, &mut self.decoded, &mut self.cache) {
                 Some(e) => *source = Source::Inline(e),
-                None => dropped.push(raw.item),
+                None => {
+                    dropped.insert(raw.item);
+                }
             }
         }
         // Pictures that did not decode are left out.
         let mut n = 0usize;
         slide.items.retain(|_| {
-            let keep = !dropped.contains(&n);
             n += 1;
-            keep
+            !dropped.contains(&(n - 1))
         });
         Some(slide)
     }
 
     fn shared(&mut self, j: usize, step: (f64, u8)) -> Option<Picture> {
         let (raw, uses) = self.shared.get(j)?;
-        let (raw, uses) = (*raw, uses.clone());
         let mut size = (1, 1);
-        for (page, rect) in &uses {
+        for (page, rect) in uses {
             let slide = &self.p.pages.get(*page)?.slide;
             let (w, h) = pixels(slide, rect, step);
             size = (size.0.max(w), size.1.max(h));
@@ -216,21 +241,7 @@ impl Fitter<'_> {
     }
 }
 
-fn slide_len(index: usize, s: &Slide) -> usize {
-    commscraft_meeting_content::wire::object_len(&commscraft_meeting_content::Object::Slide {
-        deck: [0; 16],
-        index: u16::try_from(index).unwrap_or(u16::MAX),
-        slide: Box::new(s.clone()),
-    })
-}
-
-fn picture_len(index: usize, p: &Picture) -> usize {
-    commscraft_meeting_content::wire::object_len(&commscraft_meeting_content::Object::Picture {
-        deck: [0; 16],
-        index: u16::try_from(index).unwrap_or(u16::MAX),
-        picture: p.clone(),
-    })
-}
+use commscraft_meeting_content::wire::{picture_object_len, slide_object_len};
 
 /// See [`Presentation::slides`].
 pub(crate) fn fit(p: &Presentation, budget: usize) -> Result<Deck, (Error, usize)> {
@@ -247,7 +258,7 @@ pub(crate) fn fit(p: &Presentation, budget: usize) -> Result<Deck, (Error, usize
         p,
         shared: Vec::new(),
         place: BTreeMap::new(),
-        decoded: BTreeMap::new(),
+        decoded: Decoded::default(),
         cache: Cache::new(),
     };
     for (k, u) in uses {
@@ -258,7 +269,7 @@ pub(crate) fn fit(p: &Presentation, budget: usize) -> Result<Deck, (Error, usize
             continue;
         };
         // Only a picture that decodes is shared; one that does not is left out per slide.
-        if encoded(raw, (1, 1), 50, &mut f.decoded, &mut f.cache).is_none() {
+        if f.decoded.get(raw).is_none() {
             continue;
         }
         let at = u16::try_from(f.shared.len()).unwrap_or(u16::MAX);
@@ -283,7 +294,7 @@ pub(crate) fn fit(p: &Presentation, budget: usize) -> Result<Deck, (Error, usize
             match units.get(u) {
                 Some(Unit::Slide(i)) => {
                     let slide = f.slide(*i, *s).ok_or((Error::TooLarge, *i))?;
-                    let n = slide_len(*i, &slide);
+                    let n = slide_object_len(&slide);
                     if let Some(x) = slides.get_mut(*i) {
                         *x = Some(slide);
                     }
@@ -291,7 +302,7 @@ pub(crate) fn fit(p: &Presentation, budget: usize) -> Result<Deck, (Error, usize
                 }
                 Some(Unit::Shared(j)) => {
                     let pic = f.shared(*j, *s).ok_or((Error::TooLarge, u))?;
-                    let n = picture_len(*j, &pic);
+                    let n = picture_object_len(&pic);
                     if let Some(x) = pictures.get_mut(*j) {
                         *x = Some(pic);
                     }
@@ -352,14 +363,6 @@ pub(crate) fn fit(p: &Presentation, budget: usize) -> Result<Deck, (Error, usize
 
 #[cfg(test)]
 pub(crate) fn tests_len(d: &Deck) -> usize {
-    d.slides
-        .iter()
-        .enumerate()
-        .map(|(i, s)| slide_len(i, s))
-        .sum::<usize>()
-        + d.pictures
-            .iter()
-            .enumerate()
-            .map(|(i, p)| picture_len(i, p))
-            .sum::<usize>()
+    d.slides.iter().map(slide_object_len).sum::<usize>()
+        + d.pictures.iter().map(picture_object_len).sum::<usize>()
 }

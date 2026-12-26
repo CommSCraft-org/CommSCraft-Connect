@@ -231,10 +231,20 @@ impl Slide {
     }
 }
 
-/// The ID of a presentation's part (`kind` 1: a slide, 2: a shared picture) at `index`:
-/// the presentation's own ID with its last three octets replaced, so the parts need no IDs
-/// of their own. A presentation's ID ends in 0 ([`deck_id`]), so no part has it.
-pub fn part_id(deck: &crate::ObjectId, kind: u8, index: u16) -> crate::ObjectId {
+/// Encoded octets a presentation takes at most: the board's bound less room for the rest
+/// (the operations' framing, whiteboards, polls and notes beside it).
+pub const MAX_DECK: usize = crate::MAX_BOARD - 512 * 1024;
+
+/// The kind of part that is a slide ([`part_id`]).
+pub const SLIDE: u8 = 1;
+/// The kind of part that is a shared picture ([`part_id`]).
+pub const PICTURE: u8 = 2;
+
+/// The ID of a presentation's part ([`SLIDE`] or [`PICTURE`]) at `index`: the presentation's
+/// own ID with its last three octets replaced, so the parts need no IDs of their own (and
+/// every member finds a slide at the same place). A presentation's ID ends in 0
+/// ([`deck_id`]), so no part has it.
+pub const fn part_id(deck: &crate::ObjectId, kind: u8, index: u16) -> crate::ObjectId {
     let mut id = *deck;
     let [hi, lo] = index.to_be_bytes();
     id[13] = kind;
@@ -244,7 +254,7 @@ pub fn part_id(deck: &crate::ObjectId, kind: u8, index: u16) -> crate::ObjectId 
 }
 
 /// A presentation's ID from a random one.
-pub fn deck_id(random: crate::ObjectId) -> crate::ObjectId {
+pub const fn deck_id(random: crate::ObjectId) -> crate::ObjectId {
     let mut id = random;
     id[13] = 0;
     id
@@ -274,7 +284,7 @@ pub fn present(
     for (i, picture) in pictures.into_iter().enumerate() {
         let index = u16::try_from(i).unwrap_or(u16::MAX);
         ops.push(Op::Set {
-            id: part_id(&deck, 2, index),
+            id: part_id(&deck, PICTURE, index),
             time: 0,
             object: Object::Picture {
                 deck,
@@ -286,7 +296,7 @@ pub fn present(
     for (i, slide) in slides.into_iter().enumerate() {
         let index = u16::try_from(i).unwrap_or(u16::MAX);
         ops.push(Op::Set {
-            id: part_id(&deck, 1, index),
+            id: part_id(&deck, SLIDE, index),
             time: 0,
             object: Object::Slide {
                 deck,
@@ -301,4 +311,58 @@ pub fn present(
         object: Object::Presented { content: deck },
     });
     ops
+}
+
+/// The operations that present a presentation on `board` ([`present`]), after the
+/// deletions of the presentations already there that it needs room from (the oldest first);
+/// [`crate::Error::Full`] when it does not fit even without them, before anything is applied.
+pub fn present_on(
+    board: &crate::Board,
+    deck: crate::ObjectId,
+    title: &str,
+    slides: Vec<Slide>,
+    pictures: Vec<Picture>,
+) -> Result<Vec<crate::Op>, crate::Error> {
+    use crate::Op;
+    let ops = present(deck, title, slides, pictures);
+    let octets = ops
+        .iter()
+        .map(|op| match op {
+            Op::Set { object, .. } => crate::wire::object_len(object),
+            _ => 0,
+        })
+        .sum();
+    let gone = board
+        .room_for(ops.len(), octets)
+        .ok_or(crate::Error::Full)?;
+    Ok(gone
+        .into_iter()
+        .map(|id| Op::Delete { id, time: 0 })
+        .chain(ops)
+        .collect())
+}
+
+/// The operation that shows slide `at` (from 0) of the presentation `deck` to everybody;
+/// `None` when it is no presentation or has no such slide.
+pub fn show(board: &crate::Board, deck: &crate::ObjectId, at: usize) -> Option<crate::Op> {
+    let Some(crate::Object::Deck {
+        title,
+        slides,
+        cleared,
+        ..
+    }) = board.get(deck)
+    else {
+        return None;
+    };
+    let at = u16::try_from(at).ok().filter(|a| a < slides)?;
+    Some(crate::Op::Set {
+        id: *deck,
+        time: 0,
+        object: crate::Object::Deck {
+            title: title.clone(),
+            slides: *slides,
+            at,
+            cleared: *cleared,
+        },
+    })
 }

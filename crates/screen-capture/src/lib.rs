@@ -971,51 +971,45 @@ mod tests {
     }
 }
 
-/// Asks the desktop's file chooser (portal) for one picture (PNG or JPEG), e.g. a background
-/// for the camera (#249). Blocks until the user chose or cancelled; `None` when cancelled or the
-/// portal is missing. Only local files (`file://`) are returned.
-pub fn choose_picture(title: &str) -> Option<std::path::PathBuf> {
-    use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
-    futures_lite::future::block_on(async {
-        let filter = FileFilter::new("PNG/JPEG")
-            .mimetype("image/png")
-            .mimetype("image/jpeg");
-        let files = SelectedFiles::open_file()
-            .title(title)
-            .modal(true)
-            .multiple(false)
-            .filter(filter)
-            .send()
-            .await
-            .ok()?
-            .response()
-            .ok()?;
-        file_path(files.uris().first()?.as_str())
-    })
-}
-
-/// Any one file through the desktop portal's file chooser (sending a file); `None` when the
-/// user cancels or the portal is missing.
-pub fn choose_file(title: &str) -> Option<std::path::PathBuf> {
+/// One local file (`file://`) the user picks in the desktop's file chooser (portal), shown
+/// with `filter` when given. Blocks until the user chose or cancelled; `None` when cancelled or
+/// the portal is missing.
+fn choose_one(
+    title: &str,
+    filter: Option<ashpd::desktop::file_chooser::FileFilter>,
+) -> Option<std::path::PathBuf> {
     use ashpd::desktop::file_chooser::SelectedFiles;
     futures_lite::future::block_on(async {
-        let files = SelectedFiles::open_file()
+        let mut request = SelectedFiles::open_file()
             .title(title)
             .modal(true)
-            .multiple(false)
-            .send()
-            .await
-            .ok()?
-            .response()
-            .ok()?;
+            .multiple(false);
+        if let Some(f) = filter {
+            request = request.filter(f.clone()).current_filter(f);
+        }
+        let files = request.send().await.ok()?.response().ok()?;
         file_path(files.uris().first()?.as_str())
     })
 }
 
-/// An OpenDocument presentation the user picks in the desktop's file chooser (portal), its
-/// filter on the presentation types (ODF 1.4 Part 2 §3.3: `.odp`, `.otp`; a flat `.fodp`).
+/// One picture (PNG or JPEG), e.g. a background for the camera (#249).
+pub fn choose_picture(title: &str) -> Option<std::path::PathBuf> {
+    use ashpd::desktop::file_chooser::FileFilter;
+    let filter = FileFilter::new("PNG/JPEG")
+        .mimetype("image/png")
+        .mimetype("image/jpeg");
+    choose_one(title, Some(filter))
+}
+
+/// Any one file (sending a file).
+pub fn choose_file(title: &str) -> Option<std::path::PathBuf> {
+    choose_one(title, None)
+}
+
+/// An OpenDocument presentation, the filter on the presentation types (ODF 1.4 Part 2 §3.3:
+/// `.odp`, `.otp`; a flat `.fodp`).
 pub fn choose_presentation(title: &str) -> Option<std::path::PathBuf> {
-    use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
+    use ashpd::desktop::file_chooser::FileFilter;
     let filter = FileFilter::new("OpenDocument")
         .mimetype("application/vnd.oasis.opendocument.presentation")
         .mimetype("application/vnd.oasis.opendocument.presentation-template")
@@ -1023,20 +1017,7 @@ pub fn choose_presentation(title: &str) -> Option<std::path::PathBuf> {
         .glob("*.odp")
         .glob("*.otp")
         .glob("*.fodp");
-    futures_lite::future::block_on(async {
-        let files = SelectedFiles::open_file()
-            .title(title)
-            .modal(true)
-            .multiple(false)
-            .filter(filter.clone())
-            .current_filter(filter)
-            .send()
-            .await
-            .ok()?
-            .response()
-            .ok()?;
-        file_path(files.uris().first()?.as_str())
-    })
+    choose_one(title, Some(filter))
 }
 
 /// The local path of a `file://` URI (RFC 8089: an empty host or `localhost`), percent-decoded

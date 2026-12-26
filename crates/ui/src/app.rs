@@ -984,16 +984,7 @@ pub struct CommsUi {
     /// The received video per call: picture count and texture.
     pub(crate) video_textures: std::cell::RefCell<BTreeMap<u32, (u64, egui::TextureHandle)>>,
     /// Textures of slide pictures, by the picture (kept with it).
-    #[allow(clippy::type_complexity)]
-    pub(crate) slide_textures: std::cell::RefCell<
-        BTreeMap<
-            usize,
-            (
-                std::sync::Arc<crate::slides::Encoded>,
-                Option<egui::TextureHandle>,
-            ),
-        >,
-    >,
+    pub(crate) slide_textures: std::cell::RefCell<crate::views::slides::Textures>,
     /// Decodes the pictures of slides (set by the application, which has the decoders).
     pub picture_decoder: Option<crate::slides::Decoder>,
     /// Keys and modifiers held down at the sharer of a screen we control.

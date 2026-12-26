@@ -196,6 +196,19 @@ pub struct ContentItem {
     pub deck: Option<crate::slides::DeckView>,
 }
 
+impl ContentItem {
+    /// Whether the stage draws it: a whiteboard, and shared notes and presentations of an
+    /// end-to-end meeting (a Skype for Business meeting's are only listed).
+    pub fn staged(&self) -> bool {
+        match self.kind {
+            ContentKind::Whiteboard => true,
+            ContentKind::Notes => self.note.is_some(),
+            ContentKind::Slides => self.deck.is_some(),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Poll {
     pub question: String,
@@ -439,7 +452,7 @@ impl MeetingContent {
                     .and_then(|d| d.slides.get_mut(index))
                 {
                     // Its texts cleaned of control and direction characters like any other.
-                    let mut v = (*slide).clone();
+                    let mut v = std::sync::Arc::unwrap_or_clone(slide);
                     for item in &mut v.items {
                         if let crate::slides::SlideItem::Text { lines, .. } = item {
                             for r in lines.iter_mut().flat_map(|l| l.runs.iter_mut()) {

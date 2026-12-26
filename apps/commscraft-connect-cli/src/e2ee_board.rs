@@ -211,33 +211,13 @@ impl Boards {
             "/present" => present(board, arg.trim(), id),
             "/slide" => {
                 let deck = w.next().and_then(|p| Self::find(board, p));
-                let n = w.next().and_then(|n| n.parse::<u16>().ok());
-                match (deck.map(|d| (d, board.get(&d))), n) {
-                    (
-                        Some((
-                            d,
-                            Some(Object::Deck {
-                                title,
-                                slides,
-                                cleared,
-                                ..
-                            }),
-                        )),
-                        Some(n),
-                    ) if (1..=*slides).contains(&n) => Ok(vec![Op::Set {
-                        id: d,
-                        time: 0,
-                        object: Object::Deck {
-                            title: title.clone(),
-                            slides: *slides,
-                            at: n - 1,
-                            cleared: *cleared,
-                        },
-                    }]),
-                    _ => {
-                        Err("/slide PRESENTATION N (its first hex digits, the slide from 1)".into())
-                    }
-                }
+                let n = w.next().and_then(|n| n.parse::<usize>().ok());
+                deck.zip(n.and_then(|n| n.checked_sub(1)))
+                    .and_then(|(d, at)| commscraft_meeting_content::slides::show(board, &d, at))
+                    .map(|op| vec![op])
+                    .ok_or_else(|| {
+                        "/slide PRESENTATION N (its first hex digits, the slide from 1)".into()
+                    })
             }
             "/vote" => {
                 let poll = w.next().and_then(|p| Self::find(board, p));
@@ -379,7 +359,8 @@ impl Boards {
                         short(id),
                         at + 1
                     ));
-                    let shown = commscraft_meeting_content::slides::part_id(id, 1, *at);
+                    use commscraft_meeting_content::slides::{part_id, SLIDE};
+                    let shown = part_id(id, SLIDE, *at);
                     if let Some(Object::Slide { slide, .. }) = board.get(&shown) {
                         for l in slide.lines() {
                             lines.push(format!("  {l}"));
@@ -412,43 +393,30 @@ fn kind(o: &Object) -> &'static str {
 }
 
 /// An OpenDocument presentation from a file, as the operations that present it.
+/// The operations remove the presentations already there that it needs room from.
 fn present(board: &Board, path: &str, id: ObjectId) -> Result<Vec<Op>, String> {
-    use std::io::Read;
+    use commscraft_meeting_content::slides::{self, MAX_DECK, MAX_SLIDES};
     if path.is_empty() {
         return Err("/present FILE.odp (an OpenDocument presentation)".into());
     }
-    let f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut data = Vec::new();
-    let max = u64::try_from(commscraft_odp::MAX_FILE).unwrap_or(u64::MAX);
-    f.take(max + 1)
-        .read_to_end(&mut data)
-        .map_err(|e| format!("{path}: {e}"))?;
-    let p = commscraft_odp::read(&data).map_err(|e| format!("{path}: {e}"))?;
-    let title = if p.title.is_empty() {
-        std::path::Path::new(path)
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    } else {
-        p.title.clone()
-    };
-    // Room for the operations' own framing.
-    let budget = board.room().saturating_sub(64 * 1024);
+    let p = commscraft_odp::read_file(std::path::Path::new(path))?;
     let deck = p
-        .slides(budget)
+        .slides(MAX_DECK)
         .map_err(|(e, _)| format!("{path}: {e} for the meeting's content"))?;
     let (items, pages) = p.left_out();
     if items > 0 || pages > 0 {
         eprintln!(
-            "{path}: left out {items} elements that cannot be shown, {pages} slides beyond 256"
+            "{path}: left out {items} elements that cannot be shown, {pages} slides beyond {MAX_SLIDES}"
         );
     }
-    Ok(commscraft_meeting_content::slides::present(
-        commscraft_meeting_content::slides::deck_id(id),
-        &title,
+    slides::present_on(
+        board,
+        slides::deck_id(id),
+        &p.title,
         deck.slides,
         deck.pictures,
-    ))
+    )
+    .map_err(|_| format!("{path}: no room for it beside the meeting's other content"))
 }
 
 #[cfg(test)]

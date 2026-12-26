@@ -1309,15 +1309,8 @@ impl DesktopApp {
                 let notice = |kind, text| {
                     let _ = notices.send(AppEvent::Notice(kind, text, now()));
                 };
-                let sent = read_presentation(&path).and_then(|(m, counts)| {
-                    tx.send(ToWorker::Present {
-                        session,
-                        title: m.0,
-                        slides: m.1,
-                        pictures: m.2,
-                        notes: m.3,
-                    })
-                    .map_err(|e| e.to_string())?;
+                let sent = read_presentation(&path, session).and_then(|(m, counts)| {
+                    tx.send(m).map_err(|e| e.to_string())?;
                     Ok(counts)
                 });
                 match sent {
@@ -2767,36 +2760,26 @@ fn rdp_capture(windows: bool) -> Result<commscraft_screen_capture::Capture, Stri
     .map_err(|e| e.to_string())
 }
 
-/// A presentation read and encoded: title, slides, shared pictures, notes.
-type ReadPresentation = (
-    String,
-    Vec<commscraft_meeting_content::slides::Slide>,
-    Vec<commscraft_meeting_content::slides::Picture>,
-    Vec<Vec<String>>,
-);
-
-/// Reads an OpenDocument presentation (at most `MAX_FILE` octets) and encodes its slides for
-/// an empty meeting content (the worker refuses what does not fit what is there).
-fn read_presentation(path: &std::path::Path) -> Result<(ReadPresentation, (usize, usize)), String> {
-    use std::io::Read;
-    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let max = u64::try_from(commscraft_odp::MAX_FILE).unwrap_or(u64::MAX);
-    let mut data = Vec::new();
-    f.take(max + 1)
-        .read_to_end(&mut data)
-        .map_err(|e| e.to_string())?;
-    let p = commscraft_odp::read(&data).map_err(|e| e.to_string())?;
-    let budget = commscraft_meeting_content::MAX_BOARD - 512 * 1024;
-    let deck = p.slides(budget).map_err(|(e, _)| e.to_string())?;
-    let title = if p.title.is_empty() {
-        path.file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    } else {
-        p.title.clone()
-    };
+/// Reads an OpenDocument presentation and encodes its slides within what one presentation
+/// takes ([`commscraft_meeting_content::slides::MAX_DECK`]), as the worker's message, with
+/// the elements and slides left out (the worker makes room for it, or refuses it).
+fn read_presentation(
+    path: &std::path::Path,
+    session: u32,
+) -> Result<(ToWorker, (usize, usize)), String> {
+    let p = commscraft_odp::read_file(path)?;
+    let deck = p
+        .slides(commscraft_meeting_content::slides::MAX_DECK)
+        .map_err(|(e, _)| e.to_string())?;
     let notes = p.pages.iter().map(|pg| pg.notes.clone()).collect();
-    Ok(((title, deck.slides, deck.pictures, notes), p.left_out()))
+    let message = ToWorker::Present {
+        session,
+        title: p.title.clone(),
+        slides: deck.slides,
+        pictures: deck.pictures,
+        notes,
+    };
+    Ok((message, p.left_out()))
 }
 
 #[cfg(test)]

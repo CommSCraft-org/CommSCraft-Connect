@@ -5148,18 +5148,22 @@ impl Session {
                 let Some(c) = self.e2ee_content.get_mut(&session) else {
                     return Vec::new();
                 };
-                let done = match random_id() {
-                    Some(id) => c.present(id, &title, slides, pictures, notes).ok(),
-                    None => None,
-                };
-                if done.is_none() {
+                let done =
+                    random_id().and_then(|id| c.present(id, &title, slides, pictures, notes).ok());
+                let Some((sent, changes, whole)) = done else {
                     out.notice(
                         NoticeKind::Warning,
-                        "the presentation does not fit into the meeting's content",
+                        "the presentation does not fit beside the meeting's other content",
                     );
                     return Vec::new();
+                };
+                if !whole {
+                    out.notice(
+                        NoticeKind::Warning,
+                        "the meeting's content refused a part of the presentation",
+                    );
                 }
-                self.e2ee_done(session, done, t, out)
+                self.e2ee_done(session, Some((sent, changes)), t, out)
             }
             ToWorker::PresentSlide {
                 session,

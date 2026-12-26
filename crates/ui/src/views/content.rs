@@ -89,7 +89,7 @@ fn shown(
     // Slides of a Skype for Business meeting are not drawn (an end-to-end meeting's are).
     if m.items
         .iter()
-        .any(|i| i.kind == ContentKind::Slides && i.deck.is_none())
+        .any(|i| i.kind == ContentKind::Slides && !i.staged())
     {
         ui.label(small(t.content_not_drawn.to_string()));
     }
@@ -142,12 +142,11 @@ fn entry(
             }
         ));
     }
-    let show = match item.kind {
-        ContentKind::Whiteboard => Some(t.board_show),
-        ContentKind::Notes if item.note.is_some() => Some(t.notes_show),
-        ContentKind::Slides if item.deck.is_some() => Some(t.slides_show),
-        _ => None,
-    };
+    let show = item.staged().then_some(match item.kind {
+        ContentKind::Notes => t.notes_show,
+        ContentKind::Slides => t.slides_show,
+        _ => t.board_show,
+    });
     if let Some(label) = show {
         let shown = on_stage(app, key).map(|s| s.0) == Some(item.id);
         if !shown && ui.button(label).clicked() {
@@ -214,12 +213,7 @@ fn entry(
 /// What the conversation's stage shows of the meeting's content: a whiteboard (one the user
 /// opened, else the presented one), else the presented poll, unless the user closed it.
 pub fn on_stage(app: &CommsUi, key: ConvKey) -> Option<(i64, ContentKind)> {
-    let staged = |i: &ContentItem| {
-        i.kind == ContentKind::Whiteboard
-            || (i.kind == ContentKind::Notes && i.note.is_some())
-            || (i.kind == ContentKind::Slides && i.deck.is_some())
-    };
-    if let Some(i) = opened(app, key, staged) {
+    if let Some(i) = opened(app, key, ContentItem::staged) {
         return Some((i.id, i.kind));
     }
     let m = app.state.conversation(key)?.content.as_ref()?;

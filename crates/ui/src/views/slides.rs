@@ -12,9 +12,17 @@ use egui::{Color32, Pos2, Rect, Stroke, Ui, Vec2};
 
 /// 1/100 mm per point.
 const PER_PT: f32 = 2540.0 / 72.0;
-/// Textures of slide pictures kept at most (then all are made again when shown): a few
-/// slides' worth.
-const MAX_TEXTURES: usize = 32;
+/// Slide pictures' textures by the picture's address: the picture (kept, so its address is
+/// not given to another), its texture (`None`: it does not decode) and the pass it was last
+/// drawn in.
+pub type Textures =
+    std::collections::BTreeMap<usize, (Arc<Encoded>, Option<egui::TextureHandle>, u64)>;
+
+/// Textures of slide pictures kept: beyond them those not shown in this pass go.
+const MAX_TEXTURES: usize = 1024;
+/// Pixels of the pictures drawn on one slide: beyond them a picture is not drawn, so no slide
+/// takes the view's memory (32 Mi, 128 MiB as RGBA).
+const MAX_SLIDE_PIXELS: u64 = 32 * 1024 * 1024;
 
 fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
@@ -22,26 +30,29 @@ fn rgb(c: [u8; 3]) -> Color32 {
 
 pub fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, content: i64) {
     let t = app.t;
-    let Some(item) = app
+    let own = app.slide_own.get(&(key, content)).copied();
+    // Only what this pass draws is taken from the item (not its other slides and notes).
+    let Some((title, count, at, slide, notes)) = app
         .state
         .conversation(key)
         .and_then(|c| c.content.as_ref())
         .and_then(|m| m.items.iter().find(|i| i.id == content))
-        .cloned()
+        .and_then(|i| {
+            let deck = i.deck.as_ref()?;
+            let count = deck.slides.len().max(1);
+            let at = own.unwrap_or(deck.at).min(count - 1);
+            let slide = deck.slides.get(at).cloned().flatten();
+            let notes = deck.notes.get(at).filter(|n| !n.is_empty()).cloned();
+            Some((i.title.clone(), count, at, slide, notes))
+        })
     else {
         return;
     };
-    let Some(deck) = item.deck else {
-        return;
-    };
-    let count = deck.slides.len().max(1);
-    let own = app.slide_own.get(&(key, content)).copied();
-    let at = own.unwrap_or(deck.at).min(count - 1);
     ui.horizontal(|ui| {
-        let title = if item.title.is_empty() {
+        let title = if title.is_empty() {
             t.content_slides.to_string()
         } else {
-            item.title.clone()
+            title
         };
         ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
         ui.separator();
@@ -93,7 +104,6 @@ pub fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, conten
             }
         }
     });
-    let notes = deck.notes.get(at).filter(|n| !n.is_empty());
     let room = ui.available_size();
     let notes_h = if notes.is_some() {
         (room.y * 0.22).clamp(48.0, 160.0)
@@ -102,8 +112,8 @@ pub fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, conten
     };
     let area = Vec2::new(room.x, (room.y - notes_h - 6.0).max(60.0));
     let (rect, _) = ui.allocate_exact_size(area, egui::Sense::hover());
-    match deck.slides.get(at).and_then(Option::as_ref) {
-        Some(slide) => draw(app, ui, rect, slide),
+    match slide {
+        Some(slide) => draw(app, ui, rect, &slide),
         None => {
             ui.painter().text(
                 rect.center(),
@@ -114,7 +124,7 @@ pub fn stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, conten
             );
         }
     }
-    if let Some(lines) = notes {
+    if let Some(lines) = &notes {
         ui.add_space(6.0);
         ui.label(egui::RichText::new(t.slides_notes).strong());
         egui::ScrollArea::vertical()
@@ -139,19 +149,24 @@ fn draw(app: &CommsUi, ui: &Ui, rect: Rect, s: &SlideView) {
     let at = |x: i32, y: i32| page.min + Vec2::new(x as f32 * scale, y as f32 * scale);
     let area =
         |a: &Area| Rect::from_min_size(at(a.x, a.y), Vec2::new(a.w as f32, a.h as f32) * scale);
+    let mut pixels = MAX_SLIDE_PIXELS;
     for item in &s.items {
         match item {
             SlideItem::Shape {
                 points,
                 closed,
+                triangles,
                 fill,
                 line,
             } => {
                 let pts: Vec<Pos2> = points.iter().map(|(x, y)| at(*x, *y)).collect();
-                if let (true, Some(f)) = (*closed, fill) {
-                    if let Some(mesh) = fill_mesh(&pts, rgb(*f)) {
-                        painter.add(egui::Shape::mesh(mesh));
+                if let (true, Some(f), false) = (*closed, fill, triangles.is_empty()) {
+                    let mut mesh = egui::Mesh::default();
+                    for p in &pts {
+                        mesh.colored_vertex(*p, rgb(*f));
                     }
+                    mesh.indices.clone_from(triangles);
+                    painter.add(egui::Shape::mesh(mesh));
                 }
                 if let Some((c, width)) = line {
                     let stroke = Stroke::new((*width as f32 * scale).max(1.0), rgb(*c));
@@ -163,7 +178,10 @@ fn draw(app: &CommsUi, ui: &Ui, rect: Rect, s: &SlideView) {
                 }
             }
             SlideItem::Picture { area: a, picture } => {
-                if let Some(tex) = picture.as_ref().and_then(|p| texture(app, ui.ctx(), p)) {
+                let tex = picture
+                    .as_ref()
+                    .and_then(|p| texture(app, ui.ctx(), p, &mut pixels));
+                if let Some(tex) = tex {
                     let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
                     painter.image(tex.id(), area(a), uv, Color32::WHITE);
                 }
@@ -266,15 +284,29 @@ fn text(
 }
 
 /// The texture of a slide's picture, decoded and made when first shown (a picture that does
-/// not decode is not tried again).
-fn texture(app: &CommsUi, ctx: &egui::Context, p: &Arc<Encoded>) -> Option<egui::TextureHandle> {
+/// not decode is not tried again), within the slide's `pixels` left.
+fn texture(
+    app: &CommsUi,
+    ctx: &egui::Context,
+    p: &Arc<Encoded>,
+    pixels: &mut u64,
+) -> Option<egui::TextureHandle> {
     let key = Arc::as_ptr(p).addr();
+    let pass = ctx.cumulative_pass_nr();
     let mut cache = app.slide_textures.borrow_mut();
-    if let Some((_, t)) = cache.get(&key) {
-        return t.clone();
+    let take = |t: &egui::TextureHandle, pixels: &mut u64| {
+        let [w, h] = t.resolution();
+        let n = u64::try_from(w.saturating_mul(h)).unwrap_or(u64::MAX);
+        *pixels = pixels.checked_sub(n)?;
+        Some(t.clone())
+    };
+    if let Some((_, t, used)) = cache.get_mut(&key) {
+        *used = pass;
+        return t.as_ref().and_then(|t| take(t, pixels));
     }
     if cache.len() >= MAX_TEXTURES {
-        cache.clear();
+        // Those not drawn in this pass go; the slide's own stay.
+        cache.retain(|_, e| e.2 == pass);
     }
     let decoded = app.picture_decoder.and_then(|d| d(p)).and_then(|rgba| {
         let (w, h) = (
@@ -284,112 +316,12 @@ fn texture(app: &CommsUi, ctx: &egui::Context, p: &Arc<Encoded>) -> Option<egui:
         (w.checked_mul(h)?.checked_mul(4)? == rgba.pixels.len()).then_some((w, h, rgba))
     });
     let Some((w, h, rgba)) = decoded else {
-        cache.insert(key, (p.clone(), None));
+        cache.insert(key, (p.clone(), None, pass));
         return None;
     };
     let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba.pixels);
     let t = ctx.load_texture(format!("slide:{key}"), img, egui::TextureOptions::LINEAR);
     // The picture is kept with its texture, so its address is not given to another meanwhile.
-    cache.insert(key, (p.clone(), Some(t.clone())));
-    Some(t)
-}
-
-/// A filled polygon (also a concave one) as triangles, by ear clipping; `None` for fewer than
-/// three points or one that does not come apart (self-intersecting), drawn without its fill.
-fn fill_mesh(points: &[Pos2], colour: Color32) -> Option<egui::Mesh> {
-    let n = points.len();
-    if n < 3 {
-        return None;
-    }
-    let area: f32 = (0..n)
-        .map(|i| {
-            let (a, b) = (points.get(i)?, points.get((i + 1) % n)?);
-            Some(a.x * b.y - b.x * a.y)
-        })
-        .sum::<Option<f32>>()?;
-    let ccw = area > 0.0;
-    let mut idx: Vec<usize> = (0..n).collect();
-    let mut mesh = egui::Mesh::default();
-    for p in points {
-        mesh.colored_vertex(*p, colour);
-    }
-    let cross = |a: Pos2, b: Pos2, c: Pos2| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-    let inside = |p: Pos2, a: Pos2, b: Pos2, c: Pos2| {
-        let (d1, d2, d3) = (cross(a, b, p), cross(b, c, p), cross(c, a, p));
-        let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-        let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-        !(neg && pos)
-    };
-    let mut guard = 0usize;
-    while idx.len() > 3 {
-        guard += 1;
-        if guard > n * n {
-            return None;
-        }
-        let m = idx.len();
-        let mut cut = None;
-        for i in 0..m {
-            let (ia, ib, ic) = (
-                *idx.get((i + m - 1) % m)?,
-                *idx.get(i)?,
-                *idx.get((i + 1) % m)?,
-            );
-            let (a, b, c) = (*points.get(ia)?, *points.get(ib)?, *points.get(ic)?);
-            let turn = cross(a, b, c);
-            if (turn > 0.0) != ccw || turn == 0.0 {
-                continue;
-            }
-            let ear = idx.iter().all(|&j| {
-                j == ia || j == ib || j == ic || points.get(j).is_none_or(|p| !inside(*p, a, b, c))
-            });
-            if ear {
-                cut = Some((i, ia, ib, ic));
-                break;
-            }
-        }
-        let (i, ia, ib, ic) = cut?;
-        mesh.add_triangle(
-            u32::try_from(ia).ok()?,
-            u32::try_from(ib).ok()?,
-            u32::try_from(ic).ok()?,
-        );
-        idx.remove(i);
-    }
-    if let [a, b, c] = idx.as_slice() {
-        mesh.add_triangle(
-            u32::try_from(*a).ok()?,
-            u32::try_from(*b).ok()?,
-            u32::try_from(*c).ok()?,
-        );
-    }
-    Some(mesh)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn concave_polygons_come_apart_into_triangles() {
-        let p = |x: f32, y: f32| Pos2::new(x, y);
-        // An L: six corners, four triangles, its notch left empty.
-        let l = [
-            p(0.0, 0.0),
-            p(2.0, 0.0),
-            p(2.0, 1.0),
-            p(1.0, 1.0),
-            p(1.0, 2.0),
-            p(0.0, 2.0),
-        ];
-        let m = fill_mesh(&l, Color32::RED).map(|m| m.indices.len() / 3);
-        assert_eq!(m, Some(4));
-        assert!(fill_mesh(&l[..2], Color32::RED).is_none());
-        // Clockwise works too.
-        let mut r = l;
-        r.reverse();
-        assert_eq!(
-            fill_mesh(&r, Color32::RED).map(|m| m.indices.len() / 3),
-            Some(4)
-        );
-    }
+    cache.insert(key, (p.clone(), Some(t.clone()), pass));
+    take(&t, pixels)
 }

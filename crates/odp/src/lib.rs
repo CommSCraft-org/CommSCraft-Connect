@@ -181,6 +181,27 @@ impl Files<'_> {
     }
 }
 
+/// Reads the presentation at `path`: at most [`MAX_FILE`] octets, then as [`read`]; a
+/// presentation without a title takes the file's name. Errors as text, for the presenter.
+pub fn read_file(path: &std::path::Path) -> Result<Presentation, String> {
+    use std::io::Read;
+    let named = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let f = std::fs::File::open(path).map_err(|e| named(&e))?;
+    let max = u64::try_from(MAX_FILE).unwrap_or(u64::MAX);
+    let mut data = Vec::new();
+    f.take(max + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| named(&e))?;
+    let mut p = read(&data).map_err(|e| named(&e))?;
+    if p.title.is_empty() {
+        p.title = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+    }
+    Ok(p)
+}
+
 /// Reads a presentation: a package (`.odp`, `.otp`) or a flat XML file (`.fodp`).
 pub fn read(data: &[u8]) -> Result<Presentation, Error> {
     if data.len() > MAX_FILE {
@@ -242,6 +263,7 @@ pub fn read(data: &[u8]) -> Result<Presentation, Error> {
     let mut r = Reader {
         styles: &styles,
         files,
+        inline: BTreeMap::new(),
     };
     let mut pages = Vec::new();
     let mut more = 0usize;
@@ -275,6 +297,9 @@ pub fn slide_title(p: &Page) -> Option<String> {
 struct Reader<'a> {
     styles: &'a Styles,
     files: Files<'a>,
+    /// A flat file's inline pictures by their content, so one used on several slides (a
+    /// master's background) is the same picture and shared.
+    inline: BTreeMap<u64, Vec<Rc<Vec<u8>>>>,
 }
 
 /// What a page is being built of.
@@ -624,7 +649,20 @@ impl<'a> Reader<'a> {
     fn image_data(&mut self, img: &Element) -> Option<Rc<Vec<u8>>> {
         if let Some(b) = img.elements().find(|c| is(c, ns::OFFICE, "binary-data")) {
             // A flat file's picture in base64 (RFC 2045), its href then ignored (§10.4.5).
-            return base64(&b.text()).map(Rc::new);
+            let data = base64(&b.text())?;
+            let hash = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                data.hash(&mut h);
+                h.finish()
+            };
+            let same = self.inline.entry(hash).or_default();
+            if let Some(d) = same.iter().find(|d| ***d == data) {
+                return Some(d.clone());
+            }
+            let d = Rc::new(data);
+            same.push(d.clone());
+            return Some(d);
         }
         img.attr("xlink:href").and_then(|h| self.files.get(h))
     }
@@ -969,12 +1007,14 @@ fn push_text(runs: &mut Vec<Run>, text: &str, s: &RunStyle) {
     };
     let mut rest = text;
     while !rest.is_empty() {
-        if runs.len() > MAX_RUNS {
-            return;
-        }
+        let full = runs.len() >= MAX_RUNS;
         let last = runs
             .last_mut()
             .filter(|r| same(r) && r.text.len() < MAX_RUN);
+        // No new run beyond the bound: the rest of the text is left out.
+        if last.is_none() && full {
+            return;
+        }
         let room = last.as_ref().map_or(MAX_RUN, |r| MAX_RUN - r.text.len());
         let mut cut = rest.len().min(room);
         while !rest.is_char_boundary(cut) {
@@ -982,6 +1022,9 @@ fn push_text(runs: &mut Vec<Run>, text: &str, s: &RunStyle) {
         }
         if cut == 0 {
             // No room in the last run for the next character: a new run.
+            if full {
+                return;
+            }
             runs.push(Run {
                 text: String::new(),
                 size: s.size,

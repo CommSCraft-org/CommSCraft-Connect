@@ -914,7 +914,7 @@ texts! {
     presentation_choose: "Präsentation wählen (OpenDocument, .odp)", "Choose a presentation (OpenDocument, .odp)";
     presentation_not_shared: "Präsentation nicht geteilt", "Presentation not shared";
     presentation_left_out: "Nicht darstellbare Elemente ausgelassen", "Elements that cannot be shown were left out";
-    presentation_pages_left_out: "Folien über 256 ausgelassen", "Slides beyond 256 were left out";
+    presentation_pages_left_out: "Folien über die Höchstzahl hinaus ausgelassen", "Slides beyond the most a presentation shows were left out";
     notes_show: "Notizen zeigen", "Show the notes";
     notes_apply: "Übernehmen", "Apply";
     notes_discard: "Verwerfen", "Discard";
