@@ -40,6 +40,28 @@ jobs:
       - name: Tests (specification test vectors)
         run: cargo test --locked
 
+  # The crates without an operating-system adapter on Windows and macOS (the platforms besides
+  # Linux the client is being ported to): built, linted and tested there too, so they stay
+  # portable. Adapter crates (audio, capture, Wayland, seccomp, GSSAPI, FFmpeg) are Linux only
+  # until their Windows and macOS counterparts exist.
+  portable:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -p commscraft-abs -p commscraft-avedgea -p commscraft-call-media -p commscraft-conf -p commscraft-discovery -p commscraft-dlx -p commscraft-e2ee -p commscraft-ews -p commscraft-ft -p commscraft-g711 -p commscraft-g722 -p commscraft-gpu-select -p commscraft-h264uc -p commscraft-ice -p commscraft-ice-agent -p commscraft-im -p commscraft-media -p commscraft-meeting-content -p commscraft-mls-suite -p commscraft-net -p commscraft-ntlm -p commscraft-ocauthws -p commscraft-ocer -p commscraft-odp -p commscraft-oidc -p commscraft-presence -p commscraft-provisioning -p commscraft-psom -p commscraft-qoe -p commscraft-rdp-share -p commscraft-rdp-view -p commscraft-register -p commscraft-rtp -p commscraft-sdp -p commscraft-session -p commscraft-sframe -p commscraft-sip-identity -p commscraft-sip-msg -p commscraft-sipae -p commscraft-sipcomp -p commscraft-srtp -p commscraft-stun -p commscraft-tones -p commscraft-turn -p commscraft-turn-bwm -p commscraft-ucwa -p commscraft-ui -p commscraft-url -p commscraft-video-payload -p commscraft-xccos -p commscraft-xml -p commscraft-dimpl -- -D warnings
+      - name: Tests
+        run: cargo test --locked -p commscraft-abs -p commscraft-avedgea -p commscraft-call-media -p commscraft-conf -p commscraft-discovery -p commscraft-dlx -p commscraft-e2ee -p commscraft-ews -p commscraft-ft -p commscraft-g711 -p commscraft-g722 -p commscraft-gpu-select -p commscraft-h264uc -p commscraft-ice -p commscraft-ice-agent -p commscraft-im -p commscraft-media -p commscraft-meeting-content -p commscraft-mls-suite -p commscraft-net -p commscraft-ntlm -p commscraft-ocauthws -p commscraft-ocer -p commscraft-odp -p commscraft-oidc -p commscraft-presence -p commscraft-provisioning -p commscraft-psom -p commscraft-qoe -p commscraft-rdp-share -p commscraft-rdp-view -p commscraft-register -p commscraft-rtp -p commscraft-sdp -p commscraft-session -p commscraft-sframe -p commscraft-sip-identity -p commscraft-sip-msg -p commscraft-sipae -p commscraft-sipcomp -p commscraft-srtp -p commscraft-stun -p commscraft-tones -p commscraft-turn -p commscraft-turn-bwm -p commscraft-ucwa -p commscraft-ui -p commscraft-url -p commscraft-video-payload -p commscraft-xccos -p commscraft-xml -p commscraft-dimpl
+
   # Issue #147: known advisories (RustSec) for every crate in Cargo.lock, warnings such as
   # unmaintained or unsound crates included. The native libraries are covered elsewhere: the
   # bundled MIT Kerberos by the native-components workflow, the Flatpak runtime and FFmpeg by

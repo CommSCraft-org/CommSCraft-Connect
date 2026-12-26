@@ -192,11 +192,13 @@ pub fn choose(gpus: &[Gpu], preference: &Preference, purpose: Purpose) -> Option
     }
 }
 
+// The fixtures are `/sys` trees with symbolic links, as only Unix makes them.
 #[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 
-    /// A `/sys/class/drm` tree as on Zeus (NVIDIA and Intel) and the SteamMachine (AMD).
+    /// A `/sys/class/drm` tree as on a machine with NVIDIA and Intel, and one with AMD.
     fn tree(name: &str, gpus: &[(&str, &str, &str)]) -> PathBuf {
         let root = std::env::temp_dir().join(format!("cc-gpu-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -216,14 +218,14 @@ mod tests {
 
     #[test]
     fn finds_and_chooses() {
-        let zeus = tree(
-            "zeus",
+        let two = tree(
+            "two",
             &[
                 ("renderD128", "0x10de", "nvidia"),
                 ("renderD129", "0x8086", "i915"),
             ],
         );
-        let gpus = list_in(&zeus);
+        let gpus = list_in(&two);
         assert_eq!(gpus.len(), 2);
         assert_eq!(gpus[0].vendor, Vendor::Nvidia);
         assert_eq!(gpus[1].driver, "i915");
@@ -265,7 +267,7 @@ mod tests {
         );
         // No tree: nothing.
         assert!(list_in(Path::new("/nonexistent/drm")).is_empty());
-        for t in [zeus, deck, only] {
+        for t in [two, deck, only] {
             let _ = std::fs::remove_dir_all(t);
         }
     }
