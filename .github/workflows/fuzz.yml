@@ -40,7 +40,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             targets=$(git diff --name-only "$BASE" "$HEAD" | python3 -I scripts/fuzz_select.py)
           else
-            targets='["sip","sdp","xml","stun","rtp","psom","video_payload","oidc","rdp_graphics","mls_suite","sframe","e2ee","meeting_content"]'
+            targets='["sip","sdp","xml","stun","rtp","psom","video_payload","oidc","rdp_graphics","mls_suite","sframe","e2ee","meeting_content","odp"]'
           fi
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
           echo "fuzz targets: $targets"

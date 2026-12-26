@@ -1190,6 +1190,16 @@ fn base64(s: &str) -> Option<Vec<u8>> {
 }
 
 impl Presentation {
+    /// What is not shown: elements left out of the slides, and pages beyond [`MAX_SLIDES`].
+    pub fn left_out(&self) -> (usize, usize) {
+        let items = self
+            .pages
+            .iter()
+            .map(|p| p.left_out)
+            .fold(0, usize::saturating_add);
+        (items, self.more)
+    }
+
     /// The slides with their pictures encoded, all together within `budget` octets as
     /// encoded objects, each within [`commscraft_meeting_content::slides::MAX_SLIDE`]:
     /// pictures get smaller step by step until they fit. `TooLarge` with the slide's index

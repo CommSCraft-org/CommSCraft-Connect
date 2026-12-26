@@ -913,6 +913,8 @@ texts! {
     slides_hint: "Die Pfeile zeigen die Folie allen; „Selbst blättern“ nur Ihnen.", "The arrows show the slide to everybody; “Browse on my own” only to you.";
     presentation_choose: "Präsentation wählen (OpenDocument, .odp)", "Choose a presentation (OpenDocument, .odp)";
     presentation_not_shared: "Präsentation nicht geteilt", "Presentation not shared";
+    presentation_left_out: "Nicht darstellbare Elemente ausgelassen", "Elements that cannot be shown were left out";
+    presentation_pages_left_out: "Folien über 256 ausgelassen", "Slides beyond 256 were left out";
     notes_show: "Notizen zeigen", "Show the notes";
     notes_apply: "Übernehmen", "Apply";
     notes_discard: "Verwerfen", "Discard";

@@ -1297,37 +1297,40 @@ impl DesktopApp {
         };
         let notices = self.audio_test.0.clone();
         let repaint = self.repaint();
-        let (title, failed) = (
-            self.ui.t.presentation_choose,
-            self.ui.t.presentation_not_shared,
-        );
+        let t = self.ui.t;
+        let (title, failed) = (t.presentation_choose, t.presentation_not_shared);
+        let left = [t.presentation_left_out, t.presentation_pages_left_out];
         let _ = std::thread::Builder::new()
             .name("presentation".into())
             .spawn(move || {
                 let Some(path) = commscraft_screen_capture::choose_presentation(title) else {
                     return;
                 };
-                let read = read_presentation(&path);
-                let message = match read {
-                    Ok(m) => tx
-                        .send(ToWorker::Present {
-                            session,
-                            title: m.0,
-                            slides: m.1,
-                            pictures: m.2,
-                            notes: m.3,
-                        })
-                        .map_err(|e| e.to_string()),
-                    Err(e) => Err(e),
+                let notice = |kind, text| {
+                    let _ = notices.send(AppEvent::Notice(kind, text, now()));
                 };
-                if let Err(e) = message {
-                    let _ = notices.send(AppEvent::Notice(
-                        NoticeKind::Warning,
-                        format!("{failed}: {e}"),
-                        now(),
-                    ));
-                    repaint();
+                let sent = read_presentation(&path).and_then(|(m, counts)| {
+                    tx.send(ToWorker::Present {
+                        session,
+                        title: m.0,
+                        slides: m.1,
+                        pictures: m.2,
+                        notes: m.3,
+                    })
+                    .map_err(|e| e.to_string())?;
+                    Ok(counts)
+                });
+                match sent {
+                    Ok(counts) => {
+                        for (n, label) in [counts.0, counts.1].into_iter().zip(left) {
+                            if n > 0 {
+                                notice(NoticeKind::Info, format!("{label}: {n}"));
+                            }
+                        }
+                    }
+                    Err(e) => notice(NoticeKind::Warning, format!("{failed}: {e}")),
                 }
+                repaint();
             });
     }
 
@@ -2774,7 +2777,7 @@ type ReadPresentation = (
 
 /// Reads an OpenDocument presentation (at most `MAX_FILE` octets) and encodes its slides for
 /// an empty meeting content (the worker refuses what does not fit what is there).
-fn read_presentation(path: &std::path::Path) -> Result<ReadPresentation, String> {
+fn read_presentation(path: &std::path::Path) -> Result<(ReadPresentation, (usize, usize)), String> {
     use std::io::Read;
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let max = u64::try_from(commscraft_odp::MAX_FILE).unwrap_or(u64::MAX);
@@ -2793,7 +2796,7 @@ fn read_presentation(path: &std::path::Path) -> Result<ReadPresentation, String>
         p.title.clone()
     };
     let notes = p.pages.iter().map(|pg| pg.notes.clone()).collect();
-    Ok((title, deck.slides, deck.pictures, notes))
+    Ok(((title, deck.slides, deck.pictures, notes), p.left_out()))
 }
 
 #[cfg(test)]

@@ -437,6 +437,12 @@ fn present(board: &Board, path: &str, id: ObjectId) -> Result<Vec<Op>, String> {
     let deck = p
         .slides(budget)
         .map_err(|(e, _)| format!("{path}: {e} for the meeting's content"))?;
+    let (items, pages) = p.left_out();
+    if items > 0 || pages > 0 {
+        eprintln!(
+            "{path}: left out {items} elements that cannot be shown, {pages} slides beyond 256"
+        );
+    }
     Ok(commscraft_meeting_content::slides::present(
         commscraft_meeting_content::slides::deck_id(id),
         &title,

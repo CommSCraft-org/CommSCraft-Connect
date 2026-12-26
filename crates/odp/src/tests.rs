@@ -328,3 +328,37 @@ fn a_flat_presentation_reads_like_a_package() {
         matches!(&s.slides[0].items[0], Item::Picture { source: Source::Inline(p), .. } if p.plausible())
     );
 }
+
+/// Packages and flat documents changed byte by byte (a fixed pseudo-random sequence) read or
+/// are refused, never panic, and what reads is within the content's bounds.
+#[test]
+fn damaged_presentations_never_panic() {
+    let pics = [("Pictures/photo.png", png(16, 16, 255))];
+    let whole = package(&format!("{PAGE1}{PAGE2}"), &pics);
+    let flat = format!(
+        r#"<office:document {NS}><office:body><office:presentation>{PAGE1}{PAGE2}</office:presentation></office:body></office:document>"#
+    )
+    .into_bytes();
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    for base in [&whole, &flat] {
+        for _ in 0..400 {
+            let mut d = base.clone();
+            for _ in 0..1 + next() % 8 {
+                let at = (next() % d.len() as u64) as usize;
+                d[at] = (next() & 0xFF) as u8;
+            }
+            if next() % 4 == 0 {
+                d.truncate((next() % d.len() as u64) as usize);
+            }
+            if let Ok(p) = read(&d) {
+                assert!(p.pages.iter().all(|pg| pg.slide.check()));
+            }
+        }
+    }
+}
