@@ -775,6 +775,20 @@ pub enum GlobalKey {
     TalkUp,
 }
 
+/// Shared notes on the stage: the text and the note's version it started from; `edited` once
+/// the user typed (until then it follows the note).
+#[derive(Debug, Clone)]
+pub(crate) struct NoteDraft {
+    pub base: u64,
+    pub text: String,
+    pub edited: bool,
+    /// Applied: the note's version and refusals then; the draft goes once the note changes,
+    /// and stays when the edit is refused.
+    pub sent: Option<(u64, u64)>,
+    /// A line too long, or too many lines, to apply.
+    pub too_long: bool,
+}
+
 /// The whole interface: state from the adapter plus the interface's own state.
 pub struct CommsUi {
     pub state: AppState,
@@ -856,9 +870,8 @@ pub struct CommsUi {
     pub(crate) gallery_pin: std::collections::BTreeMap<ConvKey, String>,
     /// Whiteboards the user opened per conversation.
     pub(crate) board_open: std::collections::BTreeMap<ConvKey, i64>,
-    /// Shared notes being edited: (conversation, content) → (the version the edit started
-    /// from, the text as edited).
-    pub(crate) note_drafts: std::collections::BTreeMap<(ConvKey, i64), (u64, String)>,
+    /// Shared notes on the stage: (conversation, content) → the text as shown or edited.
+    pub(crate) note_drafts: std::collections::BTreeMap<(ConvKey, i64), NoteDraft>,
     /// Conversations whose presented whiteboard the user closed.
     pub(crate) board_closed: BTreeSet<ConvKey>,
     /// Conversations whose content pane is open ("Manage content").

@@ -14,6 +14,10 @@ pub const MAX_SHAPES: usize = 2048;
 pub const MAX_SHAPE_POINTS: usize = 4096;
 /// Characters of shared notes kept (and edited).
 pub const MAX_NOTE: usize = 256 * 1024;
+/// The longest line of shared notes, in octets (a paragraph of `meeting-content`), and the
+/// most lines.
+pub const MAX_NOTE_LINE: usize = 16 * 1024;
+pub const MAX_NOTE_LINES: usize = 4096;
 
 /// What a whiteboard shape is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +105,8 @@ pub enum NewContent {
 pub struct NoteView {
     pub text: String,
     pub version: u64,
+    /// Edits of the user refused so far (the view keeps the user's text).
+    pub refused: u64,
 }
 
 /// What the user draws on a whiteboard, in whiteboard units.
@@ -264,6 +270,10 @@ pub enum ContentChange {
         text: String,
         version: u64,
     },
+    /// An edit of shared notes was refused (too long, or started from a text no longer kept).
+    NoteRefused {
+        id: i64,
+    },
 }
 
 impl MeetingContent {
@@ -379,10 +389,17 @@ impl MeetingContent {
             }
             ContentChange::NoteText { id, text, version } => {
                 if let Some(i) = self.item(id) {
+                    let refused = i.note.as_ref().map_or(0, |n| n.refused);
                     i.note = Some(NoteView {
                         text: clean(&text, MAX_NOTE, true),
                         version,
+                        refused,
                     });
+                }
+            }
+            ContentChange::NoteRefused { id } => {
+                if let Some(n) = self.item(id).and_then(|i| i.note.as_mut()) {
+                    n.refused = n.refused.saturating_add(1);
                 }
             }
         }

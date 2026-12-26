@@ -18,8 +18,9 @@ pub const S: u8 = 0x80;
 pub const E: u8 = 0x40;
 /// The descriptor bit of a packetized payload origin.
 pub const T: u8 = 0x20;
-/// Fragments buffered at most.
-pub const MAX_PACKETS: usize = 512;
+/// Fragments buffered at most: room for a large key frame of about 1.2 MB, padded too
+/// ([`crate::pad::padme`] adds up to about 12 %).
+pub const MAX_PACKETS: usize = 1024;
 /// The largest SFrame ciphertext reassembled (a large key frame).
 pub const MAX_FRAME: usize = 4 << 20;
 

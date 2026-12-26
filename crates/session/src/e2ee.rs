@@ -406,6 +406,12 @@ impl<R: Random> Engine<R> {
                 "[{id}] meeting content not delivered ({lost} item(s))"
             ))));
         }
+        let unpadded = c.take_unpadded();
+        if unpadded > 0 {
+            out.push(Output::Event(Event::Notice(format!(
+                "[{id}] meeting content of a member with an older version not read ({unpadded} item(s)): content and video of end-to-end meetings need the same version at every member"
+            ))));
+        }
         let members = c.take_joined();
         if !members.is_empty() {
             out.push(Output::Event(Event::E2eeJoined {

@@ -4,7 +4,7 @@
 //! clearing.
 
 use crate::app::{BoardTool, CommsUi, UiIntent};
-use crate::content::{ContentKind, Draw, Shape, ShapeKind};
+use crate::content::{Draw, Shape, ShapeKind};
 use crate::model::ConvKey;
 use crate::theme::Palette;
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -22,21 +22,6 @@ pub const COLOURS: [[u8; 3]; 5] = [
 const MIN_CANVAS: Vec2 = Vec2::new(960.0, 640.0);
 /// Points closer than this to the last one are not taken into a stroke.
 const STEP: f32 = 3.0;
-
-/// The whiteboard shown in a conversation: one the user opened, else the presented one unless
-/// the user closed it.
-pub fn board_of(app: &CommsUi, key: ConvKey) -> Option<i64> {
-    let m = app.state.conversation(key)?.content.as_ref()?;
-    let is_board = |id: i64| {
-        m.items
-            .iter()
-            .any(|i| i.id == id && i.kind == ContentKind::Whiteboard)
-    };
-    if let Some(id) = app.board_open.get(&key).copied().filter(|id| is_board(*id)) {
-        return Some(id);
-    }
-    (!app.board_closed.contains(&key) && is_board(m.presented)).then_some(m.presented)
-}
 
 fn color(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])

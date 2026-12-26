@@ -168,7 +168,7 @@ impl Boards {
                     time: 0,
                     object: Object::Note {
                         title: title.into(),
-                        text: String::new(),
+                        cleared: 0,
                     },
                 }])
             }

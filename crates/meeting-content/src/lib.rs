@@ -113,8 +113,9 @@ pub enum Object {
         open: bool,
     },
     /// Shared notes: their text is in their paragraphs ([`Object::Paragraph`], see
-    /// [`notes`]); `text` is kept for the wire format and stays empty.
-    Note { title: String, text: String },
+    /// [`notes`]). Like a whiteboard's, their deletion is a clear: paragraphs up to `cleared`
+    /// are gone in any order.
+    Note { title: String, cleared: u64 },
     /// One paragraph of a note, in the order of `pos` (then of the ID): members change
     /// different paragraphs at the same time without losing each other's words.
     Paragraph {
@@ -155,6 +156,14 @@ impl Object {
     /// Whether this object holds parts (a whiteboard or a note).
     fn container(&self) -> bool {
         matches!(self, Object::Whiteboard { .. } | Object::Note { .. })
+    }
+
+    /// A container's clear time (whiteboards and notes).
+    fn cleared_mut(&mut self) -> Option<&mut u64> {
+        match self {
+            Object::Whiteboard { cleared, .. } | Object::Note { cleared, .. } => Some(cleared),
+            _ => None,
+        }
     }
 }
 
@@ -391,7 +400,7 @@ impl Board {
     fn floor(&self, board: &ObjectId) -> u64 {
         match self.objects.get(board) {
             Some(Entry {
-                object: Some(Object::Whiteboard { cleared, .. }),
+                object: Some(Object::Whiteboard { cleared, .. } | Object::Note { cleared, .. }),
                 ..
             }) => *cleared,
             Some(Entry {
@@ -430,11 +439,13 @@ impl Board {
                     return Ok(false);
                 }
                 let wins = (time, writer) > (e.time, e.writer.as_str());
-                // A whiteboard's clear merges by the larger time whichever write wins; its
-                // deletion is a clear at that time too.
-                if let Some(Object::Whiteboard { cleared: old, .. }) = e.object.as_mut() {
+                // A whiteboard's or note's clear merges by the larger time whichever write
+                // wins; its deletion is a clear at that time too.
+                if let Some(old) = e.object.as_mut().and_then(Object::cleared_mut) {
                     let incoming = match &object {
-                        Some(Object::Whiteboard { cleared, .. }) => *cleared,
+                        Some(Object::Whiteboard { cleared, .. } | Object::Note { cleared, .. }) => {
+                            *cleared
+                        }
                         None => time,
                         _ => 0,
                     };
@@ -448,7 +459,7 @@ impl Board {
                     return Ok(false);
                 }
                 let mut object = object;
-                if let Some(Object::Whiteboard { cleared, .. }) = object.as_mut() {
+                if let Some(cleared) = object.as_mut().and_then(Object::cleared_mut) {
                     *cleared = (*cleared).max(floor);
                 }
                 let octets = self
@@ -710,7 +721,7 @@ fn check(id: ObjectId, time: u64, o: &Object) -> Result<(), Error> {
                     .iter()
                     .all(|c| !c.is_empty() && c.len() <= MAX_LABEL)
         }
-        Object::Note { title, text } => title.len() <= MAX_LABEL && text.len() <= MAX_TEXT,
+        Object::Note { title, cleared } => title.len() <= MAX_LABEL && *cleared <= time,
         // One line: a line break would make a second paragraph.
         Object::Paragraph { text, .. } => text.len() <= MAX_TEXT && !text.contains(['\n', '\r']),
     };

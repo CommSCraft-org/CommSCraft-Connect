@@ -1710,38 +1710,16 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
     }
 }
 
-/// A new whiteboard in the meeting (MS-PSOM §3.2.4.1.4), shown at once.
-fn new_whiteboard(app: &mut CommsUi, key: ConvKey) {
-    let t = app.t;
+/// New content in the meeting, shown at once: a whiteboard (MS-PSOM §3.2.4.1.4) or, in an
+/// end-to-end meeting, shared notes.
+fn new_content(app: &mut CommsUi, key: ConvKey, content: crate::content::NewContent) {
     if let Some(c) = app.state.conversation_mut(key) {
         if c.content.is_none() {
             c.content = Some(crate::content::MeetingContent::default());
         }
     }
     app.board_closed.remove(&key);
-    app.emit(UiIntent::CreateContent {
-        key,
-        content: crate::content::NewContent::Whiteboard {
-            title: t.content_whiteboard.to_string(),
-        },
-    });
-}
-
-/// New shared notes in an end-to-end meeting, shown at once.
-fn new_notes(app: &mut CommsUi, key: ConvKey) {
-    let t = app.t;
-    if let Some(c) = app.state.conversation_mut(key) {
-        if c.content.is_none() {
-            c.content = Some(crate::content::MeetingContent::default());
-        }
-    }
-    app.board_closed.remove(&key);
-    app.emit(UiIntent::CreateContent {
-        key,
-        content: crate::content::NewContent::Notes {
-            title: t.content_start_notes.to_string(),
-        },
-    });
+    app.emit(UiIntent::CreateContent { key, content });
 }
 
 /// "What would you like to start?": a whiteboard or a poll, as the Windows client's choice
@@ -1771,24 +1749,30 @@ fn start_picker(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
                 matches!(c.e2ee, Some(crate::model::MeetingE2ee::Encrypted { .. }))
             });
             ui.horizontal(|ui| {
-                let mut choices = vec![(t.content_start_board, 0), (t.content_start_poll, 1)];
+                use crate::content::NewContent;
+                let board: fn(&mut CommsUi, ConvKey) = |app, key| {
+                    let title = app.t.content_whiteboard.to_string();
+                    new_content(app, key, NewContent::Whiteboard { title });
+                };
+                let poll: fn(&mut CommsUi, ConvKey) = |app, key| {
+                    app.poll_dialog = Some((key, String::new(), vec![String::new(); 3]));
+                };
+                let notes: fn(&mut CommsUi, ConvKey) = |app, key| {
+                    let title = app.t.content_start_notes.to_string();
+                    new_content(app, key, NewContent::Notes { title });
+                };
+                let mut choices =
+                    vec![(t.content_start_board, board), (t.content_start_poll, poll)];
                 if e2ee {
-                    choices.push((t.content_start_notes, 2));
+                    choices.push((t.content_start_notes, notes));
                 }
-                for (label, what) in choices {
+                for (label, start) in choices {
                     let b = egui::Button::new(RichText::new(label).color(light))
                         .min_size(egui::vec2(120.0, 90.0))
                         .fill(egui::Color32::from_gray(64));
                     if ui.add(b).clicked() {
                         app.start_picker = None;
-                        match what {
-                            0 => new_whiteboard(app, key),
-                            1 => {
-                                app.poll_dialog =
-                                    Some((key, String::new(), vec![String::new(); 3]));
-                            }
-                            _ => new_notes(app, key),
-                        }
+                        start(app, key);
                     }
                 }
             });

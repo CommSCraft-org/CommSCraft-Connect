@@ -294,21 +294,30 @@ fn the_board_stays_within_its_bounds() {
     b.apply(A, &Op::Delete { id: first, time: 2 }).unwrap();
     b.apply(A, &set(0xff, 1, stroke(1))).unwrap();
     let mut b = Board::new();
-    let note = Object::Note {
-        title: String::new(),
-        text: "x".repeat(MAX_TEXT),
-    };
+    b.apply(
+        A,
+        &Op::Set {
+            id: NOTE,
+            time: 1,
+            object: note(),
+        },
+    )
+    .unwrap();
     let mut full = false;
     for n in 0..MAX_OBJECTS as u16 {
         let mut i = [1u8; 16];
         i[..2].copy_from_slice(&n.to_be_bytes());
         let op = Op::Set {
             id: i,
-            time: 1,
-            object: note.clone(),
+            time: 2,
+            object: Object::Paragraph {
+                note: NOTE,
+                pos: u64::from(n),
+                text: "x".repeat(MAX_TEXT),
+            },
         };
         if b.apply(A, &op) == Err(Error::Full) {
-            // Within the octets: about MAX_BOARD / MAX_TEXT notes.
+            // Within the octets: about MAX_BOARD / MAX_TEXT paragraphs.
             assert!(usize::from(n) >= MAX_BOARD / (MAX_TEXT + 16) - 1);
             full = true;
             break;
@@ -337,7 +346,7 @@ fn the_board_stays_within_its_bounds() {
         },
         Object::Note {
             title: "t".repeat(MAX_LABEL + 1),
-            text: String::new(),
+            cleared: 0,
         },
     ];
     for o in bad {
@@ -370,8 +379,8 @@ fn operations_round_trip_and_hostile_ones_are_refused() {
             4,
             10,
             Object::Note {
-                title: String::new(),
-                text: "notes".into(),
+                title: "notes".into(),
+                cleared: 0,
             },
         ),
         Op::Delete {
@@ -416,7 +425,7 @@ fn operations_round_trip_and_hostile_ones_are_refused() {
         1,
         Object::Note {
             title: "ab".into(),
-            text: String::new(),
+            cleared: 0,
         },
     )
     .encode();
@@ -761,7 +770,7 @@ const NOTE: ObjectId = [0xab; 16];
 fn note() -> Object {
     Object::Note {
         title: "Minutes".into(),
-        text: String::new(),
+        cleared: 0,
     }
 }
 
@@ -1001,9 +1010,89 @@ fn note_positions_stay_ordered() {
         }
     }
     assert_eq!(notes::text(&notes::paragraphs(&a, &NOTE)), want.join("\n"));
+    // Again and again right after the first line: the room halves until there is none, then
+    // the note is numbered again; the order stays the one written.
+    let mut b = Board::new();
+    b.apply(
+        A,
+        &Op::Set {
+            id: NOTE,
+            time: 1,
+            object: note(),
+        },
+    )
+    .unwrap();
+    let mut next = 0;
+    let mut want = vec!["A".to_string(), "Z".to_string()];
+    edit_on(&mut b, A, &[], &want.join("\n"), &mut next);
+    for i in 0..120 {
+        let base = notes::paragraphs(&b, &NOTE);
+        want.insert(1, format!("n{i}"));
+        edit_on(&mut b, A, &base, &want.join("\n"), &mut next);
+        assert_eq!(
+            notes::text(&notes::paragraphs(&b, &NOTE)),
+            want.join("\n"),
+            "after {i}"
+        );
+    }
     let long = "x".repeat(MAX_TEXT + 1);
     assert_eq!(
-        notes::edit(NOTE, &[], &long, &mut || Some(id(1))),
+        notes::edit::<String>(NOTE, &[], &long, &mut || Some(id(1))),
         Err(Error::Full)
+    );
+}
+
+/// Notes deleted and set again keep the deletion as a clear, like a whiteboard: paragraphs
+/// from before it stay gone in every order of the writes, the ones after it show.
+#[test]
+fn a_note_deleted_and_set_again_in_any_order() {
+    let titled = |title: &str, cleared: u64| Object::Note {
+        title: title.into(),
+        cleared,
+    };
+    let ops = [
+        (A, set(0xab, 1, titled("Minutes", 0))),
+        (B, set(1, 2, para(1, "before"))),
+        (C, Op::Delete { id: NOTE, time: 3 }),
+        (A, set(0xab, 4, titled("Minutes again", 0))),
+        (B, set(2, 5, para(2, "after"))),
+        (C, set(3, 2, para(3, "late"))),
+    ];
+    let mut seen = Vec::new();
+    let mut order: Vec<usize> = (0..ops.len()).collect();
+    let mut c = vec![0usize; ops.len()];
+    let mut run = |order: &[usize]| {
+        let mut b = Board::new();
+        for &i in order {
+            b.apply(ops[i].0, &ops[i].1).unwrap();
+        }
+        let objects: Vec<_> = b.objects().map(|(i, o)| (*i, o.clone())).collect();
+        seen.push(objects);
+    };
+    run(&order);
+    let mut i = 0;
+    while i < ops.len() {
+        if c[i] < i {
+            if i % 2 == 0 {
+                order.swap(0, i);
+            } else {
+                order.swap(c[i], i);
+            }
+            run(&order);
+            c[i] += 1;
+            i = 0;
+        } else {
+            c[i] = 0;
+            i += 1;
+        }
+    }
+    assert_eq!(seen.len(), 720);
+    assert!(seen.windows(2).all(|w| w[0] == w[1]), "{:?}", seen[0]);
+    assert_eq!(
+        seen[0],
+        vec![
+            (id(2), para(2, "after")),
+            (NOTE, titled("Minutes again", 3))
+        ]
     );
 }

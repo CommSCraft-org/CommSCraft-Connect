@@ -136,14 +136,14 @@ fn entry(
             }
         ));
     }
-    let shown = |app: &CommsUi| on_stage(app, key).map(|s| s.0) == Some(item.id);
     let show = match item.kind {
         ContentKind::Whiteboard => Some(t.board_show),
         ContentKind::Notes if item.note.is_some() => Some(t.notes_show),
         _ => None,
     };
     if let Some(label) = show {
-        if !shown(app) && ui.button(label).clicked() {
+        let shown = on_stage(app, key).map(|s| s.0) == Some(item.id);
+        if !shown && ui.button(label).clicked() {
             app.board_open.insert(key, item.id);
             app.board_closed.remove(&key);
         }
@@ -207,27 +207,35 @@ fn entry(
 /// What the conversation's stage shows of the meeting's content: a whiteboard (one the user
 /// opened, else the presented one), else the presented poll, unless the user closed it.
 pub fn on_stage(app: &CommsUi, key: ConvKey) -> Option<(i64, ContentKind)> {
-    if let Some(id) = crate::views::whiteboard::board_of(app, key) {
-        return Some((id, ContentKind::Whiteboard));
+    let staged = |i: &ContentItem| {
+        i.kind == ContentKind::Whiteboard || (i.kind == ContentKind::Notes && i.note.is_some())
+    };
+    if let Some(i) = opened(app, key, staged) {
+        return Some((i.id, i.kind));
     }
     let m = app.state.conversation(key)?.content.as_ref()?;
-    // Notes the user opened, else presented notes.
-    let is_notes = |id: i64| {
-        m.items
-            .iter()
-            .any(|i| i.id == id && i.kind == ContentKind::Notes && i.note.is_some())
-    };
-    if let Some(id) = app.board_open.get(&key).copied().filter(|id| is_notes(*id)) {
-        return Some((id, ContentKind::Notes));
-    }
-    if !app.board_closed.contains(&key) && is_notes(m.presented) {
-        return Some((m.presented, ContentKind::Notes));
-    }
     let poll = m
         .items
         .iter()
         .any(|i| i.id == m.presented && i.kind == ContentKind::Poll && i.poll.is_some());
     (poll && !app.board_closed.contains(&key)).then_some((m.presented, ContentKind::Poll))
+}
+
+/// Content of kind `fits` on the stage: the one the user opened, else the presented one unless
+/// the user closed it.
+pub fn opened(
+    app: &CommsUi,
+    key: ConvKey,
+    fits: impl Fn(&ContentItem) -> bool,
+) -> Option<&ContentItem> {
+    let m = app.state.conversation(key)?.content.as_ref()?;
+    let find = |id: i64| m.items.iter().find(|i| i.id == id && fits(i));
+    if let Some(i) = app.board_open.get(&key).and_then(|id| find(*id)) {
+        return Some(i);
+    }
+    (!app.board_closed.contains(&key))
+        .then(|| find(m.presented))
+        .flatten()
 }
 
 /// The stage's content: the whiteboard with its tools or the poll.
@@ -249,21 +257,41 @@ pub fn stage(
 /// its own with what others changed meanwhile), or discarded.
 fn notes_stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, content: i64) {
     let t = app.t;
-    let Some((title, note)) = app
+    let Some(item) = app
         .state
         .conversation(key)
         .and_then(|c| c.content.as_ref())
         .and_then(|m| m.items.iter().find(|i| i.id == content))
-        .and_then(|i| Some((i.title.clone(), i.note.clone()?)))
     else {
         return;
     };
-    let draft_key = (key, content);
-    let (base, mut text) = app
+    let Some(note) = &item.note else {
+        return;
+    };
+    // The draft is the note's text until the user types; untouched, it follows the note.
+    let draft = app
         .note_drafts
-        .get(&draft_key)
-        .cloned()
-        .unwrap_or_else(|| (note.version, note.text.clone()));
+        .entry((key, content))
+        .or_insert_with(|| crate::app::NoteDraft {
+            base: note.version,
+            text: note.text.clone(),
+            edited: false,
+            sent: None,
+            too_long: false,
+        });
+    // Applied: done once the note changed; refused: the user's text stays.
+    match draft.sent {
+        Some((_, refused)) if note.refused != refused => draft.sent = None,
+        Some((version, _)) if note.version != version => {
+            draft.edited = false;
+            draft.sent = None;
+        }
+        _ => {}
+    }
+    if !draft.edited && draft.base != note.version {
+        draft.base = note.version;
+        draft.text.clone_from(&note.text);
+    }
     let rect = egui::Rect::from_min_size(
         ui.max_rect().min,
         ui.max_rect().size().max(egui::vec2(420.0, 300.0)),
@@ -276,10 +304,10 @@ fn notes_stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, cont
     );
     let ui_n = &mut area;
     ui_n.label(
-        RichText::new(if title.is_empty() {
+        RichText::new(if item.title.is_empty() {
             t.content_start_notes
         } else {
-            title.as_str()
+            item.title.as_str()
         })
         .size(theme::text::HEADING)
         .color(pal.ink),
@@ -294,7 +322,7 @@ fn notes_stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, cont
         .max_height((rect.height() - 120.0).max(120.0))
         .show(ui_n, |ui| {
             ui.add(
-                egui::TextEdit::multiline(&mut text)
+                egui::TextEdit::multiline(&mut draft.text)
                     .char_limit(crate::content::MAX_NOTE)
                     .desired_width(f32::INFINITY)
                     .desired_rows(12),
@@ -302,28 +330,46 @@ fn notes_stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, cont
             .changed()
         })
         .inner;
-    let dirty = text != note.text || base != note.version;
-    if edited || app.note_drafts.contains_key(&draft_key) {
-        if dirty {
-            app.note_drafts.insert(draft_key, (base, text.clone()));
-        } else {
-            app.note_drafts.remove(&draft_key);
+    if edited {
+        draft.edited = true;
+        draft.too_long = draft.text.split('\n').count() > crate::content::MAX_NOTE_LINES
+            || draft
+                .text
+                .split('\n')
+                .any(|l| l.len() > crate::content::MAX_NOTE_LINE);
+    }
+    let pending = draft.edited && draft.sent.is_none();
+    let can_apply = pending && !draft.too_long;
+    for (show, text) in [
+        (pending && draft.base != note.version, t.notes_changed),
+        (pending && draft.too_long, t.notes_too_long),
+    ] {
+        if show {
+            ui_n.label(
+                RichText::new(text)
+                    .size(theme::text::SMALL)
+                    .color(pal.warning),
+            );
         }
     }
-    if base != note.version && app.note_drafts.contains_key(&draft_key) {
-        ui_n.label(
-            RichText::new(t.notes_changed)
-                .size(theme::text::SMALL)
-                .color(pal.warning),
-        );
-    }
+    let mut apply = false;
+    let mut discard = false;
+    let mut close = false;
     ui_n.horizontal(|ui| {
-        let pending = app.note_drafts.contains_key(&draft_key);
-        if ui
-            .add_enabled(pending, egui::Button::new(t.notes_apply))
-            .clicked()
-        {
-            app.note_drafts.remove(&draft_key);
+        apply = ui
+            .add_enabled(can_apply, egui::Button::new(t.notes_apply))
+            .clicked();
+        discard = ui
+            .add_enabled(pending, egui::Button::new(t.notes_discard))
+            .clicked();
+        close = ui.small_button(t.board_close).clicked();
+    });
+    ui.advance_cursor_after_rect(rect);
+    let (version, refused) = (note.version, note.refused);
+    if apply {
+        if let Some(d) = app.note_drafts.get_mut(&(key, content)) {
+            d.sent = Some((version, refused));
+            let (base, text) = (d.base, d.text.clone());
             app.emit(UiIntent::EditNote {
                 key,
                 content,
@@ -331,18 +377,14 @@ fn notes_stage(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey, cont
                 text,
             });
         }
-        if ui
-            .add_enabled(pending, egui::Button::new(t.notes_discard))
-            .clicked()
-        {
-            app.note_drafts.remove(&draft_key);
-        }
-        if ui.small_button(t.board_close).clicked() {
-            app.board_open.remove(&key);
-            app.board_closed.insert(key);
-        }
-    });
-    ui.advance_cursor_after_rect(rect);
+    }
+    if discard {
+        app.note_drafts.remove(&(key, content));
+    }
+    if close {
+        app.board_open.remove(&key);
+        app.board_closed.insert(key);
+    }
 }
 
 /// A presented poll on the stage, as the Windows client shows it: the question, each choice with

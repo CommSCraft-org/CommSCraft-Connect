@@ -5108,16 +5108,20 @@ impl Session {
                 version,
                 text,
             } => {
-                // Only an end-to-end meeting has shared notes of its own.
-                let done = self
-                    .e2ee_content
-                    .get_mut(&session)
-                    .and_then(|c| c.edit_note(content, version, &text, &mut random_id).ok());
-                if self.e2ee_content.contains_key(&session) {
-                    self.e2ee_done(session, done, t, out)
-                } else {
-                    Vec::new()
+                // Only an end-to-end meeting has shared notes of its own. Refused: the view
+                // keeps the user's text.
+                let Some(c) = self.e2ee_content.get_mut(&session) else {
+                    return Vec::new();
+                };
+                let done = c.edit_note(content, version, &text, &mut random_id).ok();
+                if done.is_none() {
+                    self.e2ee_changes(
+                        session,
+                        vec![commscraft_ui::content::ContentChange::NoteRefused { id: content }],
+                        out,
+                    );
                 }
+                self.e2ee_done(session, done, t, out)
             }
             ToWorker::Vote {
                 session,

@@ -904,6 +904,7 @@ texts! {
     notes_apply: "Übernehmen", "Apply";
     notes_discard: "Verwerfen", "Discard";
     notes_changed: "Inzwischen haben andere die Notizen geändert. Beim Übernehmen bleiben ihre Änderungen an anderen Absätzen erhalten; an demselben Absatz gilt Ihre.", "Others changed the notes meanwhile. Applying keeps their changes to other paragraphs; in the same paragraph yours counts.";
+    notes_too_long: "Eine Zeile ist länger als 16 KiB oder es sind mehr als 4096 Zeilen – so lässt sich das nicht übernehmen.", "A line is longer than 16 KiB, or there are more than 4096 lines – this cannot be applied.";
     notes_hint: "Jeder Absatz (jede Zeile) wird einzeln abgeglichen: Mehrere können gleichzeitig an verschiedenen Absätzen schreiben.", "Each paragraph (each line) is merged on its own: several people can write in different paragraphs at the same time.";
     content_show_tip: "Verbindet mit dem Webkonferenz-Server dieser Besprechung: Whiteboards, Folien, Umfragen", "Connects to this meeting's web conferencing server: whiteboards, slides, polls";
     content_connecting: "Verbindung wird aufgebaut …", "Connecting …";

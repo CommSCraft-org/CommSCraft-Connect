@@ -78,6 +78,9 @@ pub struct Engine<C: MlsConfig> {
     dropped: u64,
     /// Own application data lost (refused and no longer kept, or refused on its own epoch).
     lost: u64,
+    /// Content that decrypted but is not padded as this version pads (a member running an
+    /// older version), since last taken.
+    unpadded: u64,
     /// The member whose commit added this one (GroupInfo.signer of its Welcome, RFC 9420 §12.4.3).
     welcomer: Option<String>,
 }
@@ -150,6 +153,7 @@ impl<C: MlsConfig> Engine<C> {
             joined: Vec::new(),
             dropped: 0,
             lost: 0,
+            unpadded: 0,
             welcomer: None,
         })
     }
@@ -365,6 +369,7 @@ impl<C: MlsConfig> Engine<C> {
                 .flatten();
                 let Some(data) = data else {
                     self.dropped = self.dropped.saturating_add(1);
+                    self.unpadded = self.unpadded.saturating_add(1);
                     return Ok(vec![]);
                 };
                 // The sender as MLS authenticated it: its leaf's credential (RFC 9420 §6.3.2).
@@ -446,6 +451,11 @@ impl<C: MlsConfig> Engine<C> {
     /// Own application data lost (refused and not sent again) since the last call.
     pub fn take_lost(&mut self) -> u64 {
         std::mem::take(&mut self.lost)
+    }
+
+    /// Content from members that do not pad as this version does, since last taken.
+    pub fn take_unpadded(&mut self) -> u64 {
+        std::mem::take(&mut self.unpadded)
     }
 
     /// The member whose commit added this one, if it joined by a Welcome.
@@ -559,6 +569,7 @@ pub trait Conference: std::fmt::Debug + Send {
     fn take_content(&mut self) -> Vec<(String, Vec<u8>)>;
     fn take_joined(&mut self) -> Vec<String>;
     fn take_lost(&mut self) -> u64;
+    fn take_unpadded(&mut self) -> u64;
     fn welcomer(&self) -> Option<&str>;
 }
 
@@ -595,6 +606,9 @@ where
     }
     fn take_lost(&mut self) -> u64 {
         Engine::take_lost(self)
+    }
+    fn take_unpadded(&mut self) -> u64 {
+        Engine::take_unpadded(self)
     }
     fn welcomer(&self) -> Option<&str> {
         Engine::welcomer(self)

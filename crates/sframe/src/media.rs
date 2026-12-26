@@ -87,36 +87,36 @@ impl MediaKeys {
     /// ([`crate::pad::padme`]), so the forwarding unit learns only their rough size; audio is
     /// sent at a constant rate instead (RFC 6562 §5), its frames are not padded.
     pub fn encrypt(&mut self, stream: Stream, frame: &[u8]) -> Result<Vec<u8>, Error> {
-        match stream {
-            Stream::Audio => self.sframe.encrypt(stream as u64, &metadata(stream), frame),
-            Stream::Video | Stream::Screen => {
-                let size = crate::pad::padme(frame.len().saturating_add(1));
-                let padded = crate::pad::pad(frame, size).ok_or(Error::Padding)?;
-                self.sframe
-                    .encrypt(stream as u64, &metadata(stream), &padded)
-            }
-        }
+        let padded;
+        let body = if stream == Stream::Audio {
+            frame
+        } else {
+            let size = crate::pad::padme(frame.len().saturating_add(1));
+            padded = crate::pad::pad(frame, size).ok_or(Error::Padding)?;
+            &padded
+        };
+        self.sframe.encrypt(stream as u64, metadata(stream), body)
     }
 
     /// Decrypts one SFrame ciphertext of `stream` from another member; a padded frame
     /// without its marker is refused.
     pub fn decrypt(&mut self, stream: Stream, ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
-        let plain = self.sframe.decrypt(&metadata(stream), ciphertext)?;
-        match stream {
-            Stream::Audio => Ok(plain),
-            Stream::Video | Stream::Screen => crate::pad::unpad(&plain)
-                .map(<[u8]>::to_vec)
-                .ok_or(Error::Padding),
+        let mut plain = self.sframe.decrypt(metadata(stream), ciphertext)?;
+        if stream != Stream::Audio {
+            let len = crate::pad::unpad(&plain).ok_or(Error::Padding)?.len();
+            plain.truncate(len);
         }
+        Ok(plain)
     }
 }
 
 /// The SFrame metadata of a stream: the stream, and for padded streams the padding's version,
 /// so a frame of a member that does not pad fails authentication instead of reaching a decoder.
-fn metadata(stream: Stream) -> Vec<u8> {
+fn metadata(stream: Stream) -> &'static [u8] {
     match stream {
-        Stream::Audio => vec![stream as u8],
-        Stream::Video | Stream::Screen => vec![stream as u8, PADDED],
+        Stream::Audio => &[Stream::Audio as u8],
+        Stream::Video => &[Stream::Video as u8, PADDED],
+        Stream::Screen => &[Stream::Screen as u8, PADDED],
     }
 }
 
@@ -195,7 +195,7 @@ mod tests {
         // A padded frame without its marker is refused.
         let no_mark = a
             .sframe
-            .encrypt(Stream::Video as u64, &metadata(Stream::Video), &[0; 16])
+            .encrypt(Stream::Video as u64, metadata(Stream::Video), &[0; 16])
             .unwrap();
         assert!(matches!(
             b.decrypt(Stream::Video, &no_mark),
