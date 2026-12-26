@@ -45,7 +45,8 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
    and is listed as such.
 
 ## Verifying a download
-Every file built for a release carries a build provenance attestation (issue #357): the
+Every file built for a release carries a build provenance attestation (issue #357; the AppImage
+files and the FFmpeg source too): the
 `attest` job of the `flatpak` and `linux-packages` workflows signs each file's SHA-256 with
 GitHub's artifact attestation (Sigstore, without a key of ours; recorded in the public Sigstore
 transparency log). It proves that the file was built by this repository's workflow from the
@@ -84,6 +85,52 @@ fixed version (the one the CI tests with), and the rustup installer is a fixed r
 against its SHA-256. The job summary of each package lists image, `rustc`, `cargo`, rustup and
 the craft-fonts commit. The rolling distributions (Tumbleweed, Arch) and the toolchain move on
 only through a pull request that changes the digest or version.
+
+## AppImage (x86_64)
+One file for the distributions from glibc 2.39 on (Ubuntu 24.04 and later, Debian 13, Fedora 40
+and later, openSUSE Tumbleweed, Arch), built on Ubuntu 24.04 by
+[`packaging/linux/appimage.sh`](../packaging/linux/appimage.sh):
+
+| File | What |
+|---|---|
+| `commscraft-connect-‹version›-x86_64.AppImage` | the desktop client; `--cli` first runs `commscraft-connect-cli` |
+| `commscraft-connect-‹version›-x86_64.AppImage.zsync` | for updates by AppImageUpdate and the updaters built on it (only the changed blocks are downloaded) |
+| `commscraft-connect-‹version›-x86_64.AppImage.libraries.txt` | every library the AppImage carries, with package and version |
+| `ffmpeg-‹ffmpeg version›.tar.xz`, `SVT-AV1-‹version›.tar.gz`, `noopenh264-‹version›.tar.gz`, `ffmpeg-‹ffmpeg version›-configuration.txt` | the source and configuration of the FFmpeg, SVT-AV1 and OpenH264 stand-in it carries |
+
+- Start: `chmod +x commscraft-connect-….AppImage && ./commscraft-connect-….AppImage`. It needs
+  FUSE 2 or 3 (`libfuse2` or the runtime's built-in support); without FUSE,
+  `--appimage-extract-and-run`.
+- Updates: the update information names the latest release of this repository
+  (`gh-releases-zsync|CommSCraft-org|CommSCraft-Connect|latest|commscraft-connect-*-x86_64.AppImage.zsync`).
+- FFmpeg: built from its release tarball under the LGPL only (no x264, x265 or other GPL or
+  non-free part, [`packaging/linux/ffmpeg-lgpl.sh`](../packaging/linux/ffmpeg-lgpl.sh)), with
+  SVT-AV1 built from its release as well (the distribution's makes no requested key frame), dav1d,
+  rav1e, libvpx, Opus and VA-API for the GPU. Their source and configuration are part of every
+  release.
+- H.264 (what Skype for Business sends and expects): Cisco pays the H.264 patent royalties only
+  for its own OpenH264 binary, downloaded by the user from Cisco. So the AppImage carries
+  noopenh264, OpenH264's interface without an encoder, and offers Cisco's binary: Options →
+  Video device → "Download from Cisco", or `./commscraft-connect-….AppImage --cli openh264
+  install`. The client fetches the pinned release (2.7.0) over verified TLS from
+  ciscobinary.openh264.org only, checks the archive's and the library's SHA-256 and keeps it in
+  `~/.local/share/CommSCraft/openh264/` (owner only); from the next start `AppRun` checks the
+  SHA-256 again and puts that directory first in the library path. Until then video is received,
+  but no H.264 is sent. Licence: <https://www.openh264.org/BINARY_LICENSE.txt> –
+  "OpenH264 Video Codec provided by Cisco Systems, Inc."
+- From the system: the C and C++ runtime and everything bound to the system's drivers and
+  services – EGL/GL, VA-API (`libva`) and its drivers, Wayland, X11, xkbcommon, ALSA and PipeWire, D-Bus,
+  Fontconfig and FreeType, Kerberos (`krb5.conf`) – so their security updates and drivers are
+  the system's. The carried libraries (FFmpeg, the codecs and what they need) are updated with
+  each release.
+- Licences of the carried libraries: `usr/share/doc/commscraft-connect/licences/` inside the
+  AppImage (`--appimage-extract`).
+- Tested in CI on fresh Debian 13, Ubuntu 26.04, Fedora, Tumbleweed and Arch systems with only
+  the desktop libraries installed (`packaging/linux/appimage-test.sh`).
+- Build inputs: the image by digest, Rust, rustup, FFmpeg (tarball checksum; its OpenPGP
+  signature checked when pinned), SVT-AV1 and noopenh264 (the tags' archives by checksum),
+  appimagetool 1.9.1 and the type2 runtime 20251108 (checksums). The weekly `native-components`
+  check reports newer FFmpeg, SVT-AV1, noopenh264 and Cisco OpenH264 releases.
 
 ## Flatpak
 - The Rust crates are built offline from checksum-verified sources that

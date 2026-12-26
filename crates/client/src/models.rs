@@ -193,11 +193,17 @@ pub fn model(name: &str) -> Option<&'static Model> {
 
 /// `$XDG_DATA_HOME/CommSCraft-Connect/models` (in the Flatpak the sandbox's data directory).
 pub fn root() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("models"))
+}
+
+/// CommSCraft's data directory: `$XDG_DATA_HOME/CommSCraft` (an absolute `XDG_DATA_HOME` only),
+/// else `~/.local/share/CommSCraft`.
+pub fn data_dir() -> Option<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
-    Some(data.join("CommSCraft/models"))
+    Some(data.join("CommSCraft"))
 }
 
 /// The marker written last into an installed model's directory.
@@ -233,7 +239,7 @@ fn marker_revision(s: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn unhex(s: &str) -> Option<[u8; 32]> {
+pub(crate) fn unhex(s: &str) -> Option<[u8; 32]> {
     let mut out = [0u8; 32];
     if s.len() != 64 {
         return None;

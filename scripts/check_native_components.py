@@ -6,8 +6,12 @@ read from kerberos.org and, when that does not answer, from MIT's own copy on we
 manifest names the same copy as the bundle's mirror, for the same version.
 The runtime (org.freedesktop.Platform) and the FFmpeg extension come from Flathub and are
 updated there; their exact builds are listed per release in components.txt (flatpak workflow).
+The FFmpeg the AppImage builds from source (FFMPEG_VERSION in the linux-packages workflow) is
+checked against the newest release of its series on ffmpeg.org: a newer point release of the
+same series fails the check; a newer series is reported only. Its SVT-AV1 (SVT_AV1_VERSION) is
+checked against the latest release of the project's canonical repository on GitHub.
 
-Usage: check_native_components.py [MANIFEST]
+Usage: check_native_components.py [MANIFEST [WORKFLOW]]
 Exit 0: up to date; 1: a newer release exists; 2: the manifest or upstream could not be read.
 """
 import pathlib
@@ -17,6 +21,12 @@ import time
 import urllib.request
 
 MANIFEST = "packaging/flatpak/io.github.CommSCraft_org.Connect.yml"
+WORKFLOW = ".github/workflows/linux-packages.yml"
+FFMPEG_RELEASES = "https://ffmpeg.org/releases/"
+SVT_AV1_LATEST = "https://api.github.com/repos/AOMediaCodec/SVT-AV1/releases/latest"
+OPENH264_LATEST = "https://api.github.com/repos/cisco/openh264/releases/latest"
+NOOPENH264_TAGS = "https://gitlab.com/api/v4/projects/freedesktop-sdk%2Fnoopenh264/repository/tags?per_page=100"
+OPENH264_PIN = pathlib.Path(__file__).resolve().parent.parent / "crates/client/src/openh264.rs"
 # MIT Kerberos distribution and MIT's copy of it (same files, same checksums), tried in order.
 KRB5_DISTS = ("https://kerberos.org/dist/krb5/", "https://web.mit.edu/kerberos/dist/krb5/")
 # Upstream listings are small HTML pages; anything larger is refused.
@@ -80,8 +90,94 @@ def newest_krb5():
     raise error
 
 
+def pinned_env(workflow, name):
+    """The version the workflow pins in its `env` as NAME: "X.Y[.Z]"."""
+    m = re.search(rf'^\s*{name}:\s*"([0-9]+(?:\.[0-9]+){{1,2}})"', workflow, re.M)
+    return m.group(1) if m else None
+
+
+def ffmpeg_releases(listing):
+    """The release versions a listing of ffmpeg.org/releases names."""
+    return sorted(set(re.findall(r'href="ffmpeg-([0-9]+(?:\.[0-9]+){1,2})\.tar\.xz"', listing)), key=version)
+
+
+def ffmpeg_status(pinned, releases):
+    """(newest of the pinned series, newest overall)."""
+    series = version(pinned)[:2]
+    same = [r for r in releases if version(r)[:2] == series]
+    return (max(same, key=version) if same else pinned), (max(releases, key=version) if releases else pinned)
+
+
+def check_appimage_components(path):
+    try:
+        workflow = pathlib.Path(path).read_text(encoding="utf-8")
+    except OSError as e:
+        print(f"cannot read {path}: {e}")
+        return 2
+    pinned = pinned_env(workflow, "FFMPEG_VERSION")
+    if pinned is None:
+        print("no pinned FFmpeg in the workflow")
+        return 2
+    try:
+        releases = ffmpeg_releases(fetch(FFMPEG_RELEASES))
+    except (OSError, ValueError) as e:
+        print(f"cannot read the FFmpeg releases: {e}")
+        return 2
+    in_series, newest = ffmpeg_status(pinned, releases)
+    print(f"FFmpeg (AppImage) pinned {pinned}, newest of its series {in_series}, newest {newest}")
+    status = 0
+    if version(in_series) > version(pinned):
+        print(f"FFmpeg {in_series} is newer: update FFMPEG_VERSION and FFMPEG_SHA256 (signature checked)")
+        status = 1
+    try:
+        cisco = re.search(r'^    version: "([0-9.]+)",$', OPENH264_PIN.read_text(encoding="utf-8"), re.M)
+    except OSError as e:
+        print(f"cannot read {OPENH264_PIN}: {e}")
+        return 2
+    others = [
+        ("SVT-AV1", pinned_env(workflow, "SVT_AV1_VERSION"), SVT_AV1_LATEST, github_latest,
+         "SVT_AV1_VERSION and SVT_AV1_SHA256"),
+        ("noopenh264", pinned_env(workflow, "NOOPENH264_VERSION"), NOOPENH264_TAGS, gitlab_newest_tag,
+         "NOOPENH264_VERSION and NOOPENH264_SHA256 (same interface as Cisco's)"),
+        ("Cisco OpenH264", cisco.group(1) if cisco else None, OPENH264_LATEST, github_latest,
+         "X86_64 in crates/client/src/openh264.rs (URL, sizes, both SHA-256; soname)"),
+    ]
+    for name, pin, url, parse, where in others:
+        if pin is None:
+            print(f"no pinned {name}")
+            return 2
+        try:
+            latest = parse(fetch(url))
+        except (OSError, ValueError) as e:
+            print(f"cannot read the {name} releases: {e}")
+            return 2
+        print(f"{name} (AppImage) pinned {pin}, latest release {latest}")
+        if version(latest) > version(pin):
+            print(f"{name} {latest} is newer: update {where}")
+            status = 1
+    return status
+
+
+
+def github_latest(answer):
+    """The version of the latest release (its tag `vX.Y.Z` or `X.Y.Z`) from GitHub's API answer."""
+    m = re.search(r'"tag_name"\s*:\s*"v?([0-9]+(?:\.[0-9]+){1,2})"', answer)
+    if not m:
+        raise ValueError("no release tag found")
+    return m.group(1)
+
+
+def gitlab_newest_tag(answer):
+    """The newest `vX.Y.Z` tag (no suffix) from GitLab's tag list."""
+    tags = re.findall(r'"name"\s*:\s*"v([0-9]+(?:\.[0-9]+){1,2})"', answer)
+    if not tags:
+        raise ValueError("no release tag found")
+    return max(tags, key=version)
+
+
 def main():
     path = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else MANIFEST)
+    ffmpeg = check_appimage_components(sys.argv[2] if len(sys.argv) > 2 else WORKFLOW)
     try:
         manifest = path.read_text(encoding="utf-8")
     except OSError as e:
@@ -106,7 +202,7 @@ def main():
     if version(newest) > version(pinned):
         print(f"krb5 {newest} is newer: update the manifest (URL, sha256, signature check)")
         return 1
-    return 0
+    return ffmpeg
 
 
 if __name__ == "__main__":

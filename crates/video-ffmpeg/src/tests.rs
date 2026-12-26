@@ -65,6 +65,63 @@ fn picture_frame_round_trip() {
     assert!(to_frame(&Picture::filled(4096, 48, 0, 0, 0)).is_err());
 }
 
+/// PL-03 with OpenH264 (FFmpeg without GPL parts, as in the AppImage): constrained baseline,
+/// SPS and PPS before the first and every requested IDR (Annex B), P slices between, decodable.
+/// Runs where FFmpeg has `libopenh264`; the AppImage build sets
+/// `COMMSCRAFT_REQUIRE_OPENH264=1` so that it cannot pass by skipping.
+#[test]
+fn openh264_constrained_baseline() {
+    init().unwrap();
+    // Missing, or the stand-in without an encoder (the AppImage before Cisco's download).
+    let Ok(mut enc) = Encoder::new_software(VideoCodec::H264, "libopenh264", config()) else {
+        assert!(
+            std::env::var_os("COMMSCRAFT_REQUIRE_OPENH264").is_none(),
+            "libopenh264 required but missing"
+        );
+        return;
+    };
+    let mut dec = Decoder::new().unwrap();
+    let mut aus = Vec::new();
+    let mut decoded = 0;
+    for n in 0..12 {
+        for au in enc.encode(&gradient(320, 240, n), n == 8).unwrap() {
+            decoded += dec.decode(&au).unwrap().len();
+            aus.push(au);
+        }
+    }
+    assert_constrained_baseline(&aus);
+    assert!(decoded >= 10, "decodable: {decoded}");
+}
+
+/// PL-03 for 12 pictures with an IDR requested at the 9th: the first access unit is an IDR with
+/// SPS and PPS (Annex B), SPS profile_idc 66 with constraint_set1 (constrained baseline), two
+/// IDRs each with its SPS, P slices between.
+fn assert_constrained_baseline(aus: &[Vec<u8>]) {
+    let first = nal_types(aus.first().unwrap());
+    assert!(
+        first.contains(&7) && first.contains(&8) && first.contains(&5),
+        "{first:?}"
+    );
+    let sps = uc::split_annex_b(aus.first().unwrap())
+        .unwrap()
+        .into_iter()
+        .find(|n| uc::nal_type(n) == Some(7))
+        .unwrap()
+        .to_vec();
+    assert_eq!(sps[1], 66);
+    assert!(sps[2] & 0x40 != 0, "constraint_set1_flag");
+    let idrs: Vec<_> = aus.iter().filter(|a| nal_types(a).contains(&5)).collect();
+    assert_eq!(idrs.len(), 2, "the first picture and the requested one");
+    assert!(
+        idrs.iter().all(|a| nal_types(a).contains(&7)),
+        "SPS before every IDR"
+    );
+    assert!(
+        aus.iter().any(|a| nal_types(a).contains(&1)),
+        "P slices between"
+    );
+}
+
 /// PL-03: libx264 in constrained baseline – the first access unit is an IDR with SPS and
 /// PPS (Annex B), later ones are not, until an IDR is requested; decoding gives back pictures
 /// close to the originals.
@@ -88,26 +145,7 @@ fn encode_decode_round_trip() {
         aus.len() >= 10,
         "zero latency: about one access unit per picture"
     );
-    let first = nal_types(aus.first().unwrap());
-    assert!(
-        first.contains(&7) && first.contains(&8) && first.contains(&5),
-        "{first:?}"
-    );
-    // SPS profile_idc 66 (baseline) with constraint_set1 (constrained baseline).
-    let sps = uc::split_annex_b(aus.first().unwrap())
-        .unwrap()
-        .into_iter()
-        .find(|n| uc::nal_type(n) == Some(7))
-        .unwrap()
-        .to_vec();
-    assert_eq!(sps[1], 66);
-    assert!(sps[2] & 0x40 != 0, "constraint_set1_flag");
-    let idrs = aus.iter().filter(|a| nal_types(a).contains(&5)).count();
-    assert_eq!(idrs, 2, "the first picture and the requested one");
-    assert!(
-        aus.iter().any(|a| nal_types(a).contains(&1)),
-        "P slices between"
-    );
+    assert_constrained_baseline(&aus);
     assert!(!decoded.is_empty());
     for (orig, got) in &decoded {
         assert_eq!((got.width, got.height), (320, 240));

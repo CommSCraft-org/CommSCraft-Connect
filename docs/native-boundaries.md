@@ -35,7 +35,8 @@ when a binding, the linked library or its isolation changes.
 | `tlsdsk` | – (C and assembly compiled into the binary) | `ring` | statically | all | The TLS-DSK user key and its certificate request; covered by `cargo audit` |
 
 `-sys` crates in `Cargo.lock` that are not linked on Linux, or carry no native library:
-`clang-sys` (build time only, for the FFmpeg bindings), `linux-raw-sys` and `dirs-sys` (Rust
+`libbz2-rs-sys` (bzip2 written in Rust, behind the `bzip2` crate; `client` unpacks Cisco's
+OpenH264 archive with it, bounded to the pinned library's size), `clang-sys` (build time only, for the FFmpeg bindings), `linux-raw-sys` and `dirs-sys` (Rust
 system call and directory wrappers, no C library), `renderdoc-sys` (loaded by the GPU layer
 only if a RenderDoc capture tool is present), and the other platforms' `core-foundation-sys`,
 `security-framework-sys`, `objc-sys`, `windows-sys`, `jni-sys`, `jni-sys-macros`, `ndk-sys`,

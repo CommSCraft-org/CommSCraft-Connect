@@ -57,7 +57,10 @@ fn entry(exe: &str) -> Option<String> {
 pub fn set_autostart(on: bool) -> Result<(), String> {
     let file = autostart_file().ok_or("no configuration directory")?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    set_autostart_at(&file, on, &exe.to_string_lossy())
+    // In its own AppImage the `.AppImage` file: the running binary lies in a mount that goes
+    // away when the program ends.
+    let program = commscraft_client::openh264::appimage().unwrap_or(exe);
+    set_autostart_at(&file, on, &program.to_string_lossy())
 }
 
 fn set_autostart_at(file: &std::path::Path, on: bool, exe: &str) -> Result<(), String> {

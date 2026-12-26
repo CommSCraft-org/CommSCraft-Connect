@@ -58,6 +58,17 @@ The owner-approved CommSCraft sound pack (issues #82–#84, `assets/audio/README
 
 The Opus and MP3 versions are listed in `assets/audio/SHA256SUMS.txt`; the CI checks all of them. A user's own sound (`COMMSCRAFT_RINGTONE`, `COMMSCRAFT_NOTIFY_SOUND`, `COMMSCRAFT_HOLD_MUSIC`) is not distributed with the program.
 
+## AppImage (built in the release workflow, not in the repository)
+
+| Part | Origin | Licence / terms |
+|---|---|---|
+| AppImage runtime | `runtime-x86_64` of AppImage/type2-runtime release 20251108, SHA-256 `2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d`, at the start of the AppImage file | MIT |
+| FFmpeg 8.1.4 | Release tarball from ffmpeg.org, SHA-256 `8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac`, built without GPL or non-free parts (`packaging/linux/ffmpeg-lgpl.sh`); source and configuration in each release | LGPL-2.1-or-later |
+| SVT-AV1 4.3.1 | Archive of tag v4.3.1 (commit `462771f87694e959cc1d3f9addde23d7015662e3`) of github.com/AOMediaCodec/SVT-AV1, SHA-256 `ad94f481cb74821af183f37f4533fc52324b76ffbd98ec7723e282bab0cf9fc4`; source in each release | BSD-3-Clause-Clear (parts BSD-2-Clause) with the Alliance for Open Media patent licence |
+| noopenh264 2.6.0 | Archive of tag v2.6.0 (commit `039b1c86d47d3eb27706a623f598bde3e5e5b4b6`) of gitlab.com/freedesktop-sdk/noopenh264, SHA-256 `a9cd67ee8c75b50d3f96192f5577683c29fca0f13dde5c09f1610b8e78b4d15b`: OpenH264's interface without an encoder; source in each release | LGPL-2.1-or-later; its OpenH264 headers BSD-2-Clause (Cisco) |
+| Cisco OpenH264 2.7.0 (not carried) | Downloaded by the user from ciscobinary.openh264.org (`libopenh264-2.7.0-linux64.8.so.bz2`, archive SHA-256 `44ad0dd2c5af2bac84d26f89f2eb4e268708b8739323d15d33837f7221ce4980`, library SHA-256 `1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3`) | Cisco's binary licence (BSD-2-Clause and Cisco's AVC/H.264 patent portfolio licence), <https://www.openh264.org/BINARY_LICENSE.txt>; "OpenH264 Video Codec provided by Cisco Systems, Inc." |
+| dav1d, rav1e, libvpx, Opus and the libraries they and FFmpeg need | Ubuntu 24.04 packages; names and versions in `….AppImage.libraries.txt` of each release | each package's licence (BSD-2-Clause, BSD-3-Clause, ISC and others); the copyright files in `usr/share/doc/commscraft-connect/licences/` of the AppImage |
+
 ## Dictionaries (spell checking, Flatpak only)
 
 Bundled as separate data files in the Flatpak (`/app/share/hunspell`), fetched at build time from the LibreOffice dictionaries repository at commit `c0865a85eb67dc377f2cf8e8fe2c4fa9e53f0dcb`; no code is taken from them. Outside the Flatpak the system's Hunspell dictionaries are used.

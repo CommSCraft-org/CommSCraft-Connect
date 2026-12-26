@@ -51,6 +51,7 @@ commscraft-captions = { path = "../captions" }
 commscraft-translate = { path = "../translate" }
 serde_json = "1.0.157"
 sha2.workspace = true
+bzip2.workspace = true
 commscraft-screen-capture = { path = "../screen-capture" }
 commscraft-video-wayland = { path = "../video-wayland" }
 commscraft-helper-ipc = { path = "../helper-ipc" }

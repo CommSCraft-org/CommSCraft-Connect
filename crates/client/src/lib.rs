@@ -20,6 +20,7 @@ pub mod file_call;
 pub mod infer;
 pub mod meeting_content;
 pub mod models;
+pub mod openh264;
 pub mod opus;
 pub mod photos;
 pub mod private_file;

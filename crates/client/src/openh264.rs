@@ -1,0 +1,360 @@
+//! Cisco's OpenH264 binary for the AppImage: H.264 is what Skype for Business sends and expects,
+//! and Cisco pays the H.264 patent royalties only for its own binary, fetched by the user from
+//! Cisco (<https://www.openh264.org/BINARY_LICENSE.txt>). So the AppImage carries a stand-in
+//! library with the same interface that encodes nothing (noopenh264), and this module downloads
+//! Cisco's release on the user's request, checks it (the archive's and the library's SHA-256, both
+//! pinned here) and keeps it in `$XDG_DATA_HOME/CommSCraft/openh264/`. The AppImage's start
+//! script checks the library's SHA-256 again and puts the directory first in the library path,
+//! so the next start uses it. Distribution packages and the Flatpak bring their own H.264
+//! encoder and never use this.
+
+use commscraft_net::download::{download, Connector, DownloadError, Fetch};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// The text Cisco's licence asks to show wherever the codec is offered.
+pub const NOTICE: &str = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
+/// The licence of Cisco's binary.
+pub const LICENCE_URL: &str = "https://www.openh264.org/BINARY_LICENSE.txt";
+
+/// One release of Cisco's binary for one architecture.
+#[derive(Debug, Clone, Copy)]
+pub struct Binary {
+    pub version: &'static str,
+    /// The library's name, the one the AppImage's FFmpeg needs.
+    pub soname: &'static str,
+    pub url: &'static str,
+    /// The bzip2 archive Cisco serves: size and SHA-256 (hex).
+    pub archive_size: u64,
+    pub archive_sha256: &'static str,
+    /// The library inside (Cisco's signed SHA-256 file names this value).
+    pub size: u64,
+    pub sha256: &'static str,
+}
+
+/// Cisco OpenH264 2.7.0 for x86-64 (the AppImage's architecture). Its interface is the one the
+/// stand-in the AppImage's FFmpeg is built against (noopenh264 2.6.0) declares: the headers
+/// differ only in the version numbers.
+pub const X86_64: Binary = Binary {
+    version: "2.7.0",
+    soname: "libopenh264.so.8",
+    url: "https://ciscobinary.openh264.org/libopenh264-2.7.0-linux64.8.so.bz2",
+    archive_size: 628_667,
+    archive_sha256: "44ad0dd2c5af2bac84d26f89f2eb4e268708b8739323d15d33837f7221ce4980",
+    size: 1_701_040,
+    sha256: "1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3",
+};
+
+/// Cisco's binary for this machine, if Cisco builds one and the AppImage exists for it.
+pub fn binary() -> Option<&'static Binary> {
+    cfg!(target_arch = "x86_64").then_some(&X86_64)
+}
+
+/// The `.AppImage` file this program runs from: its runtime sets `APPIMAGE` (the file) and
+/// `APPDIR` (its mount), and the running binary must lie in that mount – both variables are
+/// inherited by every program an AppImage starts, also by a packaged CommSCraft.
+pub fn appimage() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    appimage_of(
+        std::env::var_os("APPIMAGE"),
+        std::env::var_os("APPDIR"),
+        &exe,
+    )
+}
+
+fn appimage_of(
+    image: Option<std::ffi::OsString>,
+    appdir: Option<std::ffi::OsString>,
+    exe: &Path,
+) -> Option<PathBuf> {
+    let (image, appdir) = (PathBuf::from(image?), PathBuf::from(appdir?));
+    let ours = image.is_absolute() && appdir.is_absolute() && exe.starts_with(&appdir);
+    (ours && image.is_file()).then_some(image)
+}
+
+/// Whether this program runs from its own AppImage.
+pub fn in_appimage() -> bool {
+    appimage().is_some()
+}
+
+/// Where the library is kept.
+pub fn dir() -> Option<PathBuf> {
+    crate::models::data_dir().map(|d| d.join("openh264"))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Not downloaded (or the file there is not Cisco's).
+    Missing,
+    /// Downloaded and checked; the next start uses it.
+    Installed,
+    /// This process uses it.
+    Active,
+}
+
+/// The state of `b` in `dir`; `maps` is this process's `/proc/self/maps` (empty if unknown).
+pub fn status_in(dir: &Path, b: &Binary, maps: &str) -> Status {
+    let file = dir.join(b.soname);
+    if !verified(&file, b) {
+        return Status::Missing;
+    }
+    let loaded = file
+        .to_str()
+        .is_some_and(|f| maps.lines().any(|l| l.ends_with(f)));
+    if loaded {
+        Status::Active
+    } else {
+        Status::Installed
+    }
+}
+
+/// This process's state of Cisco's library.
+pub fn status() -> Option<Status> {
+    let (dir, b) = (dir()?, binary()?);
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+    Some(status_in(&dir, b, &maps))
+}
+
+/// A regular file (not a link) of the expected size and SHA-256.
+fn verified(file: &Path, b: &Binary) -> bool {
+    let regular =
+        std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_file() && m.len() == b.size);
+    regular
+        && commscraft_net::download::file_sha256(file)
+            .is_ok_and(|s| Some(s) == crate::models::unhex(b.sha256))
+}
+
+/// Only Cisco's download host.
+fn allowed_host(h: &str) -> bool {
+    h == "ciscobinary.openh264.org"
+}
+
+/// Downloads `b` from Cisco into `dir`, checks the archive and the library, and puts the library
+/// in place (written as a new private file, never through a link). `progress(done, total)`
+/// returning `false` cancels.
+pub fn install_in(
+    connector: &dyn Connector,
+    dir: &Path,
+    b: &Binary,
+    user_agent: &str,
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<(), DownloadError> {
+    let check = |what: &str| DownloadError::Check(what.to_string());
+    std::fs::create_dir_all(dir)?;
+    restrict(dir)?;
+    let archive = dir.join(format!("{}.bz2.partial", b.soname));
+    let fetch = Fetch {
+        url: b.url,
+        size: b.archive_size,
+        sha256: crate::models::unhex(b.archive_sha256).ok_or_else(|| check("archive checksum"))?,
+        user_agent,
+        allow: &allowed_host,
+    };
+    download(connector, &fetch, &archive, progress)?;
+    // Decompressed at most one byte beyond the expected size: a bigger library is refused
+    // without being held whole.
+    let mut library = Vec::new();
+    let unpacked = bzip2::read::BzDecoder::new(std::fs::File::open(&archive)?)
+        .take(b.size.saturating_add(1))
+        .read_to_end(&mut library);
+    let _ = std::fs::remove_file(&archive);
+    unpacked.map_err(|e| check(&format!("archive: {e}")))?;
+    let sum: [u8; 32] =
+        sha2::Digest::finalize(<sha2::Sha256 as sha2::Digest>::new_with_prefix(&library)).into();
+    if library.len() as u64 != b.size || Some(sum) != crate::models::unhex(b.sha256) {
+        return Err(check("the library is not Cisco's release"));
+    }
+    crate::setup::replace_private(&dir.join(b.soname), &library)?;
+    Ok(())
+}
+
+/// The directory only for its owner (the start script loads code from it).
+fn restrict(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.file_type().is_dir() {
+        return Err(std::io::Error::other("not a directory"));
+    }
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
+/// Removes the downloaded library (the next start uses the stand-in again).
+pub fn remove_in(dir: &Path, b: &Binary) -> std::io::Result<()> {
+    match std::fs::remove_file(dir.join(b.soname)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commscraft_net::download::Stream;
+    use commscraft_net::NetError;
+    use std::io::Write;
+
+    struct Reply(std::io::Cursor<Vec<u8>>);
+
+    impl Stream for Reply {
+        fn send(&mut self, _: &[u8]) -> Result<(), NetError> {
+            Ok(())
+        }
+        fn recv(&mut self, buf: &mut [u8]) -> Result<usize, NetError> {
+            self.0.read(buf).map_err(NetError::Io)
+        }
+    }
+
+    /// Serves `body` from Cisco's host only.
+    struct Cisco(Vec<u8>);
+
+    impl Connector for Cisco {
+        fn open(&self, host: &str, _: u16) -> Result<Box<dyn Stream>, NetError> {
+            assert_eq!(host, "ciscobinary.openh264.org");
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                self.0.len()
+            );
+            Ok(Box::new(Reply(std::io::Cursor::new(
+                [head.into_bytes(), self.0.clone()].concat(),
+            ))))
+        }
+    }
+
+    fn hex(b: &[u8]) -> &'static str {
+        let s: String = <sha2::Sha256 as sha2::Digest>::digest(b)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect();
+        Box::leak(s.into_boxed_str())
+    }
+
+    fn bz2(b: &[u8]) -> Vec<u8> {
+        let mut e = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::best());
+        e.write_all(b).unwrap();
+        e.finish().unwrap()
+    }
+
+    /// A release made of `library`, served as `archive`.
+    fn release(library: &[u8], archive: &[u8]) -> Binary {
+        Binary {
+            version: "0.0.0",
+            soname: "libopenh264.so.8",
+            url: "https://ciscobinary.openh264.org/test.so.bz2",
+            archive_size: archive.len() as u64,
+            archive_sha256: hex(archive),
+            size: library.len() as u64,
+            sha256: hex(library),
+        }
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("cc-openh264-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    /// Only the AppImage the running binary lies in counts, not one that started this program.
+    #[test]
+    fn appimage_only_our_own() {
+        let dir = temp("image");
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("x.AppImage");
+        std::fs::write(&image, b"").unwrap();
+        let ours = Path::new("/tmp/.mount_ab/usr/bin/commscraft-connect");
+        let packaged = Path::new("/usr/bin/commscraft-connect");
+        let s = |p: &Path| Some(p.as_os_str().to_owned());
+        let mount = Path::new("/tmp/.mount_ab");
+        assert_eq!(appimage_of(s(&image), s(mount), ours), Some(image.clone()));
+        assert_eq!(appimage_of(s(&image), s(mount), packaged), None);
+        assert_eq!(appimage_of(s(&image), None, ours), None);
+        assert_eq!(appimage_of(Some("x.AppImage".into()), s(mount), ours), None);
+        assert_eq!(appimage_of(s(&dir.join("gone")), s(mount), ours), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pinned_release_is_well_formed() {
+        let b = X86_64;
+        assert!(b.url.starts_with("https://ciscobinary.openh264.org/"));
+        assert!(b.url.contains(b.version) && b.url.ends_with(".8.so.bz2"));
+        assert!(crate::models::unhex(b.archive_sha256).is_some());
+        assert!(crate::models::unhex(b.sha256).is_some());
+        assert!(allowed_host("ciscobinary.openh264.org") && !allowed_host("example.test"));
+    }
+
+    /// A checked download lands as a private file; the status follows the process's mappings.
+    #[test]
+    fn installs_cisco_release() {
+        let library = b"\x7fELF stand-in for the test".repeat(100);
+        let archive = bz2(&library);
+        let b = release(&library, &archive);
+        let dir = temp("ok");
+        assert_eq!(status_in(&dir, &b, ""), Status::Missing);
+        install_in(&Cisco(archive), &dir, &b, "test", &mut |_, _| true).unwrap();
+        let file = dir.join(b.soname);
+        assert_eq!(std::fs::read(&file).unwrap(), library);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&file) & 0o077, 0, "only the owner");
+        assert!(!dir.join(format!("{}.bz2.partial", b.soname)).exists());
+        assert_eq!(status_in(&dir, &b, ""), Status::Installed);
+        let maps = format!("7f00-7f10 r-xp 00000000 08:01 42   {}\n", file.display());
+        assert_eq!(status_in(&dir, &b, &maps), Status::Active);
+        remove_in(&dir, &b).unwrap();
+        assert_eq!(status_in(&dir, &b, ""), Status::Missing);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An archive whose library is not the pinned one – other content, or bigger (a bomb) – is
+    /// refused and nothing is kept.
+    #[test]
+    fn refuses_other_library() {
+        let library = vec![7u8; 4096];
+        let good = bz2(&library);
+        for other in [vec![8u8; 4096], vec![7u8; 1 << 20]] {
+            let archive = bz2(&other);
+            let b = Binary {
+                archive_size: archive.len() as u64,
+                archive_sha256: hex(&archive),
+                ..release(&library, &good)
+            };
+            let dir = temp("bad");
+            let e = install_in(&Cisco(archive), &dir, &b, "test", &mut |_, _| true).unwrap_err();
+            assert!(matches!(e, DownloadError::Check(_)), "{e}");
+            assert!(!dir.join(b.soname).exists());
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// A changed archive fails the archive's checksum before it is unpacked.
+    #[test]
+    fn refuses_changed_archive() {
+        let library = vec![7u8; 4096];
+        let b = release(&library, &bz2(&library));
+        let dir = temp("changed");
+        let mut archive = bz2(&library);
+        if let Some(x) = archive.last_mut() {
+            *x ^= 1;
+        }
+        let e = install_in(&Cisco(archive), &dir, &b, "test", &mut |_, _| true).unwrap_err();
+        assert!(matches!(e, DownloadError::Check(_)), "{e}");
+        assert!(!dir.join(b.soname).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A link put where the library goes is not taken for it.
+    #[test]
+    fn link_is_not_the_library() {
+        let library = vec![7u8; 64];
+        let b = release(&library, &bz2(&library));
+        let dir = temp("link");
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("real");
+        std::fs::write(&real, &library).unwrap();
+        std::os::unix::fs::symlink(&real, dir.join(b.soname)).unwrap();
+        assert_eq!(status_in(&dir, &b, ""), Status::Missing);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
