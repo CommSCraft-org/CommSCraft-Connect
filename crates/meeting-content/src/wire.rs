@@ -19,6 +19,7 @@ const POLL: u8 = 3;
 const NOTE: u8 = 4;
 const WHITEBOARD: u8 = 5;
 const PRESENTED: u8 = 6;
+const PARAGRAPH: u8 = 7;
 
 struct Writer(Vec<u8>);
 
@@ -106,9 +107,15 @@ impl Writer {
                 }
                 self.u8(u8::from(*open));
             }
-            Object::Note { title, text } => {
+            Object::Note { title, cleared } => {
                 self.u8(NOTE);
                 self.text(title);
+                self.u64(*cleared);
+            }
+            Object::Paragraph { note, pos, text } => {
+                self.u8(PARAGRAPH);
+                self.0.extend_from_slice(note);
+                self.u64(*pos);
                 self.text(text);
             }
         }
@@ -220,6 +227,11 @@ impl<'a> Reader<'a> {
             }
             NOTE => Object::Note {
                 title: self.text(MAX_LABEL)?,
+                cleared: self.u64()?,
+            },
+            PARAGRAPH => Object::Paragraph {
+                note: self.id()?,
+                pos: self.u64()?,
                 text: self.text(MAX_TEXT)?,
             },
             _ => return Err(Error::Malformed),

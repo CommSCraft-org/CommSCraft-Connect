@@ -43,6 +43,7 @@ fn client(core: &Core, signer: &Core, uri: &str) -> Client<impl MlsConfig> {
     )
     .unwrap();
     Client::builder()
+        .mls_rules(commscraft_e2ee::engine::mls_rules())
         .identity_provider(CoreIdentityProvider::new([&core.pk[..]]).unwrap())
         .crypto_provider(SuiteCryptoProvider)
         .signing_identity(
@@ -463,4 +464,51 @@ fn application_messages_reach_the_members() {
     f.run();
     assert_eq!(f.engine(&a).members().len(), 2);
     assert_eq!(f.engine(&a).take_content(), [(b.clone(), b"late".to_vec())]);
+}
+
+/// Application data is padded inside the encryption: data of different sizes within a bucket
+/// gives messages of the same size, the largest content stays within the delivery bound, and
+/// data beyond the largest bucket is refused before anything is sent.
+#[test]
+fn application_data_is_padded_to_its_bucket() {
+    let (sk, pk) = hybrid_sig::generate().unwrap();
+    let core = Core {
+        sk: sk.to_vec(),
+        pk,
+    };
+    let mut f = Focus::new();
+    let (a, b) = (uri("alice"), uri("bob"));
+    f.enter(&a, client(&core, &core, &a));
+    f.enter(&b, client(&core, &core, &b));
+    let len = |m: &DsMessage| match m {
+        DsMessage::Application { message, .. } => message.len(),
+        _ => 0,
+    };
+    let small = f.engine(&a).send(b"v", vec![]).unwrap();
+    let larger = f.engine(&a).send(&[9; 900], vec![]).unwrap();
+    // The same up to the few octets the ECDSA part of the signature varies by (DER, random).
+    assert!(
+        len(&small).abs_diff(len(&larger)) <= 8,
+        "{} {}",
+        len(&small),
+        len(&larger)
+    );
+    let next = f.engine(&a).send(&[9; 1100], vec![]).unwrap();
+    assert!(
+        len(&next) > len(&larger) + 900,
+        "{} {}",
+        len(&next),
+        len(&larger)
+    );
+    // The largest content of the meeting: sent, within the bound, and read as it was.
+    let big = vec![5u8; 900 * 1024];
+    let m = f.engine(&a).send(&big, vec![]).unwrap();
+    assert!(m.encode().len() <= commscraft_e2ee::wire::MAX_DS_MESSAGE);
+    f.up.push_back((a.clone(), m));
+    f.run();
+    assert_eq!(f.engine(&b).take_content(), [(a.clone(), big)]);
+    assert!(f
+        .engine(&a)
+        .send(&vec![0; commscraft_e2ee::engine::MAX_PADDED], vec![])
+        .is_err());
 }

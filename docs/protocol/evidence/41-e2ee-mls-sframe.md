@@ -101,7 +101,7 @@ RFC Editor; no RFC number yet), RFC 9605 (SFrame), FIPS 203, FIPS 204, NIST SP 8
 
 - `commscraft-sframe::rtp` (E2-24 … E2-27): per-frame SFrame only (T = 0); fragments with
   T = 1 are refused, so a flipped T bit cannot lead a frame into a depacketizer (E2-26);
-  reassembly after §5.2 with at most 512 fragments and 4 MiB, everything older than a
+  reassembly after §5.2 with at most 1024 fragments and 4 MiB, everything older than a
   completed frame dropped (E2-27).
 - `commscraft-e2ee` (E2-27, E2-28): the delivery service the CommSCraft Core runs per conference
   (sans I/O): a commit only on the current epoch, the first wins, the others are told the

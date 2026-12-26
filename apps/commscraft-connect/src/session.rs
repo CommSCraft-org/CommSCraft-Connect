@@ -196,6 +196,13 @@ pub enum ToWorker {
         content: i64,
         draw: commscraft_ui::content::Draw,
     },
+    /// The new text of shared notes (end-to-end meetings), edited from `version`.
+    EditNote {
+        session: u32,
+        content: i64,
+        version: u64,
+        text: String,
+    },
     /// Local settings the worker follows: the camera (empty: the default), sounds.
     Settings {
         camera: String,
@@ -5095,6 +5102,27 @@ impl Session {
                 };
                 self.e2ee_done(session, done, t, out)
             }
+            ToWorker::EditNote {
+                session,
+                content,
+                version,
+                text,
+            } => {
+                // Only an end-to-end meeting has shared notes of its own. Refused: the view
+                // keeps the user's text.
+                let Some(c) = self.e2ee_content.get_mut(&session) else {
+                    return Vec::new();
+                };
+                let done = c.edit_note(content, version, &text, &mut random_id).ok();
+                if done.is_none() {
+                    self.e2ee_changes(
+                        session,
+                        vec![commscraft_ui::content::ContentChange::NoteRefused { id: content }],
+                        out,
+                    );
+                }
+                self.e2ee_done(session, done, t, out)
+            }
             ToWorker::Vote {
                 session,
                 content,
@@ -5116,6 +5144,15 @@ impl Session {
                         question,
                         choices,
                     },
+                    // A Skype for Business meeting keeps its notes in OneNote, not here.
+                    U::Notes { .. } => {
+                        out.event(AppEvent::Notice(
+                            commscraft_ui::model::NoticeKind::Warning,
+                            "shared notes are only available in end-to-end meetings".into(),
+                            t,
+                        ));
+                        return Vec::new();
+                    }
                 };
                 match self.content.get(&session) {
                     Some((h, _)) if self.content_ready.contains(&session) => {

@@ -69,7 +69,7 @@ interactive  signs in and stays signed in: contacts with live presence, own stat
           /contact add sip:URI [NAME] | remove sip:URI | move sip:URI GROUP …   /contactgroup add NAME | rename ID NAME | remove ID
           /delegate add|remove sip:URI (delegates)  /callfor sip:BOSS sip:URI (call as delegate)
           /team sip:A [sip:B …] [SECONDS] | off   /delegates sip:A [SECONDS] [skip] | off (team and delegate ringing)
-          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]|workhours on|off  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /control N [off] (ask for control of a window shared over RDP)  /sharerdp sip:URI|N (share the screen over RDP 1:1 or in meeting N, viewers may get control)  /grant [no] (answer a request for control)  /givecontrol on|off (give or take back control of our share)  /rdpclick N X% Y%  /rdptype N TEXT (input once you have control)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /sendfile sip:URI PATH  /acceptfile [N]  /declinefile [N] (send and receive files)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
+          /rate N 1-5 [text] (call rating)  /forward off|sip:TARGET|noanswer sip:TARGET [SECONDS]|workhours on|off  /simring sip:TARGET|off  /view [N] (view a shared screen)  /viewconf [N] (view the screen or window shared in a meeting)  /control N [off] (ask for control of a window shared over RDP)  /sharerdp sip:URI|N (share the screen over RDP 1:1 or in meeting N, viewers may get control)  /grant [no] (answer a request for control)  /givecontrol on|off (give or take back control of our share)  /rdpclick N X% Y%  /rdptype N TEXT (input once you have control)  /content [N|stop] (whiteboard, slides and polls of a meeting)  /vote CONTENT CHOICE (in a poll)  /draw CONTENT pen|line X,Y X,Y … | text X,Y TEXT | erase ID | clear (whiteboard)  /newboard [TITLE]  /newpoll QUESTION | CHOICE | … (new content)  /newnotes [TITLE]  /note NOTES LINE [TEXT] (shared notes in end-to-end meetings)  /rooms [leave] (persistent chat rooms)  /room join N | history N | N TEXT  /sendfile sip:URI PATH  /acceptfile [N]  /declinefile [N] (send and receive files)  /answer [N]  /hangup [N]  /dtmf 123#  /mute  /unmute  /hold  /resume  /quality  /voice [echo on|off] [noise off|low|moderate|high] [gain on|off] (audio calls)
           /group sip:A sip:B … (group conversation)  /invite sip:URI (into the current group)
           /join N | sip:…focus… | https://meeting-link (join a meeting; lobby is shown)
           /schedule MINUTES [OPTIONS] SUBJECT  /schedule static  /meetings [static]  /meetingdefaults  /picture show|hide  /meeting ID  /cancelmeeting ID [static]
@@ -3128,7 +3128,7 @@ fn interactive(
                             boards.end(conversation);
                         }
                         if matches!(state, S::Encrypted { .. }) && boards.start(conversation) {
-                            println!("* [{conversation}] meeting content end to end: /newboard, /newpoll, /draw, /vote, /board");
+                            println!("* [{conversation}] meeting content end to end: /newboard, /newpoll, /draw, /vote, /newnotes, /note, /board");
                         }
                     }
                     E::E2eeContent {
@@ -4173,7 +4173,7 @@ fn interactive(
                         None
                     }
                 },
-                "/newboard" | "/newpoll" | "/draw" | "/vote"
+                "/newboard" | "/newpoll" | "/draw" | "/vote" | "/newnotes" | "/note"
                     if current.is_some_and(|c| boards.has(c)) =>
                 {
                     let conversation = current.unwrap_or_default();

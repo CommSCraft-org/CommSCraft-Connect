@@ -294,21 +294,30 @@ fn the_board_stays_within_its_bounds() {
     b.apply(A, &Op::Delete { id: first, time: 2 }).unwrap();
     b.apply(A, &set(0xff, 1, stroke(1))).unwrap();
     let mut b = Board::new();
-    let note = Object::Note {
-        title: String::new(),
-        text: "x".repeat(MAX_TEXT),
-    };
+    b.apply(
+        A,
+        &Op::Set {
+            id: NOTE,
+            time: 1,
+            object: note(),
+        },
+    )
+    .unwrap();
     let mut full = false;
     for n in 0..MAX_OBJECTS as u16 {
         let mut i = [1u8; 16];
         i[..2].copy_from_slice(&n.to_be_bytes());
         let op = Op::Set {
             id: i,
-            time: 1,
-            object: note.clone(),
+            time: 2,
+            object: Object::Paragraph {
+                note: NOTE,
+                pos: u64::from(n),
+                text: "x".repeat(MAX_TEXT),
+            },
         };
         if b.apply(A, &op) == Err(Error::Full) {
-            // Within the octets: about MAX_BOARD / MAX_TEXT notes.
+            // Within the octets: about MAX_BOARD / MAX_TEXT paragraphs.
             assert!(usize::from(n) >= MAX_BOARD / (MAX_TEXT + 16) - 1);
             full = true;
             break;
@@ -337,7 +346,7 @@ fn the_board_stays_within_its_bounds() {
         },
         Object::Note {
             title: "t".repeat(MAX_LABEL + 1),
-            text: String::new(),
+            cleared: 0,
         },
     ];
     for o in bad {
@@ -370,8 +379,8 @@ fn operations_round_trip_and_hostile_ones_are_refused() {
             4,
             10,
             Object::Note {
-                title: String::new(),
-                text: "notes".into(),
+                title: "notes".into(),
+                cleared: 0,
             },
         ),
         Op::Delete {
@@ -416,7 +425,7 @@ fn operations_round_trip_and_hostile_ones_are_refused() {
         1,
         Object::Note {
             title: "ab".into(),
-            text: String::new(),
+            cleared: 0,
         },
     )
     .encode();
@@ -754,4 +763,336 @@ fn a_closed_poll_keeps_its_votes_in_a_snapshot() {
             }
         )
         .unwrap());
+}
+
+const NOTE: ObjectId = [0xab; 16];
+
+fn note() -> Object {
+    Object::Note {
+        title: "Minutes".into(),
+        cleared: 0,
+    }
+}
+
+fn para(pos: u64, text: &str) -> Object {
+    Object::Paragraph {
+        note: NOTE,
+        pos,
+        text: text.into(),
+    }
+}
+
+fn lines(b: &Board) -> Vec<String> {
+    b.paragraphs(&NOTE)
+        .into_iter()
+        .map(|(_, _, t)| t.to_string())
+        .collect()
+}
+
+/// Two members change different paragraphs of a note at the same time: in any order every
+/// member ends with both changes, in the paragraphs' order.
+#[test]
+fn notes_merge_changes_of_different_paragraphs() {
+    let base = [
+        (
+            A,
+            Op::Set {
+                id: NOTE,
+                time: 1,
+                object: note(),
+            },
+        ),
+        (A, set(1, 2, para(1 << 32, "Agenda"))),
+        (A, set(2, 2, para(2 << 32, "Budget"))),
+    ];
+    let ops = [
+        // Bob rewrites the first paragraph, Carol adds one between, Alice deletes the second.
+        (B, set(1, 3, para(1 << 32, "Agenda, revised"))),
+        (C, set(3, 3, para(3 << 31, "Staffing"))),
+        (A, Op::Delete { id: id(2), time: 3 }),
+    ];
+    let mut seen = None;
+    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]] {
+        let mut b = Board::new();
+        for (who, op) in &base {
+            b.apply(who, op).unwrap();
+        }
+        for i in order {
+            let (who, op) = &ops[i];
+            b.apply(who, op).unwrap();
+        }
+        let l = lines(&b);
+        assert_eq!(l, ["Agenda, revised", "Staffing"]);
+        if let Some(s) = &seen {
+            assert_eq!(&l, s);
+        }
+        seen = Some(l);
+    }
+}
+
+/// A deleted note takes its paragraphs along, also those that arrive later with an older time;
+/// paragraphs only belong to notes and strokes only to whiteboards.
+#[test]
+fn a_deleted_note_takes_its_paragraphs_along() {
+    let mut b = Board::new();
+    b.apply(
+        A,
+        &Op::Set {
+            id: NOTE,
+            time: 1,
+            object: note(),
+        },
+    )
+    .unwrap();
+    b.apply(A, &set(1, 2, para(1, "one"))).unwrap();
+    b.apply(B, &Op::Delete { id: NOTE, time: 3 }).unwrap();
+    assert!(b.paragraphs(&NOTE).is_empty());
+    assert_eq!(b.apply(C, &set(2, 2, para(2, "late"))), Ok(false));
+    assert!(b.get(&id(1)).is_none());
+    // A paragraph naming a whiteboard and a stroke naming a note stay hidden.
+    let mut b = Board::new();
+    b.apply(
+        A,
+        &Op::Set {
+            id: NOTE,
+            time: 1,
+            object: note(),
+        },
+    )
+    .unwrap();
+    b.apply(
+        A,
+        &Op::Set {
+            id: WB,
+            time: 1,
+            object: board("wb", 0),
+        },
+    )
+    .unwrap();
+    let wrong = Object::Paragraph {
+        note: WB,
+        pos: 1,
+        text: "x".into(),
+    };
+    b.apply(A, &set(5, 2, wrong)).unwrap();
+    let on_note = Object::Stroke {
+        board: NOTE,
+        tool: Tool::Pen,
+        colour: 0,
+        width: 1,
+        points: vec![(0, 0)],
+    };
+    b.apply(A, &set(6, 2, on_note)).unwrap();
+    assert!(b.objects().all(|(i, _)| *i != id(5) && *i != id(6)));
+}
+
+/// A paragraph is one line within the text bound, and round-trips on the wire.
+#[test]
+fn paragraphs_are_single_bounded_lines() {
+    let mut b = Board::new();
+    for bad in ["two\nlines", "carriage\rreturn"] {
+        assert_eq!(b.apply(A, &set(1, 1, para(1, bad))), Err(Error::Malformed));
+    }
+    let long = "x".repeat(MAX_TEXT + 1);
+    assert_eq!(
+        b.apply(A, &set(1, 1, para(1, &long))),
+        Err(Error::Malformed)
+    );
+    let op = set(1, 1, para(7, "ok"));
+    assert_eq!(Op::decode(&op.encode()), Ok(op));
+    b.apply(A, &set(2, 1, para(1, ""))).unwrap();
+    assert_eq!(lines(&b), [""]);
+}
+
+/// Applies the writes of an edit on `b` as member `who`; the operations as sent.
+fn edit_on(
+    b: &mut Board,
+    who: &str,
+    base: &[notes::Paragraph],
+    text: &str,
+    next: &mut u8,
+) -> Vec<Op> {
+    let mut new_id = || {
+        *next += 1;
+        Some(id(*next))
+    };
+    notes::edit(NOTE, base, text, &mut new_id)
+        .unwrap()
+        .into_iter()
+        .map(|op| b.local(who, op).unwrap())
+        .collect()
+}
+
+/// Two members edit the same notes from the same text at the same time: each one's changes to
+/// different paragraphs survive on both sides; new lines keep their place.
+#[test]
+fn concurrent_note_edits_keep_both() {
+    let mut a = Board::new();
+    a.apply(
+        A,
+        &Op::Set {
+            id: NOTE,
+            time: 1,
+            object: note(),
+        },
+    )
+    .unwrap();
+    let mut next = 100;
+    let first = edit_on(&mut a, A, &[], "Agenda\nBudget\nStaffing", &mut next);
+    let mut b = Board::new();
+    b.apply(
+        A,
+        &Op::Set {
+            id: NOTE,
+            time: 1,
+            object: note(),
+        },
+    )
+    .unwrap();
+    for op in &first {
+        b.apply(A, op).unwrap();
+    }
+    assert_eq!(
+        notes::text(&notes::paragraphs(&b, &NOTE)),
+        "Agenda\nBudget\nStaffing"
+    );
+    let base = notes::paragraphs(&a, &NOTE);
+    // Alice changes the first line and adds one at the end; Bob deletes the middle one and
+    // adds one at the start – both from the same text.
+    let from_a = edit_on(
+        &mut a,
+        A,
+        &base,
+        "Agenda (v2)\nBudget\nStaffing\nAOB",
+        &mut next,
+    );
+    let from_b = edit_on(&mut b, B, &base, "Welcome\nAgenda\nStaffing", &mut next);
+    for op in &from_b {
+        a.apply(B, op).unwrap();
+    }
+    for op in &from_a {
+        b.apply(A, op).unwrap();
+    }
+    let want = "Welcome\nAgenda (v2)\nStaffing\nAOB";
+    assert_eq!(notes::text(&notes::paragraphs(&a, &NOTE)), want);
+    assert_eq!(notes::text(&notes::paragraphs(&b, &NOTE)), want);
+    // An unchanged text writes nothing; emptying the notes deletes every paragraph.
+    let now = notes::paragraphs(&a, &NOTE);
+    assert!(edit_on(&mut a, A, &now, want, &mut next).is_empty());
+    let gone = edit_on(&mut a, A, &now, "", &mut next);
+    assert_eq!(gone.len(), 4);
+    assert!(notes::paragraphs(&a, &NOTE).is_empty());
+}
+
+/// Lines put again and again at the same place keep their order (positions are halved, then
+/// laid next to each other), and an edit beyond the bounds is refused before anything is sent.
+#[test]
+fn note_positions_stay_ordered() {
+    let mut a = Board::new();
+    a.apply(
+        A,
+        &Op::Set {
+            id: NOTE,
+            time: 1,
+            object: note(),
+        },
+    )
+    .unwrap();
+    let mut next = 0;
+    let mut want = vec!["end".to_string()];
+    edit_on(&mut a, A, &[], "end", &mut next);
+    for i in 0..80 {
+        let base = notes::paragraphs(&a, &NOTE);
+        want.insert(0, format!("p{i}"));
+        edit_on(&mut a, A, &base, &want.join("\n"), &mut next);
+        if next > 200 {
+            break;
+        }
+    }
+    assert_eq!(notes::text(&notes::paragraphs(&a, &NOTE)), want.join("\n"));
+    // Again and again right after the first line: the room halves until there is none, then
+    // the note is numbered again; the order stays the one written.
+    let mut b = Board::new();
+    b.apply(
+        A,
+        &Op::Set {
+            id: NOTE,
+            time: 1,
+            object: note(),
+        },
+    )
+    .unwrap();
+    let mut next = 0;
+    let mut want = vec!["A".to_string(), "Z".to_string()];
+    edit_on(&mut b, A, &[], &want.join("\n"), &mut next);
+    for i in 0..120 {
+        let base = notes::paragraphs(&b, &NOTE);
+        want.insert(1, format!("n{i}"));
+        edit_on(&mut b, A, &base, &want.join("\n"), &mut next);
+        assert_eq!(
+            notes::text(&notes::paragraphs(&b, &NOTE)),
+            want.join("\n"),
+            "after {i}"
+        );
+    }
+    let long = "x".repeat(MAX_TEXT + 1);
+    assert_eq!(
+        notes::edit::<String>(NOTE, &[], &long, &mut || Some(id(1))),
+        Err(Error::Full)
+    );
+}
+
+/// Notes deleted and set again keep the deletion as a clear, like a whiteboard: paragraphs
+/// from before it stay gone in every order of the writes, the ones after it show.
+#[test]
+fn a_note_deleted_and_set_again_in_any_order() {
+    let titled = |title: &str, cleared: u64| Object::Note {
+        title: title.into(),
+        cleared,
+    };
+    let ops = [
+        (A, set(0xab, 1, titled("Minutes", 0))),
+        (B, set(1, 2, para(1, "before"))),
+        (C, Op::Delete { id: NOTE, time: 3 }),
+        (A, set(0xab, 4, titled("Minutes again", 0))),
+        (B, set(2, 5, para(2, "after"))),
+        (C, set(3, 2, para(3, "late"))),
+    ];
+    let mut seen = Vec::new();
+    let mut order: Vec<usize> = (0..ops.len()).collect();
+    let mut c = vec![0usize; ops.len()];
+    let mut run = |order: &[usize]| {
+        let mut b = Board::new();
+        for &i in order {
+            b.apply(ops[i].0, &ops[i].1).unwrap();
+        }
+        let objects: Vec<_> = b.objects().map(|(i, o)| (*i, o.clone())).collect();
+        seen.push(objects);
+    };
+    run(&order);
+    let mut i = 0;
+    while i < ops.len() {
+        if c[i] < i {
+            if i % 2 == 0 {
+                order.swap(0, i);
+            } else {
+                order.swap(c[i], i);
+            }
+            run(&order);
+            c[i] += 1;
+            i = 0;
+        } else {
+            c[i] = 0;
+            i += 1;
+        }
+    }
+    assert_eq!(seen.len(), 720);
+    assert!(seen.windows(2).all(|w| w[0] == w[1]), "{:?}", seen[0]);
+    assert_eq!(
+        seen[0],
+        vec![
+            (id(2), para(2, "after")),
+            (NOTE, titled("Minutes again", 3))
+        ]
+    );
 }

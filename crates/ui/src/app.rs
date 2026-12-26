@@ -355,6 +355,13 @@ pub enum UiIntent {
         content: i64,
         draw: crate::content::Draw,
     },
+    /// The new text of shared notes, edited from the text at `version`.
+    EditNote {
+        key: ConvKey,
+        content: i64,
+        version: u64,
+        text: String,
+    },
     /// Persistent chat: connect to the chat server, list our rooms and join them.
     LoadRooms,
     /// A message to a persistent chat room.
@@ -768,6 +775,20 @@ pub enum GlobalKey {
     TalkUp,
 }
 
+/// Shared notes on the stage: the text and the note's version it started from; `edited` once
+/// the user typed (until then it follows the note).
+#[derive(Debug, Clone)]
+pub(crate) struct NoteDraft {
+    pub base: u64,
+    pub text: String,
+    pub edited: bool,
+    /// Applied: the note's version and refusals then; the draft goes once the note changes,
+    /// and stays when the edit is refused.
+    pub sent: Option<(u64, u64)>,
+    /// A line too long, or too many lines, to apply.
+    pub too_long: bool,
+}
+
 /// The whole interface: state from the adapter plus the interface's own state.
 pub struct CommsUi {
     pub state: AppState,
@@ -849,6 +870,8 @@ pub struct CommsUi {
     pub(crate) gallery_pin: std::collections::BTreeMap<ConvKey, String>,
     /// Whiteboards the user opened per conversation.
     pub(crate) board_open: std::collections::BTreeMap<ConvKey, i64>,
+    /// Shared notes on the stage: (conversation, content) → the text as shown or edited.
+    pub(crate) note_drafts: std::collections::BTreeMap<(ConvKey, i64), NoteDraft>,
     /// Conversations whose presented whiteboard the user closed.
     pub(crate) board_closed: BTreeSet<ConvKey>,
     /// Conversations whose content pane is open ("Manage content").
@@ -1002,6 +1025,7 @@ impl CommsUi {
             stage_hidden: BTreeSet::new(),
             gallery_pin: std::collections::BTreeMap::new(),
             board_open: std::collections::BTreeMap::new(),
+            note_drafts: std::collections::BTreeMap::new(),
             board_closed: BTreeSet::new(),
             content_pane: BTreeSet::new(),
             content_asked: BTreeSet::new(),

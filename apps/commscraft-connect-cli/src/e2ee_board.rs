@@ -1,8 +1,9 @@
 //! The content of end-to-end meetings at a CommSCraft Core in the terminal: the same
 //! commands as for a meeting's content server (`/newboard`, `/newpoll`, `/draw`, `/vote`),
-//! plus `/board` to show it; objects are named by the first eight hex digits of their ID.
+//! shared notes (`/newnotes`, `/note`), plus `/board` to show it; objects are named by the
+//! first eight hex digits of their ID.
 
-use commscraft_meeting_content::{Board, Object, ObjectId, Op, Tool, PRESENTED};
+use commscraft_meeting_content::{notes, Board, Object, ObjectId, Op, Tool, PRESENTED};
 use std::collections::BTreeMap;
 
 /// The boards of the end-to-end meetings this member is in, by conversation.
@@ -156,6 +157,55 @@ impl Boards {
                     _ => Err("/draw BOARD pen|line|highlighter X,Y X,Y … | text X,Y TEXT | erase ID … | clear".into()),
                 }
             }
+            "/newnotes" => {
+                let title = if arg.trim().is_empty() {
+                    "Notes"
+                } else {
+                    arg.trim()
+                };
+                Ok(vec![Op::Set {
+                    id,
+                    time: 0,
+                    object: Object::Note {
+                        title: title.into(),
+                        cleared: 0,
+                    },
+                }])
+            }
+            // One line of the notes: set (a number past the end adds it), or removed when no
+            // text follows.
+            "/note" => {
+                let mut parts = arg.trim().splitn(3, ' ');
+                let note = parts.next().and_then(|p| Self::find(board, p));
+                let line = parts.next().and_then(|n| n.parse::<usize>().ok());
+                let text = parts.next().unwrap_or("").trim();
+                match (note, line) {
+                    (Some(n), Some(line)) if line > 0 => match board.get(&n) {
+                        Some(Object::Note { .. }) => {
+                            let base = notes::paragraphs(board, &n);
+                            let mut lines: Vec<&str> =
+                                base.iter().map(|(_, _, t)| t.as_str()).collect();
+                            match (line <= lines.len(), text.is_empty()) {
+                                (true, true) => {
+                                    lines.remove(line - 1);
+                                }
+                                (true, false) => {
+                                    if let Some(l) = lines.get_mut(line - 1) {
+                                        *l = text;
+                                    }
+                                }
+                                (false, false) => lines.push(text),
+                                (false, true) => {}
+                            }
+                            let mut new = Some(id);
+                            notes::edit(n, &base, &lines.join("\n"), &mut || new.take())
+                                .map_err(|e| format!("refused ({e:?})"))
+                        }
+                        _ => Err("not shared notes".into()),
+                    },
+                    _ => Err("/note NOTES LINE [TEXT] (the notes' first hex digits, the line from 1; without text the line is removed)".into()),
+                }
+            }
             "/vote" => {
                 let poll = w.next().and_then(|p| Self::find(board, p));
                 let choice = w.next().and_then(|c| c.parse::<u8>().ok());
@@ -282,8 +332,13 @@ impl Boards {
                 Object::Text { board: b, text, .. } => {
                     lines.push(format!("  text {} on {}: {text}", short(id), short(b)));
                 }
-                Object::Note { title, .. } => lines.push(format!("note {} \"{title}\"", short(id))),
-                Object::Presented { .. } => {}
+                Object::Note { title, .. } => {
+                    lines.push(format!("notes {} \"{title}\"{mark}", short(id)));
+                    for (i, (_, _, text)) in board.paragraphs(id).into_iter().enumerate() {
+                        lines.push(format!("  {:>3} {text}", i + 1));
+                    }
+                }
+                Object::Paragraph { .. } | Object::Presented { .. } => {}
             }
         }
         Some(lines)
@@ -296,7 +351,8 @@ fn kind(o: &Object) -> &'static str {
         Object::Stroke { .. } => "stroke",
         Object::Text { .. } => "text",
         Object::Poll { .. } => "poll",
-        Object::Note { .. } => "note",
+        Object::Note { .. } => "notes",
+        Object::Paragraph { .. } => "a line of notes",
         Object::Presented { .. } => "presenting",
     }
 }
@@ -344,5 +400,35 @@ mod tests {
             .unwrap()
             .is_err());
         assert!(y.receive(1, a, &[0xff], false).unwrap().contains("refused"));
+    }
+
+    /// Shared notes from the terminal: lines added, changed and removed reach the other
+    /// member in their order.
+    #[test]
+    fn terminal_notes_reach_another_member() {
+        let a = "sip:alice@example.test";
+        let (mut x, mut y) = (Boards::default(), Boards::default());
+        assert!(x.start(1) && y.start(1));
+        let mut send = |x: &mut Boards, arg: &str, cmd: &str, id| {
+            for m in x.command(1, a, cmd, arg, id).unwrap().unwrap() {
+                y.receive(1, a, &m, false);
+            }
+        };
+        send(&mut x, "Minutes", "/newnotes", [0x44; 16]);
+        send(&mut x, "4444 1 Agenda", "/note", [0x51; 16]);
+        send(&mut x, "4444 9 Budget", "/note", [0x52; 16]);
+        send(&mut x, "4444 9 AOB", "/note", [0x53; 16]);
+        send(&mut x, "4444 1 Agenda (v2)", "/note", [0x54; 16]);
+        send(&mut x, "4444 2", "/note", [0x55; 16]);
+        let shown = x.show(1).unwrap().join("\n");
+        assert!(
+            shown.contains("notes 44444444 \"Minutes\"\n    1 Agenda (v2)\n    2 AOB"),
+            "{shown}"
+        );
+        assert_eq!(x.show(1), y.show(1));
+        assert!(x
+            .command(1, a, "/note", "4444 0 x", [6; 16])
+            .unwrap()
+            .is_err());
     }
 }

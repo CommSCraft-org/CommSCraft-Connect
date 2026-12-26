@@ -722,6 +722,26 @@ fn opus_round_trip() {
         energy / (39.0 * opus::FRAME as f64) > 1e6,
         "the tone arrives"
     );
+    // A constant rate (RFC 6562 §5): a tone, silence and noise give packets of one size.
+    let mut sizes = std::collections::BTreeSet::new();
+    let mut seed = 1u32;
+    for f in 0..60usize {
+        let pcm: Vec<i16> = (0..opus::FRAME)
+            .map(|i| match f / 20 {
+                0 => 0,
+                1 => (8000.0 * (i as f64 / 9.0).sin()) as i16,
+                _ => {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                    (seed >> 16) as i16
+                }
+            })
+            .collect();
+        let p = enc.encode(&pcm).unwrap();
+        if !p.is_empty() {
+            sizes.insert(p.len());
+        }
+    }
+    assert_eq!(sizes.len(), 1, "{sizes:?}");
     assert!(dec.decode(&[]).is_err());
     assert!(dec.decode(&vec![0u8; opus::MAX_PAYLOAD + 1]).is_err());
     // Garbage is an error or a frame, never a panic.

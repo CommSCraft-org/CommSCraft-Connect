@@ -1,17 +1,21 @@
-//! The content of an end-to-end meeting at a CommSCraft Core: whiteboards and polls as
-//! operations of `commscraft_meeting_content`, sent through the meeting's MLS group, shown
+//! The content of an end-to-end meeting at a CommSCraft Core: whiteboards, polls and shared
+//! notes as operations of `commscraft_meeting_content`, sent through the meeting's MLS group, shown
 //! with the same views as the content of a Skype for Business meeting. What the user does
 //! becomes operations to send; what the board holds after a change is compared with what
 //! the view was told, and only the difference goes to the view.
 
-use commscraft_meeting_content::{Board, Error, Object, ObjectId, Op, Tool, PRESENTED};
+use commscraft_meeting_content::{notes, Board, Error, Object, ObjectId, Op, Tool, PRESENTED};
 use commscraft_ui::content::{
-    ContentChange as Ch, ContentKind, Draw, NewContent, Poll, Shape, ShapeKind,
+    ContentChange as Ch, ContentKind, Draw, NewContent, Poll, Shape, ShapeKind, MAX_NOTE,
 };
+use commscraft_ui::model::clean;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Shapes one erase removes at most (each is one message).
 const MAX_ERASE: usize = 256;
+/// Versions of a note kept, so an edit started from one of them is compared with it.
+const NOTE_VERSIONS: usize = 64;
 
 /// One content item as the view was told it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +23,74 @@ struct Shown {
     title: String,
     poll: Option<Poll>,
     shapes: BTreeSet<ObjectId>,
+}
+
+/// A version of a note as the view was told it: the paragraphs with their texts as shown
+/// (cleaned as the view cleans them, shared between versions), and their write times.
+#[derive(Debug)]
+struct NoteVersion {
+    number: u64,
+    paragraphs: Vec<notes::Paragraph<Arc<str>>>,
+    times: Vec<u64>,
+    /// Longer than the view shows: not edited from it.
+    long: bool,
+}
+
+/// The versions of a note, newest last.
+type Versions = std::collections::VecDeque<NoteVersion>;
+
+/// The text of a version for the view: its lines, only as many as the view shows.
+fn shown_text(v: &NoteVersion) -> String {
+    let mut chars = 0usize;
+    let lines: Vec<&str> = v
+        .paragraphs
+        .iter()
+        .map(|p| p.2.as_ref())
+        .take_while(|t| {
+            chars = chars.saturating_add(t.chars().count() + 1);
+            chars <= MAX_NOTE + 1
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// A new version of a note from its paragraphs (ID, position, write time, text): texts of
+/// paragraphs not written since `last` are shared with it, the others cleaned as the view
+/// cleans them.
+fn note_version(
+    number: u64,
+    last: Option<&NoteVersion>,
+    p: &[(ObjectId, u64, u64, &str)],
+) -> NoteVersion {
+    let known: BTreeMap<(ObjectId, u64), &Arc<str>> = last
+        .map(|l| {
+            l.paragraphs
+                .iter()
+                .zip(&l.times)
+                .map(|(a, t)| ((a.0, *t), &a.2))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut long = false;
+    let mut chars = 0usize;
+    let paragraphs = p
+        .iter()
+        .map(|(id, pos, time, text)| {
+            let shown = match known.get(&(*id, *time)) {
+                Some(t) => Arc::clone(t),
+                None => Arc::from(clean(text, MAX_NOTE, false)),
+            };
+            chars = chars.saturating_add(shown.chars().count() + 1);
+            long |= chars > MAX_NOTE;
+            (*id, *pos, shown)
+        })
+        .collect();
+    NoteVersion {
+        number,
+        paragraphs,
+        times: p.iter().map(|(_, _, t, _)| *t).collect(),
+        long,
+    }
 }
 
 /// The view's numbers of objects, and back; a number is never used twice.
@@ -71,6 +143,12 @@ pub struct E2eeContent {
     numbers: Numbers,
     shown: BTreeMap<ObjectId, Shown>,
     presented: i64,
+    /// Per note, the versions the view was told (bounded).
+    versions: BTreeMap<ObjectId, Versions>,
+    /// Notes whose newest version the view has (all again after a replay).
+    told: BTreeSet<ObjectId>,
+    /// The next version number (shared by all notes, so a number is never given twice).
+    version: u64,
 }
 
 impl E2eeContent {
@@ -82,6 +160,9 @@ impl E2eeContent {
             numbers: Numbers::default(),
             shown: BTreeMap::new(),
             presented: 0,
+            versions: BTreeMap::new(),
+            told: BTreeSet::new(),
+            version: 0,
         };
         (c, vec![Ch::Connected])
     }
@@ -105,6 +186,7 @@ impl E2eeContent {
                 choices,
                 open: true,
             },
+            NewContent::Notes { title } => Object::Note { title, cleared: 0 },
         };
         let mut sent = Vec::new();
         self.local(
@@ -236,6 +318,42 @@ impl E2eeContent {
         Ok((sent, self.sync()))
     }
 
+    /// The user's new text of note `content`, edited from the text at `version`: compared with
+    /// that version as the view showed it, so others' changes to other paragraphs stay and
+    /// what the view cleaned is not written back. Refused when that version is no longer kept
+    /// (comparing with another would undo others' changes) or the note is longer than the view
+    /// shows. When a write is refused partway, what was applied is still sent, so the others
+    /// see what this board shows. `new_id` gives the new paragraphs' IDs.
+    pub fn edit_note(
+        &mut self,
+        content: i64,
+        version: u64,
+        text: &str,
+        new_id: &mut dyn FnMut() -> Option<ObjectId>,
+    ) -> Result<(Vec<Vec<u8>>, Vec<Ch>), Error> {
+        let note = *self.numbers.id(content).ok_or(Error::Malformed)?;
+        if !matches!(self.board.get(&note), Some(Object::Note { .. })) {
+            return Err(Error::Malformed);
+        }
+        let base = self
+            .versions
+            .get(&note)
+            .and_then(|v| v.iter().find(|n| n.number == version))
+            .filter(|n| !n.long)
+            .ok_or(Error::Full)?;
+        let ops = notes::edit(note, &base.paragraphs, text, new_id)?;
+        let mut sent = Vec::new();
+        for op in ops {
+            if let Err(e) = self.local(op, &mut sent) {
+                if sent.is_empty() {
+                    return Err(e);
+                }
+                break;
+            }
+        }
+        Ok((sent, self.sync()))
+    }
+
     /// An operation from the member `from` (as MLS authenticated it); `welcomer`: `from` is
     /// the member whose commit added this one, the only one whose snapshot counts.
     pub fn receive(&mut self, from: &str, data: &[u8], welcomer: bool) -> Result<Vec<Ch>, Error> {
@@ -253,6 +371,7 @@ impl E2eeContent {
     /// The whole content again, for a view that left it and comes back.
     pub fn replay(&mut self) -> Vec<Ch> {
         self.shown.clear();
+        self.told.clear();
         self.presented = 0;
         let mut out = vec![Ch::Connected];
         out.extend(self.sync());
@@ -279,6 +398,14 @@ impl E2eeContent {
                     };
                     now.insert(e.id, (ContentKind::Whiteboard, s));
                 }
+                Some(Object::Note { title, .. }) => {
+                    let s = Shown {
+                        title: title.clone(),
+                        poll: None,
+                        shapes: BTreeSet::new(),
+                    };
+                    now.insert(e.id, (ContentKind::Notes, s));
+                }
                 Some(Object::Poll {
                     question,
                     choices,
@@ -303,8 +430,20 @@ impl E2eeContent {
             }
         }
         let mut new_shapes: BTreeMap<ObjectId, Vec<Shape>> = BTreeMap::new();
+        // Every note's paragraphs, in the same pass.
+        let mut paragraphs: BTreeMap<ObjectId, Vec<(ObjectId, u64, u64, &str)>> = now
+            .iter()
+            .filter(|(_, (k, _))| *k == ContentKind::Notes)
+            .map(|(id, _)| (*id, Vec::new()))
+            .collect();
         for e in self.board.entries() {
             let Some(o) = &e.object else { continue };
+            if let Object::Paragraph { note, pos, text } = o {
+                if let Some(list) = paragraphs.get_mut(note) {
+                    list.push((e.id, *pos, e.time, text.as_str()));
+                }
+                continue;
+            }
             let Some(b) = o.board() else { continue };
             let Some((_, s)) = now.get_mut(b) else {
                 continue;
@@ -330,6 +469,8 @@ impl E2eeContent {
             .collect();
         for id in gone {
             self.shown.remove(&id);
+            self.versions.remove(&id);
+            self.told.remove(&id);
             if let Some(n) = self.numbers.of(&id) {
                 out.push(Ch::Removed(n));
             }
@@ -389,6 +530,37 @@ impl E2eeContent {
                     ids: removed,
                     all: false,
                 });
+            }
+            if let Some(mut p) = paragraphs.remove(&id) {
+                p.sort_by_key(|(id, pos, ..)| (*pos, *id));
+                let v = self.versions.entry(id).or_default();
+                // Unchanged when the same paragraphs are at the same places, written at the
+                // same times: then nothing is copied.
+                let same = v.back().is_some_and(|last| {
+                    last.paragraphs.len() == p.len()
+                        && last
+                            .paragraphs
+                            .iter()
+                            .zip(&last.times)
+                            .zip(&p)
+                            .all(|((a, t), b)| a.0 == b.0 && a.1 == b.1 && *t == b.2)
+                });
+                if !same {
+                    self.version = self.version.saturating_add(1);
+                    v.push_back(note_version(self.version, v.back(), &p));
+                    while v.len() > NOTE_VERSIONS {
+                        v.pop_front();
+                    }
+                    self.told.remove(&id);
+                }
+                if let Some(last) = v.back().filter(|_| !self.told.contains(&id)) {
+                    out.push(Ch::NoteText {
+                        id: n,
+                        text: shown_text(last),
+                        version: last.number,
+                    });
+                    self.told.insert(id);
+                }
             }
             if let Some(list) = new_shapes.remove(&id) {
                 out.push(Ch::Shapes {
@@ -477,6 +649,102 @@ mod tests {
             color: [255, 0, 0],
             width: 3,
         }
+    }
+
+    /// The latest note text the changes told.
+    fn note_text(changes: &[Ch]) -> Option<(String, u64)> {
+        changes.iter().rev().find_map(|c| match c {
+            Ch::NoteText { text, version, .. } => Some((text.clone(), *version)),
+            _ => None,
+        })
+    }
+
+    /// Shared notes: alice and bob edit from the same version at the same time; both keep the
+    /// other's paragraph, and a stale version still compares with the text it was.
+    #[test]
+    fn shared_notes_merge_edits_from_the_same_version() {
+        let (mut a, _) = E2eeContent::new(A);
+        let (mut b, _) = E2eeContent::new(B);
+        let mut n = 10u8;
+        let mut ids = move || {
+            n += 1;
+            Some([n; 16])
+        };
+        let (sent, changes) = a
+            .create(
+                NewContent::Notes {
+                    title: "Notes".into(),
+                },
+                [1; 16],
+            )
+            .unwrap();
+        assert!(changes.contains(&Ch::Added {
+            id: 1,
+            kind: ContentKind::Notes
+        }));
+        assert_eq!(note_text(&changes), Some((String::new(), 1)));
+        for m in sent {
+            b.receive(A, &m, false).unwrap();
+        }
+        let (sent, changes) = a.edit_note(1, 1, "one\ntwo\nthree", &mut ids).unwrap();
+        let (text, v_a) = note_text(&changes).unwrap();
+        assert_eq!(text, "one\ntwo\nthree");
+        let mut v_b = 0;
+        for m in sent {
+            if let Some((_, v)) = note_text(&b.receive(A, &m, false).unwrap()) {
+                v_b = v;
+            }
+        }
+        let (to_b, _) = a.edit_note(1, v_a, "ONE\ntwo\nthree", &mut ids).unwrap();
+        let (to_a, _) = b.edit_note(1, v_b, "one\ntwo\nTHREE", &mut ids).unwrap();
+        let mut last_a = None;
+        for m in to_a {
+            last_a = note_text(&a.receive(B, &m, false).unwrap()).or(last_a);
+        }
+        let mut last_b = None;
+        for m in to_b {
+            last_b = note_text(&b.receive(A, &m, false).unwrap()).or(last_b);
+        }
+        assert_eq!(last_a.unwrap().0, "ONE\ntwo\nTHREE");
+        assert_eq!(last_b.unwrap().0, "ONE\ntwo\nTHREE");
+        // An edit from the old version v_a: only "two" changed against it, alice's "ONE" and
+        // bob's "THREE" stay.
+        let (_, changes) = a.edit_note(1, v_a, "one\n2\nthree", &mut ids).unwrap();
+        assert_eq!(note_text(&changes).unwrap().0, "ONE\n2\nTHREE");
+        // Not a note.
+        assert!(a.edit_note(99, 0, "x", &mut ids).is_err());
+        // A version no longer kept is refused: comparing with another would undo others'.
+        assert!(a.edit_note(1, 9999, "x", &mut ids).is_err());
+        // After a replay the view gets the notes again, at their version.
+        let again = a.replay();
+        let (text, v) = note_text(&again).unwrap();
+        assert_eq!(text, "ONE\n2\nTHREE");
+        // What the view cleaned is not written back: bob writes a tab, alice changes another
+        // line from the cleaned text she sees; bob's paragraph stays as he wrote it.
+        let tabbed = b.board.local(
+            B,
+            Op::Set {
+                id: [0x77; 16],
+                time: 0,
+                object: Object::Paragraph {
+                    note: [1; 16],
+                    pos: u64::MAX / 2,
+                    text: "a\tb".into(),
+                },
+            },
+        );
+        let mut seen = None;
+        if let Ok(op) = tabbed {
+            seen = note_text(&a.receive(B, &op.encode(), false).unwrap());
+        }
+        let (shown, v2) = seen.unwrap();
+        assert!(v2 > v);
+        assert!(shown.ends_with("a b"), "{shown:?}");
+        let edited = shown.replacen("ONE", "one!", 1);
+        let (sent, _) = a.edit_note(1, v2, &edited, &mut ids).unwrap();
+        assert_eq!(sent.len(), 1);
+        let p: Vec<_> = notes::paragraphs(&a.board, &[1; 16]);
+        assert!(p.iter().any(|(_, _, t)| t == "a\tb"));
     }
 
     /// Two members: what one does, the other's view shows the same way; a member who joins

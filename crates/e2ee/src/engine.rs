@@ -78,6 +78,9 @@ pub struct Engine<C: MlsConfig> {
     dropped: u64,
     /// Own application data lost (refused and no longer kept, or refused on its own epoch).
     lost: u64,
+    /// Content that decrypted but is not padded as this version pads (a member running an
+    /// older version), since last taken.
+    unpadded: u64,
     /// The member whose commit added this one (GroupInfo.signer of its Welcome, RFC 9420 §12.4.3).
     welcomer: Option<String>,
 }
@@ -86,6 +89,28 @@ pub struct Engine<C: MlsConfig> {
 const MAX_CONTENT: usize = 256;
 /// Above the session's retries of refused content (64), so a Later after them finds its data.
 const MAX_SENT: usize = 128;
+
+/// The largest padded application data: below [`crate::wire::MAX_DS_MESSAGE`] with room for
+/// the MLS framing, the member's signature and the delivery service's recipients.
+pub const MAX_PADDED: usize = 920 * 1024;
+/// The authenticated data of padded application data (RFC 9420 §6.3.1: authenticated, not
+/// encrypted): data without it – of a member that does not pad – is dropped.
+const PADDED_AAD: &[u8] = b"commscraft-padded-1";
+
+/// The group's rules: the defaults, without MLS's own padding (the application data is padded
+/// to its buckets before, [`MAX_PADDED`]; a further step would cross the transport's bound).
+pub fn mls_rules() -> mls_rs::mls_rules::DefaultMlsRules {
+    use mls_rs::client_builder::PaddingMode;
+    use mls_rs::mls_rules::{DefaultMlsRules, EncryptionOptions};
+    DefaultMlsRules::new().with_encryption_options(EncryptionOptions::new(false, PaddingMode::None))
+}
+
+/// The padded size of `len` octets of application data: the next power of two (at least
+/// 1 KiB), the largest bucket [`MAX_PADDED`] (RFC 9420 §15.1: within the transport's bound).
+fn padded_size(len: usize) -> Option<usize> {
+    let need = len.checked_add(1).filter(|n| *n <= MAX_PADDED)?;
+    Some(commscraft_sframe::pad::bucket(need).min(MAX_PADDED))
+}
 
 impl<C: MlsConfig> std::fmt::Debug for Engine<C> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -128,6 +153,7 @@ impl<C: MlsConfig> Engine<C> {
             joined: Vec::new(),
             dropped: 0,
             lost: 0,
+            unpadded: 0,
             welcomer: None,
         })
     }
@@ -336,12 +362,22 @@ impl<C: MlsConfig> Engine<C> {
                     self.dropped = self.dropped.saturating_add(1);
                     return Ok(vec![]);
                 };
+                // Only padded data, at one of the padded sizes, with its marker.
+                let data = (m.authenticated_data == PADDED_AAD
+                    && padded_size(m.data().len().saturating_sub(1)) == Some(m.data().len()))
+                .then(|| commscraft_sframe::pad::unpad(m.data()))
+                .flatten();
+                let Some(data) = data else {
+                    self.dropped = self.dropped.saturating_add(1);
+                    self.unpadded = self.unpadded.saturating_add(1);
+                    return Ok(vec![]);
+                };
                 // The sender as MLS authenticated it: its leaf's credential (RFC 9420 §6.3.2).
                 let sender = self.uri_at(m.sender_index).ok_or(Error::Mls)?;
                 if self.content.len() >= MAX_CONTENT {
                     self.content.pop_front();
                 }
-                self.content.push_back((sender, m.data().to_vec()));
+                self.content.push_back((sender, data.to_vec()));
                 Ok(vec![])
             }
             DsMessage::Later { epoch, message } => {
@@ -372,8 +408,14 @@ impl<C: MlsConfig> Engine<C> {
     pub fn send(&mut self, data: &[u8], to: Vec<String>) -> Result<DsMessage, Error> {
         let g = self.group.as_mut().ok_or(Error::State)?;
         let epoch = g.current_epoch();
-        let message =
-            mls(mls(g.encrypt_application_message(data, Vec::new()))?.mls_encode_to_vec())?;
+        // Padded inside the encryption, so the server sees only the size's order of magnitude
+        // (RFC 9420 §15.1); MLS's own padding is off, the size is ours alone.
+        let padded = padded_size(data.len())
+            .and_then(|size| commscraft_sframe::pad::pad(data, size))
+            .ok_or(Error::TooLarge)?;
+        let message = mls(
+            mls(g.encrypt_application_message(&padded, PADDED_AAD.to_vec()))?.mls_encode_to_vec(),
+        )?;
         if self.sent.len() >= MAX_SENT {
             self.sent.pop_front();
         }
@@ -409,6 +451,11 @@ impl<C: MlsConfig> Engine<C> {
     /// Own application data lost (refused and not sent again) since the last call.
     pub fn take_lost(&mut self) -> u64 {
         std::mem::take(&mut self.lost)
+    }
+
+    /// Content from members that do not pad as this version does, since last taken.
+    pub fn take_unpadded(&mut self) -> u64 {
+        std::mem::take(&mut self.unpadded)
     }
 
     /// The member whose commit added this one, if it joined by a Welcome.
@@ -522,6 +569,7 @@ pub trait Conference: std::fmt::Debug + Send {
     fn take_content(&mut self) -> Vec<(String, Vec<u8>)>;
     fn take_joined(&mut self) -> Vec<String>;
     fn take_lost(&mut self) -> u64;
+    fn take_unpadded(&mut self) -> u64;
     fn welcomer(&self) -> Option<&str>;
 }
 
@@ -559,6 +607,9 @@ where
     fn take_lost(&mut self) -> u64 {
         Engine::take_lost(self)
     }
+    fn take_unpadded(&mut self) -> u64 {
+        Engine::take_unpadded(self)
+    }
     fn welcomer(&self) -> Option<&str> {
         Engine::welcomer(self)
     }
@@ -579,6 +630,7 @@ pub fn conference(
     let provider = CoreIdentityProvider::new(member.core_keys.iter().map(Vec::as_slice))
         .map_err(|_| Error::Proof)?;
     let client = Client::builder()
+        .mls_rules(mls_rules())
         .identity_provider(provider)
         .crypto_provider(SuiteCryptoProvider)
         .signing_identity(
