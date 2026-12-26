@@ -73,7 +73,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.0.8"
+version = "2.0.9"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/CommSCraft-org/CommSCraft-Connect"
@@ -106,6 +106,7 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 rustls-native-certs = "0.8.4"
 getrandom = "0.4.4"
 sha2 = "0.11.3"
+bzip2 = "0.6.1"
 
 # RSA key generation for TLS-DSK (tests and debug builds) would take minutes unoptimized.
 [profile.dev.package.crypto-bigint]

@@ -438,6 +438,14 @@ texts! {
     opt_text_size: "Schriftgröße im Chat", "Chat text size";
     opt_two_lines: "Name und Status (zweizeilig)", "Name and status (two lines)";
     opt_video: "Videogerät", "Video device";
+    opt_openh264: "H.264-Video (OpenH264 von Cisco)", "H.264 video (OpenH264 from Cisco)";
+    opt_openh264_body: "Für Videoanrufe mit Skype for Business sendet CommSCraft H.264. Im AppImage kommt der Codec von Cisco: CommSCraft lädt ihn auf Wunsch direkt von Cisco (Cisco trägt so die Patentlizenz), prüft ihn (SHA-256) und nutzt ihn ab dem nächsten Start. Lizenz: https://www.openh264.org/BINARY_LICENSE.txt", "For video calls with Skype for Business CommSCraft sends H.264. In the AppImage the codec comes from Cisco: on request CommSCraft downloads it straight from Cisco (so Cisco's patent licence covers it), checks it (SHA-256) and uses it from the next start. Licence: https://www.openh264.org/BINARY_LICENSE.txt";
+    openh264_install: "Von Cisco herunterladen", "Download from Cisco";
+    openh264_missing: "Nicht heruntergeladen: Video wird empfangen, aber kein H.264 gesendet.", "Not downloaded: video is received, but no H.264 is sent.";
+    openh264_downloading: "Wird heruntergeladen …", "Downloading …";
+    openh264_installed: "Heruntergeladen und geprüft – nach einem Neustart von CommSCraft aktiv.", "Downloaded and checked – active after CommSCraft restarts.";
+    openh264_active: "Aktiv.", "Active.";
+    openh264_failed: "Herunterladen fehlgeschlagen", "Download failed";
     opt_forwarding: "Anrufweiterleitung", "Call forwarding";
     fwd_unknown: "Die Weiterleitung des Servers ist noch nicht bekannt (nach der Anmeldung verfügbar).", "The server's call forwarding is not known yet (available after signing in).";
     fwd_off: "Anrufweiterleitung aus", "Call forwarding off";

@@ -887,6 +887,20 @@ pub enum ModelFunction {
     TranslationEnDe,
 }
 
+/// Cisco's OpenH264, which the AppImage downloads for sending H.264.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenH264Status {
+    Missing,
+    Downloading {
+        done: u64,
+        total: u64,
+    },
+    /// Downloaded and checked: used from the next start.
+    Installed,
+    Active,
+    Failed(String),
+}
+
 /// Where a local model stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelStatus {
@@ -1190,6 +1204,8 @@ pub enum AppEvent {
     },
     /// The model downloads ended (done, failed or cancelled).
     ModelsDone,
+    /// Where Cisco's OpenH264 stands (AppImage only).
+    OpenH264(OpenH264Status),
     /// What we said, transcribed for a transcript (not shown).
     OwnCaption {
         id: u32,
@@ -1522,6 +1538,8 @@ pub struct AppState {
     pub call_quality: BTreeMap<u32, CallQuality>,
     /// The local models of this release (setup assistant).
     pub models: Vec<ModelInfo>,
+    /// Cisco's OpenH264 in the AppImage (`None` elsewhere: packages bring their own encoder).
+    pub openh264: Option<OpenH264Status>,
     /// The calls' transcripts.
     pub transcripts: BTreeMap<u32, TranscriptStatus>,
     /// The latest captions per call (a few lines), or why there are none (MCE-04).
@@ -1608,6 +1626,7 @@ impl Default for AppState {
             call_quality: BTreeMap::new(),
             captions: BTreeMap::new(),
             models: Vec::new(),
+            openh264: None,
             transcripts: BTreeMap::new(),
             call_history: VecDeque::new(),
             meetings: Vec::new(),
@@ -2553,6 +2572,16 @@ impl AppState {
             }
             AppEvent::Models(list) => {
                 self.models = list.into_iter().take(16).collect();
+            }
+            AppEvent::OpenH264(status) => {
+                self.openh264 = Some(match status {
+                    OpenH264Status::Failed(e) => OpenH264Status::Failed(clean(&e, 300, false)),
+                    OpenH264Status::Downloading { done, total } => OpenH264Status::Downloading {
+                        done: done.min(total),
+                        total,
+                    },
+                    s => s,
+                });
             }
             AppEvent::ModelsDone | AppEvent::OwnCaption { .. } => {}
             AppEvent::Transcript { id, status } => {

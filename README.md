@@ -6,7 +6,7 @@ Clean-room, open-source Linux client for Skype for Business Server.
 
 | | |
 |---|---|
-| Version | 2.0.8 |
+| Version | 2.0.9 |
 | Servers | Skype for Business Server 2015, 2019, Subscription Edition; Lync Server 2013 |
 | Platform | Linux, Wayland |
 | Language | Rust |
@@ -121,7 +121,7 @@ cargo build --release
 
 - `commscraft-connect-cli` connects only with `--authorized` (systems you may test).
 - `commscraft-connect-cli` without arguments prints the usage.
-- Installation packages (Flatpak, deb, rpm, Arch): [`docs/releases.md`](docs/releases.md).
+- Installation packages (Flatpak, AppImage, deb, rpm, Arch): [`docs/releases.md`](docs/releases.md).
 
 ## Documentation
 

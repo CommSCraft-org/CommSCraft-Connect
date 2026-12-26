@@ -43,6 +43,8 @@ pub enum UiIntent {
     },
     /// Download, check and install these local models (setup assistant; the user confirmed).
     InstallModels(Vec<String>),
+    /// Download Cisco's OpenH264 (AppImage).
+    InstallOpenH264,
     /// Stop the running model downloads (the partial files stay for later).
     CancelModels,
     RemoveModel(String),

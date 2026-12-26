@@ -676,6 +676,11 @@ impl DesktopApp {
                 std::thread::spawn(move || install_models(&names, &cancel, &tx, &repaint));
                 return;
             }
+            UiIntent::InstallOpenH264 => {
+                let (tx, repaint) = (self.audio_test.0.clone(), self.repaint());
+                std::thread::spawn(move || install_openh264(&tx, &repaint));
+                return;
+            }
             UiIntent::CancelModels => {
                 if let Some(c) = &self.model_cancel {
                     c.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1119,6 +1124,7 @@ impl DesktopApp {
             | UiIntent::ChooseBackground
             | UiIntent::Transcript { .. }
             | UiIntent::InstallModels(_)
+            | UiIntent::InstallOpenH264
             | UiIntent::CancelModels
             | UiIntent::RemoveModel(_)
             | UiIntent::SetupSeen
@@ -1809,6 +1815,9 @@ fn main() {
                 .iter()
                 .any(|m| m.status == commscraft_ui::model::ModelStatus::Outdated);
             ui.apply(AppEvent::Models(infos));
+            if let Some(s) = openh264_status() {
+                ui.apply(AppEvent::OpenH264(s));
+            }
             if ui.prefs.models_seen < commscraft_client::models::MANIFEST_VERSION || update {
                 ui.open_setup();
             }
@@ -2446,6 +2455,51 @@ fn model_infos() -> Vec<commscraft_ui::model::ModelInfo> {
             },
         })
         .collect()
+}
+
+/// Where Cisco's OpenH264 stands – only in the AppImage (elsewhere the system's FFmpeg encodes).
+fn openh264_status() -> Option<commscraft_ui::model::OpenH264Status> {
+    use commscraft_client::openh264::{self, Status};
+    use commscraft_ui::model::OpenH264Status as S;
+    if !openh264::in_appimage() {
+        return None;
+    }
+    Some(match openh264::status()? {
+        Status::Missing => S::Missing,
+        Status::Installed => S::Installed,
+        Status::Active => S::Active,
+    })
+}
+
+/// Downloads and checks Cisco's OpenH264 (a thread of its own); progress about every half second.
+fn install_openh264(tx: &std::sync::mpsc::Sender<AppEvent>, repaint: &desktop::Repaint) {
+    use commscraft_client::openh264;
+    use commscraft_ui::model::OpenH264Status as S;
+    let send = |s: S| {
+        let _ = tx.send(AppEvent::OpenH264(s));
+        repaint();
+    };
+    let (Some(dir), Some(b)) = (openh264::dir(), openh264::binary()) else {
+        send(S::Failed("no data directory".into()));
+        return;
+    };
+    let tls = match commscraft_net::TlsClient::new(None) {
+        Ok(t) => t,
+        Err(e) => return send(S::Failed(e.to_string())),
+    };
+    let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
+    let mut last = std::time::Instant::now();
+    let r = openh264::install_in(&tls, &dir, b, &ua, &mut |done, total| {
+        if last.elapsed() >= std::time::Duration::from_millis(500) {
+            last = std::time::Instant::now();
+            send(S::Downloading { done, total });
+        }
+        true
+    });
+    send(match r {
+        Ok(()) => S::Installed,
+        Err(e) => S::Failed(e.to_string()),
+    });
 }
 
 /// Downloads, checks and installs the chosen models (a thread of its own); progress about

@@ -51,6 +51,7 @@ const USAGE: &str =
 [--server HOST[:PORT]] [--ca-file PEM] [--epid HEX] [--verbose] [--discover-only] [--trust-domain DOMAIN] [--kerberos] [--tls-dsk] [--ntlm-legacy] [--compression] [--tcp-only] \
 [--set-status online|busy|dnd|away] [--max-contacts N] [--to sip:URI --text TEXT [--wait S]] --authorized
        commscraft-connect-cli audio-check [--device ALSA_DEVICE] [--codec g722|pcma]   (local, no network)
+       commscraft-connect-cli openh264 [status|install|remove]   (AppImage: Cisco's H.264 codec)
 
 sign-in   signs in once, fetches provisioning, prints a summary and signs out.
 presence  signs in, reads the contact list, queries the presence of up to N contacts (default 50)
@@ -6246,6 +6247,16 @@ fn main() {
             }
         });
     }
+    if std::env::args().nth(1).as_deref() == Some("openh264") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(match openh264_command(&args) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("{e}");
+                2
+            }
+        });
+    }
     if std::env::args().nth(1).as_deref() == Some("audio-check") {
         let code = match audio_check() {
             Ok(()) => 0,
@@ -6364,6 +6375,44 @@ fn frame_taken(v: &video_call::FromVideo) {
             | video_call::FromVideo::SlotFrame(..)
     ) {
         commscraft_client::backlog::FRAMES.leave();
+    }
+}
+
+/// `commscraft-connect-cli openh264 [status | install | remove]`: Cisco's OpenH264 binary, which the
+/// AppImage uses for sending H.264 once downloaded (it carries a stand-in that encodes nothing).
+fn openh264_command(args: &[String]) -> Result<(), String> {
+    use commscraft_client::openh264::{self, Status};
+    let dir = openh264::dir().ok_or("no data directory")?;
+    let b = openh264::binary().ok_or("Cisco builds no OpenH264 for this machine's architecture")?;
+    match args.first().map(String::as_str) {
+        None | Some("status") => {
+            let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+            let state = match openh264::status_in(&dir, b, &maps) {
+                Status::Missing => "not downloaded",
+                Status::Installed => "downloaded and checked (used from the next start)",
+                Status::Active => "in use",
+            };
+            println!("Cisco OpenH264 {} in {}: {state}", b.version, dir.display());
+            if !openh264::in_appimage() {
+                println!("(only the AppImage uses it; packages and the Flatpak have their own H.264 encoder)");
+            }
+            Ok(())
+        }
+        Some("install") => {
+            println!("{}", openh264::NOTICE);
+            println!("licence: {}", openh264::LICENCE_URL);
+            println!("downloading {} …", b.url);
+            let tls = commscraft_net::TlsClient::new(None).map_err(|e| e.to_string())?;
+            let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
+            openh264::install_in(&tls, &dir, b, &ua, &mut |_, _| true)
+                .map_err(|e| e.to_string())?;
+            println!("installed and checked (SHA-256): restart CommSCraft to use it");
+            Ok(())
+        }
+        Some("remove") => openh264::remove_in(&dir, b).map_err(|e| e.to_string()),
+        Some(other) => Err(format!(
+            "unknown openh264 command {other}: status, install or remove"
+        )),
     }
 }
 

@@ -216,7 +216,8 @@ impl VideoCodec {
     /// The CPU encoders in our order (the fastest real-time one first).
     fn software_encoders(self) -> &'static [&'static str] {
         match self {
-            VideoCodec::H264 => &["libx264"],
+            // OpenH264 (BSD) where FFmpeg is built without GPL parts, as in the AppImage.
+            VideoCodec::H264 => &["libx264", "libopenh264"],
             VideoCodec::Vp9 => &["libvpx-vp9"],
             VideoCodec::Av1 => &["libsvtav1", "libaom-av1", "librav1e"],
         }
@@ -345,48 +346,18 @@ impl Encoder {
                 return Ok(e);
             }
         }
-        if codec != VideoCodec::H264 {
-            let mut last = Error::NoEncoder;
-            for name in codec.software_encoders() {
-                match Encoder::new_software(codec, name, config) {
-                    Ok(e) => return Ok(e),
-                    Err(e) => last = e,
-                }
+        let mut last = Error::NoEncoder;
+        for name in codec.software_encoders() {
+            match Encoder::new_software(codec, name, config) {
+                Ok(e) => return Ok(e),
+                Err(e) => last = e,
             }
-            return Err(last);
         }
-        let codec_id = codec;
-        let codec = ff::encoder::find_by_name("libx264").ok_or(Error::NoEncoder)?;
-        let mut enc = ff::codec::context::Context::new_with_codec(codec)
-            .encoder()
-            .video()?;
-        enc.set_width(config.width);
-        enc.set_height(config.height);
-        enc.set_format(ff::format::Pixel::YUV420P);
-        let fps = i32::try_from(config.fps).map_err(|_| Error::BadParameter("fps"))?;
-        enc.set_time_base((1, fps));
-        enc.set_frame_rate(Some((fps, 1)));
-        enc.set_bit_rate(config.bitrate as usize);
-        enc.set_max_b_frames(0);
-        enc.set_gop(config.idr_interval);
-        let mut opts = ff::Dictionary::new();
-        opts.set("profile", "baseline");
-        opts.set("preset", "veryfast");
-        opts.set("tune", "zerolatency");
-        // A requested I picture becomes an IDR (key frame requests of the receiver).
-        opts.set("forced-idr", "1");
-        opts.set("x264-params", "repeat-headers=1:annexb=1:aud=0");
-        let enc = enc.open_as_with(codec, opts)?;
-        Ok(Encoder {
-            enc,
-            codec: codec_id,
-            config,
-            pts: 0,
-            path: Path::Software,
-        })
+        Err(last)
     }
 
-    /// A VP9 or AV1 encoder on the CPU, set for real time (no look-ahead, no B frames).
+    /// An encoder on the CPU, set for real time (no look-ahead, no B frames); H.264 in
+    /// constrained baseline with SPS/PPS before every IDR in Annex B.
     fn new_software(
         codec: VideoCodec,
         name: &str,
@@ -407,6 +378,23 @@ impl Encoder {
         enc.set_gop(config.idr_interval);
         let mut opts = ff::Dictionary::new();
         match name {
+            "libx264" => {
+                opts.set("profile", "baseline");
+                opts.set("preset", "veryfast");
+                opts.set("tune", "zerolatency");
+                // A requested I picture becomes an IDR (key frame requests of the receiver).
+                opts.set("forced-idr", "1");
+                opts.set("x264-params", "repeat-headers=1:annexb=1:aud=0");
+            }
+            "libopenh264" => {
+                // OpenH264 writes Annex B with SPS/PPS before every IDR, and makes a requested
+                // I picture an IDR, on its own. CAVLC without B frames is constrained baseline
+                // (OpenH264 takes no profile number from FFmpeg). It keeps the bit rate only
+                // when it may skip a picture, which a receiver shows as a short freeze.
+                opts.set("rc_mode", "bitrate");
+                opts.set("allow_skip_frames", "1");
+                opts.set("coder", "cavlc");
+            }
             "libvpx-vp9" => {
                 opts.set("deadline", "realtime");
                 opts.set("cpu-used", "8");

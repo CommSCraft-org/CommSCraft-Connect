@@ -190,6 +190,7 @@ pub fn show(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
                 }
                 if page == 9 {
                     video_background(app, ui, pal);
+                    openh264(app, ui, pal);
                 }
                 if page == FORWARDING {
                     forwarding(app, ui, pal);
@@ -545,6 +546,44 @@ fn avatar_look(t: &Texts, ui: &mut Ui, pal: &Palette, look: &mut [u8; 5]) {
 }
 
 /// The camera's background (#249, local): as it is, blurred, or replaced by a picture.
+/// Cisco's OpenH264 in the AppImage: its state and the download (with the notice Cisco's
+/// licence asks for).
+fn openh264(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
+    use crate::model::OpenH264Status as S;
+    let t = app.t;
+    let Some(status) = app.state.openh264.clone() else {
+        return;
+    };
+    let mut install = false;
+    group(ui, pal, t.opt_openh264, |ui| {
+        let state = match &status {
+            S::Missing => t.openh264_missing.to_string(),
+            S::Downloading { done, total } => format!(
+                "{} {} %",
+                t.openh264_downloading,
+                done.saturating_mul(100) / (*total).max(1)
+            ),
+            S::Installed => t.openh264_installed.to_string(),
+            S::Active => t.openh264_active.to_string(),
+            S::Failed(e) => format!("{}: {e}", t.openh264_failed),
+        };
+        ui.label(state);
+        if matches!(status, S::Missing | S::Failed(_)) {
+            install = ui.button(t.openh264_install).clicked();
+        }
+        note(ui, pal, t.opt_openh264_body);
+        note(
+            ui,
+            pal,
+            "OpenH264 Video Codec provided by Cisco Systems, Inc.",
+        );
+    });
+    if install {
+        app.state.openh264 = Some(S::Downloading { done: 0, total: 1 });
+        app.emit(UiIntent::InstallOpenH264);
+    }
+}
+
 fn video_background(app: &mut CommsUi, ui: &mut Ui, pal: &Palette) {
     let t = app.t;
     let mut choose = false;
