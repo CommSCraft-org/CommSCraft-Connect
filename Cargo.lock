@@ -1525,6 +1525,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "commscraft-odp"
+version = "2.1.0"
+dependencies = [
+ "commscraft-meeting-content",
+ "commscraft-xml",
+ "crc32fast",
+ "image",
+ "miniz_oxide 0.9.1",
+]
+
+[[package]]
 name = "commscraft-oidc"
 version = "2.1.0"
 dependencies = [

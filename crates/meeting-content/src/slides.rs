@@ -1,0 +1,230 @@
+//! A presentation's slides as members see them (our own model, **inference**): what the
+//! presenter's client made of an OpenDocument presentation, so members never read the file
+//! itself – only shapes as polygons, text boxes of paragraphs and pictures in PNG or JPEG.
+//!
+//! Lengths are in 1/100 mm, as a slide's own coordinates (0, 0 its top left corner); font sizes
+//! in 1/10 pt; colours 0xRRGGBB. Every count and length is bounded ([`MAX_ITEMS`] …), checked
+//! on decoding (see [`crate::wire`]) and by [`Slide::check`].
+
+/// Slides of one presentation.
+pub const MAX_SLIDES: u16 = 256;
+/// Pictures one presentation shares between its slides ([`Source::Shared`]).
+pub const MAX_PICTURES: u16 = 256;
+/// Items (shapes, text boxes, pictures) of one slide.
+pub const MAX_ITEMS: usize = 512;
+/// Points of one shape.
+pub const MAX_SHAPE_POINTS: usize = 1024;
+/// Paragraphs of one text box.
+pub const MAX_PARAGRAPHS: usize = 512;
+/// Runs of one paragraph.
+pub const MAX_RUNS: usize = 256;
+/// Octets of a run's text.
+pub const MAX_RUN: usize = 4096;
+/// The largest coordinate or extent (10 m): far beyond any page.
+pub const MAX_LENGTH: i32 = 1_000_000;
+/// The largest font size (1/10 pt): 400 pt.
+pub const MAX_FONT: u16 = 4000;
+/// The deepest list level.
+pub const MAX_LEVEL: u8 = 10;
+/// Encoded octets of one slide object: one operation, its framing and a snapshot entry's
+/// names included, stays within [`crate::MAX_MESSAGE`].
+pub const MAX_SLIDE: usize = crate::MAX_MESSAGE - 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slide {
+    pub width: u32,
+    pub height: u32,
+    /// The page's fill.
+    pub background: Option<u32>,
+    /// From the back to the front.
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Line {
+    pub colour: u32,
+    /// 0: the thinnest line shown.
+    pub width: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Item {
+    /// A polygon (closed) or a polyline; a closed one may be filled.
+    Shape {
+        points: Vec<(i32, i32)>,
+        closed: bool,
+        fill: Option<u32>,
+        line: Option<Line>,
+    },
+    /// Text laid out by the viewer within `rect`.
+    Text {
+        rect: Rect,
+        valign: VAlign,
+        paragraphs: Vec<Paragraph>,
+    },
+    /// A picture stretched to `rect`.
+    Picture { rect: Rect, source: Source },
+}
+
+/// Where a picture is: in the slide, or shared by the presentation's slides (a master's
+/// background, a logo) as [`crate::Object::Picture`] of that place, sent once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    Inline(Picture),
+    Shared(u16),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VAlign {
+    Top,
+    Middle,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Start,
+    Centre,
+    End,
+    Justify,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paragraph {
+    pub align: Align,
+    /// 0: no list; 1 … [`MAX_LEVEL`]: a list item at that level, with a bullet.
+    pub level: u8,
+    pub runs: Vec<Run>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    /// One line: no CR or LF.
+    pub text: String,
+    /// 1/10 pt.
+    pub size: u16,
+    pub colour: u32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Png,
+    Jpeg,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub format: Format,
+    /// The encoded picture; only its signature is checked here, the viewer decodes it within
+    /// its own bounds.
+    pub data: Vec<u8>,
+}
+
+impl Picture {
+    /// Whether the data starts as its format does (PNG: ISO/IEC 15948 §5.2; JPEG: SOI,
+    /// ITU-T T.81 B.2.1).
+    pub fn plausible(&self) -> bool {
+        match self.format {
+            Format::Png => self.data.starts_with(b"\x89PNG\r\n\x1a\n"),
+            Format::Jpeg => self.data.starts_with(&[0xFF, 0xD8, 0xFF]),
+        }
+    }
+}
+
+fn length(v: i32) -> bool {
+    (-MAX_LENGTH..=MAX_LENGTH).contains(&v)
+}
+
+fn extent(v: u32) -> bool {
+    i32::try_from(v).is_ok_and(|v| v <= MAX_LENGTH)
+}
+
+fn rect(r: &Rect) -> bool {
+    length(r.x) && length(r.y) && extent(r.w) && extent(r.h)
+}
+
+impl Run {
+    fn check(&self) -> bool {
+        self.text.len() <= MAX_RUN
+            && !self.text.contains(['\n', '\r'])
+            && (1..=MAX_FONT).contains(&self.size)
+            && self.colour <= 0xFF_FFFF
+    }
+}
+
+impl Item {
+    fn check(&self) -> bool {
+        match self {
+            Item::Shape {
+                points, fill, line, ..
+            } => {
+                (2..=MAX_SHAPE_POINTS).contains(&points.len())
+                    && points.iter().all(|(x, y)| length(*x) && length(*y))
+                    && fill.is_none_or(|c| c <= 0xFF_FFFF)
+                    && line.is_none_or(|l| l.colour <= 0xFF_FFFF && extent(l.width))
+            }
+            Item::Text {
+                rect: r,
+                paragraphs,
+                ..
+            } => {
+                rect(r)
+                    && paragraphs.len() <= MAX_PARAGRAPHS
+                    && paragraphs.iter().all(|p| {
+                        p.level <= MAX_LEVEL
+                            && p.runs.len() <= MAX_RUNS
+                            && p.runs.iter().all(Run::check)
+                    })
+            }
+            Item::Picture { rect: r, source } => {
+                rect(r)
+                    && match source {
+                        Source::Inline(p) => p.plausible(),
+                        Source::Shared(i) => *i < MAX_PICTURES,
+                    }
+            }
+        }
+    }
+}
+
+impl Slide {
+    /// Within the bounds: a page of some size, at most [`MAX_ITEMS`] items, each within its
+    /// own bounds.
+    pub fn check(&self) -> bool {
+        (1..=MAX_LENGTH).contains(&i32::try_from(self.width).unwrap_or(0))
+            && (1..=MAX_LENGTH).contains(&i32::try_from(self.height).unwrap_or(0))
+            && self.background.is_none_or(|c| c <= 0xFF_FFFF)
+            && self.items.len() <= MAX_ITEMS
+            && self.items.iter().all(Item::check)
+    }
+
+    /// The slide's text, paragraph by paragraph (for a terminal, a screen reader).
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for item in &self.items {
+            if let Item::Text { paragraphs, .. } = item {
+                for p in paragraphs {
+                    let text: String = p.runs.iter().map(|r| r.text.as_str()).collect();
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        let indent = "  ".repeat(usize::from(p.level.saturating_sub(1)));
+                        let bullet = if p.level > 0 { "• " } else { "" };
+                        out.push(format!("{indent}{bullet}{text}"));
+                    }
+                }
+            }
+        }
+        out
+    }
+}

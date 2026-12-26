@@ -14,6 +14,7 @@ members = [
     "crates/mls-suite",
     "crates/sframe",
     "crates/meeting-content",
+    "crates/odp",
     "crates/e2ee",
     "crates/sip-identity",
     "crates/abs",
@@ -112,6 +113,17 @@ bzip2 = "0.6.1"
 [profile.dev.package.crypto-bigint]
 opt-level = 3
 [profile.dev.package.rsa]
+opt-level = 3
+# Pictures of presentations are decoded, scaled and encoded again (the tests too).
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
 opt-level = 3
 
 # eframe 0.38.0 with one change: a main window whose frames the compositor withholds (minimized

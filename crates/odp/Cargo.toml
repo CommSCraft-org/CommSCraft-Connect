@@ -1,0 +1,21 @@
+[package]
+name = "commscraft-odp"
+description = "OpenDocument presentations (ODF 1.4) read within bounds into slides for end-to-end meetings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+commscraft-meeting-content = { path = "../meeting-content" }
+commscraft-xml = { path = "../xml" }
+# Inflating the package's entries (DEFLATE, RFC 1951) and their CRC-32: both already in the
+# build through png and flate2.
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+crc32fast = { version = "=1.5.5", default-features = false, features = ["std"] }
+# Pictures decoded within limits and encoded again as PNG or JPEG (already in the build).
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+
+[lints]
+workspace = true

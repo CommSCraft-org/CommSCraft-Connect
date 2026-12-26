@@ -22,8 +22,10 @@
 //! time are removed for good, and any that arrive later are dropped – so a clear is one
 //! message, and what it removed leaves no tombstones. Deleting a whiteboard is a clear at its
 //! time (kept when the whiteboard is set again). Strokes and texts on anything that is no
-//! whiteboard are kept hidden, so the board is the same whatever came first. What is presented to everybody is one object under
-//! [`PRESENTED`], written by anyone.
+//! whiteboard are kept hidden, so the board is the same whatever came first. A note's
+//! paragraphs and a presentation's slides ([`slides`]) are parts of theirs in the same way.
+//! What is presented to everybody is one object under [`PRESENTED`], written by anyone; a
+//! presentation's slide shown is in the presentation, moved on by anyone.
 //!
 //! All members are equal here (**inference**): who may present or draw is not checked, as the
 //! Core that knows the roles does not see the content.
@@ -125,6 +127,28 @@ pub enum Object {
     },
     /// What is presented to everybody (under [`PRESENTED`]; [`PRESENTED`] itself: nothing).
     Presented { content: ObjectId },
+    /// A presentation of `slides` slides ([`Object::Slide`]), shown at slide `at` (from 0):
+    /// anyone moves it on. Like a whiteboard's, its deletion is a clear: slides up to `cleared`
+    /// are gone in any order.
+    Deck {
+        title: String,
+        slides: u16,
+        at: u16,
+        cleared: u64,
+    },
+    /// One slide of a presentation, its place `index` (from 0).
+    Slide {
+        deck: ObjectId,
+        index: u16,
+        slide: Box<slides::Slide>,
+    },
+    /// A picture a presentation's slides share, its place `index` (see
+    /// [`slides::Source::Shared`]).
+    Picture {
+        deck: ObjectId,
+        index: u16,
+        picture: slides::Picture,
+    },
 }
 
 impl Object {
@@ -136,32 +160,46 @@ impl Object {
         }
     }
 
-    /// The object this one is part of: a stroke's or text's whiteboard, a paragraph's note.
+    /// The object this one is part of: a stroke's or text's whiteboard, a paragraph's note, a
+    /// slide's presentation.
     pub fn parent(&self) -> Option<&ObjectId> {
         match self {
             Object::Paragraph { note, .. } => Some(note),
+            Object::Slide { deck, .. } | Object::Picture { deck, .. } => Some(deck),
             o => o.board(),
         }
     }
 
     /// Whether `self` may hold `part` (a whiteboard its strokes and texts, a note its
-    /// paragraphs).
+    /// paragraphs, a presentation its slides).
     fn holds(&self, part: &Object) -> bool {
         match part {
             Object::Paragraph { .. } => matches!(self, Object::Note { .. }),
+            Object::Slide { .. } | Object::Picture { .. } => matches!(self, Object::Deck { .. }),
             _ => matches!(self, Object::Whiteboard { .. }),
         }
     }
 
-    /// Whether this object holds parts (a whiteboard or a note).
+    /// Whether this object holds parts (a whiteboard, a note or a presentation).
     fn container(&self) -> bool {
-        matches!(self, Object::Whiteboard { .. } | Object::Note { .. })
+        self.cleared().is_some()
     }
 
-    /// A container's clear time (whiteboards and notes).
+    /// A container's clear time (whiteboards, notes and presentations).
+    fn cleared(&self) -> Option<u64> {
+        match self {
+            Object::Whiteboard { cleared, .. }
+            | Object::Note { cleared, .. }
+            | Object::Deck { cleared, .. } => Some(*cleared),
+            _ => None,
+        }
+    }
+
     fn cleared_mut(&mut self) -> Option<&mut u64> {
         match self {
-            Object::Whiteboard { cleared, .. } | Object::Note { cleared, .. } => Some(cleared),
+            Object::Whiteboard { cleared, .. }
+            | Object::Note { cleared, .. }
+            | Object::Deck { cleared, .. } => Some(cleared),
             _ => None,
         }
     }
@@ -400,9 +438,8 @@ impl Board {
     fn floor(&self, board: &ObjectId) -> u64 {
         match self.objects.get(board) {
             Some(Entry {
-                object: Some(Object::Whiteboard { cleared, .. } | Object::Note { cleared, .. }),
-                ..
-            }) => *cleared,
+                object: Some(o), ..
+            }) => o.cleared().unwrap_or(0),
             Some(Entry {
                 object: None, time, ..
             }) => *time,
@@ -443,11 +480,8 @@ impl Board {
                 // wins; its deletion is a clear at that time too.
                 if let Some(old) = e.object.as_mut().and_then(Object::cleared_mut) {
                     let incoming = match &object {
-                        Some(Object::Whiteboard { cleared, .. } | Object::Note { cleared, .. }) => {
-                            *cleared
-                        }
+                        Some(o) => o.cleared().unwrap_or(0),
                         None => time,
-                        _ => 0,
                     };
                     if !wins && incoming > *old {
                         *old = incoming;
@@ -722,6 +756,25 @@ fn check(id: ObjectId, time: u64, o: &Object) -> Result<(), Error> {
                     .all(|c| !c.is_empty() && c.len() <= MAX_LABEL)
         }
         Object::Note { title, cleared } => title.len() <= MAX_LABEL && *cleared <= time,
+        Object::Deck {
+            title,
+            slides,
+            at,
+            cleared,
+        } => {
+            title.len() <= MAX_LABEL
+                && (1..=slides::MAX_SLIDES).contains(slides)
+                && at < slides
+                && *cleared <= time
+        }
+        Object::Slide { index, slide, .. } => {
+            *index < slides::MAX_SLIDES && slide.check() && wire::object_len(o) <= slides::MAX_SLIDE
+        }
+        Object::Picture { index, picture, .. } => {
+            *index < slides::MAX_PICTURES
+                && picture.plausible()
+                && wire::object_len(o) <= slides::MAX_SLIDE
+        }
         // One line: a line break would make a second paragraph.
         Object::Paragraph { text, .. } => text.len() <= MAX_TEXT && !text.contains(['\n', '\r']),
     };
@@ -733,4 +786,5 @@ fn check(id: ObjectId, time: u64, o: &Object) -> Result<(), Error> {
 }
 
 pub mod notes;
+pub mod slides;
 pub mod wire;
