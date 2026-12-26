@@ -355,6 +355,17 @@ pub enum UiIntent {
         content: i64,
         draw: crate::content::Draw,
     },
+    /// An OpenDocument presentation to present in an end-to-end meeting (the application
+    /// asks for the file).
+    SharePresentation {
+        key: ConvKey,
+    },
+    /// The slide of a presentation shown to everybody.
+    PresentSlide {
+        key: ConvKey,
+        content: i64,
+        at: usize,
+    },
     /// The new text of shared notes, edited from the text at `version`.
     EditNote {
         key: ConvKey,
@@ -870,6 +881,8 @@ pub struct CommsUi {
     pub(crate) gallery_pin: std::collections::BTreeMap<ConvKey, String>,
     /// Whiteboards the user opened per conversation.
     pub(crate) board_open: std::collections::BTreeMap<ConvKey, i64>,
+    /// Presentations the user browses on their own: the slide they look at.
+    pub(crate) slide_own: std::collections::BTreeMap<(ConvKey, i64), usize>,
     /// Shared notes on the stage: (conversation, content) → the text as shown or edited.
     pub(crate) note_drafts: std::collections::BTreeMap<(ConvKey, i64), NoteDraft>,
     /// Conversations whose presented whiteboard the user closed.
@@ -970,6 +983,10 @@ pub struct CommsUi {
     pub(crate) emoticon_images: BTreeMap<String, std::sync::Arc<egui::ColorImage>>,
     /// The received video per call: picture count and texture.
     pub(crate) video_textures: std::cell::RefCell<BTreeMap<u32, (u64, egui::TextureHandle)>>,
+    /// Textures of slide pictures, by the picture (kept with it).
+    pub(crate) slide_textures: std::cell::RefCell<crate::views::slides::Textures>,
+    /// Decodes the pictures of slides (set by the application, which has the decoders).
+    pub picture_decoder: Option<crate::slides::Decoder>,
     /// Keys and modifiers held down at the sharer of a screen we control.
     pub(crate) remote_held: crate::remote_input::Held,
 }
@@ -1025,6 +1042,7 @@ impl CommsUi {
             stage_hidden: BTreeSet::new(),
             gallery_pin: std::collections::BTreeMap::new(),
             board_open: std::collections::BTreeMap::new(),
+            slide_own: std::collections::BTreeMap::new(),
             note_drafts: std::collections::BTreeMap::new(),
             board_closed: BTreeSet::new(),
             content_pane: BTreeSet::new(),
@@ -1077,6 +1095,8 @@ impl CommsUi {
             textures: std::cell::RefCell::new(BTreeMap::new()),
             emoticon_images: BTreeMap::new(),
             video_textures: std::cell::RefCell::new(BTreeMap::new()),
+            slide_textures: std::cell::RefCell::new(BTreeMap::new()),
+            picture_decoder: None,
             remote_held: Default::default(),
         }
     }
@@ -1487,6 +1507,7 @@ impl CommsUi {
         self.logo = None;
         self.textures.borrow_mut().clear();
         self.video_textures.borrow_mut().clear();
+        self.slide_textures.borrow_mut().clear();
     }
 
     /// Applies an adapter event; a group the user just started or joined is selected.

@@ -16,4 +16,5 @@ pub mod search;
 pub mod setup;
 pub mod shell;
 pub mod signin;
+pub mod slides;
 pub mod whiteboard;

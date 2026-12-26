@@ -1,6 +1,6 @@
 # CommSCraft architecture (planned)
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-23 · **Change:** minor (dimpl with post-quantum DTLS in vendor/dimpl; patched eframe in vendor/eframe)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-26 · **Change:** minor (crates `meeting-content` and `odp` listed; dimpl with post-quantum DTLS in vendor/dimpl; patched eframe in vendor/eframe)
 
 Rules for working in the code are in
 [`AGENTS.md`](../AGENTS.md).
@@ -75,6 +75,8 @@ The video window and its decoder run in a helper process of `commscraft-connect-
 | `commscraft-xml` | L0 | Bounded XML reader without DTD/entities, namespaces, explicit stack | docs/security.md |
 | `commscraft-provisioning` | L3 | Provisioning SUBSCRIBE, `provisionGroupList` parser, validated ServerConfiguration (HTTPS URLs with domain check, SIP URIs, port ranges) | RG-40…RG-44, K-RG-4 |
 | `commscraft-psom` | L3 | PSOM: encodings, records, interfaces and the client of the meeting content (whiteboard, slides, polls) | PO-01 … PO-08, K-PO-1 … K-PO-4 |
+| `commscraft-meeting-content` | L3 | Content of end-to-end meetings: whiteboards, polls, shared notes and presentations (slides of shapes, text and pictures) as bounded operations, merged alike by every member; sent in the meeting's MLS group | E2-40 … E2-46, SR-106, SR-107 |
+| `commscraft-odp` | L3 | OpenDocument presentations read within fixed bounds (its own Zip reader, `commscraft-xml`, styles, shapes, text, pictures re-encoded to fit) and turned into slides | OD-01 … OD-11, SR-107 |
 | `commscraft-xccos` | L1 | Persistent chat (MS-XCCOSIP): commands, replies, room messages, transactions | XC-01 … XC-07 |
 
 Dependencies (pure Rust): RustCrypto `md4`, `md-5`, `hmac`, `sha1`, `aes`, plus

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use super::*;
 
@@ -1095,4 +1095,401 @@ fn a_note_deleted_and_set_again_in_any_order() {
             (NOTE, titled("Minutes again", 3))
         ]
     );
+}
+
+const DECK: ObjectId = slides::deck_id([0xdd; 16]);
+
+/// An operation that sets `o` at its own ID: a presentation's part at its place.
+fn put(time: u64, o: Object) -> Op {
+    let id = match &o {
+        Object::Slide { deck, index, .. } => slides::part_id(deck, slides::SLIDE, *index),
+        Object::Picture { deck, index, .. } => slides::part_id(deck, slides::PICTURE, *index),
+        Object::Deck { .. } => DECK,
+        _ => id(1),
+    };
+    Op::Set {
+        id,
+        time,
+        object: o,
+    }
+}
+
+fn deck(slides: u16, at: u16) -> Object {
+    Object::Deck {
+        title: "Plan".into(),
+        slides,
+        at,
+        cleared: 0,
+    }
+}
+
+fn a_slide(index: u16, title: &str) -> Object {
+    use slides::*;
+    Object::Slide {
+        deck: DECK,
+        index,
+        slide: Box::new(Slide {
+            width: 28000,
+            height: 15750,
+            background: Some(0xff_ffff),
+            items: vec![
+                Item::Shape {
+                    points: vec![(0, 0), (100, 0), (100, 100)],
+                    closed: true,
+                    fill: Some(0x33_6699),
+                    line: Some(Line {
+                        colour: 0,
+                        width: 0,
+                    }),
+                },
+                Item::Text {
+                    rect: Rect {
+                        x: 1000,
+                        y: 1000,
+                        w: 20000,
+                        h: 3000,
+                    },
+                    valign: VAlign::Middle,
+                    paragraphs: vec![
+                        Paragraph {
+                            align: Align::Centre,
+                            level: 0,
+                            runs: vec![Run {
+                                text: title.into(),
+                                size: 440,
+                                colour: 0,
+                                bold: true,
+                                italic: false,
+                                underline: true,
+                            }],
+                        },
+                        Paragraph {
+                            align: Align::Start,
+                            level: 2,
+                            runs: vec![Run {
+                                text: "point".into(),
+                                size: 240,
+                                colour: 0x80_8080,
+                                bold: false,
+                                italic: true,
+                                underline: false,
+                            }],
+                        },
+                    ],
+                },
+                Item::Picture {
+                    rect: Rect::default(),
+                    source: Source::Inline(Picture {
+                        format: Format::Png,
+                        data: b"\x89PNG\r\n\x1a\nrest".to_vec(),
+                    }),
+                },
+                Item::Picture {
+                    rect: Rect::default(),
+                    source: Source::Shared(3),
+                },
+            ],
+        }),
+    }
+}
+
+/// A presentation's slides round-trip on the wire; hostile ones are refused whole.
+#[test]
+fn slides_round_trip_and_hostile_ones_are_refused() {
+    for o in [deck(3, 2), a_slide(0, "Hello")] {
+        let op = put(1, o);
+        assert_eq!(Op::decode(&op.encode()), Ok(op));
+    }
+    let Object::Slide { slide, .. } = a_slide(1, "x") else {
+        panic!("not a slide")
+    };
+    assert_eq!(slide.lines(), ["x", "  • point"]);
+    let mut b = Board::new();
+    // Beyond its own bounds: no slides, at past the end, too many slides.
+    for bad in [deck(0, 0), deck(2, 2), deck(slides::MAX_SLIDES + 1, 0)] {
+        assert_eq!(b.apply(A, &put(1, bad)), Err(Error::Malformed));
+    }
+    // A part at another place's ID, a presentation at a part's.
+    for (id, o) in [
+        (slides::part_id(&DECK, slides::SLIDE, 1), a_slide(0, "x")),
+        (slides::part_id(&DECK, slides::PICTURE, 0), a_slide(0, "x")),
+        (slides::part_id(&DECK, slides::SLIDE, 0), deck(1, 0)),
+    ] {
+        let op = Op::Set {
+            id,
+            time: 1,
+            object: o,
+        };
+        assert_eq!(b.apply(A, &op), Err(Error::Malformed));
+    }
+    let with = |f: &dyn Fn(&mut slides::Slide)| {
+        let Object::Slide {
+            deck,
+            index,
+            mut slide,
+        } = a_slide(0, "t")
+        else {
+            panic!("not a picture")
+        };
+        f(&mut slide);
+        Object::Slide { deck, index, slide }
+    };
+    use slides::*;
+    let bad = [
+        with(&|s| s.width = 0),
+        with(&|s| s.background = Some(0x100_0000)),
+        with(&|s| s.items = vec![s.items[0].clone(); MAX_ITEMS + 1]),
+        with(&|s| {
+            if let Item::Shape { points, .. } = &mut s.items[0] {
+                points.truncate(1);
+            }
+        }),
+        with(&|s| {
+            if let Item::Text { paragraphs, .. } = &mut s.items[1] {
+                paragraphs[0].runs[0].text = "two\nlines".into();
+            }
+        }),
+        with(&|s| {
+            if let Item::Text { paragraphs, .. } = &mut s.items[1] {
+                paragraphs[0].runs[0].size = 0;
+            }
+        }),
+        with(&|s| {
+            if let Item::Text { paragraphs, .. } = &mut s.items[1] {
+                paragraphs[0].level = MAX_LEVEL + 1;
+            }
+        }),
+        with(&|s| {
+            if let Item::Picture {
+                source: Source::Inline(picture),
+                ..
+            } = &mut s.items[2]
+            {
+                picture.format = Format::Jpeg;
+            }
+        }),
+        with(&|s| {
+            if let Item::Text { rect, .. } = &mut s.items[1] {
+                rect.x = MAX_LENGTH + 1;
+            }
+        }),
+        with(&|s| {
+            if let Item::Picture {
+                source: Source::Inline(picture),
+                ..
+            } = &mut s.items[2]
+            {
+                picture.data.resize(MAX_SLIDE, 0);
+            }
+        }),
+    ];
+    let mut bad = bad.to_vec();
+    bad.push(with(&|s| {
+        s.items[3] = Item::Picture {
+            rect: Rect::default(),
+            source: Source::Shared(MAX_PICTURES),
+        }
+    }));
+    let shared = |format, data: &[u8]| Object::Picture {
+        deck: DECK,
+        index: 0,
+        picture: Picture {
+            format,
+            data: data.to_vec(),
+        },
+    };
+    bad.push(shared(Format::Jpeg, b"\x89PNG\r\n\x1a\n"));
+    let good = put(1, shared(Format::Jpeg, &[0xFF, 0xD8, 0xFF, 0xE0]));
+    assert_eq!(Op::decode(&good.encode()), Ok(good));
+    for (i, o) in bad.into_iter().enumerate() {
+        assert_eq!(b.apply(A, &put(1, o)), Err(Error::Malformed), "{i}");
+    }
+    // Truncated, or with an unknown item kind, it does not decode.
+    let enc = put(1, a_slide(0, "t")).encode();
+    for n in 1..enc.len() {
+        assert!(Op::decode(&enc[..n]).is_err());
+    }
+    let mut odd = enc.clone();
+    // The first item's kind follows kind, ID, time, object kind, deck, index, size, fill.
+    odd[1 + 16 + 8 + 1 + 16 + 2 + 8 + 5 + 4] = 9;
+    assert_eq!(Op::decode(&odd), Err(Error::Malformed));
+}
+
+/// Slides belong to their presentation: on anything else hidden, gone with its deletion in
+/// any order, and the slide shown moves on by anyone.
+#[test]
+fn a_presentation_and_its_slides_in_any_order() {
+    let ops = [
+        (
+            A,
+            Op::Set {
+                id: DECK,
+                time: 1,
+                object: deck(2, 0),
+            },
+        ),
+        (A, put(2, a_slide(0, "one"))),
+        (A, put(2, a_slide(1, "two"))),
+        (
+            B,
+            Op::Set {
+                id: DECK,
+                time: 3,
+                object: deck(2, 1),
+            },
+        ),
+        (C, Op::Delete { id: DECK, time: 4 }),
+        (
+            A,
+            Op::Set {
+                id: DECK,
+                time: 5,
+                object: deck(1, 0),
+            },
+        ),
+        (A, put(6, a_slide(0, "again"))),
+    ];
+    let mut seen = Vec::new();
+    let mut order: Vec<usize> = (0..ops.len()).collect();
+    let mut c = vec![0usize; ops.len()];
+    let mut run = |order: &[usize]| {
+        let mut b = Board::new();
+        for &i in order {
+            b.apply(ops[i].0, &ops[i].1).unwrap();
+        }
+        let objects: Vec<_> = b.objects().map(|(i, o)| (*i, o.clone())).collect();
+        seen.push(objects);
+    };
+    run(&order);
+    let mut i = 0;
+    while i < ops.len() {
+        if c[i] < i {
+            if i % 2 == 0 {
+                order.swap(0, i);
+            } else {
+                order.swap(c[i], i);
+            }
+            run(&order);
+            c[i] += 1;
+            i = 0;
+        } else {
+            c[i] = 0;
+            i += 1;
+        }
+    }
+    assert_eq!(seen.len(), 5040);
+    assert!(seen.windows(2).all(|w| w[0] == w[1]), "{:?}", seen[0]);
+    let mut kept = deck(1, 0);
+    if let Object::Deck { cleared, .. } = &mut kept {
+        *cleared = 4;
+    }
+    let first = slides::part_id(&DECK, slides::SLIDE, 0);
+    let mut want = vec![(first, a_slide(0, "again")), (DECK, kept)];
+    want.sort_by_key(|w| w.0);
+    assert_eq!(seen[0], want);
+    // A whole presentation applied as presented; its parts have IDs of their own.
+    let mut b = Board::new();
+    let room = b.room();
+    let deck = slides::deck_id([0x77; 16]);
+    let Object::Slide { slide, .. } = a_slide(0, "x") else {
+        panic!("not a slide")
+    };
+    let pic = slides::Picture {
+        format: slides::Format::Jpeg,
+        data: vec![0xFF, 0xD8, 0xFF, 0],
+    };
+    let ops = slides::present(deck, "Plan", vec![*slide.clone(), *slide], vec![pic]);
+    assert_eq!(ops.len(), 5);
+    let mut ids = BTreeSet::new();
+    for op in ops {
+        let op = b.local(A, op).unwrap();
+        if let Op::Set { id, .. } = op {
+            assert!(ids.insert(id));
+        }
+    }
+    assert!(b.room() < room);
+    assert!(matches!(b.get(&PRESENTED), Some(Object::Presented { content }) if *content == deck));
+    assert!(matches!(
+        b.get(&slides::part_id(&deck, 1, 1)),
+        Some(Object::Slide { index: 1, .. })
+    ));
+    // A slide naming a whiteboard stays hidden.
+    let mut b = Board::new();
+    b.apply(
+        A,
+        &Op::Set {
+            id: DECK,
+            time: 1,
+            object: board("wb", 0),
+        },
+    )
+    .unwrap();
+    b.apply(A, &put(2, a_slide(0, "x"))).unwrap();
+    assert!(b.get(&slides::part_id(&DECK, slides::SLIDE, 0)).is_none());
+}
+
+/// A presentation is put on a board only where it fits: the oldest presentations make room
+/// first, as few as needed, and one that does not fit even alone is refused before anything;
+/// its parts' lengths are known without building them.
+#[test]
+fn a_presentation_makes_room_or_is_refused() {
+    use slides::*;
+    let Object::Slide { slide, .. } = a_slide(0, "x") else {
+        panic!("not a slide")
+    };
+    let pic = |n: usize| Picture {
+        format: Format::Jpeg,
+        data: [&[0xFF, 0xD8, 0xFF][..], &vec![0; n]].concat(),
+    };
+    let p = pic(10);
+    let deck = deck_id([0x55; 16]);
+    let part = Object::Picture {
+        deck,
+        index: 0,
+        picture: p.clone(),
+    };
+    assert_eq!(wire::picture_object_len(&p), wire::object_len(&part));
+    let whole = Object::Slide {
+        deck,
+        index: 0,
+        slide: slide.clone(),
+    };
+    assert_eq!(wire::slide_object_len(&slide), wire::object_len(&whole));
+    let mut b = Board::new();
+    let put_deck = |b: &mut Board, seed: u8, n: usize, count: usize| {
+        let pictures = vec![pic(n); count];
+        let ops = present_on(b, deck_id([seed; 16]), "d", vec![*slide.clone()], pictures)?;
+        for op in ops {
+            b.local(A, op)?;
+        }
+        Ok::<_, Error>(())
+    };
+    // Three of about 3 MiB (four pictures each): the third needs the first's room.
+    let big = 760 * 1024;
+    for seed in [1, 2] {
+        put_deck(&mut b, seed, big, 4).unwrap();
+    }
+    assert_eq!(b.room_for(6, 4 * big), Some(vec![deck_id([1; 16])]));
+    put_deck(&mut b, 3, big, 4).unwrap();
+    let decks: Vec<ObjectId> = b
+        .objects()
+        .filter(|(_, o)| matches!(o, Object::Deck { .. }))
+        .map(|(i, _)| *i)
+        .collect();
+    assert_eq!(decks.len(), 2);
+    assert!(!decks.contains(&deck_id([1; 16])));
+    // Beyond the board even alone: refused, nothing removed; a small one fits beside them.
+    assert_eq!(b.room_for(1, MAX_BOARD + 1), None);
+    assert_eq!(put_deck(&mut b, 4, 512 * 1024, 1), Ok(()));
+    assert_eq!(
+        b.objects()
+            .filter(|(_, o)| matches!(o, Object::Deck { .. }))
+            .count(),
+        3
+    );
+    // The slide shown moves only within the presentation.
+    let d = deck_id([4; 16]);
+    assert!(show(&b, &d, 0).is_some());
+    assert!(show(&b, &d, 1).is_none());
+    assert!(show(&b, &id(9), 0).is_none());
 }

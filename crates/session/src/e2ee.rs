@@ -19,9 +19,11 @@ use zeroize::Zeroizing;
 
 use crate::{header_token, response_to, ConversationId, Engine, Event, Output, Purpose};
 
-/// How often refused content goes again, and how much of it waits at most.
+/// How often refused content goes again, and how much of it waits at most: messages and
+/// octets (a whole presentation, padded, waits behind a pause).
 const MAX_CONTENT_TRIES: u8 = 5;
-const MAX_CONTENT_RETRIES: usize = 64;
+const MAX_CONTENT_RETRIES: usize = 1024;
+const MAX_RETRY_OCTETS: usize = 24 * 1024 * 1024;
 /// The longest Retry-After taken for content, in seconds (a longer one is cut to it).
 const MAX_RETRY_AFTER: u64 = 60;
 
@@ -270,7 +272,7 @@ impl<R: Random> Engine<R> {
     ) {
         if let (503, Some(after)) = (code, retry) {
             if tries < MAX_CONTENT_TRIES
-                && self.e2ee_retry.len() < MAX_CONTENT_RETRIES
+                && self.e2ee_room(body.len())
                 && self.e2ee_confs.contains_key(&id)
             {
                 let wait = after.clamp(1u64 << tries, MAX_RETRY_AFTER);
@@ -284,6 +286,12 @@ impl<R: Random> Engine<R> {
         out.push(Output::Event(Event::Notice(format!(
             "[{id}] meeting content not sent ({code})"
         ))));
+    }
+
+    /// Whether `n` more octets may wait to be sent again.
+    fn e2ee_room(&self, n: usize) -> bool {
+        let waiting: usize = self.e2ee_retry.iter().map(|r| r.3.len()).sum();
+        self.e2ee_retry.len() < MAX_CONTENT_RETRIES && waiting.saturating_add(n) <= MAX_RETRY_OCTETS
     }
 
     /// Refused content that is due goes again (as it was: a changed epoch is answered with
@@ -323,12 +331,16 @@ impl<R: Random> Engine<R> {
                     .map(|(at, ..)| *at)
                     .max();
                 match pause {
-                    Some(at) if self.e2ee_retry.len() < MAX_CONTENT_RETRIES => {
-                        self.e2ee_retry.push((at, id, 0, m.encode()));
+                    Some(at) => {
+                        let m = m.encode();
+                        if self.e2ee_room(m.len()) {
+                            self.e2ee_retry.push((at, id, 0, m));
+                        } else {
+                            out.push(Output::Event(Event::Notice(format!(
+                                "[{id}] meeting content not sent (too much waiting)"
+                            ))));
+                        }
                     }
-                    Some(_) => out.push(Output::Event(Event::Notice(format!(
-                        "[{id}] meeting content not sent (too much waiting)"
-                    )))),
                     None => self.send_ds(id, &m, now, out),
                 }
             }

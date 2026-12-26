@@ -28,6 +28,7 @@ commscraft-im = { path = "../../crates/im" }
 commscraft-session = { path = "../../crates/session" }
 commscraft-e2ee = { path = "../../crates/e2ee" }
 commscraft-meeting-content = { path = "../../crates/meeting-content" }
+commscraft-odp = { path = "../../crates/odp" }
 commscraft-tones = { path = "../../crates/tones" }
 commscraft-dlx = { path = "../../crates/dlx" }
 commscraft-ews = { path = "../../crates/ews" }

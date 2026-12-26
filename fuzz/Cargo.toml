@@ -30,6 +30,7 @@ commscraft-mls-suite = { path = "../crates/mls-suite" }
 commscraft-sframe = { path = "../crates/sframe" }
 commscraft-meeting-content = { path = "../crates/meeting-content" }
 commscraft-e2ee = { path = "../crates/e2ee" }
+commscraft-odp = { path = "../crates/odp" }
 mls-rs-core = "0.27.0"
 mls-rs-crypto-traits = "0.22.1"
 
@@ -120,6 +121,13 @@ bench = false
 [[bin]]
 name = "meeting_content"
 path = "fuzz_targets/meeting_content.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "odp"
+path = "fuzz_targets/odp.rs"
 test = false
 doc = false
 bench = false

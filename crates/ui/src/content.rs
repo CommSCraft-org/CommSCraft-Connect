@@ -192,6 +192,21 @@ pub struct ContentItem {
     pub file: Option<(String, i64)>,
     /// Shared notes (notes only).
     pub note: Option<NoteView>,
+    /// A presentation of an end-to-end meeting, its slides drawn here (slides only).
+    pub deck: Option<crate::slides::DeckView>,
+}
+
+impl ContentItem {
+    /// Whether the stage draws it: a whiteboard, and shared notes and presentations of an
+    /// end-to-end meeting (a Skype for Business meeting's are only listed).
+    pub fn staged(&self) -> bool {
+        match self.kind {
+            ContentKind::Whiteboard => true,
+            ContentKind::Notes => self.note.is_some(),
+            ContentKind::Slides => self.deck.is_some(),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -274,6 +289,23 @@ pub enum ContentChange {
     NoteRefused {
         id: i64,
     },
+    /// A presentation of an end-to-end meeting: its slides and the one shown to everybody.
+    Deck {
+        id: i64,
+        count: usize,
+        at: usize,
+    },
+    /// One slide of a presentation, as it came or changed.
+    Slide {
+        id: i64,
+        index: usize,
+        slide: std::sync::Arc<crate::slides::SlideView>,
+    },
+    /// The presenter's own notes per slide (only at the presenter's client).
+    SlideNotes {
+        id: i64,
+        notes: Vec<Vec<String>>,
+    },
 }
 
 impl MeetingContent {
@@ -303,6 +335,7 @@ impl MeetingContent {
                         shapes: Vec::new(),
                         file: None,
                         note: None,
+                        deck: None,
                     });
                 }
             }
@@ -400,6 +433,48 @@ impl MeetingContent {
             ContentChange::NoteRefused { id } => {
                 if let Some(n) = self.item(id).and_then(|i| i.note.as_mut()) {
                     n.refused = n.refused.saturating_add(1);
+                }
+            }
+            ContentChange::Deck { id, count, at } => {
+                if let Some(i) = self.item(id) {
+                    let count = count.clamp(1, crate::slides::MAX_SLIDES);
+                    let d = i.deck.get_or_insert_with(Default::default);
+                    d.slides.resize(count, None);
+                    d.at = at.min(count - 1);
+                    i.slides = Some(count);
+                    i.slide_at = format!("{}/{count}", d.at + 1);
+                }
+            }
+            ContentChange::Slide { id, index, slide } => {
+                if let Some(s) = self
+                    .item(id)
+                    .and_then(|i| i.deck.as_mut())
+                    .and_then(|d| d.slides.get_mut(index))
+                {
+                    // Its texts cleaned of control and direction characters like any other.
+                    let mut v = std::sync::Arc::unwrap_or_clone(slide);
+                    for item in &mut v.items {
+                        if let crate::slides::SlideItem::Text { lines, .. } = item {
+                            for r in lines.iter_mut().flat_map(|l| l.runs.iter_mut()) {
+                                r.text = clean(&r.text, MAX_TEXT, false);
+                            }
+                        }
+                    }
+                    *s = Some(std::sync::Arc::new(v));
+                }
+            }
+            ContentChange::SlideNotes { id, notes } => {
+                if let Some(d) = self.item(id).and_then(|i| i.deck.as_mut()) {
+                    d.notes = notes
+                        .into_iter()
+                        .take(crate::slides::MAX_SLIDES)
+                        .map(|n| {
+                            n.iter()
+                                .take(crate::slides::MAX_NOTE_LINES)
+                                .map(|l| clean(l, MAX_TEXT, false))
+                                .collect()
+                        })
+                        .collect();
                 }
             }
         }
