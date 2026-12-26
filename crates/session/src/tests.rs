@@ -7010,6 +7010,28 @@ mod e2ee {
             .collect()
     }
 
+    /// Signed in with a member credential the Core issued, valid at `now` (mls-rs checks
+    /// credentials against the system clock, so `now` is the system's).
+    fn credentialed(now: u64) -> (Engine<Counter>, Server) {
+        let (mut e, server, _) = signed_in();
+        let issuer = issuer();
+        let mut member = Member::generate().unwrap();
+        let req = CredentialRequest::new(AOR, &member.secret, &member.public).unwrap();
+        let resp = issuer.issue(AOR, &req.encode(), now).unwrap();
+        (member.credential, member.core_keys) = resp
+            .accept(&issuer.fingerprints(), AOR, &member.public, now)
+            .unwrap();
+        let out = e.command(
+            Command::E2eeSetup {
+                member: secret(&member),
+                announced: issuer.fingerprints(),
+            },
+            now,
+        );
+        assert!(sends(&out).is_empty(), "the credential is valid");
+        (e, server)
+    }
+
     fn credential_answer(server: &mut Server, service: &Message, body: Vec<u8>) -> Message {
         answer_bytes(
             server,
@@ -7076,22 +7098,7 @@ mod e2ee {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let (mut e, server, _) = signed_in();
-        let issuer = issuer();
-        let mut member = Member::generate().unwrap();
-        let req = CredentialRequest::new(AOR, &member.secret, &member.public).unwrap();
-        let resp = issuer.issue(AOR, &req.encode(), now).unwrap();
-        (member.credential, member.core_keys) = resp
-            .accept(&issuer.fingerprints(), AOR, &member.public, now)
-            .unwrap();
-        let out = e.command(
-            Command::E2eeSetup {
-                member: secret(&member),
-                announced: issuer.fingerprints(),
-            },
-            now,
-        );
-        assert!(sends(&out).is_empty(), "the credential is valid");
+        let (e, server) = credentialed(now);
         let (mut e, mut server, invite, conversation) =
             join_meeting_at(e, server, PRESENTER_ROSTER, "", now);
         // The focus answers our join: create the group.
@@ -7115,7 +7122,7 @@ mod e2ee {
         assert_eq!(keys.len(), 1);
         assert!(ev.iter().any(|e| matches!(
             e,
-            Event::E2ee { state: E2eeState::Encrypted { members, .. }, .. } if members.len() == 1
+            Event::E2ee { state: E2eeState::Encrypted { members, welcomer: None, .. }, .. } if members.len() == 1
         )));
         assert!(e.conference_e2ee(conversation));
         // SR-108: a message above one SIP message comes in parts, each answered; it is taken
@@ -7161,21 +7168,7 @@ mod e2ee {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let (mut e, server, _) = signed_in();
-        let issuer = issuer();
-        let mut member = Member::generate().unwrap();
-        let req = CredentialRequest::new(AOR, &member.secret, &member.public).unwrap();
-        let resp = issuer.issue(AOR, &req.encode(), now).unwrap();
-        (member.credential, member.core_keys) = resp
-            .accept(&issuer.fingerprints(), AOR, &member.public, now)
-            .unwrap();
-        e.command(
-            Command::E2eeSetup {
-                member: secret(&member),
-                announced: issuer.fingerprints(),
-            },
-            now,
-        );
+        let (e, server) = credentialed(now);
         let (mut e, mut server, invite, conversation) =
             join_meeting_at(e, server, PRESENTER_ROSTER, "", now);
         let send = |e: &mut Engine<Counter>| {

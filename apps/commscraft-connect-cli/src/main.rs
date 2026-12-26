@@ -3101,7 +3101,7 @@ fn interactive(
                         use commscraft_session::E2eeState as S;
                         match &state {
                             S::Joining => println!("* [{conversation}] end-to-end: being set up"),
-                            S::Encrypted { epoch, members } => {
+                            S::Encrypted { epoch, members, .. } => {
                                 println!(
                                     "* [{conversation}] end-to-end encrypted, epoch {epoch}, {} member(s)",
                                     members.len()
@@ -3127,17 +3127,18 @@ fn interactive(
                             e2ee_keys.remove(&conversation);
                             boards.end(conversation);
                         }
-                        if matches!(state, S::Encrypted { .. }) && boards.start(conversation) {
-                            println!("* [{conversation}] meeting content end to end: /newboard, /newpoll, /draw, /vote, /newnotes, /note, /present, /slide, /board");
+                        if let S::Encrypted { welcomer, .. } = &state {
+                            if boards.start(conversation, welcomer.as_deref()) {
+                                println!("* [{conversation}] meeting content end to end: /newboard, /newpoll, /draw, /vote, /newnotes, /note, /present, /slide, /board");
+                            }
                         }
                     }
                     E::E2eeContent {
                         conversation,
                         from,
                         data,
-                        welcomer,
                     } => {
-                        if let Some(line) = boards.receive(conversation, &from, &data, welcomer) {
+                        if let Some(line) = boards.receive(conversation, &from, &data) {
                             println!("* [{conversation}] {line}");
                         }
                     }

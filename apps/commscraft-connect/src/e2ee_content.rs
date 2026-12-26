@@ -6,7 +6,7 @@
 //! the view was told, and only the difference goes to the view.
 
 use commscraft_meeting_content::slides as model;
-use commscraft_meeting_content::{notes, Board, Error, Object, ObjectId, Op, Tool, PRESENTED};
+use commscraft_meeting_content::{notes, ops, Board, Error, Object, ObjectId, Op, Tool};
 use commscraft_ui::content::{
     ContentChange as Ch, ContentKind, Draw, NewContent, Poll, Shape, ShapeKind, MAX_NOTE,
 };
@@ -185,10 +185,15 @@ impl E2eeContent {
         (c, vec![Ch::Connected])
     }
 
-    fn local(&mut self, op: Op, sent: &mut Vec<Vec<u8>>) -> Result<(), Error> {
-        let op = self.board.local(&self.me, op)?;
-        sent.push(op.encode());
-        Ok(())
+    /// Own operations sent one by one (`ops`): the messages and the view's changes.
+    fn send(&mut self, ops: Vec<Op>) -> Result<(Vec<Vec<u8>>, Vec<Ch>), Error> {
+        let sent = self.board.send(&self.me, ops)?;
+        Ok((sent, self.sync()))
+    }
+
+    /// The member whose commit added this one: only its snapshot counts.
+    pub fn welcomed_by(&mut self, member: &str) {
+        self.board.welcomed_by(member);
     }
 
     /// New content, presented to everybody: the messages to send and the view's changes.
@@ -206,25 +211,8 @@ impl E2eeContent {
             },
             NewContent::Notes { title } => Object::Note { title, cleared: 0 },
         };
-        let mut sent = Vec::new();
-        self.local(
-            Op::Set {
-                id,
-                time: 0,
-                object,
-            },
-            &mut sent,
-        )?;
         // Created and sent: if presenting it fails (a full board), it stays created.
-        let _ = self.local(
-            Op::Set {
-                id: PRESENTED,
-                time: 0,
-                object: Object::Presented { content: id },
-            },
-            &mut sent,
-        );
-        Ok((sent, self.sync()))
+        self.send(ops::create(id, object))
     }
 
     /// What the user drew on whiteboard `content`; `id` the new shape's ID.
@@ -235,12 +223,16 @@ impl E2eeContent {
         id: ObjectId,
     ) -> Result<(Vec<Vec<u8>>, Vec<Ch>), Error> {
         let board = *self.numbers.id(content).ok_or(Error::Malformed)?;
-        let Some(Object::Whiteboard { title, .. }) = self.board.get(&board).cloned() else {
+        if !matches!(self.board.get(&board), Some(Object::Whiteboard { .. })) {
             return Err(Error::Malformed);
-        };
+        }
         let colour = |c: [u8; 3]| u32::from_be_bytes([0, c[0], c[1], c[2]]);
-        let mut sent = Vec::new();
-        match draw {
+        let set = |object| Op::Set {
+            id,
+            time: 0,
+            object,
+        };
+        let ops = match draw {
             Draw::Stroke {
                 kind,
                 points,
@@ -256,84 +248,42 @@ impl E2eeContent {
                     (Tool::Line, Some(a), Some(b)) => vec![*a, *b],
                     _ => points,
                 };
-                let object = Object::Stroke {
+                vec![set(Object::Stroke {
                     board,
                     tool,
                     colour: colour(color),
                     width: u16::try_from(width.max(1)).unwrap_or(u16::MAX),
                     points,
-                };
-                self.local(
-                    Op::Set {
-                        id,
-                        time: 0,
-                        object,
-                    },
-                    &mut sent,
-                )?;
+                })]
             }
-            Draw::Text { at, text, color } => {
-                let object = Object::Text {
-                    board,
-                    at,
-                    colour: colour(color),
-                    size: 12,
-                    text,
-                };
-                self.local(
-                    Op::Set {
-                        id,
-                        time: 0,
-                        object,
-                    },
-                    &mut sent,
-                )?;
-            }
-            Draw::Erase(ids) => {
-                for n in ids.into_iter().take(MAX_ERASE) {
-                    if let Some(shape) = self.numbers.id(n).copied() {
-                        // What was erased already is sent, whatever the rest does.
-                        if self
-                            .local(Op::Delete { id: shape, time: 0 }, &mut sent)
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                }
-            }
-            Draw::Clear => {
-                let object = Object::Whiteboard {
-                    title,
-                    cleared: u64::MAX,
-                };
-                self.local(
-                    Op::Set {
-                        id: board,
-                        time: 0,
-                        object,
-                    },
-                    &mut sent,
-                )?;
-            }
-        }
-        Ok((sent, self.sync()))
+            Draw::Text { at, text, color } => vec![set(Object::Text {
+                board,
+                at,
+                colour: colour(color),
+                size: 12,
+                text,
+            })],
+            // What was erased already is sent, whatever the rest does.
+            Draw::Erase(ids) => ids
+                .into_iter()
+                .take(MAX_ERASE)
+                .filter_map(|n| self.numbers.id(n).copied())
+                .map(|shape| Op::Delete { id: shape, time: 0 })
+                .collect(),
+            Draw::Clear => vec![ops::clear(&self.board, board)?],
+        };
+        self.send(ops)
     }
 
     /// The user's vote on poll `content`.
     pub fn vote(&mut self, content: i64, choice: i64) -> Result<(Vec<Vec<u8>>, Vec<Ch>), Error> {
         let poll = *self.numbers.id(content).ok_or(Error::Malformed)?;
         let choice = u8::try_from(choice).map_err(|_| Error::Malformed)?;
-        let mut sent = Vec::new();
-        self.local(
-            Op::Vote {
-                poll,
-                time: 0,
-                choice,
-            },
-            &mut sent,
-        )?;
-        Ok((sent, self.sync()))
+        self.send(vec![Op::Vote {
+            poll,
+            time: 0,
+            choice,
+        }])
     }
 
     /// The user's new text of note `content`, edited from the text at `version`: compared with
@@ -360,30 +310,13 @@ impl E2eeContent {
             .filter(|n| !n.long)
             .ok_or(Error::Full)?;
         let ops = notes::edit(note, &base.paragraphs, text, new_id)?;
-        let mut sent = Vec::new();
-        for op in ops {
-            if let Err(e) = self.local(op, &mut sent) {
-                if sent.is_empty() {
-                    return Err(e);
-                }
-                break;
-            }
-        }
-        Ok((sent, self.sync()))
+        self.send(ops)
     }
 
-    /// An operation from the member `from` (as MLS authenticated it); `welcomer`: `from` is
-    /// the member whose commit added this one, the only one whose snapshot counts.
-    pub fn receive(&mut self, from: &str, data: &[u8], welcomer: bool) -> Result<Vec<Ch>, Error> {
-        let op = Op::decode(data)?;
-        if welcomer {
-            self.board.welcomed_by(&from.to_ascii_lowercase());
-        }
-        if self.board.apply(&from.to_ascii_lowercase(), &op)? {
-            Ok(self.sync())
-        } else {
-            Ok(Vec::new())
-        }
+    /// An operation from the member `from` (as MLS authenticated it).
+    pub fn receive(&mut self, from: &str, data: &[u8]) -> Result<Vec<Ch>, Error> {
+        let (_, changed) = self.board.receive(from, data)?;
+        Ok(if changed { self.sync() } else { Vec::new() })
     }
 
     /// The whole content again, for a view that left it and comes back.
@@ -399,7 +332,7 @@ impl E2eeContent {
 
     /// The whole board, for members who joined.
     pub fn snapshot(&self) -> Vec<Vec<u8>> {
-        self.board.snapshot().iter().map(Op::encode).collect()
+        self.board.snapshot_messages()
     }
 
     /// What changed since the view was last told: added, changed and removed items, shapes
@@ -684,22 +617,8 @@ impl E2eeContent {
         notes: Vec<Vec<String>>,
     ) -> Result<Presented, Error> {
         let deck = model::deck_id(id);
-        let ops = model::present_on(&self.board, deck, title, slides, pictures)?;
+        let (sent, whole) = ops::present(&mut self.board, &self.me, deck, title, slides, pictures)?;
         self.deck_notes.insert(deck, notes);
-        let mut sent = Vec::new();
-        let mut whole = true;
-        for op in ops {
-            if self.local(op, &mut sent).is_err() {
-                whole = false;
-                break;
-            }
-        }
-        if !whole && self.board.get(&deck).is_some() {
-            self.local(Op::Delete { id: deck, time: 0 }, &mut sent)?;
-        }
-        if sent.is_empty() {
-            return Err(Error::Full);
-        }
         Ok((sent, self.sync(), whole))
     }
 
@@ -711,9 +630,7 @@ impl E2eeContent {
     ) -> Result<(Vec<Vec<u8>>, Vec<Ch>), Error> {
         let deck = *self.numbers.id(content).ok_or(Error::Malformed)?;
         let op = model::show(&self.board, &deck, at).ok_or(Error::Malformed)?;
-        let mut sent = Vec::new();
-        self.local(op, &mut sent)?;
-        Ok((sent, self.sync()))
+        self.send(vec![op])
     }
 }
 
@@ -927,14 +844,14 @@ mod tests {
         }));
         assert_eq!(note_text(&changes), Some((String::new(), 1)));
         for m in sent {
-            b.receive(A, &m, false).unwrap();
+            b.receive(A, &m).unwrap();
         }
         let (sent, changes) = a.edit_note(1, 1, "one\ntwo\nthree", &mut ids).unwrap();
         let (text, v_a) = note_text(&changes).unwrap();
         assert_eq!(text, "one\ntwo\nthree");
         let mut v_b = 0;
         for m in sent {
-            if let Some((_, v)) = note_text(&b.receive(A, &m, false).unwrap()) {
+            if let Some((_, v)) = note_text(&b.receive(A, &m).unwrap()) {
                 v_b = v;
             }
         }
@@ -942,11 +859,11 @@ mod tests {
         let (to_a, _) = b.edit_note(1, v_b, "one\ntwo\nTHREE", &mut ids).unwrap();
         let mut last_a = None;
         for m in to_a {
-            last_a = note_text(&a.receive(B, &m, false).unwrap()).or(last_a);
+            last_a = note_text(&a.receive(B, &m).unwrap()).or(last_a);
         }
         let mut last_b = None;
         for m in to_b {
-            last_b = note_text(&b.receive(A, &m, false).unwrap()).or(last_b);
+            last_b = note_text(&b.receive(A, &m).unwrap()).or(last_b);
         }
         assert_eq!(last_a.unwrap().0, "ONE\ntwo\nTHREE");
         assert_eq!(last_b.unwrap().0, "ONE\ntwo\nTHREE");
@@ -978,7 +895,7 @@ mod tests {
         );
         let mut seen = None;
         if let Ok(op) = tabbed {
-            seen = note_text(&a.receive(B, &op.encode(), false).unwrap());
+            seen = note_text(&a.receive(B, &op.encode()).unwrap());
         }
         let (shown, v2) = seen.unwrap();
         assert!(v2 > v);
@@ -1003,7 +920,7 @@ mod tests {
         let deliver = |from: &str, to: &mut E2eeContent, sent: Vec<Vec<u8>>| {
             let mut all = Vec::new();
             for m in sent {
-                all.extend(to.receive(from, &m, false).unwrap());
+                all.extend(to.receive(from, &m).unwrap());
             }
             all
         };
@@ -1153,7 +1070,7 @@ mod tests {
         let deliver = |from: &str, to: &mut E2eeContent, sent: Vec<Vec<u8>>| {
             let mut all = Vec::new();
             for m in sent {
-                all.extend(to.receive(from, &m, false).unwrap());
+                all.extend(to.receive(from, &m).unwrap());
             }
             all
         };
@@ -1219,11 +1136,12 @@ mod tests {
         let (mut c, _) = E2eeContent::new("sip:carol@example.test");
         let mut seen = Vec::new();
         // Only from the member that added carol.
+        c.welcomed_by(A);
         for m in a.snapshot() {
-            assert!(c.receive(B, &m, false).unwrap().is_empty());
+            assert!(c.receive(B, &m).unwrap().is_empty());
         }
         for m in a.snapshot() {
-            seen.extend(c.receive(A, &m, true).unwrap());
+            seen.extend(c.receive(A, &m).unwrap());
         }
         assert!(seen
             .iter()
@@ -1249,6 +1167,6 @@ mod tests {
         assert!(a.draw(poll_a, stroke(), [4; 16]).is_err());
         assert!(a.vote(99, 0).is_err());
         // Hostile data changes nothing.
-        assert!(b.receive(A, &[0xff, 0], false).is_err());
+        assert!(b.receive(A, &[0xff, 0]).is_err());
     }
 }

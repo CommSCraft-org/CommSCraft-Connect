@@ -554,8 +554,6 @@ pub enum Event {
         conversation: ConversationId,
         from: String,
         data: Vec<u8>,
-        /// `from` is the member whose commit added this one: only its snapshot counts.
-        welcomer: bool,
     },
     /// This member added these members to the end-to-end group: they get the content so far.
     E2eeJoined {

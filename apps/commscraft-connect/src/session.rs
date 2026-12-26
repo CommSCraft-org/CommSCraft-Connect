@@ -7175,12 +7175,11 @@ impl Session {
                 conversation,
                 from,
                 data,
-                welcomer,
             } => {
                 let changes = self
                     .e2ee_content
                     .get_mut(&conversation)
-                    .and_then(|c| c.receive(&from, &data, welcomer).ok());
+                    .and_then(|c| c.receive(&from, &data).ok());
                 if let Some(changes) = changes {
                     self.e2ee_changes(conversation, changes, out);
                 }
@@ -7235,6 +7234,14 @@ impl Session {
                         session: conversation,
                     });
                     self.e2ee_changes(conversation, changes, out);
+                }
+                if let commscraft_session::E2eeState::Encrypted {
+                    welcomer: Some(w), ..
+                } = &state
+                {
+                    if let Some(c) = self.e2ee_content.get_mut(&conversation) {
+                        c.welcomed_by(w);
+                    }
                 }
                 out.event(AppEvent::MeetingE2ee {
                     session: conversation,

@@ -20,7 +20,7 @@ an on-premises Skype for Business Server. This page is the summary; the assessme
 | Conflicts / gaps / open points in the generated list | **59** / **17** (14 closed or no evidence problem) / **30** (23 closed or not needed) | measured ([`docs/protocol/conflicts-gaps-open-points.md`](docs/protocol/conflicts-gaps-open-points.md)) |
 | Owner test cases | **33** (IT-01 … IT-33, [`docs/interop-tests.md`](docs/interop-tests.md)) | measured |
 | Specification documents reviewed | 865 Microsoft Open Specifications PDFs, 193 RFCs, 20 Internet-Drafts, ITU-T G.711, G.722 (incl. digital test sequences), G.722.1, P.562, P.800.1 | measured |
-| Program code | **66 crates + 2 apps** (`commscraft-connect-cli`, the desktop client `commscraft`) and one carried library (`vendor/dimpl`), **1827 tests** (488 of them the DTLS library's) (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
+| Program code | **66 crates + 2 apps** (`commscraft-connect-cli`, the desktop client `commscraft`) and one carried library (`vendor/dimpl`), **1828 tests** (488 of them the DTLS library's) (specification test vectors and examples, ITU/RFC/libsrtp reference data, hostile-input tests, offline sign-in, TLS and media loopback tests); network and device code only in adapter crates (`net`, `call-media`, `audio-alsa`) | measured |
 | Interop test environment | **private owner lab** (since 2026-10-31): details are not published, public statuses are and | – |
 
 Legend: **B** fully documented; **B\*** documented, with conflicts or gaps that need a decision or an
@@ -433,3 +433,4 @@ Hours are not estimated.
 | 2026-10-26 | Licence files added (MIT OR Apache-2.0). |
 | 2026-10-26 | Repository restarted. Previous history (407 commits up to 2026-10-20) archived outside the repository. Project plan, agent rules and progress docs added. |
 | 2026-10-26 | Protocol analysis completed outside the repository: 52 functions mapped to specification sections; IETF/ITU sources gathered; open points checked against official Microsoft documentation, web archives, open-source implementations and patents. |
+| 2026-12-26 | One content layer for both clients (`meeting-content::ops`): the desktop client and the terminal client create, present, clear and send end-to-end meeting content the same way (new polls and notes are now presented in the terminal client too; a presentation refused on the way is removed again in both); the member whose commit added this one comes once with the encrypted state (`E2eeState::Encrypted { welcomer }`) instead of with every content message. 1828 tests. |
