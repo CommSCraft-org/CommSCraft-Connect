@@ -683,7 +683,9 @@ mod tests {
         assert!(deadline_for(1_500_000_000) < Duration::from_secs(10 * 3600));
     }
 
-    /// A symbolic link at the destination is never written through.
+    /// A symbolic link at the destination is never written through (made here as Unix makes
+    /// them; Windows needs a privilege for one).
+    #[cfg(unix)]
     #[test]
     fn a_symbolic_link_at_the_destination_is_refused() {
         let victim = tmp("victim");

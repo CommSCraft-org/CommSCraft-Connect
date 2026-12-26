@@ -193,7 +193,8 @@ pub fn choose(gpus: &[Gpu], preference: &Preference, purpose: Purpose) -> Option
 }
 
 // The fixtures are `/sys` trees with symbolic links, as only Unix makes them.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 
