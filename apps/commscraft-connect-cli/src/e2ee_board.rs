@@ -1,7 +1,7 @@
 //! The content of end-to-end meetings at a CommSCraft Core in the terminal: the same
 //! commands as for a meeting's content server (`/newboard`, `/newpoll`, `/draw`, `/vote`),
-//! shared notes (`/newnotes`, `/note`), plus `/board` to show it; objects are named by the
-//! first eight hex digits of their ID.
+//! shared notes (`/newnotes`, `/note`), presentations (`/present FILE.odp`, `/slide`), plus
+//! `/board` to show it; objects are named by the first eight hex digits of their ID.
 
 use commscraft_meeting_content::{notes, Board, Object, ObjectId, Op, Tool, PRESENTED};
 use std::collections::BTreeMap;
@@ -38,11 +38,13 @@ impl Boards {
         self.boards.remove(&conversation);
     }
 
-    /// The object whose ID starts with `prefix` (hex).
+    /// The object whose ID starts with `prefix` (hex); a presentation's slides and pictures,
+    /// which share its ID's start, are not named.
     fn find(board: &Board, prefix: &str) -> Option<ObjectId> {
         let p = prefix.to_ascii_lowercase();
         let mut hits = board
             .objects()
+            .filter(|(_, o)| !matches!(o, Object::Slide { .. } | Object::Picture { .. }))
             .map(|(id, _)| *id)
             .filter(|id| *id != PRESENTED && short(id).starts_with(&p) && !p.is_empty());
         let one = hits.next()?;
@@ -206,6 +208,37 @@ impl Boards {
                     _ => Err("/note NOTES LINE [TEXT] (the notes' first hex digits, the line from 1; without text the line is removed)".into()),
                 }
             }
+            "/present" => present(board, arg.trim(), id),
+            "/slide" => {
+                let deck = w.next().and_then(|p| Self::find(board, p));
+                let n = w.next().and_then(|n| n.parse::<u16>().ok());
+                match (deck.map(|d| (d, board.get(&d))), n) {
+                    (
+                        Some((
+                            d,
+                            Some(Object::Deck {
+                                title,
+                                slides,
+                                cleared,
+                                ..
+                            }),
+                        )),
+                        Some(n),
+                    ) if (1..=*slides).contains(&n) => Ok(vec![Op::Set {
+                        id: d,
+                        time: 0,
+                        object: Object::Deck {
+                            title: title.clone(),
+                            slides: *slides,
+                            at: n - 1,
+                            cleared: *cleared,
+                        },
+                    }]),
+                    _ => {
+                        Err("/slide PRESENTATION N (its first hex digits, the slide from 1)".into())
+                    }
+                }
+            }
             "/vote" => {
                 let poll = w.next().and_then(|p| Self::find(board, p));
                 let choice = w.next().and_then(|c| c.parse::<u8>().ok());
@@ -338,7 +371,25 @@ impl Boards {
                         lines.push(format!("  {:>3} {text}", i + 1));
                     }
                 }
-                Object::Paragraph { .. } | Object::Presented { .. } => {}
+                Object::Deck {
+                    title, slides, at, ..
+                } => {
+                    lines.push(format!(
+                        "presentation {} \"{title}\": slide {} of {slides}{mark}",
+                        short(id),
+                        at + 1
+                    ));
+                    let shown = commscraft_meeting_content::slides::part_id(id, 1, *at);
+                    if let Some(Object::Slide { slide, .. }) = board.get(&shown) {
+                        for l in slide.lines() {
+                            lines.push(format!("  {l}"));
+                        }
+                    }
+                }
+                Object::Paragraph { .. }
+                | Object::Presented { .. }
+                | Object::Slide { .. }
+                | Object::Picture { .. } => {}
             }
         }
         Some(lines)
@@ -354,7 +405,44 @@ fn kind(o: &Object) -> &'static str {
         Object::Note { .. } => "notes",
         Object::Paragraph { .. } => "a line of notes",
         Object::Presented { .. } => "presenting",
+        Object::Deck { .. } => "presentation",
+        Object::Slide { .. } => "a slide",
+        Object::Picture { .. } => "a picture of a presentation",
     }
+}
+
+/// An OpenDocument presentation from a file, as the operations that present it.
+fn present(board: &Board, path: &str, id: ObjectId) -> Result<Vec<Op>, String> {
+    use std::io::Read;
+    if path.is_empty() {
+        return Err("/present FILE.odp (an OpenDocument presentation)".into());
+    }
+    let f = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut data = Vec::new();
+    let max = u64::try_from(commscraft_odp::MAX_FILE).unwrap_or(u64::MAX);
+    f.take(max + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| format!("{path}: {e}"))?;
+    let p = commscraft_odp::read(&data).map_err(|e| format!("{path}: {e}"))?;
+    let title = if p.title.is_empty() {
+        std::path::Path::new(path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        p.title.clone()
+    };
+    // Room for the operations' own framing.
+    let budget = board.room().saturating_sub(64 * 1024);
+    let deck = p
+        .slides(budget)
+        .map_err(|(e, _)| format!("{path}: {e} for the meeting's content"))?;
+    Ok(commscraft_meeting_content::slides::present(
+        commscraft_meeting_content::slides::deck_id(id),
+        &title,
+        deck.slides,
+        deck.pictures,
+    ))
 }
 
 #[cfg(test)]
@@ -428,6 +516,61 @@ mod tests {
         assert_eq!(x.show(1), y.show(1));
         assert!(x
             .command(1, a, "/note", "4444 0 x", [6; 16])
+            .unwrap()
+            .is_err());
+    }
+
+    /// A presentation from the terminal: its slides reach the other member, the slide shown
+    /// moves on; a slide past the end and a file that is no presentation are refused.
+    #[test]
+    fn terminal_presentations_reach_another_member() {
+        let a = "sip:alice@example.test";
+        let (mut x, mut y) = (Boards::default(), Boards::default());
+        assert!(x.start(1) && y.start(1));
+        let ns = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/""#;
+        let page = |t: &str| {
+            format!(
+                r#"<draw:page><draw:frame svg:x="1cm" svg:y="1cm" svg:width="20cm" svg:height="3cm"><draw:text-box><text:p>{t}</text:p></draw:text-box></draw:frame></draw:page>"#
+            )
+        };
+        let doc = format!(
+            "<office:document {ns}><office:meta><dc:title>Plan</dc:title></office:meta><office:body><office:presentation>{}{}</office:presentation></office:body></office:document>",
+            page("First"),
+            page("Second")
+        );
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("commscraft-present-{}.fodp", std::process::id()));
+        std::fs::write(&path, doc).unwrap();
+        let mut send = |x: &mut Boards, cmd: &str, arg: &str, id| {
+            for m in x.command(1, a, cmd, arg, id).unwrap().unwrap() {
+                y.receive(1, a, &m, false);
+            }
+        };
+        send(&mut x, "/present", path.to_str().unwrap(), [0x60; 16]);
+        let shown = x.show(1).unwrap().join("\n");
+        assert!(
+            shown.contains("presentation 60606060 \"Plan\": slide 1 of 2 (presented)\n  First"),
+            "{shown}"
+        );
+        send(&mut x, "/slide", "6060 2", [0; 16]);
+        let shown = x.show(1).unwrap().join("\n");
+        assert!(
+            shown.contains("slide 2 of 2 (presented)\n  Second"),
+            "{shown}"
+        );
+        assert_eq!(x.show(1), y.show(1));
+        assert!(x
+            .command(1, a, "/slide", "6060 3", [0; 16])
+            .unwrap()
+            .is_err());
+        std::fs::write(&path, "not a presentation").unwrap();
+        assert!(x
+            .command(1, a, "/present", path.to_str().unwrap(), [0x61; 16])
+            .unwrap()
+            .is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(x
+            .command(1, a, "/present", "", [0x61; 16])
             .unwrap()
             .is_err());
     }

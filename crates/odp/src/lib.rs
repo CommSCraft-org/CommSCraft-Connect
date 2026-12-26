@@ -1037,7 +1037,7 @@ fn valign(p: &Props<'_>, default: VAlign) -> VAlign {
 
 /// A shape's outline in page coordinates before its transformation: polygons and whether
 /// each is closed.
-fn outline(e: &Element, r: Rect) -> Vec<(Vec<(f64, f64)>, bool)> {
+fn outline(e: &Element, r: Rect) -> Vec<geom::Outline> {
     let (x, y, w, h) = (
         f64::from(r.x),
         f64::from(r.y),

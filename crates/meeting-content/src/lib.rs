@@ -315,6 +315,11 @@ impl Board {
         self.objects.get(id).and_then(|e| e.object.as_ref())
     }
 
+    /// Encoded octets a board still takes before it is full ([`MAX_BOARD`]).
+    pub fn room(&self) -> usize {
+        MAX_BOARD.saturating_sub(self.octets)
+    }
+
     /// The objects shown: not deleted, strokes and texts on a whiteboard.
     pub fn objects(&self) -> impl Iterator<Item = (&ObjectId, &Object)> {
         self.entries()

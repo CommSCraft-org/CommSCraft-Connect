@@ -14,6 +14,7 @@ mod nav;
 pub mod notes;
 pub mod order;
 pub mod remote_input;
+pub mod slides;
 pub mod spell;
 pub mod text;
 pub mod theme;

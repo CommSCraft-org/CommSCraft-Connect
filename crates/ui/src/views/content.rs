@@ -86,7 +86,13 @@ fn shown(
         entry(app, ui, pal, key, item, m.presented == item.id, usable);
     }
     ui.add_space(6.0);
-    ui.label(small(t.content_not_drawn.to_string()));
+    // Slides of a Skype for Business meeting are not drawn (an end-to-end meeting's are).
+    if m.items
+        .iter()
+        .any(|i| i.kind == ContentKind::Slides && i.deck.is_none())
+    {
+        ui.label(small(t.content_not_drawn.to_string()));
+    }
     if ui.button(t.content_leave).clicked() {
         app.emit(UiIntent::LeaveContent { key });
     }
@@ -139,6 +145,7 @@ fn entry(
     let show = match item.kind {
         ContentKind::Whiteboard => Some(t.board_show),
         ContentKind::Notes if item.note.is_some() => Some(t.notes_show),
+        ContentKind::Slides if item.deck.is_some() => Some(t.slides_show),
         _ => None,
     };
     if let Some(label) = show {
@@ -208,7 +215,9 @@ fn entry(
 /// opened, else the presented one), else the presented poll, unless the user closed it.
 pub fn on_stage(app: &CommsUi, key: ConvKey) -> Option<(i64, ContentKind)> {
     let staged = |i: &ContentItem| {
-        i.kind == ContentKind::Whiteboard || (i.kind == ContentKind::Notes && i.note.is_some())
+        i.kind == ContentKind::Whiteboard
+            || (i.kind == ContentKind::Notes && i.note.is_some())
+            || (i.kind == ContentKind::Slides && i.deck.is_some())
     };
     if let Some(i) = opened(app, key, staged) {
         return Some((i.id, i.kind));
@@ -249,6 +258,7 @@ pub fn stage(
     match shown.1 {
         ContentKind::Whiteboard => crate::views::whiteboard::stage(app, ui, pal, key, shown.0),
         ContentKind::Notes => notes_stage(app, ui, pal, key, shown.0),
+        ContentKind::Slides => crate::views::slides::stage(app, ui, pal, key, shown.0),
         _ => poll_stage(app, ui, key, shown.0),
     }
 }

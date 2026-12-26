@@ -196,6 +196,21 @@ pub enum ToWorker {
         content: i64,
         draw: commscraft_ui::content::Draw,
     },
+    /// A presentation read and encoded (by `commscraft-odp`), to present in an end-to-end
+    /// meeting; the notes stay here.
+    Present {
+        session: u32,
+        title: String,
+        slides: Vec<commscraft_meeting_content::slides::Slide>,
+        pictures: Vec<commscraft_meeting_content::slides::Picture>,
+        notes: Vec<Vec<String>>,
+    },
+    /// The slide of a presentation shown to everybody.
+    PresentSlide {
+        session: u32,
+        content: i64,
+        at: usize,
+    },
     /// The new text of shared notes (end-to-end meetings), edited from `version`.
     EditNote {
         session: u32,
@@ -5121,6 +5136,40 @@ impl Session {
                         out,
                     );
                 }
+                self.e2ee_done(session, done, t, out)
+            }
+            ToWorker::Present {
+                session,
+                title,
+                slides,
+                pictures,
+                notes,
+            } => {
+                let Some(c) = self.e2ee_content.get_mut(&session) else {
+                    return Vec::new();
+                };
+                let done = match random_id() {
+                    Some(id) => c.present(id, &title, slides, pictures, notes).ok(),
+                    None => None,
+                };
+                if done.is_none() {
+                    out.notice(
+                        NoticeKind::Warning,
+                        "the presentation does not fit into the meeting's content",
+                    );
+                    return Vec::new();
+                }
+                self.e2ee_done(session, done, t, out)
+            }
+            ToWorker::PresentSlide {
+                session,
+                content,
+                at,
+            } => {
+                let done = self
+                    .e2ee_content
+                    .get_mut(&session)
+                    .and_then(|c| c.show_slide(content, at).ok());
                 self.e2ee_done(session, done, t, out)
             }
             ToWorker::Vote {

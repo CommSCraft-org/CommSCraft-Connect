@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use super::*;
 
@@ -1186,7 +1186,7 @@ fn slides_round_trip_and_hostile_ones_are_refused() {
         assert_eq!(Op::decode(&op.encode()), Ok(op));
     }
     let Object::Slide { slide, .. } = a_slide(1, "x") else {
-        unreachable!()
+        panic!("not a slide")
     };
     assert_eq!(slide.lines(), ["x", "  • point"]);
     let mut b = Board::new();
@@ -1201,7 +1201,7 @@ fn slides_round_trip_and_hostile_ones_are_refused() {
             mut slide,
         } = a_slide(0, "t")
         else {
-            unreachable!()
+            panic!("not a picture")
         };
         f(&mut slide);
         Object::Slide { deck, index, slide }
@@ -1356,6 +1356,32 @@ fn a_presentation_and_its_slides_in_any_order() {
         *cleared = 4;
     }
     assert_eq!(seen[0], vec![(id(3), a_slide(0, "again")), (DECK, kept)]);
+    // A whole presentation applied as presented; its parts have IDs of their own.
+    let mut b = Board::new();
+    let room = b.room();
+    let deck = slides::deck_id([0x77; 16]);
+    let Object::Slide { slide, .. } = a_slide(0, "x") else {
+        panic!("not a slide")
+    };
+    let pic = slides::Picture {
+        format: slides::Format::Jpeg,
+        data: vec![0xFF, 0xD8, 0xFF, 0],
+    };
+    let ops = slides::present(deck, "Plan", vec![*slide.clone(), *slide], vec![pic]);
+    assert_eq!(ops.len(), 5);
+    let mut ids = BTreeSet::new();
+    for op in ops {
+        let op = b.local(A, op).unwrap();
+        if let Op::Set { id, .. } = op {
+            assert!(ids.insert(id));
+        }
+    }
+    assert!(b.room() < room);
+    assert!(matches!(b.get(&PRESENTED), Some(Object::Presented { content }) if *content == deck));
+    assert!(matches!(
+        b.get(&slides::part_id(&deck, 1, 1)),
+        Some(Object::Slide { index: 1, .. })
+    ));
     // A slide naming a whiteboard stays hidden.
     let mut b = Board::new();
     b.apply(

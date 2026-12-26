@@ -654,6 +654,10 @@ impl DesktopApp {
                 self.send_file(key);
                 return;
             }
+            UiIntent::SharePresentation { key } if !self.ui.demo => {
+                self.share_presentation(key);
+                return;
+            }
             UiIntent::Transcript { call, on } => {
                 if on {
                     self.transcript_ask(call);
@@ -994,6 +998,13 @@ impl DesktopApp {
                     draw,
                 })
             }
+            UiIntent::PresentSlide { key, content, at } => {
+                session_of(key).map(|session| ToWorker::PresentSlide {
+                    session,
+                    content,
+                    at,
+                })
+            }
             UiIntent::EditNote {
                 key,
                 content,
@@ -1132,6 +1143,7 @@ impl DesktopApp {
             | UiIntent::OpenRecordings
             | UiIntent::OpenDownloads
             | UiIntent::SendFile { .. }
+            | UiIntent::SharePresentation { .. }
             | UiIntent::ChooseBackground
             | UiIntent::Transcript { .. }
             | UiIntent::InstallModels(_)
@@ -1172,6 +1184,7 @@ impl DesktopApp {
         self.ui.audio_devices = desktop::sound_devices();
         self.ui.cameras = desktop::cameras();
         self.ui.set_emoticon_images(emoticon_pictures());
+        self.ui.picture_decoder = Some(e2ee_content::decode_picture);
         self.ui.set_view(view);
         self.worker = None;
     }
@@ -1268,6 +1281,52 @@ impl DesktopApp {
                             now(),
                         ));
                     }
+                }
+            });
+    }
+
+    /// Presenting an OpenDocument presentation in an end-to-end meeting: the desktop's file
+    /// chooser and the reading and encoding (which may take seconds) run in a thread of their
+    /// own, then the slides go to the worker. The file is read at most `MAX_FILE` long.
+    fn share_presentation(&mut self, key: commscraft_ui::model::ConvKey) {
+        let Some(session) = self.ui.state.conversation(key).and_then(|c| c.session) else {
+            return;
+        };
+        let Some(tx) = self.worker.as_ref().map(|w| w.sender()) else {
+            return;
+        };
+        let notices = self.audio_test.0.clone();
+        let repaint = self.repaint();
+        let (title, failed) = (
+            self.ui.t.presentation_choose,
+            self.ui.t.presentation_not_shared,
+        );
+        let _ = std::thread::Builder::new()
+            .name("presentation".into())
+            .spawn(move || {
+                let Some(path) = commscraft_screen_capture::choose_presentation(title) else {
+                    return;
+                };
+                let read = read_presentation(&path);
+                let message = match read {
+                    Ok(m) => tx
+                        .send(ToWorker::Present {
+                            session,
+                            title: m.0,
+                            slides: m.1,
+                            pictures: m.2,
+                            notes: m.3,
+                        })
+                        .map_err(|e| e.to_string()),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = message {
+                    let _ = notices.send(AppEvent::Notice(
+                        NoticeKind::Warning,
+                        format!("{failed}: {e}"),
+                        now(),
+                    ));
+                    repaint();
                 }
             });
     }
@@ -1812,6 +1871,7 @@ fn main() {
             }
         }
         ui.set_emoticon_images(emoticon_pictures());
+        ui.picture_decoder = Some(e2ee_content::decode_picture);
         ui.set_view(args.view);
         // Screenshots use the defaults, not the user's preferences.
         if args.screenshot.is_none() && !args.demo {
@@ -2702,6 +2762,38 @@ fn rdp_capture(windows: bool) -> Result<commscraft_screen_capture::Capture, Stri
         None => commscraft_screen_capture::start_remote_portal(windows),
     }
     .map_err(|e| e.to_string())
+}
+
+/// A presentation read and encoded: title, slides, shared pictures, notes.
+type ReadPresentation = (
+    String,
+    Vec<commscraft_meeting_content::slides::Slide>,
+    Vec<commscraft_meeting_content::slides::Picture>,
+    Vec<Vec<String>>,
+);
+
+/// Reads an OpenDocument presentation (at most `MAX_FILE` octets) and encodes its slides for
+/// an empty meeting content (the worker refuses what does not fit what is there).
+fn read_presentation(path: &std::path::Path) -> Result<ReadPresentation, String> {
+    use std::io::Read;
+    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let max = u64::try_from(commscraft_odp::MAX_FILE).unwrap_or(u64::MAX);
+    let mut data = Vec::new();
+    f.take(max + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    let p = commscraft_odp::read(&data).map_err(|e| e.to_string())?;
+    let budget = commscraft_meeting_content::MAX_BOARD - 512 * 1024;
+    let deck = p.slides(budget).map_err(|(e, _)| e.to_string())?;
+    let title = if p.title.is_empty() {
+        path.file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        p.title.clone()
+    };
+    let notes = p.pages.iter().map(|pg| pg.notes.clone()).collect();
+    Ok((title, deck.slides, deck.pictures, notes))
 }
 
 #[cfg(test)]

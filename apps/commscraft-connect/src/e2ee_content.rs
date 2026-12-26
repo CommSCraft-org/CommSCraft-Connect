@@ -1,14 +1,17 @@
-//! The content of an end-to-end meeting at a CommSCraft Core: whiteboards, polls and shared
-//! notes as operations of `commscraft_meeting_content`, sent through the meeting's MLS group, shown
+//! The content of an end-to-end meeting at a CommSCraft Core: whiteboards, polls, shared
+//! notes and presentations as operations of `commscraft_meeting_content`, sent through the
+//! meeting's MLS group, shown
 //! with the same views as the content of a Skype for Business meeting. What the user does
 //! becomes operations to send; what the board holds after a change is compared with what
 //! the view was told, and only the difference goes to the view.
 
+use commscraft_meeting_content::slides as model;
 use commscraft_meeting_content::{notes, Board, Error, Object, ObjectId, Op, Tool, PRESENTED};
 use commscraft_ui::content::{
     ContentChange as Ch, ContentKind, Draw, NewContent, Poll, Shape, ShapeKind, MAX_NOTE,
 };
 use commscraft_ui::model::clean;
+use commscraft_ui::slides as view;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -23,6 +26,8 @@ struct Shown {
     title: String,
     poll: Option<Poll>,
     shapes: BTreeSet<ObjectId>,
+    /// A presentation's slide count and the slide shown.
+    deck: Option<(usize, usize)>,
 }
 
 /// A version of a note as the view was told it: the paragraphs with their texts as shown
@@ -149,6 +154,16 @@ pub struct E2eeContent {
     told: BTreeSet<ObjectId>,
     /// The next version number (shared by all notes, so a number is never given twice).
     version: u64,
+    /// Slides as the view was told them: their write time and their presentation's pictures'
+    /// version.
+    slides_told: BTreeMap<ObjectId, (u64, u64)>,
+    /// Presentations' shared pictures by (presentation, place): write time and picture.
+    shared: BTreeMap<(ObjectId, u16), (u64, Arc<view::Encoded>)>,
+    /// Per presentation, raised when one of its shared pictures changed.
+    shared_version: BTreeMap<ObjectId, u64>,
+    /// The notes of the presentations this member presented, kept here only.
+    deck_notes: BTreeMap<ObjectId, Vec<Vec<String>>>,
+    notes_told: BTreeSet<ObjectId>,
 }
 
 impl E2eeContent {
@@ -163,6 +178,11 @@ impl E2eeContent {
             versions: BTreeMap::new(),
             told: BTreeSet::new(),
             version: 0,
+            slides_told: BTreeMap::new(),
+            shared: BTreeMap::new(),
+            shared_version: BTreeMap::new(),
+            deck_notes: BTreeMap::new(),
+            notes_told: BTreeSet::new(),
         };
         (c, vec![Ch::Connected])
     }
@@ -372,6 +392,8 @@ impl E2eeContent {
     pub fn replay(&mut self) -> Vec<Ch> {
         self.shown.clear();
         self.told.clear();
+        self.slides_told.clear();
+        self.notes_told.clear();
         self.presented = 0;
         let mut out = vec![Ch::Connected];
         out.extend(self.sync());
@@ -395,6 +417,7 @@ impl E2eeContent {
                         title: title.clone(),
                         poll: None,
                         shapes: BTreeSet::new(),
+                        deck: None,
                     };
                     now.insert(e.id, (ContentKind::Whiteboard, s));
                 }
@@ -403,6 +426,7 @@ impl E2eeContent {
                         title: title.clone(),
                         poll: None,
                         shapes: BTreeSet::new(),
+                        deck: None,
                     };
                     now.insert(e.id, (ContentKind::Notes, s));
                 }
@@ -422,8 +446,20 @@ impl E2eeContent {
                         title: question.chars().take(60).collect(),
                         poll: Some(poll),
                         shapes: BTreeSet::new(),
+                        deck: None,
                     };
                     now.insert(e.id, (ContentKind::Poll, s));
+                }
+                Some(Object::Deck {
+                    title, slides, at, ..
+                }) => {
+                    let s = Shown {
+                        title: title.clone(),
+                        poll: None,
+                        shapes: BTreeSet::new(),
+                        deck: Some((usize::from(*slides), usize::from(*at))),
+                    };
+                    now.insert(e.id, (ContentKind::Slides, s));
                 }
                 Some(Object::Presented { content }) => presented = Some(*content),
                 _ => {}
@@ -436,6 +472,10 @@ impl E2eeContent {
             .filter(|(_, (k, _))| *k == ContentKind::Notes)
             .map(|(id, _)| (*id, Vec::new()))
             .collect();
+        // Every presentation's slides, in the same pass; shared pictures that changed are
+        // taken now, so the slides that show them are told again.
+        let mut slides: BTreeMap<ObjectId, Vec<(ObjectId, u64, u16, &model::Slide)>> =
+            BTreeMap::new();
         for e in self.board.entries() {
             let Some(o) = &e.object else { continue };
             if let Object::Paragraph { note, pos, text } = o {
@@ -443,6 +483,32 @@ impl E2eeContent {
                     list.push((e.id, *pos, e.time, text.as_str()));
                 }
                 continue;
+            }
+            match o {
+                Object::Slide { deck, index, slide } => {
+                    slides
+                        .entry(*deck)
+                        .or_default()
+                        .push((e.id, e.time, *index, slide));
+                    continue;
+                }
+                Object::Picture {
+                    deck,
+                    index,
+                    picture,
+                } => {
+                    if self.shared.get(&(*deck, *index)).map(|p| p.0) != Some(e.time) {
+                        let p = Arc::new(view::Encoded {
+                            png: picture.format == model::Format::Png,
+                            data: picture.data.clone(),
+                        });
+                        self.shared.insert((*deck, *index), (e.time, p));
+                        let v = self.shared_version.entry(*deck).or_default();
+                        *v = v.saturating_add(1);
+                    }
+                    continue;
+                }
+                _ => {}
             }
             let Some(b) = o.board() else { continue };
             let Some((_, s)) = now.get_mut(b) else {
@@ -568,6 +634,33 @@ impl E2eeContent {
                     shapes: list,
                 });
             }
+            if let Some((count, at)) = s.deck {
+                if old.as_ref().and_then(|o| o.deck) != s.deck {
+                    out.push(Ch::Deck { id: n, count, at });
+                }
+                let version = self.shared_version.get(&id).copied().unwrap_or(0);
+                for (sid, time, index, slide) in slides.remove(&id).unwrap_or_default() {
+                    if usize::from(index) >= count
+                        || self.slides_told.get(&sid) == Some(&(time, version))
+                    {
+                        continue;
+                    }
+                    out.push(Ch::Slide {
+                        id: n,
+                        index: usize::from(index),
+                        slide: Arc::new(slide_view(slide, id, &self.shared)),
+                    });
+                    self.slides_told.insert(sid, (time, version));
+                }
+                if let Some(notes) = self.deck_notes.get(&id) {
+                    if self.notes_told.insert(id) {
+                        out.push(Ch::SlideNotes {
+                            id: n,
+                            notes: notes.clone(),
+                        });
+                    }
+                }
+            }
             self.shown.insert(id, s);
         }
         let p = presented
@@ -579,9 +672,204 @@ impl E2eeContent {
             out.push(Ch::Presented(p));
         }
         let live: BTreeSet<ObjectId> = self.board.entries().map(|e| e.id).collect();
+        self.slides_told.retain(|id, _| live.contains(id));
+        let decks = &self.shown;
+        self.shared.retain(|(d, _), _| decks.contains_key(d));
+        self.shared_version.retain(|d, _| decks.contains_key(d));
+        self.deck_notes.retain(|d, _| decks.contains_key(d));
+        self.notes_told.retain(|d| decks.contains_key(d));
         self.numbers.keep(&live);
         out
     }
+
+    /// A presentation, presented at once: its slides and shared pictures (encoded by
+    /// `commscraft-odp`) and the presenter's notes, kept here only. When the content has no
+    /// room for it, the other presentations go first; refused when it has none even then.
+    pub fn present(
+        &mut self,
+        id: ObjectId,
+        title: &str,
+        slides: Vec<model::Slide>,
+        pictures: Vec<model::Picture>,
+        notes: Vec<Vec<String>>,
+    ) -> Result<(Vec<Vec<u8>>, Vec<Ch>), Error> {
+        let deck = model::deck_id(id);
+        let ops = model::present(deck, title, slides, pictures);
+        let needed: usize = ops
+            .iter()
+            .map(|op| match op {
+                Op::Set { object, .. } => commscraft_meeting_content::wire::object_len(object),
+                _ => 0,
+            })
+            .sum();
+        let mut sent = Vec::new();
+        if needed > self.board.room() {
+            let others: Vec<ObjectId> = self
+                .board
+                .objects()
+                .filter(|(_, o)| matches!(o, Object::Deck { .. }))
+                .map(|(i, _)| *i)
+                .collect();
+            for d in others {
+                self.local(Op::Delete { id: d, time: 0 }, &mut sent)?;
+            }
+            if needed > self.board.room() {
+                // What was removed is sent all the same, so every member holds the same.
+                return if sent.is_empty() {
+                    Err(Error::Full)
+                } else {
+                    Ok((sent, self.sync()))
+                };
+            }
+        }
+        self.deck_notes.insert(deck, notes);
+        for op in ops {
+            if let Err(e) = self.local(op, &mut sent) {
+                if sent.is_empty() {
+                    return Err(e);
+                }
+                break;
+            }
+        }
+        Ok((sent, self.sync()))
+    }
+
+    /// The slide of presentation `content` shown to everybody.
+    pub fn show_slide(
+        &mut self,
+        content: i64,
+        at: usize,
+    ) -> Result<(Vec<Vec<u8>>, Vec<Ch>), Error> {
+        let deck = *self.numbers.id(content).ok_or(Error::Malformed)?;
+        let Some(Object::Deck {
+            title,
+            slides,
+            cleared,
+            ..
+        }) = self.board.get(&deck).cloned()
+        else {
+            return Err(Error::Malformed);
+        };
+        let at = u16::try_from(at).map_err(|_| Error::Malformed)?;
+        let mut sent = Vec::new();
+        self.local(
+            Op::Set {
+                id: deck,
+                time: 0,
+                object: Object::Deck {
+                    title,
+                    slides,
+                    at,
+                    cleared,
+                },
+            },
+            &mut sent,
+        )?;
+        Ok((sent, self.sync()))
+    }
+}
+
+fn rgb(c: u32) -> [u8; 3] {
+    let [_, r, g, b] = c.to_be_bytes();
+    [r, g, b]
+}
+
+/// A slide as the view draws it; its pictures stay encoded until shown.
+fn slide_view(
+    s: &model::Slide,
+    deck: ObjectId,
+    shared: &BTreeMap<(ObjectId, u16), (u64, Arc<view::Encoded>)>,
+) -> view::SlideView {
+    let area = |r: &model::Rect| view::Area {
+        x: r.x,
+        y: r.y,
+        w: r.w,
+        h: r.h,
+    };
+    let items = s
+        .items
+        .iter()
+        .map(|item| match item {
+            model::Item::Shape {
+                points,
+                closed,
+                fill,
+                line,
+            } => view::SlideItem::Shape {
+                points: points.clone(),
+                closed: *closed,
+                fill: fill.map(rgb),
+                line: line.map(|l| (rgb(l.colour), l.width)),
+            },
+            model::Item::Text {
+                rect,
+                valign,
+                paragraphs,
+            } => view::SlideItem::Text {
+                area: area(rect),
+                valign: match valign {
+                    model::VAlign::Top => view::VAlign::Top,
+                    model::VAlign::Middle => view::VAlign::Middle,
+                    model::VAlign::Bottom => view::VAlign::Bottom,
+                },
+                lines: paragraphs
+                    .iter()
+                    .map(|p| view::TextLine {
+                        align: match p.align {
+                            model::Align::Start => view::Align::Start,
+                            model::Align::Centre => view::Align::Centre,
+                            model::Align::End => view::Align::End,
+                            model::Align::Justify => view::Align::Justify,
+                        },
+                        level: p.level,
+                        runs: p
+                            .runs
+                            .iter()
+                            .map(|r| view::TextRun {
+                                text: r.text.clone(),
+                                size: r.size,
+                                colour: rgb(r.colour),
+                                bold: r.bold,
+                                italic: r.italic,
+                                underline: r.underline,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            },
+            model::Item::Picture { rect, source } => view::SlideItem::Picture {
+                area: area(rect),
+                picture: match source {
+                    model::Source::Inline(p) => Some(Arc::new(view::Encoded {
+                        png: p.format == model::Format::Png,
+                        data: p.data.clone(),
+                    })),
+                    model::Source::Shared(i) => shared.get(&(deck, *i)).map(|(_, p)| p.clone()),
+                },
+            },
+        })
+        .collect();
+    view::SlideView {
+        width: s.width,
+        height: s.height,
+        background: s.background.map(rgb),
+        items,
+    }
+}
+
+/// A slide's picture decoded for the view, within `commscraft-odp`'s bounds.
+pub fn decode_picture(p: &view::Encoded) -> Option<view::Rgba> {
+    let format = if p.png {
+        model::Format::Png
+    } else {
+        model::Format::Jpeg
+    };
+    let (width, height, pixels) = commscraft_odp::picture::decode(format, &p.data)?;
+    Some(view::Rgba {
+        width,
+        height,
+        pixels,
+    })
 }
 
 /// A shape as the view draws it, `z` its time (later on top).
@@ -749,6 +1037,132 @@ mod tests {
 
     /// Two members: what one does, the other's view shows the same way; a member who joins
     /// later gets it all from a snapshot.
+    /// A presentation reaches the other member: its slides (a shared picture shown on both)
+    /// and the slide shown, moved on by either; the notes stay with the presenter; a new one
+    /// that does not fit beside it takes its place.
+    #[test]
+    fn two_members_see_the_same_presentation() {
+        use commscraft_meeting_content::slides::*;
+        let (mut a, _) = E2eeContent::new(A);
+        let (mut b, _) = E2eeContent::new(B);
+        let deliver = |from: &str, to: &mut E2eeContent, sent: Vec<Vec<u8>>| {
+            let mut all = Vec::new();
+            for m in sent {
+                all.extend(to.receive(from, &m, false).unwrap());
+            }
+            all
+        };
+        let slide = |t: &str| Slide {
+            width: 28000,
+            height: 15750,
+            background: Some(0xff_ffff),
+            items: vec![
+                Item::Picture {
+                    rect: Rect::default(),
+                    source: Source::Shared(0),
+                },
+                Item::Text {
+                    rect: Rect {
+                        x: 0,
+                        y: 0,
+                        w: 1000,
+                        h: 1000,
+                    },
+                    valign: VAlign::Top,
+                    paragraphs: vec![Paragraph {
+                        align: Align::Start,
+                        level: 0,
+                        runs: vec![Run {
+                            text: t.into(),
+                            size: 240,
+                            colour: 0,
+                            bold: false,
+                            italic: false,
+                            underline: false,
+                        }],
+                    }],
+                },
+            ],
+        };
+        let png = {
+            let mut out = Vec::new();
+            image::DynamicImage::ImageRgba8(image::RgbaImage::new(2, 2))
+                .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+                .unwrap();
+            out
+        };
+        let picture = Picture {
+            format: Format::Png,
+            data: png,
+        };
+        let jpeg = |n: usize| Picture {
+            format: Format::Jpeg,
+            data: [&[0xFF, 0xD8, 0xFF][..], &vec![0; n]].concat(),
+        };
+        let (sent, changes) = a
+            .present(
+                [9; 16],
+                "Plan",
+                vec![slide("One"), slide("Two")],
+                vec![picture, jpeg(600 * 1024)],
+                vec![vec!["say hi".into()], vec![]],
+            )
+            .unwrap();
+        assert!(changes.contains(&Ch::Deck {
+            id: 1,
+            count: 2,
+            at: 0
+        }));
+        assert!(changes.contains(&Ch::SlideNotes {
+            id: 1,
+            notes: vec![vec!["say hi".into()], vec![]]
+        }));
+        let seen = deliver(A, &mut b, sent);
+        assert!(seen.contains(&Ch::Presented(1)), "{seen:?}");
+        assert!(!seen.iter().any(|c| matches!(c, Ch::SlideNotes { .. })));
+        let shown: Vec<&view::SlideView> = seen
+            .iter()
+            .filter_map(|c| match c {
+                Ch::Slide { slide, .. } => Some(slide.as_ref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[1].lines(), ["Two"]);
+        let Some(view::SlideItem::Picture {
+            picture: Some(p), ..
+        }) = shown[0].items.first()
+        else {
+            panic!("{:?}", shown[0])
+        };
+        let rgba = decode_picture(p).unwrap();
+        assert_eq!((rgba.width, rgba.height, rgba.pixels.len()), (2, 2, 16));
+        // Bob moves it on; Alice sees it.
+        let (sent, _) = b.show_slide(1, 1).unwrap();
+        let seen = deliver(B, &mut a, sent);
+        assert_eq!(
+            seen,
+            vec![Ch::Deck {
+                id: 1,
+                count: 2,
+                at: 1
+            }]
+        );
+        assert!(b.show_slide(1, 2).is_err());
+        // A presentation too large beside it takes its place.
+        // 9 × 850 KiB: room for it only without the 600 KiB of the first.
+        let pictures = vec![jpeg(850 * 1024); 9];
+        let (sent, changes) = a
+            .present([7; 16], "Big", vec![slide("x")], pictures, Vec::new())
+            .unwrap();
+        assert!(changes.contains(&Ch::Removed(1)), "{:?}", changes.first());
+        deliver(A, &mut b, sent);
+        assert!(!b
+            .board
+            .objects()
+            .any(|(_, o)| matches!(o, Object::Deck { title, .. } if title == "Plan")));
+    }
+
     #[test]
     fn two_members_see_the_same_whiteboard_and_poll() {
         let (mut a, start) = E2eeContent::new(A);

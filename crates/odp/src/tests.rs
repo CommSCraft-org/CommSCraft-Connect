@@ -169,7 +169,7 @@ fn a_presentation_becomes_slides() {
     };
     // Opaque: JPEG, scaled to the frame at 1920 px per slide width.
     assert_eq!(picture.format, Format::Jpeg);
-    let (w, h, _) = picture::decode(picture).unwrap();
+    let (w, h, _) = picture::decode(picture.format, &picture.data).unwrap();
     assert_eq!(rect.w, 4000);
     assert!(w <= 275 && h <= 206, "{w}x{h}");
     let Item::Picture {

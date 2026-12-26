@@ -1761,10 +1761,20 @@ fn start_picker(app: &mut CommsUi, ui: &mut Ui, pal: &Palette, key: ConvKey) {
                     let title = app.t.content_start_notes.to_string();
                     new_content(app, key, NewContent::Notes { title });
                 };
+                let presentation: fn(&mut CommsUi, ConvKey) = |app, key| {
+                    if let Some(c) = app.state.conversation_mut(key) {
+                        if c.content.is_none() {
+                            c.content = Some(crate::content::MeetingContent::default());
+                        }
+                    }
+                    app.board_closed.remove(&key);
+                    app.emit(UiIntent::SharePresentation { key });
+                };
                 let mut choices =
                     vec![(t.content_start_board, board), (t.content_start_poll, poll)];
                 if e2ee {
                     choices.push((t.content_start_notes, notes));
+                    choices.push((t.content_start_presentation, presentation));
                 }
                 for (label, start) in choices {
                     let b = egui::Button::new(RichText::new(label).color(light))

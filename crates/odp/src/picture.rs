@@ -63,12 +63,12 @@ pub fn decodable(data: &[u8]) -> bool {
 }
 
 /// A member's picture decoded as RGBA within [`MAX_SHOWN`]: (width, height, pixels).
-pub fn decode(p: &Picture) -> Option<(u32, u32, Vec<u8>)> {
-    let f = match p.format {
+pub fn decode(format: Format, data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let f = match format {
         Format::Png => ImageFormat::Png,
         Format::Jpeg => ImageFormat::Jpeg,
     };
-    let img = decode_as(&p.data, f, MAX_SHOWN, MAX_SHOWN_ALLOC)?.into_rgba8();
+    let img = decode_as(data, f, MAX_SHOWN, MAX_SHOWN_ALLOC)?.into_rgba8();
     Some((img.width(), img.height(), img.into_raw()))
 }
 

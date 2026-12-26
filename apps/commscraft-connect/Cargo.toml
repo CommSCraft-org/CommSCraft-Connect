@@ -36,6 +36,7 @@ commscraft-session = { path = "../../crates/session" }
 commscraft-e2ee = { path = "../../crates/e2ee" }
 # The content of end-to-end meetings at a CommSCraft Core.
 commscraft-meeting-content = { path = "../../crates/meeting-content" }
+commscraft-odp = { path = "../../crates/odp" }
 commscraft-im = { path = "../../crates/im" }
 commscraft-sip-msg = { path = "../../crates/sip-msg" }
 commscraft-sipae = { path = "../../crates/sipae" }
@@ -76,6 +77,10 @@ futures-lite = "2"
 # The desktop's global shortcuts (portal) for mute and push-to-talk: the ashpd the screen
 # capture already uses.
 ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "global_shortcuts"] }
+
+[dev-dependencies]
+# A slide's picture in the tests (the version commscraft-odp uses).
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 
 [lints]
 workspace = true

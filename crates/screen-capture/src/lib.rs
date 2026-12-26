@@ -1012,6 +1012,33 @@ pub fn choose_file(title: &str) -> Option<std::path::PathBuf> {
     })
 }
 
+/// An OpenDocument presentation the user picks in the desktop's file chooser (portal), its
+/// filter on the presentation types (ODF 1.4 Part 2 §3.3: `.odp`, `.otp`; a flat `.fodp`).
+pub fn choose_presentation(title: &str) -> Option<std::path::PathBuf> {
+    use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
+    let filter = FileFilter::new("OpenDocument")
+        .mimetype("application/vnd.oasis.opendocument.presentation")
+        .mimetype("application/vnd.oasis.opendocument.presentation-template")
+        .mimetype("application/vnd.oasis.opendocument.presentation-flat-xml")
+        .glob("*.odp")
+        .glob("*.otp")
+        .glob("*.fodp");
+    futures_lite::future::block_on(async {
+        let files = SelectedFiles::open_file()
+            .title(title)
+            .modal(true)
+            .multiple(false)
+            .filter(filter.clone())
+            .current_filter(filter)
+            .send()
+            .await
+            .ok()?
+            .response()
+            .ok()?;
+        file_path(files.uris().first()?.as_str())
+    })
+}
+
 /// The local path of a `file://` URI (RFC 8089: an empty host or `localhost`), percent-decoded
 /// (RFC 3986 §2.1); `None` for other schemes, other hosts or a malformed escape.
 pub fn file_path(uri: &str) -> Option<std::path::PathBuf> {

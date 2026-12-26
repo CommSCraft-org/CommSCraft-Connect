@@ -8,8 +8,10 @@
 
 /// Slides of one presentation.
 pub const MAX_SLIDES: u16 = 256;
-/// Pictures one presentation shares between its slides ([`Source::Shared`]).
-pub const MAX_PICTURES: u16 = 256;
+/// Pictures one presentation shares between its slides ([`Source::Shared`]). With the
+/// slides, a presentation is at most 322 messages: within what a CommSCraft Core lets a
+/// member send at once (400).
+pub const MAX_PICTURES: u16 = 64;
 /// Items (shapes, text boxes, pictures) of one slide.
 pub const MAX_ITEMS: usize = 512;
 /// Points of one shape.
@@ -227,4 +229,76 @@ impl Slide {
         }
         out
     }
+}
+
+/// The ID of a presentation's part (`kind` 1: a slide, 2: a shared picture) at `index`:
+/// the presentation's own ID with its last three octets replaced, so the parts need no IDs
+/// of their own. A presentation's ID ends in 0 ([`deck_id`]), so no part has it.
+pub fn part_id(deck: &crate::ObjectId, kind: u8, index: u16) -> crate::ObjectId {
+    let mut id = *deck;
+    let [hi, lo] = index.to_be_bytes();
+    id[13] = kind;
+    id[14] = hi;
+    id[15] = lo;
+    id
+}
+
+/// A presentation's ID from a random one.
+pub fn deck_id(random: crate::ObjectId) -> crate::ObjectId {
+    let mut id = random;
+    id[13] = 0;
+    id
+}
+
+/// The operations that present a presentation: the presentation at its first slide, its
+/// shared pictures, its slides, then what is presented. Their times are given when each is
+/// applied ([`crate::Board::local`]).
+pub fn present(
+    deck: crate::ObjectId,
+    title: &str,
+    slides: Vec<Slide>,
+    pictures: Vec<Picture>,
+) -> Vec<crate::Op> {
+    use crate::{Object, Op};
+    let n = u16::try_from(slides.len()).unwrap_or(u16::MAX);
+    let mut ops = vec![Op::Set {
+        id: deck,
+        time: 0,
+        object: Object::Deck {
+            title: title.chars().take(crate::MAX_LABEL / 4).collect(),
+            slides: n,
+            at: 0,
+            cleared: 0,
+        },
+    }];
+    for (i, picture) in pictures.into_iter().enumerate() {
+        let index = u16::try_from(i).unwrap_or(u16::MAX);
+        ops.push(Op::Set {
+            id: part_id(&deck, 2, index),
+            time: 0,
+            object: Object::Picture {
+                deck,
+                index,
+                picture,
+            },
+        });
+    }
+    for (i, slide) in slides.into_iter().enumerate() {
+        let index = u16::try_from(i).unwrap_or(u16::MAX);
+        ops.push(Op::Set {
+            id: part_id(&deck, 1, index),
+            time: 0,
+            object: Object::Slide {
+                deck,
+                index,
+                slide: Box::new(slide),
+            },
+        });
+    }
+    ops.push(Op::Set {
+        id: crate::PRESENTED,
+        time: 0,
+        object: Object::Presented { content: deck },
+    });
+    ops
 }

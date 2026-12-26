@@ -265,22 +265,25 @@ pub fn ellipse(w: f64, h: f64) -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// A path's outlines: each one's points and whether it is closed.
+pub type Outline = (Vec<(f64, f64)>, bool);
+
 /// An enhanced path (ODF 1.4 Part 3 §19.145) of numbers only – `M`, `L`, `Z`, `N`, `F`,
 /// `S` – as closed or open polygons in its view box; `None` for formulas, modifiers,
 /// curves or arcs, which are not drawn.
-pub fn enhanced_path(s: &str, max: usize) -> Option<Vec<(Vec<(f64, f64)>, bool)>> {
-    let mut out: Vec<(Vec<(f64, f64)>, bool)> = Vec::new();
+pub fn enhanced_path(s: &str, max: usize) -> Option<Vec<Outline>> {
+    let mut out: Vec<Outline> = Vec::new();
     let mut cur: Vec<(f64, f64)> = Vec::new();
     let mut nums: Vec<f64> = Vec::new();
     let mut total = 0usize;
-    let flush = |cur: &mut Vec<(f64, f64)>, out: &mut Vec<(Vec<(f64, f64)>, bool)>, closed| {
+    let flush = |cur: &mut Vec<(f64, f64)>, out: &mut Vec<Outline>, closed| {
         if cur.len() >= 2 {
             out.push((std::mem::take(cur), closed));
         }
         cur.clear();
     };
     let take = |nums: &mut Vec<f64>, cur: &mut Vec<(f64, f64)>, total: &mut usize| -> Option<()> {
-        if nums.len() % 2 != 0 {
+        if !nums.len().is_multiple_of(2) {
             return None;
         }
         for p in nums.chunks(2) {
@@ -318,13 +321,13 @@ pub fn enhanced_path(s: &str, max: usize) -> Option<Vec<(Vec<(f64, f64)>, bool)>
 /// SVG path data (SVG 1.1 §8.3, ODF 1.4 Part 3 §18.3.23) as polygons in its own
 /// coordinates: lines as they are, Bézier curves split into [`CURVE`] lines, an arc as the line
 /// to its end (**inference**: an approximation). `None` if malformed or beyond `max` points.
-pub fn svg_path(d: &str, max: usize) -> Option<Vec<(Vec<(f64, f64)>, bool)>> {
+pub fn svg_path(d: &str, max: usize) -> Option<Vec<Outline>> {
     const CURVE: u32 = 8;
     let mut toks = PathTokens {
         s: d.as_bytes(),
         at: 0,
     };
-    let mut out: Vec<(Vec<(f64, f64)>, bool)> = Vec::new();
+    let mut out: Vec<Outline> = Vec::new();
     let mut cur: Vec<(f64, f64)> = Vec::new();
     let (mut x, mut y) = (0.0f64, 0.0f64);
     let mut start = (0.0, 0.0);
@@ -337,7 +340,7 @@ pub fn svg_path(d: &str, max: usize) -> Option<Vec<(Vec<(f64, f64)>, bool)>> {
         total += 1;
         (total <= max).then(|| cur.push(p))
     };
-    let end = |cur: &mut Vec<(f64, f64)>, out: &mut Vec<(Vec<(f64, f64)>, bool)>, closed| {
+    let end = |cur: &mut Vec<(f64, f64)>, out: &mut Vec<Outline>, closed| {
         if cur.len() >= 2 {
             out.push((std::mem::take(cur), closed));
         }
@@ -390,7 +393,7 @@ pub fn svg_path(d: &str, max: usize) -> Option<Vec<(Vec<(f64, f64)>, bool)>> {
                 last_q = None;
             }
             b'C' | b'S' => {
-                let c1 = if cmd.to_ascii_uppercase() == b'C' {
+                let c1 = if cmd.eq_ignore_ascii_case(&b'C') {
                     (toks.num()? + ox, toks.num()? + oy)
                 } else {
                     last_c.map_or((x, y), |(cx, cy)| (2.0 * x - cx, 2.0 * y - cy))
@@ -418,7 +421,7 @@ pub fn svg_path(d: &str, max: usize) -> Option<Vec<(Vec<(f64, f64)>, bool)>> {
                 last_q = None;
             }
             b'Q' | b'T' => {
-                let c = if cmd.to_ascii_uppercase() == b'Q' {
+                let c = if cmd.eq_ignore_ascii_case(&b'Q') {
                     (toks.num()? + ox, toks.num()? + oy)
                 } else {
                     last_q.map_or((x, y), |(cx, cy)| (2.0 * x - cx, 2.0 * y - cy))
