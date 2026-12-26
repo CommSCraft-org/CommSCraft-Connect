@@ -1,6 +1,6 @@
 # Releases
 
-> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-19 · **Change:** minor (MIT Kerberos 1.22.5 in the Flatpak)
+> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-26 · **Change:** minor (OpenPGP signature of SHA256SUMS.txt; MIT Kerberos 1.22.5 in the Flatpak)
 
 ## Version scheme
 The version says how much of the Windows client's function set CommSCraft covers, measured from
@@ -43,6 +43,12 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
    release is withdrawn. The result per file (name, start of its SHA-256, verified) is added to
    the release notes; `SHA256SUMS.txt`, made when publishing, carries no attestation of its own
    and is listed as such.
+7. **Signature:** the `sign` workflow (started from `main` with the tag) downloads the release
+   again, checks every file against `SHA256SUMS.txt` (each entry matching, each file listed by
+   its exact name) and against its build provenance attestation for the tag, and signs it with
+   the release signing subkey (an environment secret only `main` can use); the maintainer checks the signature against the
+   published key and attaches `SHA256SUMS.txt.asc`. The workflow stays read-only like every
+   other one: the signature leaves it only as a workflow artifact.
 
 ## Verifying a download
 Every file built for a release carries a build provenance attestation (issue #357; the AppImage
@@ -59,8 +65,37 @@ gh attestation verify commscraft-‹version›-linux-x86_64.flatpak --repo CommS
 ```
 
 The Flatpak bundle is renamed for the release; the attestation is bound to its content, not its
-name. `SHA256SUMS.txt` itself is made when the release is assembled and has no attestation; it
-checks a download for transfer errors (`sha256sum -c SHA256SUMS.txt`).
+name. `SHA256SUMS.txt` itself is made when the release is assembled and has no attestation.
+
+### OpenPGP signature
+Since 2.1.0 every release also carries `SHA256SUMS.txt.asc`, a detached OpenPGP signature of
+`SHA256SUMS.txt`; it covers every file of the release through its checksum, and needs no GitHub
+account to check. The key is Ed25519 (EdDSA over Curve25519; BSI TR-02102-1 lists EdDSA) in the
+version 4 key format GnuPG makes (algorithm 22; RFC 9580 keeps it for existing keys and names
+version 6 keys with algorithm 27 for new ones, which GnuPG does not make yet), the same for
+CommSCraft Connect and CommSCraft Core:
+
+- primary key (certifies only, kept offline): `306F BF41 9E79 C8A9 04E6  F233 D24B 2F93 279E 4753`
+- signing subkey (signs the releases, valid until 2028-12-25): `153F 505A 7C9A F5F7 1715  B146 64BD 2B8E F4C3 D7C4`
+
+The public key is [`release-signing-key.asc`](release-signing-key.asc). Compare the fingerprint
+with the one above (and with the one in the CommSCraft Core repository) before you trust it:
+
+In a keyring of its own, so no other key you hold can pass, and bound to the subkey above:
+
+```sh
+gpg --dearmor < release-signing-key.asc > release-signing-key.gpg
+gpgv --keyring ./release-signing-key.gpg --status-fd 1 SHA256SUMS.txt.asc SHA256SUMS.txt \
+  | grep "VALIDSIG 153F505A7C9AF5F71715B14664BD2B8EF4C3D7C4 "
+sha256sum -c --ignore-missing SHA256SUMS.txt
+```
+
+The signature says that the release's maintainer published these checksums; the attestation
+says which workflow built a file from which commit. Both check a download; neither replaces the
+other. OpenPGP signatures are not post-quantum yet: when GnuPG ships the post-quantum
+signatures of the OpenPGP working group, the key is replaced; until then the Sigstore
+attestation and the SHA-256 checksums (SHA-256 keeps 128-bit strength against Grover's
+algorithm) stand beside it.
 
 ## Native packages (x86_64)
 Each is built in the distribution's own container against its own libraries, because the binaries
