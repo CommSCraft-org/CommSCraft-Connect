@@ -1493,3 +1493,53 @@ fn a_presentation_makes_room_or_is_refused() {
     assert!(show(&b, &d, 1).is_none());
     assert!(show(&b, &id(9), 0).is_none());
 }
+
+/// What both clients do: new content is presented; a refused operation after an applied one
+/// still sends the applied one; a member's message is taken once, a snapshot only from the
+/// welcomer; clearing only a whiteboard.
+#[test]
+fn both_clients_send_and_take_the_same_operations() {
+    use crate::ops;
+    let mut a = Board::new();
+    let mut b = Board::new();
+    let board = [1; 16];
+    let sent = a
+        .send(
+            A,
+            ops::create(
+                board,
+                Object::Whiteboard {
+                    title: "Plan".into(),
+                    cleared: 0,
+                },
+            ),
+        )
+        .unwrap();
+    assert_eq!(sent.len(), 2);
+    for m in &sent {
+        assert!(b.receive(A, m).unwrap().1);
+        assert!(!b.receive(A, m).unwrap().1, "taken once");
+    }
+    assert_eq!(
+        b.get(&PRESENTED),
+        Some(&Object::Presented { content: board })
+    );
+    // Applied, then refused: the applied one is sent; refused first: an error.
+    // A snapshot is never an own operation.
+    let bad = Op::Snapshot(Box::default());
+    let clear = ops::clear(&a, board).unwrap();
+    assert_eq!(a.send(A, [clear, bad.clone()]).unwrap().len(), 1);
+    assert!(a.send(A, [bad]).is_err());
+    assert!(ops::clear(&a, PRESENTED).is_err());
+    // A late member takes the snapshot only from its welcomer.
+    let mut c = Board::new();
+    for m in a.snapshot_messages() {
+        assert!(!c.receive(B, &m).unwrap().1);
+    }
+    c.welcomed_by(A);
+    for m in a.snapshot_messages() {
+        c.receive(A, &m).unwrap();
+    }
+    assert!(matches!(c.get(&board), Some(Object::Whiteboard { .. })));
+    assert!(b.receive(A, &[0xff]).is_err());
+}

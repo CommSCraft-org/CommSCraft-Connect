@@ -3,7 +3,8 @@
 //! shared notes (`/newnotes`, `/note`), presentations (`/present FILE.odp`, `/slide`), plus
 //! `/board` to show it; objects are named by the first eight hex digits of their ID.
 
-use commscraft_meeting_content::{notes, Board, Object, ObjectId, Op, Tool, PRESENTED};
+use commscraft_meeting_content::{notes, ops, Board, Object, ObjectId, Op, Tool, PRESENTED};
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 /// The boards of the end-to-end meetings this member is in, by conversation.
@@ -22,12 +23,17 @@ fn point(s: &str) -> Option<(i32, i32)> {
 }
 
 impl Boards {
-    pub fn start(&mut self, conversation: u32) -> bool {
-        if self.boards.contains_key(&conversation) {
-            return false;
+    /// The board of a conference now end to end (`true` when new); `welcomer` the member
+    /// whose commit added this one, the only one whose snapshot counts.
+    pub fn start(&mut self, conversation: u32, welcomer: Option<&str>) -> bool {
+        let (new, board) = match self.boards.entry(conversation) {
+            Entry::Occupied(e) => (false, e.into_mut()),
+            Entry::Vacant(e) => (true, e.insert(Board::new())),
+        };
+        if let Some(w) = welcomer {
+            board.welcomed_by(w);
         }
-        self.boards.insert(conversation, Board::new());
-        true
+        new
     }
 
     pub fn has(&self, conversation: u32) -> bool {
@@ -62,7 +68,9 @@ impl Boards {
         id: ObjectId,
     ) -> Option<Result<Vec<Vec<u8>>, String>> {
         let board = self.boards.get_mut(&conversation)?;
-        let me = me.to_ascii_lowercase();
+        if cmd == "/present" {
+            return Some(present(board, me, arg.trim(), id));
+        }
         let mut w = arg.split_whitespace();
         let ops: Result<Vec<Op>, String> = match cmd {
             "/newboard" => {
@@ -71,36 +79,23 @@ impl Boards {
                 } else {
                     arg.trim()
                 };
-                Ok(vec![
-                    Op::Set {
-                        id,
-                        time: 0,
-                        object: Object::Whiteboard {
-                            title: title.into(),
-                            cleared: 0,
-                        },
-                    },
-                    Op::Set {
-                        id: PRESENTED,
-                        time: 0,
-                        object: Object::Presented { content: id },
-                    },
-                ])
+                let object = Object::Whiteboard {
+                    title: title.into(),
+                    cleared: 0,
+                };
+                Ok(ops::create(id, object))
             }
             "/newpoll" => {
                 let mut parts = arg.split('|').map(str::trim);
                 let question = parts.next().unwrap_or("").to_string();
                 let choices: Vec<String> =
                     parts.filter(|c| !c.is_empty()).map(String::from).collect();
-                Ok(vec![Op::Set {
-                    id,
-                    time: 0,
-                    object: Object::Poll {
-                        question,
-                        choices,
-                        open: true,
-                    },
-                }])
+                let object = Object::Poll {
+                    question,
+                    choices,
+                    open: true,
+                };
+                Ok(ops::create(id, object))
             }
             "/draw" => {
                 let target = w.next().and_then(|p| Self::find(board, p));
@@ -145,17 +140,9 @@ impl Boards {
                         .filter_map(|p| Self::find(board, p))
                         .map(|id| Op::Delete { id, time: 0 })
                         .collect()),
-                    (Some(b), "clear") => match board.get(&b) {
-                        Some(Object::Whiteboard { title, .. }) => Ok(vec![Op::Set {
-                            id: b,
-                            time: 0,
-                            object: Object::Whiteboard {
-                                title: title.clone(),
-                                cleared: u64::MAX,
-                            },
-                        }]),
-                        _ => Err("not a whiteboard".into()),
-                    },
+                    (Some(b), "clear") => ops::clear(board, b)
+                        .map(|op| vec![op])
+                        .map_err(|_| "not a whiteboard".into()),
                     _ => Err("/draw BOARD pen|line|highlighter X,Y X,Y … | text X,Y TEXT | erase ID … | clear".into()),
                 }
             }
@@ -165,14 +152,11 @@ impl Boards {
                 } else {
                     arg.trim()
                 };
-                Ok(vec![Op::Set {
-                    id,
-                    time: 0,
-                    object: Object::Note {
-                        title: title.into(),
-                        cleared: 0,
-                    },
-                }])
+                let object = Object::Note {
+                    title: title.into(),
+                    cleared: 0,
+                };
+                Ok(ops::create(id, object))
             }
             // One line of the notes: set (a number past the end adds it), or removed when no
             // text follows.
@@ -208,7 +192,6 @@ impl Boards {
                     _ => Err("/note NOTES LINE [TEXT] (the notes' first hex digits, the line from 1; without text the line is removed)".into()),
                 }
             }
-            "/present" => present(board, arg.trim(), id),
             "/slide" => {
                 let deck = w.next().and_then(|p| Self::find(board, p));
                 let n = w.next().and_then(|n| n.parse::<usize>().ok());
@@ -235,56 +218,34 @@ impl Boards {
             }
             _ => return None,
         };
-        // Applied one by one: what was applied is sent even when a later one is refused, so
-        // the others see what this board shows.
-        Some(ops.and_then(|ops| {
-            let mut sent = Vec::new();
-            for op in ops {
-                match board.local(&me, op) {
-                    Ok(op) => sent.push(op.encode()),
-                    Err(e) if sent.is_empty() => return Err(format!("refused ({e:?})")),
-                    Err(_) => break,
-                }
-            }
-            Ok(sent)
-        }))
+        // Applied one by one: what was applied is sent even when a later one is refused.
+        Some(ops.and_then(|ops| board.send(me, ops).map_err(|e| format!("refused ({e:?})"))))
     }
 
     /// Content from a member: what changed, as a line (none when nothing did).
-    /// `welcomer`: `from` added this member, the only one whose snapshot counts.
-    pub fn receive(
-        &mut self,
-        conversation: u32,
-        from: &str,
-        data: &[u8],
-        welcomer: bool,
-    ) -> Option<String> {
+    pub fn receive(&mut self, conversation: u32, from: &str, data: &[u8]) -> Option<String> {
         let board = self.boards.get_mut(&conversation)?;
-        if welcomer {
-            board.welcomed_by(&from.to_ascii_lowercase());
-        }
-        let op = match Op::decode(data) {
-            Ok(op) => op,
+        let (op, changed) = match board.receive(from, data) {
+            Ok(r) => r,
             Err(e) => return Some(format!("content from {from} refused ({e:?})")),
         };
+        if !changed {
+            return None;
+        }
         let what = match &op {
             Op::Set { id, object, .. } => format!("{} {}", kind(object), short(id)),
             Op::Delete { id, .. } => format!("deleted {}", short(id)),
             Op::Vote { poll, .. } => format!("a vote on {}", short(poll)),
             Op::Snapshot(s) => format!("the content so far ({} object(s))", s.objects.len()),
         };
-        match board.apply(&from.to_ascii_lowercase(), &op) {
-            Ok(true) => Some(format!("content from {from}: {what}")),
-            Ok(false) => None,
-            Err(e) => Some(format!("content from {from} refused ({e:?})")),
-        }
+        Some(format!("content from {from}: {what}"))
     }
 
     /// The whole board, for members who joined.
     pub fn snapshot(&self, conversation: u32) -> Vec<Vec<u8>> {
         self.boards
             .get(&conversation)
-            .map(|b| b.snapshot().iter().map(Op::encode).collect())
+            .map(Board::snapshot_messages)
             .unwrap_or_default()
     }
 
@@ -394,7 +355,9 @@ fn kind(o: &Object) -> &'static str {
 
 /// An OpenDocument presentation from a file, as the operations that present it.
 /// The operations remove the presentations already there that it needs room from.
-fn present(board: &Board, path: &str, id: ObjectId) -> Result<Vec<Op>, String> {
+/// The presentation in file `path`, sent and presented (removed again when a part is refused
+/// on the way, as in the desktop client).
+fn present(board: &mut Board, me: &str, path: &str, id: ObjectId) -> Result<Vec<Vec<u8>>, String> {
     use commscraft_meeting_content::slides::{self, MAX_DECK, MAX_SLIDES};
     if path.is_empty() {
         return Err("/present FILE.odp (an OpenDocument presentation)".into());
@@ -409,14 +372,19 @@ fn present(board: &Board, path: &str, id: ObjectId) -> Result<Vec<Op>, String> {
             "{path}: left out {items} elements that cannot be shown, {pages} slides beyond {MAX_SLIDES}"
         );
     }
-    slides::present_on(
+    let (sent, whole) = ops::present(
         board,
+        me,
         slides::deck_id(id),
         &p.title,
         deck.slides,
         deck.pictures,
     )
-    .map_err(|_| format!("{path}: no room for it beside the meeting's other content"))
+    .map_err(|_| format!("{path}: no room for it beside the meeting's other content"))?;
+    if !whole {
+        eprintln!("{path}: a part was refused on the way, the presentation is removed again");
+    }
+    Ok(sent)
 }
 
 #[cfg(test)]
@@ -430,11 +398,11 @@ mod tests {
     fn terminal_content_reaches_another_member() {
         let (a, b) = ("sip:alice@example.test", "sip:bob@example.test");
         let (mut x, mut y) = (Boards::default(), Boards::default());
-        assert!(x.start(1) && y.start(1));
+        assert!(x.start(1, None) && y.start(1, None));
         assert!(x.command(2, a, "/newboard", "", [1; 16]).is_none());
         let mut send = |x: &mut Boards, cmd: &str, arg: &str, id| {
             for m in x.command(1, a, cmd, arg, id).unwrap().unwrap() {
-                y.receive(1, a, &m, false);
+                y.receive(1, a, &m);
             }
         };
         send(&mut x, "/newboard", "Plan", [0x11; 16]);
@@ -444,13 +412,17 @@ mod tests {
             .command(1, b, "/vote", "3333 1", [0; 16])
             .unwrap()
             .unwrap();
-        x.receive(1, b, &v[0], false).unwrap();
+        x.receive(1, b, &v[0]).unwrap();
         let shown = x.show(1).unwrap().join("\n");
         assert!(
-            shown.contains("whiteboard 11111111 \"Plan\": 1 shape(s) (presented)"),
+            shown.contains("whiteboard 11111111 \"Plan\": 1 shape(s)\n"),
             "{shown}"
         );
-        assert!(shown.contains("0 Yes: 0, 1 No: 1"), "{shown}");
+        // What was made last is presented, as in the desktop client.
+        assert!(
+            shown.contains("(open) (presented): 0 Yes: 0, 1 No: 1"),
+            "{shown}"
+        );
         assert_eq!(x.show(1), y.show(1));
         assert!(x
             .command(1, a, "/draw", "9999 pen 1,1", [4; 16])
@@ -461,7 +433,7 @@ mod tests {
             .command(1, a, "/newpoll", "only a question", [4; 16])
             .unwrap()
             .is_err());
-        assert!(y.receive(1, a, &[0xff], false).unwrap().contains("refused"));
+        assert!(y.receive(1, a, &[0xff]).unwrap().contains("refused"));
     }
 
     /// Shared notes from the terminal: lines added, changed and removed reach the other
@@ -470,10 +442,10 @@ mod tests {
     fn terminal_notes_reach_another_member() {
         let a = "sip:alice@example.test";
         let (mut x, mut y) = (Boards::default(), Boards::default());
-        assert!(x.start(1) && y.start(1));
+        assert!(x.start(1, None) && y.start(1, None));
         let mut send = |x: &mut Boards, arg: &str, cmd: &str, id| {
             for m in x.command(1, a, cmd, arg, id).unwrap().unwrap() {
-                y.receive(1, a, &m, false);
+                y.receive(1, a, &m);
             }
         };
         send(&mut x, "Minutes", "/newnotes", [0x44; 16]);
@@ -484,7 +456,7 @@ mod tests {
         send(&mut x, "4444 2", "/note", [0x55; 16]);
         let shown = x.show(1).unwrap().join("\n");
         assert!(
-            shown.contains("notes 44444444 \"Minutes\"\n    1 Agenda (v2)\n    2 AOB"),
+            shown.contains("notes 44444444 \"Minutes\" (presented)\n    1 Agenda (v2)\n    2 AOB"),
             "{shown}"
         );
         assert_eq!(x.show(1), y.show(1));
@@ -500,7 +472,7 @@ mod tests {
     fn terminal_presentations_reach_another_member() {
         let a = "sip:alice@example.test";
         let (mut x, mut y) = (Boards::default(), Boards::default());
-        assert!(x.start(1) && y.start(1));
+        assert!(x.start(1, None) && y.start(1, None));
         let ns = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/""#;
         let page = |t: &str| {
             format!(
@@ -517,7 +489,7 @@ mod tests {
         std::fs::write(&path, doc).unwrap();
         let mut send = |x: &mut Boards, cmd: &str, arg: &str, id| {
             for m in x.command(1, a, cmd, arg, id).unwrap().unwrap() {
-                y.receive(1, a, &m, false);
+                y.receive(1, a, &m);
             }
         };
         send(&mut x, "/present", path.to_str().unwrap(), [0x60; 16]);

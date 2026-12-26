@@ -283,7 +283,7 @@ impl Board {
     /// The member whose commit added this one (MLS names it): only its snapshot counts, as
     /// that member vouches for the others' writes and votes in it.
     pub fn welcomed_by(&mut self, member: &str) {
-        self.welcomer = Some(member.to_string());
+        self.welcomer = Some(member.to_ascii_lowercase());
     }
 
     /// Strokes and texts are shown on a whiteboard, paragraphs in a note (or one not seen
@@ -837,5 +837,6 @@ fn check(id: ObjectId, time: u64, o: &Object) -> Result<(), Error> {
 }
 
 pub mod notes;
+pub mod ops;
 pub mod slides;
 pub mod wire;

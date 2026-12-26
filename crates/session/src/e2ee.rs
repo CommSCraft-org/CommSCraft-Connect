@@ -90,6 +90,9 @@ pub enum E2eeState {
     Encrypted {
         epoch: u64,
         members: Vec<E2eeMember>,
+        /// The member whose commit added this one (none for the group's creator): only its
+        /// snapshot of the meeting's content counts. Known before any content comes.
+        welcomer: Option<String>,
     },
     /// The group has its maximum of members: this conference is not end to end for us.
     Full,
@@ -439,12 +442,10 @@ impl<R: Random> Engine<R> {
             return;
         };
         for (from, data) in c.take_content() {
-            let welcomer = c.welcomer() == Some(from.as_str());
             out.push(Output::Event(Event::E2eeContent {
                 conversation: id,
                 from,
                 data,
-                welcomer,
             }));
         }
         let lost = c.take_lost();
@@ -482,6 +483,7 @@ impl<R: Random> Engine<R> {
         let (Some(epoch), roster) = (c.epoch(), c.members()) else {
             return;
         };
+        let welcomer = c.welcomer().map(str::to_owned);
         out.push(Output::Event(Event::E2eeKeys {
             conversation: id,
             keys,
@@ -517,7 +519,11 @@ impl<R: Random> Engine<R> {
         }
         out.push(Output::Event(Event::E2ee {
             conversation: id,
-            state: E2eeState::Encrypted { epoch, members },
+            state: E2eeState::Encrypted {
+                epoch,
+                members,
+                welcomer,
+            },
         }));
     }
 
