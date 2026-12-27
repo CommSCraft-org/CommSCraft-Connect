@@ -33,9 +33,7 @@ pub mod opus;
 pub mod photos;
 pub use commscraft_private_file as private_file;
 pub mod quality;
-#[cfg(target_os = "linux")]
 pub mod rdp_call;
-#[cfg(target_os = "linux")]
 pub mod rdp_share_call;
 pub mod recording;
 pub mod setup;
@@ -44,7 +42,6 @@ pub mod tlsdsk;
 pub mod transcript;
 pub mod transfer;
 pub mod ucwa;
-#[cfg(target_os = "linux")]
 pub mod video_call;
 #[cfg(target_os = "linux")]
 pub mod video_split;

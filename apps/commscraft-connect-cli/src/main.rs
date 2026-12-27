@@ -28,9 +28,7 @@ macro_rules! eprint {
 
 mod e2ee_board;
 mod term;
-use commscraft_client::{
-    file_call, meeting_content, rdp_call, rdp_share_call, video_call, video_window,
-};
+use commscraft_client::{file_call, meeting_content, rdp_call, rdp_share_call, video_call};
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
@@ -1058,6 +1056,7 @@ fn run(a: Args) -> Result<(), String> {
     // SIP domain; see `user_principal`); the ticket cache is used when it holds a ticket for it,
     // else the password.
     // A policy without NTLM needs Kerberos: it is used then even without --kerberos.
+    #[cfg(target_os = "linux")]
     let kerberos = (a.kerberos || (!auth.sip.ntlm && auth.sip.kerberos)).then(|| {
         Box::new(commscraft_gssapi::Kerberos::new(
             commscraft_gssapi::Credentials::Password {
@@ -1066,6 +1065,10 @@ fn run(a: Args) -> Result<(), String> {
             },
         ))
     });
+    // Windows and macOS: Kerberos (SSPI, GSS.framework) is being ported; NTLM, TLS-DSK and
+    // OAuth sign in there.
+    #[cfg(not(target_os = "linux"))]
+    let kerberos: Option<Box<dyn commscraft_register::KerberosProvider>> = None;
     let reg_template = cfg.clone();
     let mut reg =
         Registrar::new(cfg, password, rng).map_err(|e| format!("configuration: {e:?}"))?;
@@ -3968,56 +3971,59 @@ fn interactive(
                         println!("* this meeting has no application sharing");
                         continue;
                     }
-                    let capture = match std::env::var("COMMSCRAFT_SCREEN_NODE")
-                        .ok()
-                        .and_then(|n| n.trim().parse::<u32>().ok())
+                    #[cfg(not(target_os = "linux"))]
+                    println!("* sharing the screen is not available on this platform yet");
+                    #[cfg(target_os = "linux")]
                     {
-                        Some(node) => commscraft_screen_capture::start(
-                            commscraft_screen_capture::Source::Node(node),
-                        ),
-                        None => commscraft_screen_capture::start_portal(true),
-                    };
-                    match capture {
-                        Ok(c) => {
-                            let vid = next_media;
-                            next_media = next_media.wrapping_add(1).max(1);
-                            // A meeting's media: IPv4 relay only (the conferencing server
-                            // refuses IPv6).
-                            let relay =
-                                engine
-                                    .media_relay()
-                                    .and_then(calls::relay_from)
-                                    .map(|mut r| {
+                        let capture = match std::env::var("COMMSCRAFT_SCREEN_NODE")
+                            .ok()
+                            .and_then(|n| n.trim().parse::<u32>().ok())
+                        {
+                            Some(node) => commscraft_screen_capture::start(
+                                commscraft_screen_capture::Source::Node(node),
+                            ),
+                            None => commscraft_screen_capture::start_portal(true),
+                        };
+                        match capture {
+                            Ok(c) => {
+                                let vid = next_media;
+                                next_media = next_media.wrapping_add(1).max(1);
+                                // A meeting's media: IPv4 relay only (the conferencing server
+                                // refuses IPv6).
+                                let relay = engine.media_relay().and_then(calls::relay_from).map(
+                                    |mut r| {
                                         r.ipv4_only |= meeting.is_some();
                                         r
-                                    });
-                            // SR-104: an end-to-end meeting's screen is SFrame, never plaintext.
-                            let e2ee = meeting.is_some_and(|m| engine.conference_e2ee(m));
-                            let h = video_call::spawn_sharing(
-                                vid,
-                                local_ip,
-                                relay,
-                                None,
-                                c,
-                                video_call::E2ee::when(e2ee, video_call::E2ee::Screen),
-                                video_tx.clone(),
-                            );
-                            if let Some(m) = meeting.filter(|_| e2ee) {
-                                send_known_keys(&h, e2ee_keys.get(&m));
-                                e2ee_screens.insert(vid, m);
-                            }
-                            video_handles.insert(vid, h);
-                            match meeting {
-                                Some(m) => {
-                                    pending_conf_share.insert(vid, m);
+                                    },
+                                );
+                                // SR-104: an end-to-end meeting's screen is SFrame, never plaintext.
+                                let e2ee = meeting.is_some_and(|m| engine.conference_e2ee(m));
+                                let h = video_call::spawn_sharing(
+                                    vid,
+                                    local_ip,
+                                    relay,
+                                    None,
+                                    c,
+                                    video_call::E2ee::when(e2ee, video_call::E2ee::Screen),
+                                    video_tx.clone(),
+                                );
+                                if let Some(m) = meeting.filter(|_| e2ee) {
+                                    send_known_keys(&h, e2ee_keys.get(&m));
+                                    e2ee_screens.insert(vid, m);
                                 }
-                                None => {
-                                    pending_share.insert(vid, arg.clone());
+                                video_handles.insert(vid, h);
+                                match meeting {
+                                    Some(m) => {
+                                        pending_conf_share.insert(vid, m);
+                                    }
+                                    None => {
+                                        pending_share.insert(vid, arg.clone());
+                                    }
                                 }
+                                println!("* preparing to share the screen …");
                             }
-                            println!("* preparing to share the screen …");
+                            Err(e) => println!("* screen not shared: {e}"),
                         }
-                        Err(e) => println!("* screen not shared: {e}"),
                     }
                     None
                 }
@@ -4425,48 +4431,53 @@ fn interactive(
                     }
                     // A PipeWire node in COMMSCRAFT_SCREEN_NODE skips the dialog (tests with a
                     // video test source; no input then, the viewer only watches).
-                    let capture = match std::env::var("COMMSCRAFT_SCREEN_NODE")
-                        .ok()
-                        .and_then(|n| n.trim().parse::<u32>().ok())
+                    #[cfg(not(target_os = "linux"))]
+                    println!("* sharing the screen is not available on this platform yet");
+                    #[cfg(target_os = "linux")]
                     {
-                        Some(node) => commscraft_screen_capture::start(
-                            commscraft_screen_capture::Source::Node(node),
-                        ),
-                        None => commscraft_screen_capture::start_remote_portal(true),
-                    };
-                    match capture {
-                        Ok(c) => {
-                            let id = next_media;
-                            next_media = next_media.wrapping_add(1).max(1);
-                            share_handles.insert(
-                                id,
-                                rdp_share_call::spawn(
+                        let capture = match std::env::var("COMMSCRAFT_SCREEN_NODE")
+                            .ok()
+                            .and_then(|n| n.trim().parse::<u32>().ok())
+                        {
+                            Some(node) => commscraft_screen_capture::start(
+                                commscraft_screen_capture::Source::Node(node),
+                            ),
+                            None => commscraft_screen_capture::start_remote_portal(true),
+                        };
+                        match capture {
+                            Ok(c) => {
+                                let id = next_media;
+                                next_media = next_media.wrapping_add(1).max(1);
+                                share_handles.insert(
                                     id,
-                                    local_ip,
-                                    engine.own_aor().to_string(),
-                                    // In a meeting the MCU stands for the attendees.
-                                    match meeting {
-                                        Some(n) => {
-                                            engine.conference_sharing_uri(n).unwrap_or_default()
-                                        }
-                                        None => arg.clone(),
-                                    },
-                                    c,
-                                    None,
-                                    share_tx.clone(),
-                                ),
-                            );
-                            match meeting {
-                                Some(conversation) => {
-                                    pending_conf_rdp_share.insert(id, conversation);
+                                    rdp_share_call::spawn(
+                                        id,
+                                        local_ip,
+                                        engine.own_aor().to_string(),
+                                        // In a meeting the MCU stands for the attendees.
+                                        match meeting {
+                                            Some(n) => {
+                                                engine.conference_sharing_uri(n).unwrap_or_default()
+                                            }
+                                            None => arg.clone(),
+                                        },
+                                        c,
+                                        None,
+                                        share_tx.clone(),
+                                    ),
+                                );
+                                match meeting {
+                                    Some(conversation) => {
+                                        pending_conf_rdp_share.insert(id, conversation);
+                                    }
+                                    None => {
+                                        pending_rdp_share.insert(id, arg.clone());
+                                    }
                                 }
-                                None => {
-                                    pending_rdp_share.insert(id, arg.clone());
-                                }
+                                println!("* [share {id}] preparing to share the screen over RDP …");
                             }
-                            println!("* [share {id}] preparing to share the screen over RDP …");
+                            Err(e) => println!("* screen not shared: {e}"),
                         }
-                        Err(e) => println!("* screen not shared: {e}"),
                     }
                     None
                 }
@@ -6232,12 +6243,17 @@ fn contact_group_command(arg: &str) -> Option<ContactEdit> {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some(video_window::COMMAND) {
-        std::process::exit(video_window::helper_main(std::env::args().skip(2)));
-    }
-    // The sandboxed process of the local models (captions, translation).
-    if std::env::args().nth(1).as_deref() == Some(commscraft_client::infer::COMMAND) {
-        std::process::exit(commscraft_client::infer::helper_main());
+    // The sandboxed helper processes (Linux): the video window, the local models (captions,
+    // translation).
+    #[cfg(target_os = "linux")]
+    {
+        use commscraft_client::{infer, video_window};
+        if std::env::args().nth(1).as_deref() == Some(video_window::COMMAND) {
+            std::process::exit(video_window::helper_main(std::env::args().skip(2)));
+        }
+        if std::env::args().nth(1).as_deref() == Some(infer::COMMAND) {
+            std::process::exit(infer::helper_main());
+        }
     }
     if std::env::args().nth(1).as_deref() == Some("models") {
         let args: Vec<String> = std::env::args().skip(2).collect();
