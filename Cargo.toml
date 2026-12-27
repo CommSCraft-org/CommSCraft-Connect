@@ -4,6 +4,7 @@ exclude = ["vendor", "fuzz"]
 members = [
     "vendor/dimpl",
     "crates/helper-ipc",
+    "crates/private-file",
     "crates/gpu-select",
     "crates/seccomp",
     "crates/gpu-infer",

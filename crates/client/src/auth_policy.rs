@@ -177,6 +177,7 @@ impl Rules {
 
 /// Reads the policy at `path`, which must belong to `owner` (root, 0) and be writable by
 /// nobody else, as must its directory. `Ok(None)` when there is no file.
+#[cfg(unix)]
 pub fn load_from(path: &Path, owner: u32) -> Result<Option<Rules>, String> {
     use std::io::Read;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -229,6 +230,13 @@ pub fn for_account(aor: &str) -> Result<AuthPolicy, String> {
             .map(|r| r.for_account(aor))
             .unwrap_or_default(),
     )
+}
+
+/// Windows: the administrator's policy file is not read yet (the owner check needs the Win32
+/// security API); without it every mechanism is allowed, as on Linux without the file.
+#[cfg(not(unix))]
+pub fn load_from(_: &Path, _: u32) -> Result<Option<Rules>, String> {
+    Ok(None)
 }
 
 /// The first of `files` that exists, read under the rules of [`load_from`]; a file that exists
@@ -311,6 +319,7 @@ web   *@Contoso.test       kerberos   # comment
     /// SR-90 with the new name: the policy under `CommSCraft-Connect` comes first; without it
     /// the one of earlier versions under `CommSCraft` applies; a new file that is refused stops
     /// there and never falls back to the old one.
+    #[cfg(unix)]
     #[test]
     fn the_new_policy_comes_first_and_the_old_one_still_applies() {
         use std::os::unix::fs::PermissionsExt;
@@ -351,6 +360,7 @@ web   *@Contoso.test       kerberos   # comment
 
     /// SR-90: the file must belong to the owner and be writable by nobody else, as must its
     /// directory; a link, a directory or an oversized file is refused; no file is no policy.
+    #[cfg(unix)]
     #[test]
     fn only_a_protected_file_is_read() {
         use std::os::unix::fs::PermissionsExt;

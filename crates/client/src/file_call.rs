@@ -209,9 +209,12 @@ fn fits(dir: &Path, size: u64) -> Result<(), String> {
     if size > MAX_RECEIVE_BYTES {
         return Err("the file is larger than CommSCraft accepts (64 GiB)".into());
     }
+    #[cfg(unix)]
     let free = rustix::fs::statvfs(dir)
         .map(|s| s.f_bavail.saturating_mul(s.f_frsize))
         .unwrap_or(0);
+    #[cfg(windows)]
+    let free = fs4::available_space(dir).unwrap_or(0);
     if size.saturating_add(FREE_SPACE_RESERVE) > free {
         return Err("not enough free space in the download folder".into());
     }
@@ -557,6 +560,7 @@ mod tests {
         assert_eq!(safe_name("a\u{200B}b\u{2066}c\u{FEFF}.txt"), "abc.txt");
     }
 
+    #[cfg(unix)]
     #[test]
     fn existing_files_are_never_overwritten() {
         let dir = std::env::temp_dir().join(format!("cs-ft-{}", now_ms()));

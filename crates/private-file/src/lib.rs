@@ -13,50 +13,125 @@
 //!   symbolic link at the target is replaced, not written through.
 //!
 //! Anything unexpected is no file: the caller treats it as a cache miss.
+//!
+//! Windows has no file modes or owner IDs in the standard library: there the files live in the
+//! user's profile (`%APPDATA%`, `%LOCALAPPDATA%`), whose access list admits only the user, the
+//! system and administrators and is inherited by what is created in it (Microsoft Learn,
+//! "Access control lists", inheritance of ACEs); links are never followed
+//! (`FILE_FLAG_OPEN_REPARSE_POINT`, Microsoft Learn, CreateFileW: the reparse point itself is
+//! opened, so a link is no regular file and refused). Owner checks need the Win32 security API
+//! and are left out there (no `unsafe` of our own); what stays is in docs/security.md (SR-88).
 
 use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-/// This process's effective user (the owner of every file it creates).
-fn me() -> u32 {
-    rustix::process::geteuid().as_raw()
+/// The operating system's part: file modes, owners and the no-follow flag.
+#[cfg(unix)]
+pub mod sys {
+    use std::fs::{DirBuilder, Metadata, OpenOptions};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+    use std::path::Path;
+
+    /// This process's effective user (the owner of every file it creates).
+    pub fn me() -> u32 {
+        rustix::process::geteuid().as_raw()
+    }
+
+    /// New directories 0700.
+    pub fn private_dirs(b: &mut DirBuilder) {
+        b.mode(0o700);
+    }
+
+    /// An existing directory: owned by this user, narrowed to 0700.
+    pub fn own_dir(dir: &Path, meta: &Metadata) -> Result<(), String> {
+        if meta.uid() != me() {
+            return Err(format!("{} belongs to another user", dir.display()));
+        }
+        if meta.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Reading: never through a link, never blocking on a FIFO.
+    pub fn no_follow_read(o: &mut OpenOptions) -> &mut OpenOptions {
+        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+    }
+
+    /// A new file: 0600, never through a link.
+    pub fn private_new(o: &mut OpenOptions) -> &mut OpenOptions {
+        o.mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+    }
+
+    /// An opened file: owned by this user, writable by nobody else.
+    pub fn private(meta: &Metadata) -> bool {
+        meta.uid() == me() && meta.permissions().mode() & 0o022 == 0
+    }
+
+    /// A file for secrets: readable by nobody else either.
+    pub fn secret(meta: &Metadata) -> bool {
+        meta.permissions().mode() & 0o077 == 0
+    }
+}
+
+/// The operating system's part on Windows (see the module documentation).
+#[cfg(windows)]
+pub mod sys {
+    use std::fs::{DirBuilder, Metadata, OpenOptions};
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::path::Path;
+
+    /// CreateFileW: open the reparse point (link, junction) itself, not what it points to.
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+    /// The profile's inherited access list makes new directories private.
+    pub fn private_dirs(_: &mut DirBuilder) {}
+
+    pub fn own_dir(_: &Path, _: &Metadata) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn no_follow_read(o: &mut OpenOptions) -> &mut OpenOptions {
+        o.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+    }
+
+    pub fn private_new(o: &mut OpenOptions) -> &mut OpenOptions {
+        o.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+    }
+
+    /// A link opened as itself is no regular file (`is_file` refuses it already).
+    pub fn private(meta: &Metadata) -> bool {
+        !meta.file_type().is_symlink()
+    }
+
+    pub fn secret(meta: &Metadata) -> bool {
+        private(meta)
+    }
 }
 
 /// Creates `dir` (and its parents, 0700) or checks the existing one.
 pub fn ensure_dir(dir: &Path) -> Result<(), String> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .map_err(|e| e.to_string())?;
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    sys::private_dirs(&mut b);
+    b.create(dir).map_err(|e| e.to_string())?;
     // Not followed: a symbolic link in place of the directory is refused (issue #320).
     let meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
     if !meta.is_dir() {
         return Err(format!("{} is not a directory", dir.display()));
     }
-    if meta.uid() != me() {
-        return Err(format!("{} belongs to another user", dir.display()));
-    }
-    if meta.permissions().mode() & 0o077 != 0 {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    sys::own_dir(dir, &meta)
 }
 
 /// Opens `path` for reading as described above; `None` for anything else.
 fn open_checked(path: &Path, max: u64) -> Option<(std::fs::File, std::fs::Metadata)> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+    let file = sys::no_follow_read(std::fs::OpenOptions::new().read(true))
         .open(path)
         .ok()?;
     let meta = file.metadata().ok()?;
-    let ok = meta.is_file()
-        && meta.uid() == me()
-        && meta.permissions().mode() & 0o022 == 0
-        && meta.len() <= max;
+    let ok = meta.is_file() && sys::private(&meta) && meta.len() <= max;
     ok.then_some((file, meta))
 }
 
@@ -73,6 +148,13 @@ pub fn read_with_meta(path: &Path, max: u64) -> Option<(Vec<u8>, std::fs::Metada
 /// The content of a private file of at most `max` octets.
 pub fn read(path: &Path, max: u64) -> Option<Vec<u8>> {
     read_with_meta(path, max).map(|(d, _)| d)
+}
+
+/// The content of a file for secrets (keys): a private file of at most `max` octets that
+/// nobody else can read either.
+pub fn read_secret(path: &Path, max: u64) -> Option<Vec<u8>> {
+    let (data, meta) = read_with_meta(path, max)?;
+    sys::secret(&meta).then_some(data)
 }
 
 /// The text of a private file of at most `max` octets (UTF-8).
@@ -100,11 +182,7 @@ pub fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
     let tmp = dir.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()));
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+    let written = sys::private_new(std::fs::OpenOptions::new().write(true).create_new(true))
         .open(&tmp)
         .and_then(|mut f| {
             f.write_all(data)?;
@@ -117,10 +195,13 @@ pub fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
     written
 }
 
+// The fixtures make Unix modes, links and FIFOs.
 #[cfg(test)]
+#[cfg(unix)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
     fn temp(tag: &str) -> PathBuf {

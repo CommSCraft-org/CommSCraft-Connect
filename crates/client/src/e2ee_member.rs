@@ -4,7 +4,6 @@
 //! nobody but this user may read it; anything unexpected is no file, and the client makes a
 //! new key (members then see a changed key and are warned).
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use commscraft_e2ee::store::{Member, MAX_FILE};
@@ -26,7 +25,7 @@ pub fn dir() -> Option<PathBuf> {
 pub fn load(path: &Path) -> Option<Member> {
     let (data, meta) = crate::private_file::read_with_meta(path, MAX_FILE as u64)?;
     let data = zeroize::Zeroizing::new(data);
-    if meta.permissions().mode() & 0o077 != 0 {
+    if !crate::private_file::sys::secret(&meta) {
         return None;
     }
     Member::decode(&data).ok()
@@ -46,10 +45,13 @@ pub fn save(path: &Path, member: &Member) -> Result<(), String> {
     crate::private_file::replace(path, &member.encode()).map_err(|e| e.to_string())
 }
 
+// The fixtures set Unix modes.
 #[cfg(test)]
+#[cfg(unix)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn the_member_file_is_private_and_kept() {

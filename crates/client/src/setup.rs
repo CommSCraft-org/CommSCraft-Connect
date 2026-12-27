@@ -29,10 +29,7 @@ const MAX_CONFIG_FILE: u64 = 256 * 1024;
 /// file, so the checked object is the one read.
 pub fn read_regular(path: &std::path::Path) -> Option<String> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+    let file = crate::private_file::sys::no_follow_read(std::fs::OpenOptions::new().read(true))
         .open(path)
         .ok()?;
     let meta = file.metadata().ok()?;
@@ -589,6 +586,7 @@ mod trust_tests {
     }
 
     /// Issue #320: the trust file is never written or read through a symbolic link.
+    #[cfg(unix)]
     #[test]
     fn the_trust_file_does_not_follow_symbolic_links() {
         use std::os::unix::fs::PermissionsExt;

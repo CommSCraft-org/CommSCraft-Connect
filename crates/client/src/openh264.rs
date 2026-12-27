@@ -170,12 +170,11 @@ pub fn install_in(
 
 /// The directory only for its owner (the start script loads code from it).
 fn restrict(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let meta = std::fs::symlink_metadata(dir)?;
     if !meta.file_type().is_dir() {
         return Err(std::io::Error::other("not a directory"));
     }
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    crate::private_file::sys::own_dir(dir, &meta).map_err(std::io::Error::other)
 }
 
 /// Removes the downloaded library (the next start uses the stand-in again).
@@ -283,6 +282,7 @@ mod tests {
     }
 
     /// A checked download lands as a private file; the status follows the process's mappings.
+    #[cfg(unix)]
     #[test]
     fn installs_cisco_release() {
         let library = b"\x7fELF stand-in for the test".repeat(100);
@@ -345,6 +345,7 @@ mod tests {
     }
 
     /// A link put where the library goes is not taken for it.
+    #[cfg(unix)]
     #[test]
     fn link_is_not_the_library() {
         let library = vec![7u8; 64];

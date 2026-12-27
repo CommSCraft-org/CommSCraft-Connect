@@ -99,6 +99,7 @@ mod tests {
 
     /// The newest earlier folder wins; a link is never moved; a user folder's subfolder moves
     /// the same way.
+    #[cfg(unix)]
     #[test]
     fn the_newest_old_folder_moves_and_links_stay() {
         let base = std::env::temp_dir().join(format!("cs-xdg-new-{}", std::process::id()));

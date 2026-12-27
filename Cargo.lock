@@ -1181,6 +1181,7 @@ dependencies = [
  "commscraft-ocauthws",
  "commscraft-oidc",
  "commscraft-presence",
+ "commscraft-private-file",
  "commscraft-provisioning",
  "commscraft-psom",
  "commscraft-qoe",
@@ -1204,6 +1205,7 @@ dependencies = [
  "commscraft-video-effects",
  "commscraft-video-ffmpeg",
  "commscraft-video-wayland",
+ "fs4",
  "getrandom 0.4.4",
  "landlock",
  "libc",
@@ -1558,6 +1560,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commscraft-private-file"
+version = "2.2.0"
+dependencies = [
+ "libc",
+ "rustix 1.1.6",
+]
+
+[[package]]
 name = "commscraft-provisioning"
 version = "2.2.0"
 dependencies = [
@@ -1729,11 +1739,11 @@ dependencies = [
 name = "commscraft-tlsdsk"
 version = "2.2.0"
 dependencies = [
+ "commscraft-private-file",
  "commscraft-register",
  "commscraft-sipae",
  "getrandom 0.4.4",
  "hmac 0.13.0",
- "libc",
  "rcgen",
  "ring",
  "rsa",
@@ -2917,6 +2927,16 @@ dependencies = [
  "cc",
  "libc",
  "pkg-config",
+]
+
+[[package]]
+name = "fs4"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ef21c1191fc66f6f0b6d38ce4b22d589e42980abb4e27bb6c94e4ff4076d5a"
+dependencies = [
+ "rustix 1.1.6",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

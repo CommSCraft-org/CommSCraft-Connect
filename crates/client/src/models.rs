@@ -426,6 +426,7 @@ mod tests {
 
     /// Install: files checked and moved into place with the marker; status Current; an old
     /// revision's marker reads Outdated; remove clears it.
+    #[cfg(unix)]
     #[test]
     fn install_status_remove() {
         let root = std::env::temp_dir().join(format!("cc-models-{}", std::process::id()));

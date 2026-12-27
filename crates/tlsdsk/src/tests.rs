@@ -150,6 +150,7 @@ fn wrong_server_name_is_refused() {
 
 /// A certificate for another key is not taken over; the stored identity comes back only with
 /// its key, and files are private.
+#[cfg(unix)]
 #[test]
 fn identity_checks_and_storage() {
     use std::os::unix::fs::PermissionsExt;
@@ -196,6 +197,7 @@ fn identity_checks_and_storage() {
 /// Issue #211: storing replaces the files instead of writing through them – a symbolic link
 /// in place of a file is replaced, not followed; loose permissions of the directory are
 /// tightened; files readable by others or links are not loaded; no temporary file is left.
+#[cfg(unix)]
 #[test]
 fn storage_does_not_follow_links_and_stays_private() {
     use std::os::unix::fs::PermissionsExt;
