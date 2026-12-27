@@ -17,14 +17,19 @@ pub const MAX_NOTE: usize = 256 * 1024;
 /// The longest line of shared notes, in octets (a paragraph of `meeting-content`), and the
 /// most lines.
 pub const MAX_NOTE_LINE: usize = 16 * 1024;
+/// See [`MAX_NOTE_LINE`].
 pub const MAX_NOTE_LINES: usize = 4096;
 
 /// What a whiteboard shape is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeKind {
+    /// Pen ink.
     Pen,
+    /// Highlighter ink.
     Highlighter,
+    /// A straight line.
     Line,
+    /// A text.
     Text,
     /// A drawing type or an image we do not draw in its own way (its points are drawn).
     Other,
@@ -33,14 +38,21 @@ pub enum ShapeKind {
 /// A whiteboard shape in whiteboard units (the Windows client's pixels at 100 %).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shape {
+    /// The shape's ID.
     pub id: i64,
+    /// Its stacking order.
     pub z: i64,
+    /// Its kind.
     pub kind: ShapeKind,
     /// The top left corner (the text's position).
     pub at: (i32, i32),
+    /// Its points (absolute).
     pub points: Vec<(i32, i32)>,
+    /// RGB.
     pub color: [u8; 3],
+    /// Line width.
     pub width: i32,
+    /// The text of a text shape.
     pub text: String,
     /// The font size in points.
     pub size: i32,
@@ -86,15 +98,21 @@ impl Shape {
 /// Content a presenter creates in a meeting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewContent {
+    /// A whiteboard.
     Whiteboard {
+        /// The title.
         title: String,
     },
+    /// A poll.
     Poll {
+        /// The question.
         question: String,
+        /// The choices.
         choices: Vec<String>,
     },
     /// Shared notes (end-to-end meetings at a CommSCraft Core).
     Notes {
+        /// The title.
         title: String,
     },
 }
@@ -103,7 +121,9 @@ pub enum NewContent {
 /// so an edit names the text it started from).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NoteView {
+    /// The text.
     pub text: String,
+    /// The version.
     pub version: u64,
     /// Edits of the user refused so far (the view keeps the user's text).
     pub refused: u64,
@@ -114,44 +134,69 @@ pub struct NoteView {
 pub enum Draw {
     /// A pen or highlighter stroke, or a straight line (two points).
     Stroke {
+        /// Pen, highlighter or line.
         kind: ShapeKind,
+        /// Its points.
         points: Vec<(i32, i32)>,
+        /// RGB.
         color: [u8; 3],
+        /// Line width.
         width: i32,
     },
+    /// A text.
     Text {
+        /// Its position.
         at: (i32, i32),
+        /// The text.
         text: String,
+        /// RGB.
         color: [u8; 3],
     },
+    /// Erase these shapes.
     Erase(Vec<i64>),
+    /// Erase everything.
     Clear,
 }
 
+/// The meeting content of a conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MeetingContent {
+    /// The connection state.
     pub state: ContentState,
+    /// Its items.
     pub items: Vec<ContentItem>,
     /// The content shown to everybody (0: none).
     pub presented: i64,
+    /// The presenter's name.
     pub presenter: String,
 }
 
+/// The content connection's state.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ContentState {
+    /// Connecting.
     #[default]
     Connecting,
+    /// Connected.
     Connected,
+    /// Ended (the reason).
     Ended(String),
 }
 
+/// The kind of content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentKind {
+    /// A whiteboard.
     Whiteboard,
+    /// A presentation.
     Slides,
+    /// A poll.
     Poll,
+    /// Shared notes.
     Notes,
+    /// A file.
     File,
+    /// Anything else.
     Other,
 }
 
@@ -175,16 +220,22 @@ impl ContentKind {
     }
 }
 
+/// One content of the meeting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentItem {
+    /// The content's ID.
     pub id: i64,
+    /// Its kind.
     pub kind: ContentKind,
+    /// The title.
     pub title: String,
+    /// The poll, if it is one.
     pub poll: Option<Poll>,
     /// Number of slides.
     pub slides: Option<usize>,
     /// Where the presentation is ("slide 3" or the server's words, cut short).
     pub slide_at: String,
+    /// Number of annotations.
     pub annotations: usize,
     /// The whiteboard's shapes (whiteboards only).
     pub shapes: Vec<Shape>,
@@ -209,101 +260,159 @@ impl ContentItem {
     }
 }
 
+/// A poll.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Poll {
+    /// The question.
     pub question: String,
     /// The choices by their index; empty ones are no choice.
     pub choices: Vec<String>,
+    /// The votes per choice.
     pub results: Vec<i64>,
+    /// Whether votes are taken.
     pub open: bool,
+    /// Our vote, if any.
     pub my_vote: Option<i64>,
 }
 
 /// What changed in a meeting's content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContentChange {
+    /// Connected.
     Connected,
+    /// Content added.
     Added {
+        /// The content's ID.
         id: i64,
+        /// Its kind.
         kind: ContentKind,
     },
+    /// Content removed.
     Removed(i64),
+    /// A new title.
     Title {
+        /// The content's ID.
         id: i64,
+        /// The title.
         title: String,
     },
+    /// The content shown to everybody (0: none).
     Presented(i64),
+    /// The presenter's name.
     Presenter(String),
+    /// The file behind a content.
     File {
+        /// The content's ID.
         id: i64,
+        /// The file name.
         name: String,
+        /// Its size in bytes.
         size: i64,
     },
+    /// A poll's question and choices.
     PollQuestion {
+        /// The content's ID.
         id: i64,
+        /// The question.
         question: String,
+        /// The choices.
         choices: Vec<String>,
     },
+    /// A poll's results.
     PollResults {
+        /// The content's ID.
         id: i64,
+        /// The votes per choice.
         results: Vec<i64>,
     },
+    /// A poll opened or closed.
     PollOpen {
+        /// The content's ID.
         id: i64,
+        /// Whether votes are taken.
         open: bool,
     },
+    /// Our vote was taken.
     Voted {
+        /// The content's ID.
         id: i64,
+        /// The choice.
         choice: i64,
     },
+    /// The number of annotations.
     Annotations {
+        /// The content's ID.
         id: i64,
+        /// The number of annotations.
         count: usize,
     },
+    /// The number of slides.
     Slides {
+        /// The content's ID.
         id: i64,
+        /// The number of slides.
         count: usize,
     },
+    /// Where the presentation is.
     SlideAt {
+        /// The content's ID.
         id: i64,
+        /// As the server says it.
         at: String,
     },
     /// Shapes added or changed (replaced by their id).
     Shapes {
+        /// The content's ID.
         id: i64,
+        /// The shapes.
         shapes: Vec<Shape>,
     },
     /// Shapes removed; `all` clears the whiteboard.
     ShapesRemoved {
+        /// The content's ID.
         id: i64,
+        /// The shapes' IDs.
         ids: Vec<i64>,
+        /// See above.
         all: bool,
     },
     /// The text of shared notes, at `version`.
     NoteText {
+        /// The content's ID.
         id: i64,
+        /// The text.
         text: String,
+        /// The version.
         version: u64,
     },
     /// An edit of shared notes was refused (too long, or started from a text no longer kept).
     NoteRefused {
+        /// The content's ID.
         id: i64,
     },
     /// A presentation of an end-to-end meeting: its slides and the one shown to everybody.
     Deck {
+        /// The content's ID.
         id: i64,
+        /// The number of slides.
         count: usize,
+        /// The slide shown.
         at: usize,
     },
     /// One slide of a presentation, as it came or changed.
     Slide {
+        /// The content's ID.
         id: i64,
+        /// The slide's index.
         index: usize,
+        /// The slide.
         slide: std::sync::Arc<crate::slides::SlideView>,
     },
     /// The presenter's own notes per slide (only at the presenter's client).
     SlideNotes {
+        /// The content's ID.
         id: i64,
+        /// The notes, per slide.
         notes: Vec<Vec<String>>,
     },
 }

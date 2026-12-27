@@ -15,18 +15,28 @@ pub const MAX_REOPEN: usize = 20;
 /// A whiteboard tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoardTool {
+    /// Pen.
     Pen,
+    /// Highlighter.
     Highlighter,
+    /// Straight line.
     Line,
+    /// Text.
     Text,
+    /// Eraser.
     Eraser,
 }
 
+/// What the user asks of the adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiIntent {
+    /// Start the offline demo.
     StartDemo,
+    /// Sign in.
     SignIn(SignIn),
+    /// Sign out.
     SignOut,
+    /// Set the own presence.
     SetPresence(Presence),
     /// The user's location ("set your location"); empty clears it.
     SetLocation(String),
@@ -38,7 +48,9 @@ pub enum UiIntent {
     ChooseBackground,
     /// Ask everyone for a transcript of this call (on), or end it (off).
     Transcript {
+        /// The call.
         call: u32,
+        /// On (`true`) or off.
         on: bool,
     },
     /// Download, check and install these local models (setup assistant; the user confirmed).
@@ -47,21 +59,27 @@ pub enum UiIntent {
     InstallOpenH264,
     /// Stop the running model downloads (the partial files stay for later).
     CancelModels,
+    /// Delete a local model (its name).
     RemoveModel(String),
     /// The setup assistant was closed: this manifest's offer is done.
     SetupSeen,
     /// High priority for the messages of a conversation from now on (`Priority: urgent`).
     SetUrgent {
+        /// The conversation.
         key: ConvKey,
+        /// High priority (`true`) or not.
         urgent: bool,
     },
     /// Send a file to the conversation's peer (the desktop's dialog picks it).
     SendFile {
+        /// The conversation.
         key: ConvKey,
     },
     /// Take an offered file (`true`), or decline it / stop a transfer (`false`).
     FileDecision {
+        /// The transfer.
         id: u32,
+        /// Accept (`true`) or decline.
         accept: bool,
     },
     /// Open the folder of the received files.
@@ -69,23 +87,32 @@ pub enum UiIntent {
     /// Share the own screen (`windows`: or a window) with the conversation's peer (function 43);
     /// `control`: over RDP, so the peer may get control of mouse and keyboard.
     ShareScreen {
+        /// The conversation.
         key: ConvKey,
+        /// A window (`true`) or the whole screen.
         windows: bool,
+        /// The viewer may ask for control.
         control: bool,
     },
     /// The user's answer to the viewer's request for control of our screen.
     AnswerControl {
+        /// The call.
         call: u32,
+        /// Grant (`true`) or refuse.
         yes: bool,
     },
     /// Give the viewer control of our screen without a request, or take it back.
     GiveControl {
+        /// The call.
         call: u32,
+        /// On (`true`) or off.
         on: bool,
     },
     /// Grant the viewer's requests for control without asking (or ask again).
     AutoControl {
+        /// The call.
         call: u32,
+        /// On (`true`) or off.
         on: bool,
     },
     /// Back to the automatic state (the manual one removed).
@@ -94,165 +121,243 @@ pub enum UiIntent {
     SetForwarding(crate::model::CallForwarding),
     /// Add or remove a delegate (PR-21).
     SetDelegate {
+        /// The user's address.
         uri: String,
+        /// Add (`true`) or remove.
         add: bool,
     },
     /// Call `peer` as the delegate of `boss` (AE-38).
     CallOnBehalf {
+        /// The address.
         peer: String,
+        /// Whom we call for.
         boss: String,
     },
     /// Publish the personal note (empty: remove it).
     SetNote(String),
     /// Open a conversation with one peer under this local key.
     StartConversation {
+        /// The conversation.
         key: ConvKey,
+        /// The address.
         peer: String,
     },
+    /// Send a message.
     SendMessage {
+        /// The conversation.
         key: ConvKey,
+        /// The text.
         text: String,
     },
+    /// We are typing or stopped.
     Typing {
+        /// The conversation.
         key: ConvKey,
+        /// Typing (`true`) or stopped.
         typing: bool,
     },
+    /// End a conversation.
     EndConversation {
+        /// The conversation.
         key: ConvKey,
     },
+    /// Start a group conversation.
     StartGroup {
+        /// Whom to invite.
         invite: Vec<String>,
     },
+    /// Invite into a group conversation.
     InviteToGroup {
+        /// The conversation.
         key: ConvKey,
+        /// Whom to invite.
         peer: String,
     },
+    /// Call someone.
     CallUser {
+        /// Whom to call.
         peer: String,
     },
     /// Blind transfer of a call to an address (REFER).
     Transfer {
+        /// The call.
         id: u32,
+        /// Where to.
         peer: String,
     },
+    /// Answer a call.
     AnswerCall {
+        /// The call.
         id: u32,
     },
     /// A call with audio and video (function 28).
     VideoCall {
+        /// Whom to call.
         peer: String,
     },
     /// Answer an incoming call with video.
     AnswerVideo {
+        /// The call.
         id: u32,
     },
     /// View the screen or window someone shares (function 43).
     ViewScreen {
+        /// The call.
         id: u32,
     },
+    /// Hang up.
     HangUp {
+        /// The call.
         id: u32,
     },
+    /// Hold or resume a call.
     Hold {
+        /// The call.
         id: u32,
+        /// Hold (`true`) or resume.
         hold: bool,
     },
+    /// Mute or unmute a call.
     Mute {
+        /// The call.
         id: u32,
+        /// Muted (`true`) or not.
         muted: bool,
     },
     /// Video into an active audio call, or the call back to audio only.
     CallVideo {
+        /// The call.
         id: u32,
+        /// On (`true`) or off.
         on: bool,
     },
+    /// Search the address book.
     SearchDirectory {
+        /// The text.
         text: String,
     },
+    /// Join a meeting.
     JoinMeeting {
+        /// The focus URI.
         focus: String,
     },
     /// Schedule a meeting (lifetime in minutes); `join`: join it at once (meet now).
     ScheduleMeeting {
+        /// The subject.
         subject: String,
+        /// Lifetime in minutes.
         minutes: u64,
+        /// Who gets in directly.
         access: crate::model::MeetingAccess,
+        /// Join it at once.
         join: bool,
     },
+    /// Change a meeting.
     ChangeMeeting {
+        /// The meeting's ID.
         conference_id: String,
+        /// The subject.
         subject: String,
+        /// Lifetime in minutes.
         minutes: u64,
+        /// Who gets in directly.
         access: crate::model::MeetingAccess,
     },
+    /// Cancel a meeting.
     CancelMeeting {
+        /// The meeting's ID.
         conference_id: String,
     },
     /// Join a meeting by its https link (the join manager names the focus).
     JoinMeetingLink {
+        /// The meeting link.
         link: String,
     },
     /// Read the Conversation History folder in Exchange.
     LoadHistory,
     /// Read one entry of it.
     OpenHistory {
+        /// The history item's ID.
         id: String,
     },
     /// Rate an ended call (1–5 stars).
     RateCall {
+        /// The call.
         id: u32,
+        /// Stars (1–5).
         stars: u8,
     },
     /// Transfer a call to the party of another call (attended transfer).
     TransferToCall {
+        /// The call.
         id: u32,
+        /// The other call.
         target: u32,
     },
     /// Join the audio of the meeting of this group conversation.
     JoinMeetingAudio {
+        /// The conversation.
         key: ConvKey,
     },
     /// Join the meeting with audio and video.
     JoinMeetingVideo {
+        /// The conversation.
         key: ConvKey,
     },
     /// View what is shared in the meeting.
     ViewMeetingScreen {
+        /// The conversation.
         key: ConvKey,
     },
     /// The user compared the safety number with this member and accepts its new key.
     AcceptE2eeKey {
+        /// The conversation.
         key: ConvKey,
+        /// The user's address.
         uri: String,
     },
     /// A presenter's command in the meeting of this conversation.
     ConferenceCommand {
+        /// The conversation.
         key: ConvKey,
+        /// The command.
         command: crate::model::ConfCommand,
     },
     /// The listener's own volume for one participant of the meeting (0–200 percent).
     ParticipantVolume {
+        /// The conversation.
         key: ConvKey,
+        /// The participant.
         user: String,
+        /// Volume (percent, 0–200).
         percent: u16,
     },
+    /// Fetch the own meetings again.
     RefreshMeetings,
     /// Schedule the own static meeting ("my meeting room").
     CreateStaticMeeting,
     /// Ask for control of the screen shared in a call, or give it back.
     RemoteControl {
+        /// The call.
         call: u32,
+        /// On (`true`) or off.
         on: bool,
     },
     /// Mouse and keyboard for the screen shared in a call (while we have control).
     RemoteInput {
+        /// The call.
         call: u32,
+        /// Mouse and keyboard input.
         input: Vec<crate::model::RemoteInput>,
     },
+    /// Accept an invitation.
     AcceptInvitation {
+        /// The invitation's index.
         index: usize,
     },
+    /// Decline an invitation.
     DeclineInvitation {
+        /// The invitation's index.
         index: usize,
     },
     /// The local preferences changed (favourites, contrast, scale).
@@ -261,56 +366,80 @@ pub enum UiIntent {
     AnswerTrust(bool),
     /// Add a person to the contact list (into this group, else the default group).
     AddContact {
+        /// The user's address.
         uri: String,
+        /// The name.
         name: String,
+        /// The group, if any.
         group: Option<String>,
     },
+    /// Remove a contact.
     RemoveContact {
+        /// The user's address.
         uri: String,
     },
     /// Put a contact into this group (instead of its present groups).
     /// Put the contact into this group as well.
     CopyContact {
+        /// The user's address.
         uri: String,
+        /// The group to copy to.
         group: String,
     },
+    /// Move a contact to a group.
     MoveContact {
+        /// The user's address.
         uri: String,
+        /// The group to move to.
         group: String,
     },
+    /// Add a group.
     AddGroup {
+        /// The name.
         name: String,
     },
+    /// Rename a group.
     RenameGroup {
+        /// Its name.
         name: String,
+        /// The new name.
         to: String,
     },
+    /// Delete a group.
     DeleteGroup {
+        /// The name.
         name: String,
     },
     /// Take a distribution group off the contact list, found by its e-mail address – never by
     /// its name, which a plain group may share.
     RemoveDistributionGroup {
+        /// The distribution group's address.
         email: String,
     },
     /// Change a person's privacy relationship (`None`: back to the server's default).
     SetRelation {
+        /// The user's address.
         uri: String,
+        /// The relationship (`None`: none).
         relation: Option<crate::model::Relation>,
     },
     /// Done with a new subscriber (seen; added or not).
     AcknowledgeSubscriber {
+        /// The user's address.
         uri: String,
     },
     /// List the members of a distribution group (address book).
     ExpandGroup {
+        /// The distribution group's address.
         email: String,
     },
     /// Remove the password kept in the keyring for the last sign-in address.
     ForgetPassword,
     /// Tones in a call (DTMF).
     Dtmf {
+        /// The call.
         id: u32,
+        /// The digits.
         digits: String,
     },
     /// Close the application (signs out first).
@@ -319,65 +448,89 @@ pub enum UiIntent {
     Minimize,
     /// Play a test tone on this speaker (empty: the system's default).
     TestSpeaker {
+        /// The device.
         device: String,
     },
     /// Listen to this microphone for a few seconds and show its level (empty: the default).
     TestMicrophone {
+        /// The device.
         device: String,
     },
     /// Write an e-mail to this address in the system's mail program.
     SendEmail {
+        /// The address.
         address: String,
     },
     /// Bring the main window forward.
     FocusMain,
     /// The content of the meeting of this group conversation (function 44).
     JoinContent {
+        /// The conversation.
         key: ConvKey,
     },
+    /// Leave the meeting content.
     LeaveContent {
+        /// The conversation.
         key: ConvKey,
     },
     /// A vote in a poll of the meeting content.
     Vote {
+        /// The conversation.
         key: ConvKey,
+        /// The content's ID.
         content: i64,
+        /// The choice.
         choice: i64,
     },
     /// New meeting content (a whiteboard or a poll); joins the content first if needed.
     CreateContent {
+        /// The conversation.
         key: ConvKey,
+        /// What to create.
         content: crate::content::NewContent,
     },
     /// Drawing on a whiteboard of the meeting content.
     Draw {
+        /// The conversation.
         key: ConvKey,
+        /// The content's ID.
         content: i64,
+        /// What is drawn.
         draw: crate::content::Draw,
     },
     /// An OpenDocument presentation to present in an end-to-end meeting (the application
     /// asks for the file).
     SharePresentation {
+        /// The conversation.
         key: ConvKey,
     },
     /// The slide of a presentation shown to everybody.
     PresentSlide {
+        /// The conversation.
         key: ConvKey,
+        /// The content's ID.
         content: i64,
+        /// The slide.
         at: usize,
     },
     /// The new text of shared notes, edited from the text at `version`.
     EditNote {
+        /// The conversation.
         key: ConvKey,
+        /// The content's ID.
         content: i64,
+        /// The version the edit started from.
         version: u64,
+        /// The text.
         text: String,
     },
     /// Persistent chat: connect to the chat server, list our rooms and join them.
     LoadRooms,
     /// A message to a persistent chat room.
     SendToRoom {
+        /// The room's URI.
         room: String,
+        /// The text.
         text: String,
     },
 }
@@ -385,9 +538,13 @@ pub enum UiIntent {
 /// The sign-in form. The password leaves the form with the intent; the field is cleared.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct SignIn {
+    /// The sign-in address.
     pub address: String,
+    /// The user name (NTLM; empty: from the address).
     pub user: String,
+    /// The domain (NTLM).
     pub domain: String,
+    /// The password.
     pub password: String,
     /// `host:port`; empty means Autodiscover and DNS.
     pub server: String,
@@ -426,9 +583,12 @@ impl std::fmt::Debug for SignIn {
 /// what a screen reader says), icons with their names, or names only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RailLabels {
+    /// Icons.
     #[default]
     Icons,
+    /// Icons and names.
     IconsText,
+    /// Names.
     Text,
 }
 
@@ -442,6 +602,7 @@ impl RailLabels {
         }
     }
 
+    /// The labels of a preferences name.
     pub fn from_key(v: &str) -> Option<Self> {
         [Self::Icons, Self::IconsText, Self::Text]
             .into_iter()
@@ -472,12 +633,14 @@ pub(crate) struct ChatFind {
 
 /// Bounds of the stored column widths (points).
 pub const LIST_WIDTH: std::ops::RangeInclusive<f32> = 220.0..=520.0;
+/// See [`LIST_WIDTH`].
 pub const CONTEXT_WIDTH: std::ops::RangeInclusive<f32> = 220.0..=480.0;
 
 /// Local preferences: favourites (addresses or group titles), contrast and scale. No chat
 /// content is ever part of them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Prefs {
+    /// Favourites (addresses or group titles).
     pub favorites: BTreeSet<String>,
     /// Collapsed sections of the contact list (group names, `dg:` distribution groups), kept
     /// across restarts (issue #243).
@@ -489,6 +652,7 @@ pub struct Prefs {
     /// Reopen the conversations that were open when signing in again (as the Windows client's
     /// option); `reopen` holds their peers (addresses only, no content).
     pub reopen_conversations: bool,
+    /// See `reopen_conversations`.
     pub reopen: Vec<String>,
     /// Conversations pinned to the top of the list (MCE-06, kept on this device only): the
     /// peer's address, the meeting's focus or the room's address.
@@ -504,7 +668,9 @@ pub struct Prefs {
     /// Voice processing of the microphone (MCE-01, local): echo cancellation, noise
     /// suppression (0 off, 1 low, 2 moderate, 3 high) and automatic gain control.
     pub echo_cancellation: bool,
+    /// See `echo_cancellation`.
     pub noise_suppression: u8,
+    /// See `echo_cancellation`.
     pub auto_gain: bool,
     /// Push-to-talk (MCE-06): a call stays muted and speaks only while the key is held.
     pub push_to_talk: bool,
@@ -512,6 +678,7 @@ pub struct Prefs {
     pub data_saver: bool,
     /// Camera improvements on the device (MCE-05): automatic framing, light correction.
     pub auto_framing: bool,
+    /// See `auto_framing`.
     pub light_fix: bool,
     /// The desktop's global shortcuts (portal) for mute and push-to-talk, also outside the
     /// window (MCE-06; off until chosen: the desktop asks the user to confirm them).
@@ -519,6 +686,7 @@ pub struct Prefs {
     /// The camera's background (#249, local): 0 as it is, 1 blurred, 2 replaced by
     /// `video_background` (a PNG or JPEG the user chose), 3 an avatar instead of the camera.
     pub video_effect: u8,
+    /// See `video_effect`.
     pub video_background: String,
     /// The avatar's look: skin, hair colour, hair style, shirt, background (indices into
     /// [`crate::theme::avatar`]'s palettes).
@@ -535,8 +703,11 @@ pub struct Prefs {
     pub show_my_picture: bool,
     /// Contacts tagged for status change alerts: a notice when they become available.
     pub status_alerts: BTreeSet<String>,
+    /// High contrast.
     pub high_contrast: bool,
+    /// Interface scale.
     pub scale: f32,
+    /// The modern layout's context pane is open.
     pub context_open: bool,
     /// The modern layout (the owner's UI package v2: one window with rail, list, main and
     /// context panel) instead of the default window structure of the Windows client.
@@ -547,23 +718,29 @@ pub struct Prefs {
     pub rail_labels: RailLabels,
     /// The modern layout's list and context column widths (points) when the user changed them.
     pub list_width: Option<f32>,
+    /// See `list_width`.
     pub context_width: Option<f32>,
     /// Denser rows in the conversation, call and meeting lists.
     pub dense_lists: bool,
+    /// The interface language.
     pub lang: Lang,
+    /// The main window stays on top.
     pub always_on_top: bool,
     /// Contact photos instead of initials.
     pub show_pictures: bool,
     /// Contacts in one line (name only) instead of two (name and status).
     pub compact_contacts: bool,
+    /// Contacts sorted by availability.
     pub sort_by_availability: bool,
     /// Away, offline and unknown contacts in a group of their own.
     pub away_group: bool,
+    /// Favourites in a group of their own.
     pub favorites_group: bool,
     /// A notification for new messages in conversations that are not open.
     pub message_alerts: bool,
     /// No notifications for messages while the own status is Do Not Disturb.
     pub quiet_when_dnd: bool,
+    /// Text size in conversations.
     pub chat_text_size: f32,
     /// Check spelling as I type (where a dictionary for the language is installed).
     pub spell_check: bool,
@@ -579,16 +756,21 @@ pub struct Prefs {
     pub window_maximized: bool,
     /// The look of our messages (sent formatted where the other side accepts it).
     pub im_bold: bool,
+    /// See `im_bold`.
     pub im_italic: bool,
+    /// See `im_bold`.
     pub im_underline: bool,
     /// The colour of our messages; `None`: the default text colour.
     pub im_color: Option<[u8; 3]>,
     /// The user's location (published with the presence) and the last ones used.
     pub location: String,
+    /// See `location`.
     pub recent_locations: Vec<String>,
     /// "Show others my location": off keeps the location here but publishes none.
     pub show_location: bool,
+    /// Sounds on.
     pub sounds: bool,
+    /// No sounds while the own status is Busy.
     pub quiet_sounds_busy: bool,
     /// The camera device; empty: the default.
     pub camera: String,
@@ -701,17 +883,23 @@ impl Default for Prefs {
 pub struct MeetingDialog {
     /// `Some(conference ID)`: changing that meeting.
     pub change: Option<String>,
+    /// The subject.
     pub subject: String,
+    /// Lifetime in minutes.
     pub minutes: u64,
+    /// Who gets in directly.
     pub access: crate::model::MeetingAccess,
 }
 
 /// The tabs of the main window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MainTab {
+    /// Contacts.
     #[default]
     Contacts,
+    /// Conversations.
     Conversations,
+    /// Meetings.
     Meetings,
     /// Persistent chat rooms (only when the server offers them).
     Rooms,
@@ -720,35 +908,48 @@ pub enum MainTab {
 /// How the contacts tab groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ContactsView {
+    /// By group.
     #[default]
     Groups,
+    /// By status.
     Status,
+    /// By relationship.
     Relationships,
+    /// New contacts (subscribers).
     New,
 }
 
 /// The filter of the conversations tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConvFilter {
+    /// All.
     #[default]
     All,
+    /// Missed.
     Missed,
+    /// Calls.
     Calls,
 }
 
 /// The windows besides the main window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Win {
+    /// A conversation.
     Conv(ConvKey),
+    /// A call.
     Call(u32),
+    /// The options.
     Options,
+    /// About.
     About,
+    /// A contact card.
     Card,
 }
 
 /// What the address dialog is for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AddressFor {
+    /// A new conversation or group.
     #[default]
     NewChat,
     /// Invite into this group conversation.
@@ -764,7 +965,9 @@ pub enum AddressFor {
 /// The address dialog: a new conversation or group, an invitation, a transfer target.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewChat {
+    /// The address typed.
     pub text: String,
+    /// What it is for.
     pub purpose: AddressFor,
 }
 
@@ -772,17 +975,24 @@ pub struct NewChat {
 /// shows, and what it can do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioDevice {
+    /// The ALSA name CommSCraft opens.
     pub name: String,
+    /// The name the desktop shows.
     pub label: String,
+    /// It plays sound.
     pub playback: bool,
+    /// It records sound.
     pub capture: bool,
 }
 
 /// A global shortcut the desktop reports (portal `org.freedesktop.portal.GlobalShortcuts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlobalKey {
+    /// Mute or unmute.
     ToggleMute,
+    /// Push-to-talk pressed.
     TalkDown,
+    /// Push-to-talk released.
     TalkUp,
 }
 
@@ -802,14 +1012,19 @@ pub(crate) struct NoteDraft {
 
 /// The whole interface: state from the adapter plus the interface's own state.
 pub struct CommsUi {
+    /// State from the adapter.
     pub state: AppState,
+    /// The preferences.
     pub prefs: Prefs,
+    /// The texts.
     pub t: &'static Texts,
     /// Local time offset to UTC in seconds.
     pub utc_offset: i64,
     /// Unix seconds of this frame.
     pub now: u64,
+    /// The offline demo runs.
     pub demo: bool,
+    /// The logo texture, once loaded.
     pub logo: Option<egui::TextureHandle>,
     pub(crate) view: View,
     pub(crate) selected_conv: Option<ConvKey>,
@@ -992,6 +1207,7 @@ pub struct CommsUi {
 }
 
 impl CommsUi {
+    /// The interface in `lang`, `utc_offset` seconds from UTC.
     pub fn new(lang: Lang, utc_offset: i64) -> Self {
         Self {
             state: AppState::default(),
@@ -1101,6 +1317,7 @@ impl CommsUi {
         }
     }
 
+    /// The palette in force.
     pub fn palette(&self) -> Palette {
         let dark = self.prefs.theme.is_dark(self.system_dark);
         theme::palette(dark, self.prefs.high_contrast)
@@ -1133,6 +1350,7 @@ impl CommsUi {
         }
     }
 
+    /// Whether the setup assistant is open.
     pub fn setup_open(&self) -> bool {
         self.setup_open
     }
@@ -1150,10 +1368,12 @@ impl CommsUi {
         }
     }
 
+    /// Sets the search text (at most 128 characters).
     pub fn set_search(&mut self, text: &str) {
         self.search = text.chars().take(128).collect();
     }
 
+    /// What the main window shows.
     pub fn view(&self) -> View {
         self.view
     }
@@ -1165,6 +1385,7 @@ impl CommsUi {
         self.contacts_view = v;
     }
 
+    /// Selects what the main window shows.
     pub fn set_view(&mut self, v: View) {
         self.view = v;
         self.tab = match v {
@@ -1191,6 +1412,7 @@ impl CommsUi {
         self.prefs_draft.as_ref()
     }
 
+    /// The camera the options page wants a preview of, if it is open.
     pub fn camera_preview_wanted(&self) -> Option<String> {
         let open = self.windows.contains(&Win::Options) && self.options_page == 9;
         open.then(|| {
@@ -1200,6 +1422,7 @@ impl CommsUi {
         })
     }
 
+    /// The selected conversation.
     pub fn selected_conversation(&self) -> Option<ConvKey> {
         self.selected_conv
     }
@@ -1310,6 +1533,7 @@ impl CommsUi {
         self.sign_in.browser = on;
     }
 
+    /// Whether the user chose to sign in in the browser.
     pub fn sign_in_browser(&self) -> bool {
         self.sign_in.browser
     }
@@ -1325,10 +1549,12 @@ impl CommsUi {
         self.drafts.get(&key).map(String::as_str)
     }
 
+    /// The open windows besides the main window.
     pub fn windows(&self) -> &[Win] {
         &self.windows
     }
 
+    /// Opens a window and gives it the focus.
     pub fn open_window(&mut self, w: Win) {
         if !self.windows.contains(&w) {
             self.windows.push(w);
@@ -1365,6 +1591,7 @@ impl CommsUi {
         }
     }
 
+    /// Closes a window.
     pub fn close_window(&mut self, w: Win) {
         self.windows.retain(|x| *x != w);
         if w == Win::Options {
@@ -1417,11 +1644,13 @@ impl CommsUi {
         self.participants_open.remove(&key);
     }
 
+    /// Opens the options at `page`.
     pub fn open_options(&mut self, page: usize) {
         self.options_page = page.min(13);
         self.open_window(Win::Options);
     }
 
+    /// Opens a contact's card.
     pub fn open_card(&mut self, uri: &str) {
         self.card = Some(uri.to_string());
         self.open_window(Win::Card);
@@ -1443,6 +1672,7 @@ impl CommsUi {
         });
     }
 
+    /// Shows a contact in the contacts view.
     pub fn select_contact(&mut self, uri: &str) {
         self.view = View::Contacts;
         self.selected_contact = Some(uri.to_string());
@@ -1670,6 +1900,7 @@ impl CommsUi {
         }
     }
 
+    /// Queues an intent for the adapter (a meeting's media waits until the lobby lets us in).
     pub fn emit(&mut self, i: UiIntent) {
         // A meeting's media waits until we are let in from its lobby.
         if let UiIntent::JoinMeetingAudio { key } | UiIntent::JoinMeetingVideo { key } = &i {
@@ -1710,6 +1941,7 @@ impl CommsUi {
         })
     }
 
+    /// Adds or removes a favourite.
     pub fn toggle_favorite(&mut self, id: String) {
         if !self.prefs.favorites.remove(&id) {
             self.prefs.favorites.insert(id);
@@ -1975,6 +2207,7 @@ impl CommsUi {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(FIT_AGAIN));
     }
 
+    /// Draws the interface; returns the intents of this frame.
     pub fn show(&mut self, ui: &mut Ui, now: u64) -> Vec<UiIntent> {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;

@@ -4,6 +4,8 @@
 //! protocol core never depends on it. Adapters turn session events into [`model::AppEvent`]s and
 //! [`app::UiIntent`]s into session commands.
 
+#![warn(missing_docs)]
+
 pub mod app;
 pub mod content;
 pub mod demo;

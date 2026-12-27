@@ -71,38 +71,53 @@ pub(crate) fn label(text: &str) -> String {
 /// The rail's views (no alarm or situation view: out of scope).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum View {
+    /// Conversations.
     #[default]
     Chats,
+    /// Contacts.
     Contacts,
+    /// Calls.
     Calls,
+    /// Meetings.
     Meetings,
     /// Persistent chat rooms (the modern layout's rail, where the server offers them).
     Rooms,
+    /// Options.
     Settings,
 }
 
 /// The connection as the adapter reports it. `Demo` means no server at all.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Connection {
+    /// Signed out.
     #[default]
     SignedOut,
+    /// The offline demo.
     Demo,
+    /// Connecting.
     Connecting,
+    /// Connected.
     Connected,
     /// Signed in, but something does not work (a service, the keep-alive, …).
     Degraded(String),
+    /// Lost (the reason).
     Disconnected(String),
     /// The connection was lost; signing in again by itself (the reason, the attempt, the
     /// seconds until it).
     Reconnecting {
+        /// Why it was lost.
         why: String,
+        /// The attempt.
         attempt: u32,
+        /// Seconds until the next attempt.
         in_secs: u64,
     },
+    /// Sign-in failed (the reason).
     Failed(String),
 }
 
 impl Connection {
+    /// Whether the session works.
     pub fn is_online(&self) -> bool {
         matches!(self, Connection::Connected | Connection::Degraded(_))
     }
@@ -120,6 +135,7 @@ pub enum Gate {
 }
 
 impl Gate {
+    /// Whether the function can be used.
     pub fn usable(&self) -> bool {
         matches!(self, Gate::Available | Gate::Preview)
     }
@@ -128,36 +144,55 @@ impl Gate {
 /// Why a function is unavailable (translated in [`crate::text`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
+    /// Not signed in.
     NotConnected,
+    /// Not built yet.
     NotImplemented,
     /// Not publicly specified (no open specification describes it).
     NotSpecified,
     /// The protocol core has it, the desktop interface does not offer it yet (the command-line
     /// tool does).
     CliOnly,
+    /// Switched off on the server.
     ServerDisabled,
+    /// No device for it.
     NoDevice,
+    /// Only in the demo.
     DemoOnly,
 }
 
 /// The capability matrix: one gate per function the interface shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Capabilities {
+    /// Instant messages.
     pub chat: Gate,
+    /// Group conversations.
     pub group_chat: Gate,
+    /// Presence.
     pub presence: Gate,
+    /// Directory search.
     pub directory_search: Gate,
+    /// Audio calls.
     pub audio_call: Gate,
+    /// Hold.
     pub hold: Gate,
+    /// Transfer.
     pub transfer: Gate,
+    /// Video calls.
     pub video_call: Gate,
+    /// Meetings.
     pub meetings: Gate,
+    /// File transfer.
     pub file_transfer: Gate,
+    /// Formatted messages.
     pub rich_text: Gate,
+    /// Persistent chat rooms.
     pub persistent_chat: Gate,
     /// The content of a meeting (whiteboards, slides, polls; function 44).
     pub meeting_content: Gate,
+    /// Searching the history.
     pub history_search: Gate,
+    /// Delivery notices.
     pub read_receipts: Gate,
     /// Messages to a signed-out contact go as a missed-conversation mail through Exchange.
     pub offline_im: Gate,
@@ -230,17 +265,25 @@ impl Capabilities {
 /// Presence as shown: a word and a colour, never the colour alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, PartialOrd, Ord)]
 pub enum Presence {
+    /// Available.
     Available,
+    /// Busy.
     Busy,
+    /// In a call.
     InACall,
+    /// Do not disturb.
     DoNotDisturb,
+    /// Be right back.
     BeRightBack,
     /// Available but idle at keyboard and mouse (the availability class 4500–5999).
     Inactive,
+    /// Away.
     Away,
     /// Away with the activity "off work".
     OffWork,
+    /// Offline.
     Offline,
+    /// Unknown.
     #[default]
     Unknown,
 }
@@ -248,31 +291,47 @@ pub enum Presence {
 /// Where a contact entry comes from (shown with search results).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
+    /// The contact list.
     ContactList,
+    /// The address book.
     AddressBook,
+    /// The directory.
     Directory,
+    /// The demo.
     Demo,
 }
 
+/// A contact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contact {
+    /// The address.
     pub uri: String,
+    /// The name.
     pub name: String,
+    /// The title.
     pub title: String,
+    /// The department.
     pub department: String,
+    /// The company.
     pub company: String,
+    /// The phone number.
     pub phone: String,
+    /// The presence.
     pub presence: Presence,
+    /// The note.
     pub note: String,
+    /// The first group.
     pub group: String,
     /// Further groups of the contact list it is in as well ("copy contact to").
     pub more_groups: Vec<String>,
+    /// Where it comes from.
     pub source: Source,
     /// In the server's favourites group.
     pub pinned: bool,
 }
 
 impl Contact {
+    /// A contact with only an address and a name.
     pub fn new(uri: &str, name: &str, source: Source) -> Self {
         Self {
             uri: label(uri),
@@ -340,23 +399,32 @@ const MAX_RUNS: usize = 512;
 /// One run of a formatted message (bold, italic, underline, strike-through, colour).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextRun {
+    /// The text.
     pub text: String,
+    /// Bold.
     pub bold: bool,
+    /// Italic.
     pub italic: bool,
+    /// Underlined.
     pub underline: bool,
+    /// Struck through.
     pub strike: bool,
+    /// The colour; `None`: the default.
     pub color: Option<[u8; 3]>,
 }
 
+/// A message of a conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     /// `None`: our own message.
     pub sender: Option<String>,
+    /// The text.
     pub text: String,
     /// A formatted message: its runs (their text is `text`); empty for plain text.
     pub runs: Vec<TextRun>,
     /// Unix seconds.
     pub at: u64,
+    /// Whether it was delivered.
     pub delivery: Delivery,
     /// Sent with high priority (the Windows client's red "!").
     pub important: bool,
@@ -366,22 +434,31 @@ pub struct Message {
 /// client shows them in the conversation; its text is `connected` or `ended <seconds>`.
 pub const SYSTEM_SENDER: &str = "\u{1}system";
 
+/// A conversation's key in the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ConvKey(pub u64);
 
+/// The state of a conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConvState {
     /// Opening (INVITE sent); messages wait in the session.
     Opening,
+    /// Open.
     Open,
+    /// Ended.
     Ended,
+    /// Failed (SIP status).
     Failed(u16),
 }
 
+/// A participant of a group conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Participant {
+    /// The address.
     pub uri: String,
+    /// The name.
     pub name: String,
+    /// A presenter.
     pub presenter: bool,
     /// Waits in the meeting's lobby.
     pub waiting: bool,
@@ -389,7 +466,9 @@ pub struct Participant {
     pub muted: Option<bool>,
     /// Takes part in the IM, sends video, shares (the roster's endpoints).
     pub in_chat: bool,
+    /// Sends video.
     pub video: bool,
+    /// Shares a screen.
     pub sharing: bool,
     /// Records the meeting ([MS-CONFBAS] client-recording).
     pub recording: bool,
@@ -401,9 +480,12 @@ pub struct Participant {
 /// Who becomes a presenter on joining a meeting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Presenters {
+    /// Nobody.
     Nobody,
+    /// People of the organisation.
     #[default]
     Organisation,
+    /// Everyone.
     Everyone,
 }
 
@@ -413,7 +495,10 @@ pub enum MeetingE2ee {
     /// Being set up: nothing is sent until the keys are there.
     Joining,
     /// Every audio frame is encrypted for these members.
-    Encrypted { members: Vec<E2eeMemberView> },
+    Encrypted {
+        /// The members.
+        members: Vec<E2eeMemberView>,
+    },
     /// More than the 32 members end-to-end meetings take.
     Full,
     /// Not usable for this meeting.
@@ -423,6 +508,7 @@ pub enum MeetingE2ee {
 /// A member of an end-to-end encrypted meeting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct E2eeMemberView {
+    /// The member's address.
     pub uri: String,
     /// The safety number with this member (empty for us).
     pub safety_number: String,
@@ -433,11 +519,15 @@ pub struct E2eeMemberView {
 /// A meeting's options as its focus reports them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MeetingView {
+    /// The meeting is locked.
     pub locked: bool,
+    /// Who gets in directly.
     pub access: MeetingAccess,
+    /// Who becomes a presenter on joining.
     pub presenters: Presenters,
     /// pstn-lobby-bypass as the focus reports it (kept to send it back unchanged).
     pub phone_bypass: bool,
+    /// Entry and exit announcements.
     pub announcements: bool,
 }
 
@@ -448,22 +538,34 @@ pub enum ConfCommand {
     Admit(Vec<String>),
     /// Turn a user in the lobby away.
     Deny(String),
+    /// Make a participant presenter (`true`) or attendee.
     Role {
+        /// The participant.
         user: String,
+        /// Presenter (`true`) or attendee.
         presenter: bool,
     },
+    /// Remove a participant.
     Remove(String),
+    /// Mute or unmute a participant's audio.
     MuteUser {
+        /// The participant.
         user: String,
+        /// Mute (`true`) or unmute.
         mute: bool,
     },
+    /// Mute (`true`) or unmute all attendees.
     MuteAudience(bool),
+    /// Lock (`true`) or unlock the meeting.
     Lock(bool),
     /// Who skips the lobby, who becomes a presenter; `phone_bypass` is the server's value, sent
     /// back unchanged (the request carries it; no telephony is offered).
     Options {
+        /// Who gets in directly.
         access: MeetingAccess,
+        /// Who becomes a presenter on joining.
         presenters: Presenters,
+        /// Phone callers bypass the lobby.
         phone_bypass: bool,
     },
     /// Announce people entering and leaving (the meeting's audio).
@@ -481,29 +583,41 @@ pub enum FileState {
     Offered,
     /// Offered by us, or accepted: waiting for the other side and the connection.
     Waiting,
+    /// Running.
     Running,
     /// Received, under this path.
     Saved(String),
+    /// Sent.
     Sent,
     /// Declined or stopped (by either side).
     Cancelled,
+    /// Failed (the reason).
     Failed(String),
 }
 
 /// A file sent or received in a 1:1 conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileTransfer {
+    /// The transfer's call ID.
     pub id: u32,
+    /// The other side.
     pub peer: String,
+    /// The file name.
     pub name: String,
+    /// Size in bytes.
     pub size: u64,
+    /// Bytes done.
     pub done: u64,
+    /// The other side started it.
     pub incoming: bool,
+    /// The state.
     pub state: FileState,
+    /// Unix seconds of the offer.
     pub at: u64,
 }
 
 impl FileTransfer {
+    /// Whether it is over.
     pub fn finished(&self) -> bool {
         matches!(
             self.state,
@@ -517,8 +631,10 @@ pub const MAX_FILES: usize = 32;
 /// Earlier, not ended sessions kept per conversation (the oldest is forgotten first).
 pub const MAX_FORMER_SESSIONS: usize = 4;
 
+/// A conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conversation {
+    /// Its key.
     pub key: ConvKey,
     /// Our messages go with high priority (the composer's "!", sticky as in the Windows client).
     pub urgent: bool,
@@ -527,9 +643,11 @@ pub struct Conversation {
     /// Earlier sessions with the same person that did not end (the other side vanished without
     /// ending them): their messages still land here, our messages go through `session`.
     pub former: Vec<u32>,
+    /// The title.
     pub title: String,
     /// One peer, or `None` for a group.
     pub peer: Option<String>,
+    /// The participants.
     pub participants: Vec<Participant>,
     /// Who shares in this meeting right now.
     pub sharer: Option<String>,
@@ -537,10 +655,15 @@ pub struct Conversation {
     pub meeting: Option<MeetingView>,
     /// The conference URI of the meeting's focus, once known.
     pub focus: Option<String>,
+    /// The messages, oldest first.
     pub messages: VecDeque<Message>,
+    /// Messages not read yet.
     pub unread: usize,
+    /// The other side is typing.
     pub typing: bool,
+    /// The state.
     pub state: ConvState,
+    /// Unix seconds of the last message.
     pub last_activity: u64,
     /// Set by the demo for illustrative content (shown with a demo mark).
     pub demo: bool,
@@ -559,6 +682,7 @@ pub struct Conversation {
 pub struct RoomInfo {
     /// `ma-chan://…`
     pub uri: String,
+    /// The topic.
     pub topic: String,
     /// The highest message number seen (a message comes again with the history).
     pub last_chat_id: u64,
@@ -567,8 +691,11 @@ pub struct RoomInfo {
 /// One message of a room from the chat server.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RoomPost {
+    /// The author's address.
     pub author: String,
+    /// The author's name.
     pub name: String,
+    /// The text.
     pub text: String,
     /// Unix seconds.
     pub at: u64,
@@ -596,6 +723,7 @@ impl Conversation {
         self.peer.is_none() && self.room.is_none()
     }
 
+    /// A persistent chat room.
     pub fn is_room(&self) -> bool {
         self.room.is_some()
     }
@@ -617,6 +745,7 @@ impl Conversation {
     }
 }
 
+/// The state of a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallState {
     /// INVITE sent, no answer yet.
@@ -627,9 +756,12 @@ pub enum CallState {
     Incoming,
     /// Media negotiated (`CallAnswered`): since this time.
     Connected {
+        /// Since this time (Unix seconds).
         since: u64,
     },
+    /// Ended.
     Ended {
+        /// The SIP status code.
         status: u16,
     },
 }
@@ -637,6 +769,7 @@ pub enum CallState {
 /// What a call carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CallKind {
+    /// Audio only.
     #[default]
     Audio,
     /// Audio and video (function 28).
@@ -657,6 +790,7 @@ impl CallKind {
 /// The received picture of a call: shown in the sandboxed video window, never in this process.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum VideoState {
+    /// No video.
     #[default]
     None,
     /// Negotiating or connecting the video stream.
@@ -667,21 +801,32 @@ pub enum VideoState {
     Failed(String),
 }
 
+/// A call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
+    /// The call's ID.
     pub id: u32,
+    /// The other side.
     pub peer: String,
+    /// The other side started it.
     pub incoming: bool,
+    /// What it carries.
     pub kind: CallKind,
     /// An incoming call offers video (it can be answered with video).
     pub offers_video: bool,
+    /// The received video.
     pub video: VideoState,
+    /// The state.
     pub state: CallState,
+    /// Muted.
     pub muted: bool,
+    /// Held.
     pub held: bool,
+    /// Unix seconds of the start.
     pub started: u64,
     /// The conference this call belongs to.
     pub conference: Option<ConvKey>,
+    /// Made up by the demo.
     pub demo: bool,
     /// Whom an incoming call was meant for when it reached us through team or delegate ringing
     /// or a forwarding (RE-72).
@@ -693,20 +838,29 @@ pub struct Call {
 /// How a running call's network is doing (MCE-03, measured locally from RTP/RTCP).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum QualityLevel {
+    /// Good.
     #[default]
     Good,
+    /// Fair.
     Fair,
+    /// Poor.
     Poor,
 }
 
 /// What the user should know about the call's network or path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QualityHint {
+    /// Packets get lost.
     Loss,
+    /// Packets arrive unevenly.
     Jitter,
+    /// The round trip is long.
     Delay,
+    /// Nothing arrives.
     NoAudio,
+    /// TCP through the relay.
     TcpRelay,
+    /// Not encrypted.
     Unencrypted,
 }
 
@@ -715,6 +869,7 @@ pub enum QualityHint {
 /// keys known to a server are not end to end).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Keying {
+    /// Not known.
     #[default]
     Unknown,
     /// A meeting: the conference server decrypts and re-encrypts the media (hop by hop).
@@ -728,50 +883,82 @@ pub enum Keying {
 /// The latest figures of a running call (loss in ppm, times in ms).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CallQuality {
+    /// Loss of what we receive (ppm).
     pub loss_in_ppm: Option<u32>,
+    /// Loss of what we send, as the other side reports it (ppm).
     pub loss_out_ppm: Option<u32>,
+    /// Jitter of what we receive.
     pub jitter_in_ms: Option<u32>,
+    /// Jitter of what we send, as the other side reports it.
     pub jitter_out_ms: Option<u32>,
+    /// Round trip.
     pub rtt_ms: Option<u32>,
+    /// The codec.
     pub codec: String,
+    /// Its sample rate.
     pub sample_rate: u32,
+    /// RTP packets received.
     pub received: u64,
+    /// Frames concealed.
     pub concealed: u64,
+    /// Frames recovered from redundancy.
     pub recovered: u64,
+    /// The media go through a relay.
     pub relayed: bool,
+    /// The path runs over TCP.
     pub tcp: bool,
+    /// The media are encrypted.
     pub encrypted: bool,
     /// The SRTP transform, e.g. `AES-256-GCM` (SR-96).
     pub cipher: Option<String>,
     /// The DTLS key exchange group, e.g. `SecP384r1MLKEM1024` (SR-97); none with SDES.
     pub key_exchange: Option<String>,
+    /// How the keys were agreed.
     pub keying: Keying,
+    /// How good the call is.
     pub level: QualityLevel,
+    /// What the user should know.
     pub hints: Vec<QualityHint>,
 }
 
+/// The direction of a call record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallDirection {
+    /// Incoming.
     Incoming,
+    /// Outgoing.
     Outgoing,
+    /// Missed.
     Missed,
 }
 
+/// A call in the history.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallRecord {
+    /// The other side.
     pub peer: String,
+    /// The direction.
     pub direction: CallDirection,
+    /// Unix seconds.
     pub at: u64,
+    /// Duration in seconds.
     pub seconds: u64,
+    /// The final status.
     pub status: u16,
 }
 
+/// A meeting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meeting {
+    /// The subject.
     pub subject: String,
+    /// The focus URI.
     pub focus: String,
+    /// The meeting's ID.
     pub conference_id: String,
+    /// When it expires (Unix seconds).
     pub expires: Option<u64>,
+    /// Made up by the demo.
     pub demo: bool,
     /// The https join link, when the server names it.
     pub join_url: Option<String>,
@@ -815,8 +1002,11 @@ pub struct ShareControl {
 /// A mouse button on the shared screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteButton {
+    /// Left.
     Left,
+    /// Right.
     Right,
+    /// Middle.
     Middle,
 }
 
@@ -824,31 +1014,47 @@ pub enum RemoteButton {
 /// (0 left or top, 65 535 right or bottom).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteInput {
+    /// The pointer moved.
     Move {
+        /// Column (1/65 535).
         x: u16,
+        /// Row (1/65 535).
         y: u16,
     },
+    /// A mouse button.
     Button {
+        /// Column (1/65 535).
         x: u16,
+        /// Row (1/65 535).
         y: u16,
+        /// The button.
         button: RemoteButton,
+        /// Pressed (`true`) or released.
         down: bool,
     },
     /// Positive away from the user, 120 per notch.
     Wheel {
+        /// Column (1/65 535).
         x: u16,
+        /// Row (1/65 535).
         y: u16,
+        /// The rotation.
         delta: i16,
     },
     /// A key by its scan code (set 1); `extended` for the E0 keys.
     Key {
+        /// The scan code.
         scancode: u8,
+        /// An E0 key.
         extended: bool,
+        /// Pressed (`true`) or released.
         down: bool,
     },
     /// A typed character (UTF-16 code unit).
     Unicode {
+        /// The code unit.
         unit: u16,
+        /// Pressed (`true`) or released.
         down: bool,
     },
 }
@@ -856,8 +1062,11 @@ pub enum RemoteInput {
 /// The latest received picture of a call (RGBA), shown in its conversation window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VideoFrame {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
+    /// RGBA, row by row.
     pub rgba: std::sync::Arc<Vec<u8>>,
     /// Counts the pictures (a new one replaces the texture).
     pub seq: u64,
@@ -868,74 +1077,100 @@ pub struct VideoFrame {
 pub enum TranscriptStatus {
     /// Asked in the chat; these have not agreed yet (names).
     Asking(Vec<String>),
+    /// Writing.
     Recording,
     /// Paused until these agree (they joined later).
     Paused(Vec<String>),
+    /// Declined (by whom).
     Declined(String),
     /// Stopped by someone: what was written is discarded.
     Stopped(String),
     /// Ended and saved in this file.
     Saved(String),
+    /// Failed (the reason).
     Failed(String),
 }
 
 /// What a local model is for (the setup assistant's rows).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelFunction {
+    /// Captions.
     Captions,
+    /// Translation German to English.
     TranslationDeEn,
+    /// Translation English to German.
     TranslationEnDe,
 }
 
 /// Cisco's OpenH264, which the AppImage downloads for sending H.264.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenH264Status {
+    /// Not downloaded.
     Missing,
+    /// Being downloaded.
     Downloading {
+        /// Bytes done.
         done: u64,
+        /// Bytes in all.
         total: u64,
     },
     /// Downloaded and checked: used from the next start.
     Installed,
+    /// In use.
     Active,
+    /// Failed (the reason).
     Failed(String),
 }
 
 /// Where a local model stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelStatus {
+    /// Not installed.
     Missing,
     /// Installed at an older revision: this release offers an update.
     Outdated,
+    /// Installed and current.
     Current,
     /// Being downloaded: the file and the bytes of the whole model.
     Downloading {
+        /// The file being downloaded.
         file: String,
+        /// Bytes done.
         done: u64,
+        /// Bytes in all.
         total: u64,
     },
+    /// Failed (the reason).
     Failed(String),
 }
 
 /// A local model of this release (from its manifest).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelInfo {
+    /// The model's name.
     pub name: String,
+    /// What it is for.
     pub function: ModelFunction,
     /// Download size in bytes.
     pub size: u64,
+    /// Its licence.
     pub licence: String,
+    /// Where it comes from.
     pub source: String,
+    /// Its state.
     pub status: ModelStatus,
 }
 
 /// A message found by the local search.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageHit {
+    /// The conversation.
     pub conversation: ConvKey,
+    /// The conversation's title.
     pub title: String,
     /// `None`: our own message.
     pub sender: Option<String>,
+    /// Unix seconds.
     pub at: u64,
     /// Up to about 40 characters on each side of the match, "…" where cut.
     pub excerpt: String,
@@ -973,9 +1208,13 @@ fn excerpt(text: &str, needle: &str) -> Option<String> {
 /// An entry of the Conversation History folder in Exchange.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryEntry {
+    /// The item ID.
     pub id: String,
+    /// The subject.
     pub subject: String,
+    /// When (Unix seconds), if known.
     pub at: Option<u64>,
+    /// The other side.
     pub with: String,
 }
 
@@ -994,10 +1233,13 @@ pub enum MeetingAccess {
 /// A server outside the user's SIP domain, named over verified HTTPS by `named_by`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustQuestion {
+    /// The server.
     pub host: String,
     /// The domain that would be trusted from now on.
     pub domain: String,
+    /// The user's SIP domain.
     pub user_domain: String,
+    /// Who named it.
     pub named_by: String,
     /// Named in a contact's presence (an Exchange address), not by an HTTPS answer.
     pub from_presence: bool,
@@ -1012,31 +1254,46 @@ pub struct TrustQuestion {
 /// An invitation to a group conversation or meeting; joining is the user's decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invitation {
+    /// Who invites.
     pub from: String,
+    /// The focus URI.
     pub focus: String,
+    /// The subject.
     pub subject: String,
 }
 
+/// How important a notice is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoticeKind {
+    /// Information.
     Info,
+    /// A warning.
     Warning,
+    /// An error.
     Error,
 }
 
+/// A notice for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
+    /// How important.
     pub kind: NoticeKind,
+    /// The text.
     pub text: String,
+    /// Unix seconds.
     pub at: u64,
 }
 
 /// Our own identity once signed in.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Profile {
+    /// The address.
     pub uri: String,
+    /// The name.
     pub name: String,
+    /// The presence.
     pub presence: Presence,
+    /// The organisation.
     pub organisation: String,
     /// The own personal note as the server shows it.
     pub note: String,
@@ -1045,18 +1302,25 @@ pub struct Profile {
 /// Typed changes from an adapter. Session IDs are the engine's conversation and call IDs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppEvent {
+    /// The connection changed.
     Connection(Connection),
+    /// What can be used changed.
     Capabilities(Capabilities),
+    /// Signed in.
     SignedIn(Profile),
     /// Our own display name as the server knows it (contact card, conference roster).
     OwnName(String),
+    /// The own presence changed.
     OwnPresence(Presence),
     /// The contact list (replaces the list's members, keeps other sources).
     Contacts(Vec<Contact>),
+    /// A contact's presence.
     Presence {
+        /// The address.
         uri: String,
         /// `None`: the notification carried no state (only a note or a name): keep the state.
         presence: Option<Presence>,
+        /// The note.
         note: String,
         /// The display name the contact publishes (fills an empty name of the contact list).
         name: Option<String>,
@@ -1066,140 +1330,220 @@ pub enum AppEvent {
     /// The location a contact set (empty: none).
     /// When a contact became unavailable (`lastActive`, Unix seconds; I-16).
     LastActive {
+        /// The address.
         uri: String,
+        /// Unix seconds.
         at: Option<u64>,
     },
+    /// The location a contact set (empty: none).
     Location {
+        /// The address.
         uri: String,
+        /// The location.
         location: String,
     },
     /// What the presence document said about the contact's device: reached on a mobile device,
     /// able to take video (`None`: the document said nothing about it).
     DeviceInfo {
+        /// The address.
         uri: String,
+        /// Signed in on a mobile device, if known.
         mobile: Option<bool>,
+        /// Can take video, if known.
         video: Option<bool>,
     },
     /// We opened a conversation; the session names it later.
     ConversationOpening {
+        /// The conversation.
         key: ConvKey,
+        /// The other side.
         peer: String,
     },
+    /// A conversation started.
     ConversationStarted {
+        /// The session's number.
         session: u32,
+        /// The other side.
         peer: String,
+        /// The other side started it.
         incoming: bool,
     },
     /// A group conversation with this session ID (ours or one we joined).
     GroupStarted {
+        /// The session's number.
         session: u32,
+        /// The title.
         title: String,
     },
+    /// A conversation could not be started.
     ConversationFailed {
+        /// The session's number.
         session: u32,
+        /// The SIP status code.
         status: u16,
     },
     /// The contact is signed out: the conversation's messages wait for the
     /// missed-conversation mail, and further ones join them.
     OfflineQueued {
+        /// The conversation.
         key: ConvKey,
     },
     /// The missed-conversation mail to this contact was sent (or not).
     OfflineSent {
+        /// The other side.
         peer: String,
+        /// Sent (`true`) or failed.
         ok: bool,
     },
     /// An opening conversation failed before the session named it.
     OpeningFailed {
+        /// The conversation.
         key: ConvKey,
+        /// The SIP status code.
         status: u16,
     },
+    /// The participants changed.
     Participants {
+        /// The session's number.
         session: u32,
+        /// The participants.
         participants: Vec<Participant>,
     },
+    /// A message.
     Text {
+        /// The session's number.
         session: u32,
+        /// The sender (group conversations).
         sender: Option<String>,
+        /// The text.
         text: String,
         /// A formatted message's runs; empty for plain text.
         runs: Vec<TextRun>,
+        /// Unix seconds.
         at: u64,
         /// Sent with high priority.
         urgent: bool,
     },
     /// Our own message, shown at once with `Sending`.
     OwnText {
+        /// The conversation.
         key: ConvKey,
+        /// The text.
         text: String,
+        /// Unix seconds.
         at: u64,
     },
+    /// A message was delivered.
     Delivered {
+        /// The session's number.
         session: u32,
     },
+    /// A message was not delivered.
     NotDelivered {
+        /// The session's number.
         session: u32,
+        /// The SIP status code.
         status: u16,
     },
+    /// A message did not reach a participant.
     NotDeliveredTo {
+        /// The session's number.
         session: u32,
+        /// The participant.
         recipient: String,
+        /// The SIP status code.
         status: u16,
     },
+    /// The other side types or stopped.
     Typing {
+        /// The session's number.
         session: u32,
+        /// The other side is typing.
         typing: bool,
     },
+    /// A conversation ended.
     ConversationEnded {
+        /// The session's number.
         session: u32,
     },
+    /// A call started.
     CallStarted {
+        /// The call.
         id: u32,
+        /// The other side.
         peer: String,
+        /// The other side started it.
         incoming: bool,
+        /// Unix seconds.
         at: u64,
     },
     /// A file offered to us or by us.
     FileOffered {
+        /// The transfer's call ID.
         id: u32,
+        /// The other side.
         peer: String,
+        /// The file name.
         name: String,
+        /// Size in bytes.
         size: u64,
+        /// The other side started it.
         incoming: bool,
+        /// Unix seconds.
         at: u64,
     },
+    /// Progress of a transfer.
     FileProgress {
+        /// The transfer's call ID.
         id: u32,
+        /// Bytes done.
         done: u64,
     },
+    /// A transfer changed state.
     FileState {
+        /// The transfer's call ID.
         id: u32,
+        /// The state.
         state: FileState,
     },
     /// Show the conversation of this session (chosen in a desktop notification).
     OpenSession {
+        /// The session's number.
         session: u32,
     },
+    /// The callee rings.
     CallRinging {
+        /// The call.
         id: u32,
     },
+    /// A call connected.
     CallConnected {
+        /// The call.
         id: u32,
+        /// Unix seconds.
         at: u64,
     },
+    /// A call held or resumed.
     CallHeld {
+        /// The call.
         id: u32,
+        /// Held.
         held: bool,
     },
+    /// A call muted or unmuted.
     CallMuted {
+        /// The call.
         id: u32,
+        /// Muted.
         muted: bool,
     },
     /// The local models of this release and where they stand (setup assistant).
     Models(Vec<ModelInfo>),
     /// A model's status changed (download progress, done, failed).
     ModelStatus {
+        /// The name.
         name: String,
+        /// Its state.
         status: ModelStatus,
     },
     /// The model downloads ended (done, failed or cancelled).
@@ -1208,131 +1552,187 @@ pub enum AppEvent {
     OpenH264(OpenH264Status),
     /// What we said, transcribed for a transcript (not shown).
     OwnCaption {
+        /// The call.
         id: u32,
+        /// The text.
         text: String,
     },
     /// A call's transcript changed.
     Transcript {
+        /// The call.
         id: u32,
+        /// The SIP status code.
         status: TranscriptStatus,
     },
     /// A caption of what the other side said (MCE-04, computed on this device).
     Caption {
+        /// The call.
         id: u32,
+        /// The text.
         text: String,
     },
     /// Captions cannot be made (the model is missing); the reason, once.
     CaptionsUnavailable {
+        /// The call.
         id: u32,
+        /// Why.
         reason: String,
     },
     /// The running call's latest figures (every few seconds).
     CallQuality {
+        /// The call.
         id: u32,
+        /// The figures.
         quality: CallQuality,
     },
+    /// A call ended.
     CallEnded {
+        /// The call.
         id: u32,
+        /// The SIP status code.
         status: u16,
+        /// Unix seconds.
         at: u64,
     },
     /// What the call carries (set after `CallStarted`).
     CallKind {
+        /// The call.
         id: u32,
+        /// What it carries.
         kind: CallKind,
     },
     /// The incoming call offers video.
     CallOffersVideo {
+        /// The call.
         id: u32,
     },
+    /// The video changed.
     CallVideo {
+        /// The call.
         id: u32,
+        /// The state.
         state: VideoState,
     },
+    /// The own meetings.
     Meetings(Vec<Meeting>),
     /// The own static meeting, or none scheduled yet.
     StaticMeeting(Option<Meeting>),
     /// This call is the audio of the meeting of a group conversation (session ID).
     /// Someone shares in the meeting of a group conversation (their name), or nobody does.
     ConferenceSharing {
+        /// The session's number.
         session: u32,
+        /// Who shares, if anyone.
         sharer: Option<String>,
     },
     /// Calls can be rated (the server has a quality service).
     QualityRating(bool),
     /// The focus (conference URI) of a group conversation.
     ConferenceFocus {
+        /// The session's number.
         session: u32,
+        /// The focus URI.
         focus: String,
     },
     /// The microphone's level during its test, 0–100; `None`: the test is over.
     MicLevel(Option<u8>),
     /// The options of the meeting of a group conversation.
     MeetingSettings {
+        /// The session's number.
         session: u32,
+        /// The options.
         view: MeetingView,
     },
     /// Control of the screen shared in a call (`None`: no RDP screen any more).
     RemoteControl {
+        /// The call.
         call: u32,
+        /// The state (`None`: over).
         state: Option<RemoteControl>,
     },
     /// Control of our own screen shared over RDP in a call (`None`: not shared over RDP).
     ShareControl {
+        /// The call.
         call: u32,
+        /// The state (`None`: over).
         state: Option<ShareControl>,
     },
     /// A received picture of a call (RGBA).
     VideoFrame {
+        /// The call.
         call: u32,
+        /// Width in pixels.
         width: u32,
+        /// Height in pixels.
         height: u32,
+        /// RGBA, row by row.
         rgba: Vec<u8>,
     },
     /// A meeting call at a forwarding unit: whose video each further slot shows (slot, URI).
     VideoSlots {
+        /// The call.
         call: u32,
+        /// Source names per further slot.
         slots: Vec<(u8, String)>,
     },
     /// The entries of the Conversation History folder, or why they are not there.
     History(Result<Vec<HistoryEntry>, String>),
     /// One history entry's text.
     HistoryText {
+        /// The item ID.
         id: String,
+        /// The text, or why it could not be read.
         text: Result<String, String>,
     },
+    /// A meeting's audio call got this ID.
     ConferenceCall {
+        /// The call.
         id: u32,
+        /// The session's number.
         session: u32,
     },
     /// A meeting's end-to-end encryption changed.
     MeetingE2ee {
+        /// The session's number.
         session: u32,
+        /// The state.
         state: MeetingE2ee,
     },
     /// One meeting's details (subject, expiry, link) into its entry of the list.
     MeetingDetails(Meeting),
+    /// A meeting was cancelled (its ID).
     MeetingCancelled(String),
+    /// An invitation to a meeting.
     Invitation(Invitation),
     /// Discovery named a server outside the SIP domain: may the password go there?
     TrustQuestion(TrustQuestion),
     /// A persistent chat room: listed (not joined yet) or joined, with its participants.
     Room {
+        /// The address.
         uri: String,
+        /// The room's name.
         name: String,
+        /// The topic.
         topic: String,
+        /// The participants' addresses.
         participants: Vec<String>,
+        /// We joined it.
         joined: bool,
     },
     /// Messages of a room; `history` ones are not counted as unread.
     RoomPosts {
+        /// The room's URI.
         room: String,
+        /// The messages.
         posts: Vec<RoomPost>,
+        /// From the history.
         history: bool,
     },
     /// A message to a room was not accepted.
     RoomNotSent {
+        /// The room's URI.
         room: String,
+        /// The status (0: not sent).
         status: u16,
     },
     /// The distribution groups of the contact list: name and mail address.
@@ -1344,7 +1744,9 @@ pub enum AppEvent {
     GroupOrder(Vec<String>),
     /// Whether a contact's note is an out-of-office note (I-26: marked in the list).
     OutOfOffice {
+        /// The address.
         uri: String,
+        /// An automatic reply is on.
         oof: bool,
     },
     /// Someone added the user to their contact list.
@@ -1357,21 +1759,29 @@ pub enum AppEvent {
     Delegates(Vec<String>),
     /// For whom an incoming call is (see [`Call::meant_for`], [`Call::acting_for`]).
     CallFor {
+        /// The call.
         id: u32,
+        /// Whom it was meant for.
         meant_for: Option<String>,
+        /// Whom the caller acts for.
         acting_for: Option<String>,
     },
     /// The users with a set privacy relationship (addresses as `user@domain`).
     Relationships(Vec<(Relation, Vec<String>)>),
     /// The members of a distribution group, or why there are none.
     DistributionMembers {
+        /// The group's address.
         email: String,
+        /// The members, or why they could not be read.
         members: Result<Vec<Contact>, String>,
+        /// Only part of them.
         partial: bool,
     },
     /// The user's appointments and automatic reply from Exchange.
     Calendar {
+        /// The appointments (`None`: unknown).
         appointments: Option<Vec<Appointment>>,
+        /// The automatic reply, if on.
         out_of_office: Option<String>,
     },
     /// Whether the calendar named the own working hours.
@@ -1380,29 +1790,42 @@ pub enum AppEvent {
     CalendarUnavailable,
     /// A contact's photo (side × side RGBA).
     ContactPhoto {
+        /// The address.
         uri: String,
+        /// Side length in pixels.
         side: usize,
+        /// RGBA, row by row.
         rgba: Vec<u8>,
     },
     /// Connecting to the content of the meeting of this conversation.
     ContentConnecting {
+        /// The session's number.
         session: u32,
     },
+    /// A change of the meeting content.
     Content {
+        /// The session's number.
         session: u32,
+        /// The change.
         change: crate::content::ContentChange,
     },
+    /// The meeting content ended.
     ContentEnded {
+        /// The session's number.
         session: u32,
+        /// The reason.
         reason: String,
     },
+    /// A notice (kind, text, Unix seconds).
     Notice(NoticeKind, String, u64),
 }
 
 /// A contact's photo as a square RGBA thumbnail.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Photo {
+    /// Side length in pixels.
     pub side: usize,
+    /// RGBA, row by row.
     pub rgba: std::sync::Arc<Vec<u8>>,
 }
 
@@ -1415,19 +1838,28 @@ impl std::fmt::Debug for Photo {
 /// How an appointment shows the user's time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Busy {
+    /// Free.
     Free,
+    /// Tentative.
     Tentative,
+    /// Busy.
     Busy,
+    /// Out of office.
     OutOfOffice,
 }
 
 /// An appointment of the user's calendar (subject and location absent for a private one).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Appointment {
+    /// Start (Unix seconds).
     pub start: u64,
+    /// End (Unix seconds).
     pub end: u64,
+    /// How it shows the time.
     pub busy: Busy,
+    /// The subject.
     pub subject: String,
+    /// The location.
     pub location: String,
 }
 
@@ -1438,8 +1870,11 @@ pub const MAX_APPOINTMENTS: usize = 200;
 /// book when it is opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DistGroup {
+    /// The name.
     pub name: String,
+    /// The group's address.
     pub email: String,
+    /// The members.
     pub members: Option<Vec<Contact>>,
     /// Why the members could not be listed.
     pub error: Option<String>,
@@ -1450,10 +1885,15 @@ pub struct DistGroup {
 /// A privacy relationship (who sees how much of the user's presence; blocked: nothing).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Relation {
+    /// External contacts.
     External,
+    /// Colleagues.
     Colleagues,
+    /// Workgroup.
     Workgroup,
+    /// Friends and family.
     Family,
+    /// Blocked.
     Blocked,
 }
 
@@ -1476,7 +1916,9 @@ pub fn relation_key(uri: &str) -> String {
 /// (inference), so the view always shows the address too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subscriber {
+    /// The address.
     pub uri: String,
+    /// The name.
     pub name: String,
     /// Watched like a contact's while the request is listed (as the Windows client shows it).
     pub presence: Presence,
@@ -1502,7 +1944,9 @@ pub struct CallForwarding {
     /// Forward to this contact; `immediate`: at once, otherwise when unanswered after
     /// `ring_seconds` (the server's default is 20).
     pub forward_to: Option<String>,
+    /// See `forward_to`.
     pub immediate: bool,
+    /// See `forward_to`.
     pub ring_seconds: Option<u32>,
     /// This contact rings at the same time.
     pub simultaneous_ring: Option<String>,
@@ -1510,27 +1954,37 @@ pub struct CallForwarding {
     pub work_hours: bool,
     /// The team call group (contacts) and whether it rings after `user_seconds` (RE-71).
     pub team: Vec<String>,
+    /// See `team`.
     pub team_ring: bool,
     /// The delegates ring after `user_seconds`; `skip_primary`: only the delegates ring.
     pub delegate_ring: bool,
+    /// See `delegate_ring`.
     pub skip_primary: bool,
+    /// See `team`.
     pub user_seconds: Option<u32>,
 }
 
 /// Everything the interface shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppState {
+    /// The connection.
     pub connection: Connection,
+    /// What can be used.
     pub capabilities: Capabilities,
+    /// The user.
     pub me: Profile,
+    /// The contact list, by address.
     pub contacts: BTreeMap<String, Contact>,
+    /// The search results.
     pub search_results: Vec<Contact>,
     /// When people became unavailable, by address in lower case (I-16; bounded).
     pub last_active: BTreeMap<String, u64>,
     /// Display names learnt from the presence of people outside the contact list (callers,
     /// meeting participants), by address in lower case (bounded; I-19).
     pub known_names: BTreeMap<String, String>,
+    /// The conversations.
     pub conversations: Vec<Conversation>,
+    /// The calls.
     pub calls: Vec<Call>,
     /// Files sent and received (newest last).
     pub files: VecDeque<FileTransfer>,
@@ -1544,7 +1998,9 @@ pub struct AppState {
     pub transcripts: BTreeMap<u32, TranscriptStatus>,
     /// The latest captions per call (a few lines), or why there are none (MCE-04).
     pub captions: BTreeMap<u32, Result<VecDeque<String>, String>>,
+    /// The call history, newest last.
     pub call_history: VecDeque<CallRecord>,
+    /// The meetings.
     pub meetings: Vec<Meeting>,
     /// The own static meeting ("my meeting room", [MS-CONFPRO] static conferences): one per
     /// user, the same link every time; `None` while none is known.
@@ -1552,7 +2008,9 @@ pub struct AppState {
     /// Whether Exchange names the own working hours (`None`: calendar not read yet). Without
     /// them the server cannot apply "only during working hours" ([MS-SIPRE] §3.9.5.2.2 step 7).
     pub working_hours_known: Option<bool>,
+    /// Pending meeting invitations.
     pub invitations: Vec<Invitation>,
+    /// Notices, newest last.
     pub notices: VecDeque<Notice>,
     /// A trust question waiting for the user's answer.
     pub trust_question: Option<TrustQuestion>,
@@ -1565,6 +2023,7 @@ pub struct AppState {
     /// Contacts reached on a mobile device, and contacts able to take video (lower-case
     /// addresses); shown after the status as in the Windows client (I-26).
     pub mobile: std::collections::BTreeSet<String>,
+    /// Contacts that can take video.
     pub video_capable: std::collections::BTreeSet<String>,
     /// The order of the groups on the server (`GroupOrder`).
     pub group_order: Vec<String>,
@@ -1597,6 +2056,7 @@ pub struct AppState {
     /// The Conversation History folder, once asked for.
     /// The microphone's level while it is tested (0–100).
     pub mic_level: Option<u8>,
+    /// From the history.
     pub history: Option<Result<Vec<HistoryEntry>, String>>,
     /// The history entry being read: its ID and, once there, its text.
     pub history_open: Option<(String, Option<Result<String, String>>)>,
@@ -1704,10 +2164,12 @@ impl AppState {
         hits
     }
 
+    /// The conversation of a key.
     pub fn conversation(&self, key: ConvKey) -> Option<&Conversation> {
         self.conversations.iter().find(|c| c.key == key)
     }
 
+    /// The conversation of a key, to change.
     pub fn conversation_mut(&mut self, key: ConvKey) -> Option<&mut Conversation> {
         self.conversations.iter_mut().find(|c| c.key == key)
     }
@@ -1718,6 +2180,7 @@ impl AppState {
             .find(|c| c.session == Some(session) || c.former.contains(&session))
     }
 
+    /// The conversation of a session (also a former one).
     pub fn key_of_session(&self, session: u32) -> Option<ConvKey> {
         self.conversations
             .iter()
@@ -1777,6 +2240,7 @@ impl AppState {
             .map(String::as_str)
     }
 
+    /// The open conversation with `peer`.
     pub fn conversation_with(&self, peer: &str) -> Option<ConvKey> {
         self.conversations
             .iter()
@@ -1787,6 +2251,7 @@ impl AppState {
             .map(|c| c.key)
     }
 
+    /// The call that has not ended.
     pub fn active_call(&self) -> Option<&Call> {
         self.calls
             .iter()
@@ -1816,6 +2281,7 @@ impl AppState {
         true
     }
 
+    /// Unread messages of all conversations.
     pub fn unread_total(&self) -> usize {
         self.conversations.iter().map(|c| c.unread).sum()
     }

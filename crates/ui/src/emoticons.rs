@@ -175,7 +175,9 @@ pub fn show(text: &str, has: &mut dyn FnMut(&str) -> bool) -> String {
 /// A piece of a message: text, or an emoticon (its emoji) where a code stands alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Piece<'a> {
+    /// Text.
     Text(String),
+    /// An emoticon's emoji.
     Emoticon(&'a str),
 }
 
