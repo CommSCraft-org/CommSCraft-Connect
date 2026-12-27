@@ -13,18 +13,25 @@ use commscraft_call_media::QualitySnapshot;
 
 /// Loss in parts per million from which the call is fair / poor (design).
 pub const LOSS_FAIR_PPM: u32 = 30_000;
+/// See [`LOSS_FAIR_PPM`].
 pub const LOSS_POOR_PPM: u32 = 100_000;
 /// Interarrival jitter in ms from which the call is fair / poor (design).
 pub const JITTER_FAIR_MS: u32 = 30;
+/// See [`JITTER_FAIR_MS`].
 pub const JITTER_POOR_MS: u32 = 60;
 /// Round-trip time in ms from which the call is fair / poor (ITU-T G.114 §2, see above).
 pub const RTT_FAIR_MS: u32 = 300;
+/// See [`RTT_FAIR_MS`].
 pub const RTT_POOR_MS: u32 = 800;
 
+/// How good a call is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
+    /// Good.
     Good,
+    /// Fair.
     Fair,
+    /// Poor.
     Poor,
 }
 
@@ -50,18 +57,31 @@ pub enum Hint {
 pub struct Live {
     /// Loss of what we receive / of what we send (as the other side reports it), ppm.
     pub loss_in_ppm: Option<u32>,
+    /// See `loss_in_ppm`.
     pub loss_out_ppm: Option<u32>,
+    /// Jitter of what we receive (ms).
     pub jitter_in_ms: Option<u32>,
+    /// Jitter of what we send, as the other side reports it (ms).
     pub jitter_out_ms: Option<u32>,
+    /// Round trip (ms).
     pub rtt_ms: Option<u32>,
+    /// The codec.
     pub codec: &'static str,
+    /// Its sample rate.
     pub sample_rate: u32,
+    /// RTP packets received.
     pub received: u64,
+    /// RTP packets sent.
     pub sent: u64,
+    /// Frames concealed.
     pub concealed: u64,
+    /// Frames recovered from redundancy.
     pub recovered: u64,
+    /// Whether the media go through a relay.
     pub relayed: bool,
+    /// Whether the path runs over TCP.
     pub tcp: bool,
+    /// Whether the media are encrypted.
     pub encrypted: bool,
     /// Keys from DTLS-SRTP with the peer (SR-85).
     pub dtls_srtp: bool,
@@ -69,7 +89,9 @@ pub struct Live {
     pub cipher: Option<&'static str>,
     /// The DTLS key exchange group (SR-97).
     pub key_exchange: Option<&'static str>,
+    /// How good the call is.
     pub level: Level,
+    /// Why it is not good.
     pub hints: Vec<Hint>,
 }
 

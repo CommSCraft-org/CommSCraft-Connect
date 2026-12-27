@@ -68,6 +68,7 @@ fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// Starts the viewer thread of call `id`; its reports go to `events`, the picture to `window_events`.
 pub fn spawn(
     id: u32,
     local_ip: IpAddr,

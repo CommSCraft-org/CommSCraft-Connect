@@ -23,27 +23,37 @@ pub enum ToMedia {
     /// The answer: start the media (`early`: from a provisional response, SD-50). A second
     /// `Start` (an answer from another fork) starts it again with the new answer.
     Start {
+        /// The negotiated stream.
         media: Box<sdp::Negotiated>,
+        /// Whether we are the controlling ICE agent.
         controlling: bool,
+        /// See above.
         early: bool,
     },
     /// The 200 of the early media's fork: speech may start, its differences take effect.
     Confirm(Box<sdp::Negotiated>),
     /// 199: the early media's fork ended.
     EndEarly,
+    /// A re-INVITE's answer: the media go on with it.
     Update(Box<sdp::Negotiated>),
+    /// Sends a DTMF digit.
     Dtmf(char),
+    /// Mutes (`true`) or unmutes the microphone.
     Mute(bool),
     /// The listener's volume (percent, 0–200) for one participant forwarded by a CommSCraft
     /// Core forwarding unit, by the SSRC the roster names (`src-id`).
     SourceVolume {
+        /// The participant's SSRC.
         ssrc: u32,
+        /// See above.
         percent: u16,
     },
     /// Hold or resume; with music, it goes to the peer instead of the microphone while we
     /// hold (SD-07).
     Hold {
+        /// Hold (`true`) or resume.
         hold: bool,
+        /// The music on hold, if any.
         music: Option<crate::cues::Sound>,
     },
     /// Record what is heard, with the microphone mixed in, into a WAV file (`recording`) –
@@ -53,11 +63,14 @@ pub enum ToMedia {
     /// (the adapter's checked [`alsa::Config`] fields); both device threads open again, the
     /// media goes on.
     Devices {
+        /// The speaker device.
         speaker: String,
+        /// The microphone device.
         microphone: String,
     },
     /// End to end (SR-104): the SFrame keys of a new epoch of the meeting's MLS group.
     E2eeKey(Box<commscraft_e2ee::media::EpochKey>),
+    /// Ends the media.
     Stop,
 }
 
@@ -75,7 +88,9 @@ pub enum FromMedia {
     Ready(u32, Box<sdp::Local>),
     /// ICE selected the path; the caller sends this as final offer (IC-07).
     Selected(u32, Box<sdp::Local>),
+    /// A DTMF digit received.
     Dtmf(u32, char),
+    /// The media failed (the reason).
     Failed(u32, String),
     /// Something the user should know that does not end the call (a missing audio device).
     Notice(u32, String),
@@ -90,10 +105,13 @@ pub enum FromMedia {
     /// The figures so far, every few seconds while the call runs (the call window's view; MCE-03),
     /// and whether we hold the call (the other side then sends nothing).
     Live(u32, Box<cm::QualitySnapshot>, bool),
+    /// The peer sent an RTCP BYE.
     PeerBye(u32),
 }
 
+/// The handle of a call's media thread.
 pub struct MediaHandle {
+    /// Where its commands go.
     pub tx: Sender<ToMedia>,
 }
 
@@ -296,6 +314,7 @@ fn relay_tls(host: &commscraft_avedgea::RelayHost) -> Option<cm::RelayTls> {
     Some(cm::RelayTls { config, name })
 }
 
+/// Starts the media thread of call `id`; its reports go to `events`.
 pub fn spawn(
     id: u32,
     local_ip: IpAddr,

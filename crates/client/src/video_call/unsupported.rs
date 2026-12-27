@@ -12,6 +12,7 @@ use super::{E2ee, FromVideo, Preview, ToVideo, VideoHandle};
 
 const NOT_YET: &str = "video is not available on this platform yet";
 
+/// Does nothing here.
 pub fn set_data_saver(_: bool) {}
 
 /// The call goes on without video: told once; what is sent to the stream goes nowhere.
@@ -42,6 +43,7 @@ pub fn spawn_sharing(
     match capture {}
 }
 
+/// A preview that reports at once that there is no video.
 pub fn start_preview(_: &str) -> Preview {
     let (_, frames) = mpsc::sync_channel(1);
     let (fail_tx, failed) = mpsc::channel();

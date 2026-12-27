@@ -49,10 +49,12 @@ pub fn is_our_poll(question: &str, tag: &str) -> bool {
     squeeze(question).starts_with(&poll_marker(tag))
 }
 
+/// The poll's choices.
 pub fn poll_choices() -> Vec<String> {
     vec!["Ja / Yes".into(), "Nein / No".into()]
 }
 
+/// The chat note asking everyone to vote (`me`: the requester).
 pub fn poll_note(me: &str) -> String {
     format!(
         "{me} möchte eine Mitschrift anlegen – bitte in der Umfrage abstimmen; sie beginnt erst, wenn alle mit Ja gestimmt haben. / {me} would like to keep a transcript – please vote in the poll; it starts only when everyone voted yes."
@@ -62,14 +64,17 @@ pub fn poll_note(me: &str) -> String {
 /// Who declined or stopped when it was the poll (no name: polls count votes only).
 pub const BY_POLL: &str = "Umfrage / poll";
 
+/// Said when everyone agreed.
 pub fn started_text() -> &'static str {
     "Alle haben zugestimmt: die Mitschrift läuft. / Everyone agreed: the transcript is running."
 }
 
+/// Said when the transcript ended.
 pub fn ended_text() -> &'static str {
     "Die Mitschrift ist beendet. / The transcript has ended."
 }
 
+/// Said when the transcript was ended and deleted.
 pub fn discarded_text() -> &'static str {
     "Die Mitschrift wurde beendet und verworfen. / The transcript was ended and discarded."
 }
@@ -91,8 +96,11 @@ pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// What an answer in the chat means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
+    /// Agreed.
     Yes,
+    /// Declined.
     No,
+    /// Stop the transcript and discard it.
     Stop,
 }
 
@@ -144,24 +152,32 @@ pub fn identified(uri: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
 }
 
+/// Where the consent stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     /// Waiting for answers: who has not agreed yet.
     Asking {
+        /// Who has not agreed.
         missing: BTreeSet<String>,
     },
+    /// Everyone present agreed: writing.
     Recording,
     /// Someone present has not agreed (joined later).
     Paused {
+        /// Who has not agreed.
         missing: BTreeSet<String>,
     },
     /// Over: declined, stopped (discard) or ended by us.
     Declined {
+        /// Who declined.
         by: String,
     },
+    /// Someone stopped it.
     Stopped {
+        /// Who stopped it.
         by: String,
     },
+    /// We ended it.
     Ended,
 }
 
@@ -184,7 +200,10 @@ pub enum Change {
     /// Stop writing for now (someone has not agreed).
     Pause,
     /// Over; `discard`: delete what was written.
-    End { discard: bool },
+    End {
+        /// Delete what was written.
+        discard: bool,
+    },
 }
 
 fn norm(uri: &str) -> String {
@@ -212,14 +231,17 @@ impl Consent {
         &self.tag
     }
 
+    /// Where the consent stands.
     pub fn state(&self) -> &State {
         &self.state
     }
 
+    /// Whether the transcript is being written.
     pub fn recording(&self) -> bool {
         self.state == State::Recording
     }
 
+    /// Whether the transcript is over.
     pub fn over(&self) -> bool {
         matches!(
             self.state,
@@ -367,6 +389,7 @@ pub fn folder() -> Option<PathBuf> {
 
 /// The transcript file of one call.
 pub struct Writer {
+    /// The file.
     pub path: PathBuf,
     file: std::fs::File,
     written: u64,

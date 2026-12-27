@@ -41,10 +41,13 @@ const MAX_RECEIVE_BYTES: u64 = 64 << 30;
 /// Free space left in the download folder after a received file (design: 1 GiB).
 const FREE_SPACE_RESERVE: u64 = 1 << 30;
 
+/// Commands to a file transfer thread.
 pub enum ToFile {
     /// The data stream was answered (again, after the final offer).
     Start {
+        /// The negotiated data stream.
         data: Box<sdp::screen::NegotiatedRdp>,
+        /// Whether we are the controlling ICE agent.
         controlling: bool,
     },
     /// A control message of the peer.
@@ -53,9 +56,11 @@ pub enum ToFile {
     Accept,
     /// The user declines the offer or stops the transfer.
     Cancel,
+    /// Ends the transfer thread.
     Stop,
 }
 
+/// Reports of a file transfer thread (with its call id).
 pub enum FromFile {
     /// Our data stream for the offer (sender) or the 200 OK (receiver).
     Ready(u32, Box<sdp::Local>),
@@ -67,6 +72,7 @@ pub enum FromFile {
     Progress(u32, u64, u64),
     /// The received file is complete under this name.
     Saved(u32, PathBuf),
+    /// Something to tell the user.
     Notice(u32, String),
     /// The transfer ended (the reason); the call is ended by the adapter.
     Ended(u32, String),
@@ -80,7 +86,9 @@ pub enum Role {
     Receive(PathBuf, u32),
 }
 
+/// The handle of a file transfer thread.
 pub struct FileHandle {
+    /// Where its commands go.
     pub tx: Sender<ToFile>,
 }
 
@@ -242,6 +250,7 @@ fn fits(dir: &Path, size: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Starts the transfer thread of call `id`; its reports go to `events`.
 pub fn spawn(
     id: u32,
     local_ip: IpAddr,

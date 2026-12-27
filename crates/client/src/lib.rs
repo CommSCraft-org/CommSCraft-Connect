@@ -11,6 +11,8 @@
 //! captions (in the sandboxed helper process) are Linux only for now, and `captions` and
 //! `opus` say so (nothing to switch on, no Opus offered).
 
+#![warn(missing_docs)]
+
 pub mod address_book;
 pub mod auth_policy;
 pub mod backlog;

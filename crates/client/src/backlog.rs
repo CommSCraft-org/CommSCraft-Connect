@@ -21,6 +21,7 @@ pub struct Backlog {
 }
 
 impl Backlog {
+    /// An empty backlog of at most `max` items.
     pub const fn new(max: usize) -> Self {
         Backlog {
             queued: AtomicUsize::new(0),

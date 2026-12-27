@@ -37,6 +37,7 @@ pub fn load_or_create(path: &Path) -> Result<Member, String> {
     Ok(m)
 }
 
+/// Writes the member's state to `path` (a private file).
 pub fn save(path: &Path, member: &Member) -> Result<(), String> {
     crate::private_file::replace(path, &member.encode()).map_err(|e| e.to_string())
 }

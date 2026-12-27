@@ -165,7 +165,9 @@ pub fn presence_calendar(
 /// (function 11): group number → group, contact address → contact.
 #[derive(Debug, Default, Clone)]
 pub struct UcsIds {
+    /// Group numbers and their items.
     pub groups: Vec<(u32, commscraft_ews::ucs::ItemId)>,
+    /// Contact addresses and their items.
     pub contacts: Vec<(String, commscraft_ews::ucs::ItemId)>,
 }
 

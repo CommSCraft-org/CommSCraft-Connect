@@ -16,8 +16,11 @@ use commscraft_video_ffmpeg as vf;
 
 /// What we send: VGA at 30 frames per second, constrained baseline, one base layer.
 pub const WIDTH: u32 = 640;
+/// See [`WIDTH`].
 pub const HEIGHT: u32 = 480;
+/// See [`WIDTH`].
 pub const FPS: u32 = 30;
+/// Bit rate (bit/s), see [`WIDTH`].
 pub const BITRATE: u32 = 600_000;
 /// The most we send: the maximum of VGA in the resolution table (BW-17).
 pub const BITRATE_MAX: u32 = 800_000;
@@ -40,9 +43,13 @@ fn ssrc_range() -> (u32, u32) {
 /// What we encode: size, frame rate, bit rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Target {
+    /// Width.
     pub width: u32,
+    /// Height.
     pub height: u32,
+    /// Frames per second.
     pub fps: u32,
+    /// Bit rate (bit/s).
     pub bitrate: u32,
 }
 
@@ -347,6 +354,7 @@ const SAVER_BPS: u32 = 250_000;
 const SAVER_FPS: u32 = 15;
 const SAVER_RECEIVE: (u32, u32) = (320, 240);
 
+/// Turns the data saver on or off.
 pub fn set_data_saver(on: bool) {
     DATA_SAVER.store(on, Ordering::Relaxed);
 }

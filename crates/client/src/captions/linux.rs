@@ -31,6 +31,7 @@ pub fn set_own(on: bool) {
     OWN.store(on, Ordering::SeqCst);
 }
 
+/// Whether the own microphone is transcribed.
 pub fn own() -> bool {
     OWN.load(Ordering::Relaxed)
 }
@@ -57,6 +58,7 @@ pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::SeqCst);
 }
 
+/// Whether captions are on.
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }

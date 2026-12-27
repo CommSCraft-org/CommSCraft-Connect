@@ -9,41 +9,60 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
+/// Commands to a meeting content thread.
 pub enum ToContent {
+    /// Votes on a poll.
     Vote {
+        /// The poll's content ID.
         content: i64,
+        /// The choice.
         choice: i64,
     },
     /// A new annotation on a whiteboard: 0 drawing, 1 text; its properties.
     AddAnnotation {
+        /// The whiteboard's content ID.
         content: i64,
+        /// See above.
         kind: i64,
+        /// See above.
         properties: Vec<(String, String)>,
     },
+    /// Removes annotations from a whiteboard.
     RemoveAnnotations {
+        /// The whiteboard's content ID.
         content: i64,
+        /// The annotations' IDs.
         ids: Vec<i64>,
     },
+    /// Removes every annotation from a whiteboard.
     ClearAnnotations {
+        /// The whiteboard's content ID.
         content: i64,
     },
     /// New content: a whiteboard or a poll ([MS-PSOM] §3.2.4.1.4).
     Create(commscraft_psom::ocp::NewContent),
+    /// Ends the connection.
     Stop,
 }
 
 /// Lines for the terminal, the events themselves (for a graphical interface), or the end of the
 /// connection.
 pub enum FromContent {
+    /// A line for the terminal (the conversation).
     Line(u32, String),
+    /// An event (the conversation).
     Event(u32, Box<Event>),
+    /// The connection ended (the conversation, the reason).
     Ended(u32, String),
 }
 
+/// The handle of a meeting content thread.
 pub struct ContentHandle {
+    /// Where its commands go.
     pub tx: Sender<ToContent>,
 }
 
+/// Connects to the web conferencing MCU of `conversation`; reports go to `out`.
 pub fn spawn(
     conversation: u32,
     connection: DataConnection,
