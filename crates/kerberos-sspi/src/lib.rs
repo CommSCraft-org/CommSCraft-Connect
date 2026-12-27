@@ -136,15 +136,14 @@ impl KerberosProvider for Kerberos {
     }
 }
 
-/// The whole seconds from the earliest of `now` to `expiry`, both in 100 ns ticks since 1601
-/// (FILETIME); `None` for no time or the "never" value (the largest tick count), 0 when past.
+/// The whole seconds from `now` to `expiry`, both in 100 ns ticks since 1601 (FILETIME, the
+/// same clock); `None` for no time or the "never" value (the largest tick count), 0 when past.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn seconds_left(expiry: i64, now: &[i64]) -> Option<u64> {
+fn seconds_left(expiry: i64, now: i64) -> Option<u64> {
     if expiry <= 0 || expiry == i64::MAX {
         return None;
     }
-    let left = now.iter().map(|n| expiry.saturating_sub(*n).max(0)).min()?;
-    u64::try_from(left / 10_000_000).ok()
+    u64::try_from(expiry.saturating_sub(now).max(0) / 10_000_000).ok()
 }
 
 /// MakeSignature / VerifySignature of an established Kerberos context, the SSPI functions for
@@ -176,20 +175,17 @@ impl commscraft_sipae::Mic for KerberosMic {
 mod tests {
     use super::*;
 
-    /// The remaining time takes the earlier clock, and "never", no time or a past end are not
-    /// taken for a long lifetime.
+    /// The remaining time in whole seconds; "never", no time or a past end are not taken for
+    /// a long lifetime.
     #[test]
-    fn the_shorter_remainder_counts() {
+    fn the_remaining_time_counts() {
         let hour = 3_600 * 10_000_000i64;
         let end = 100 * hour;
-        assert_eq!(
-            seconds_left(end, &[end - 2 * hour, end - hour]),
-            Some(3_600)
-        );
-        assert_eq!(seconds_left(end, &[end + hour]), Some(0));
-        assert_eq!(seconds_left(i64::MAX, &[end]), None);
-        assert_eq!(seconds_left(0, &[end]), None);
-        assert_eq!(seconds_left(end, &[]), None);
+        assert_eq!(seconds_left(end, end - hour), Some(3_600));
+        assert_eq!(seconds_left(end, end - hour + 5), Some(3_599));
+        assert_eq!(seconds_left(end, end + hour), Some(0));
+        assert_eq!(seconds_left(i64::MAX, end), None);
+        assert_eq!(seconds_left(0, end), None);
     }
 
     /// The password never shows in debug output.

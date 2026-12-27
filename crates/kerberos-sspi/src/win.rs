@@ -286,10 +286,9 @@ impl Context {
         Ok((ctx, token))
     }
 
-    /// Seconds until the context expires (`None`: no usable time). The page gives the expiry
-    /// in local time ("InitializeSecurityContext (Kerberos)", ptsExpiry); it is compared with
-    /// the current local and the current UTC time and the shorter remainder is taken, so a
-    /// context is never kept past its end, whichever clock the package used.
+    /// Seconds until the context expires (`None`: no usable time). The expiry is in local
+    /// time (documented: Microsoft Learn, "InitializeSecurityContext (Kerberos)", parameter
+    /// ptsExpiry), so it is compared with the current local time.
     pub(crate) fn seconds_left(&self) -> Option<u64> {
         let mut utc = FILETIME {
             dwLowDateTime: 0,
@@ -302,13 +301,11 @@ impl Context {
             dwHighDateTime: 0,
         };
         // SAFETY: both pointers are FILETIMEs of this frame that live past the call.
-        let local_ok = unsafe { FileTimeToLocalFileTime(&utc, &mut local) } != 0;
-        let ticks = |t: &FILETIME| (i64::from(t.dwHighDateTime) << 32) | i64::from(t.dwLowDateTime);
-        let mut now = vec![ticks(&utc)];
-        if local_ok {
-            now.push(ticks(&local));
+        if unsafe { FileTimeToLocalFileTime(&utc, &mut local) } == 0 {
+            return None;
         }
-        crate::seconds_left(self.expiry, &now)
+        let now = (i64::from(local.dwHighDateTime) << 32) | i64::from(local.dwLowDateTime);
+        crate::seconds_left(self.expiry, now)
     }
 
     fn sizes(&self) -> Result<SecPkgContext_Sizes, String> {

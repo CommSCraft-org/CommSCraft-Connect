@@ -320,7 +320,6 @@ fn run(a: Args) -> Result<(), String> {
     // SIP domain; see `user_principal`); the ticket cache is used when it holds a ticket for it,
     // else the password.
     // A policy without NTLM needs Kerberos: it is used then even without --kerberos.
-    #[cfg(any(target_os = "linux", windows))]
     let wants_kerberos = a.kerberos || (!auth.sip.ntlm && auth.sip.kerberos);
     // The adapter of the platform: system GSSAPI on Linux, the Kerberos security package
     // (SSPI) on Windows; macOS (GSS.framework) is being ported, NTLM, TLS-DSK and OAuth sign in
@@ -339,7 +338,12 @@ fn run(a: Args) -> Result<(), String> {
             as Box<dyn commscraft_register::KerberosProvider>
     });
     #[cfg(not(any(target_os = "linux", windows)))]
-    let kerberos: Option<Box<dyn commscraft_register::KerberosProvider>> = None;
+    let kerberos: Option<Box<dyn commscraft_register::KerberosProvider>> = {
+        // No adapter yet: the wish is noted, the registrar signs in with NTLM or ends the
+        // sign-in when only Kerberos is allowed.
+        let _ = wants_kerberos;
+        None
+    };
     let reg_template = cfg.clone();
     let mut reg =
         Registrar::new(cfg, password, rng).map_err(|e| format!("configuration: {e:?}"))?;
