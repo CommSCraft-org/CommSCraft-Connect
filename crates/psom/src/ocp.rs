@@ -6,6 +6,7 @@
 
 /// Namespaces of the manifest (§3.2.4.1.4.2).
 pub const NS_OCP: &str = "http://schemas.microsoft.com/2008/12/ocp";
+/// See [`NS_OCP`].
 pub const NS_DETAIL: &str = "http://schemas.microsoft.com/2008/12/ocp-content-detail";
 /// Longest title and texts we put into a manifest (design).
 pub const MAX_TEXT: usize = 256;
@@ -16,11 +17,17 @@ pub const MAX_CHOICES: usize = 7;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewContent {
     /// An empty whiteboard (whiteboard-type `empty`).
-    Whiteboard { title: String },
+    Whiteboard {
+        /// The title.
+        title: String,
+    },
     /// A poll with its question and choices.
     Poll {
+        /// The title.
         title: String,
+        /// The question.
         question: String,
+        /// The choices.
         choices: Vec<String>,
     },
 }

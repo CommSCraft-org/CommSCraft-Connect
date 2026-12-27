@@ -7,13 +7,18 @@ use crate::{decode_generic_int, decode_string, encode_generic_int, encode_string
 
 /// Record types (§2.2.1.1, pp. 19–21).
 pub const REC_CLOSE: u8 = 0x00;
+/// SetChannel.
 pub const REC_SET_CHANNEL: u8 = 0x04;
+/// Break.
 pub const REC_BREAK: u8 = 0x06;
+/// An RPC.
 pub const REC_RPC: u8 = 0x16;
+/// An RPC on a new channel.
 pub const REC_RPC_OPEN: u8 = 0x37;
 
 /// Operation headers (§2.2.2.1.1–2.2.2.1.2, pp. 23–24).
 pub const OP_CONNECT: u8 = 0x84;
+/// See [`OP_CONNECT`].
 pub const OP_CLOSE: u8 = 0x86;
 
 /// Largest record body we accept (design): slide and annotation notices are small; a peer
@@ -26,13 +31,19 @@ pub const MAX_ARRAY: usize = 65_536;
 /// One record of the stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Record {
+    /// Close.
     Close,
+    /// SetChannel.
     SetChannel(u32),
     /// The reason is ASCII (§2.2.1.1.3, p. 20).
     Break(String),
+    /// An RPC body.
     Rpc(Vec<u8>),
+    /// An RPC body on a new channel.
     RpcOpen {
+        /// The channel.
         channel: u32,
+        /// The body.
         body: Vec<u8>,
     },
 }
@@ -98,6 +109,7 @@ impl Record {
         }
     }
 
+    /// The record's wire form.
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let len = |b: &[u8]| u32::try_from(b.len()).map_err(|_| Error::BadFrame);
         let mut out = Vec::new();
@@ -134,22 +146,31 @@ pub enum Op {
     /// OP_CONNECT: the parent's proxy id as the sender knows it, the part name and the
     /// sender's interface hash of the child.
     Connect {
+        /// See above.
         parent: i64,
+        /// See above.
         part: String,
+        /// See above.
         hash: i64,
     },
+    /// OP_CLOSE: the proxy closed.
     Close {
+        /// The proxy.
         proxy: i64,
     },
     /// A method call: the sender's proxy id, the method index and the encoded parameters.
     Call {
+        /// See above.
         proxy: i64,
+        /// See above.
         method: u8,
+        /// See above.
         params: Vec<u8>,
     },
 }
 
 impl Op {
+    /// Reads an operation.
     pub fn decode(body: &[u8]) -> Result<Self, Error> {
         match body.first() {
             Some(&OP_CONNECT) => {
@@ -177,6 +198,7 @@ impl Op {
         }
     }
 
+    /// The operation's wire form.
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let mut out = Vec::new();
         match self {
@@ -210,6 +232,7 @@ pub struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    /// A reader of these bytes.
     pub fn new(input: &'a [u8]) -> Self {
         Self { input }
     }
@@ -225,10 +248,12 @@ impl<'a> Reader<'a> {
         Ok(v)
     }
 
+    /// An Int32.
     pub fn i32(&mut self) -> Result<i32, Error> {
         i32::try_from(self.int()?).map_err(|_| Error::Overflow)
     }
 
+    /// A String.
     pub fn string(&mut self) -> Result<String, Error> {
         let (s, n) = decode_string(self.input)?;
         self.advance(n);
@@ -255,6 +280,7 @@ impl<'a> Reader<'a> {
         self.int().map(Some)
     }
 
+    /// One byte.
     pub fn byte(&mut self) -> Result<u8, Error> {
         let b = *self.input.first().ok_or(Error::Truncated)?;
         self.advance(1);
@@ -271,16 +297,19 @@ impl<'a> Reader<'a> {
         Ok(n)
     }
 
+    /// An array of integers.
     pub fn ints(&mut self) -> Result<Vec<i64>, Error> {
         let n = self.count()?;
         (0..n).map(|_| self.int()).collect()
     }
 
+    /// An array of strings.
     pub fn strings(&mut self) -> Result<Vec<String>, Error> {
         let n = self.count()?;
         (0..n).map(|_| self.string()).collect()
     }
 
+    /// An array of bytes.
     pub fn bytes(&mut self) -> Result<Vec<u8>, Error> {
         let n = self.count()?;
         (0..n).map(|_| self.byte()).collect()

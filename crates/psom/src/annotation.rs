@@ -21,31 +21,47 @@ pub const MAX_COORD: i32 = 100_000;
 
 const ANCHOR_NS: &str = "http://schemas.microsoft.com/2008/08/annotation-location";
 
+/// The kind of an annotation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeKind {
+    /// Pen ink.
     Pen,
+    /// Highlighter ink.
     Highlighter,
+    /// A straight line.
     Line,
     /// A drawing type we have not seen; drawn through its points.
     OtherDrawing(i64),
+    /// A text.
     Text,
+    /// A picture.
     Image,
 }
 
 /// An annotation ready to draw: the anchor, the absolute points, colours as RGB.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shape {
+    /// The annotation's ID.
     pub id: i64,
+    /// Its stacking order.
     pub z: i64,
+    /// Its kind.
     pub kind: ShapeKind,
+    /// The anchor's column.
     pub x: i32,
+    /// The anchor's row.
     pub y: i32,
+    /// The anchor's page.
     pub page: i32,
     /// Absolute points (anchor plus DATA).
     pub points: Vec<(i32, i32)>,
+    /// RGB.
     pub color: [u8; 3],
+    /// Line thickness.
     pub thickness: i32,
+    /// The text of a text annotation.
     pub text: String,
+    /// Its font size.
     pub font_size: i32,
 }
 
