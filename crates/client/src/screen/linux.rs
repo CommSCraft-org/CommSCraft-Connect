@@ -1,4 +1,4 @@
-//! The capture on Linux: the desktop portal's (`commscraft-screen-capture`).
+//! The screen capture on Linux; the shared types and the documentation are in the parent module.
 
 pub use commscraft_screen_capture::{Capture, Switch};
 

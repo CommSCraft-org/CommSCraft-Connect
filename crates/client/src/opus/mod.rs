@@ -4,7 +4,7 @@
 //!
 //! Diagnosis: `COMMSCRAFT_NO_OPUS=1` leaves Opus out (offers exactly as without it).
 //!
-//! Linux only for now; on Windows and macOS the stand-in keeps it switched off.
+//! Runs on Linux; on Windows and macOS the stand-in leaves Opus out (being ported).
 
 // The platform's part: Linux, or the stand-in that says what is not there yet.
 #[cfg(target_os = "linux")]

@@ -1,13 +1,14 @@
 //! The video of a call in the interactive mode (function 28): one media thread per video stream
 //! (gathering, ICE, SRTP, H.264 UC payload, feedback) with a camera/encoder thread and a
-//! decoder/window thread. The messages to and from a stream are the same on every platform;
-//! the streams run on Linux (FFmpeg, the sandboxed window process), on Windows and macOS a
-//! stream says at once that video is not there yet (being ported).
+//! decoder/window thread (FFmpeg, the sandboxed window process).
 //!
 //! Security by design: the camera is opened only once the video stream is negotiated and closed
 //! when it ends; every queue between threads is bounded (pictures and access units are dropped,
 //! never queued without limit); the window shows only decoded pictures of the negotiated stream;
 //! a missing camera, encoder or window does not end the call – the user is told.
+//!
+//! Runs on Linux; on Windows and macOS the stand-in says at once that video is not there yet
+//! (being ported).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};

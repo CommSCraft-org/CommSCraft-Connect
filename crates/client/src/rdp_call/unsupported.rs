@@ -1,4 +1,5 @@
-//! The stand-in on Windows and macOS (the messages are in the parent module).
+//! The stand-in on Windows and macOS: a shared screen cannot be shown yet, so the offer is
+//! declined. Same signatures as `linux.rs`.
 
 use std::net::IpAddr;
 use std::sync::mpsc::{self, Sender};

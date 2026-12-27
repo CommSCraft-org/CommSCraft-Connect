@@ -45,7 +45,9 @@ same way, each with its own thread and channel.
 - `unsupported.rs`: the stand-in on Windows and macOS. It says what is not there yet, and it
   never pretends to work.
 
-`mod.rs` chooses between the two files and nothing else.
+Apart from the shared part, `mod.rs` only chooses between the two files. Modules only Linux
+has, which nothing calls on other platforms (`infer`, `video_split`, `video_window`), are left
+out in `lib.rs` instead.
 
 ## Principles
 
@@ -127,9 +129,10 @@ Dependencies (pure Rust): RustCrypto `md4`, `md-5`, `hmac`, `sha1`, `aes`, plus
 `rustls` (with `ring`), `rustls-native-certs` and `getrandom`. `sip-msg`, `sipcomp`,
 `abs`, `psom` and `turn-bwm` use only the standard library. Security rules: [`security.md`](security.md).
 
-## Layers
+## Layers (proposal)
 
-A crate may only depend on crates in lower layers.
+The layering first planned, kept for its direction: a crate may only depend on crates in
+lower layers. Some names here were never made; the crates that exist are listed above.
 
 | Layer | Crate | Job |
 |---|---|---|

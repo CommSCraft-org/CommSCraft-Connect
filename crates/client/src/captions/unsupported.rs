@@ -1,5 +1,5 @@
-//! The stand-in on Windows and macOS: no live captions yet (the recognizer runs in the
-//! sandboxed helper process of Linux).
+//! The stand-in on Windows and macOS: no live captions yet (the recognizer runs in a sandboxed
+//! helper process of Linux). Same signatures as `linux.rs`.
 
 use std::sync::mpsc::Sender;
 

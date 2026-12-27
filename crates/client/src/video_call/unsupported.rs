@@ -1,4 +1,5 @@
-//! The stand-in on Windows and macOS (the messages are in the parent module).
+//! The stand-in on Windows and macOS: no camera or video yet, so a video call fails with the reason
+//! and the call goes on with audio only. Same signatures as `linux.rs`.
 
 use std::net::IpAddr;
 use std::sync::atomic::AtomicBool;

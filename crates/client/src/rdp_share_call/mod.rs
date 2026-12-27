@@ -12,8 +12,7 @@
 //! control (the sharer drops it otherwise), only through the portal the user allowed, and every
 //! key and button held is released when control ends or the share stops.
 //!
-//! The messages are the same on every platform; the share runs on Linux (its capture is the
-//! RemoteDesktop portal), not yet on Windows and macOS.
+//! Runs on Linux; on Windows and macOS the stand-in refuses the share (being ported).
 
 use std::sync::mpsc::Sender;
 

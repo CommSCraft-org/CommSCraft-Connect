@@ -1,5 +1,5 @@
-//! The stand-in on Windows and macOS: nothing can be captured yet, so no [`Capture`] exists
-//! and a share is refused with the reason.
+//! The stand-in on Windows and macOS: nothing can be captured yet, so no [`Capture`] exists and a
+//! share is refused with the reason. Same signatures as `linux.rs`.
 
 /// A capture: none exists on this platform yet.
 pub enum Capture {}

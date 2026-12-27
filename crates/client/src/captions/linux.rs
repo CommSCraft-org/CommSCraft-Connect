@@ -1,4 +1,4 @@
-//! Live captions on Linux (the parent module describes them).
+//! Live captions on Linux; the shared types and the documentation are in the parent module.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;

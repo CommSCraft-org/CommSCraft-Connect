@@ -1,4 +1,4 @@
-//! Opus on Linux (the parent module describes it).
+//! Opus on Linux; the shared types and the documentation are in the parent module.
 
 use std::sync::Once;
 

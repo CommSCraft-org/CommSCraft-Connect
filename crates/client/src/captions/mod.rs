@@ -8,7 +8,7 @@
 //! transcript the participants agreed to). Without the model files the helper says once where
 //! they belong.
 //!
-//! Linux only for now; on Windows and macOS the stand-in keeps it switched off.
+//! Runs on Linux; on Windows and macOS the stand-in keeps captions switched off (being ported).
 
 // The platform's part: Linux, or the stand-in that says what is not there yet.
 #[cfg(target_os = "linux")]

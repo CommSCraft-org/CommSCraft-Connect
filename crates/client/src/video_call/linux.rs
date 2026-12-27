@@ -1,4 +1,4 @@
-//! The video streams on Linux (the messages are in the parent module).
+//! Video calls on Linux; the shared types and the documentation are in the parent module.
 
 use super::*;
 use std::net::IpAddr;

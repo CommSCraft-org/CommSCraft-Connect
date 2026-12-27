@@ -5,8 +5,7 @@
 //! The RDP bytes are decoded here, in memory-safe Rust with panics of the decoder caught by the
 //! adapter; the pictures go to the sandboxed window process, scaled down to what it shows.
 //!
-//! The messages are the same on every platform; the viewing runs on Linux (the window is the
-//! sandboxed video window process); on Windows and macOS it ends at once (being ported).
+//! Runs on Linux; on Windows and macOS the stand-in ends the viewing at once (being ported).
 
 use std::sync::mpsc::Sender;
 
