@@ -18,18 +18,25 @@ use sonora::{AudioProcessing, Config, StreamConfig};
 /// How strongly noise is suppressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NoiseLevel {
+    /// None.
     #[default]
     Off,
+    /// Low.
     Low,
+    /// Moderate.
     Moderate,
+    /// High.
     High,
 }
 
 /// What is applied to the microphone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VoiceSettings {
+    /// Echo cancellation.
     pub echo_cancellation: bool,
+    /// Noise suppression.
     pub noise: NoiseLevel,
+    /// Digital gain control.
     pub gain_control: bool,
 }
 
@@ -46,6 +53,7 @@ impl Default for VoiceSettings {
 }
 
 impl VoiceSettings {
+    /// Whether anything is applied.
     pub fn any(&self) -> bool {
         self.echo_cancellation || self.noise != NoiseLevel::Off || self.gain_control
     }
@@ -116,6 +124,7 @@ impl Voice {
         v
     }
 
+    /// The processing for a call at `rate` Hz with these settings.
     pub fn with(rate: u32, settings: VoiceSettings) -> Self {
         let mut v = Voice {
             rate,
@@ -157,6 +166,7 @@ impl Voice {
         }
     }
 
+    /// Whether the processing runs.
     pub fn active(&self) -> bool {
         self.apm.is_some() && !self.failed
     }

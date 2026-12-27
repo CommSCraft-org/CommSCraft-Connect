@@ -17,9 +17,11 @@ pub const MANIFEST_VERSION: u32 = 2;
 /// What a model is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Function {
+    /// Captions.
     Captions,
     /// Translation of the captions, German to English / English to German.
     TranslationDeEn,
+    /// Translation of the captions, English to German.
     TranslationEnDe,
 }
 
@@ -30,28 +32,36 @@ pub struct ModelFile {
     pub remote: &'static str,
     /// Name in the model directory.
     pub local: &'static str,
+    /// Size in bytes.
     pub size: u64,
     /// SHA-256, hex.
     pub sha256: &'static str,
 }
 
+/// A model the client can download.
 #[derive(Debug, Clone, Copy)]
 pub struct Model {
     /// The directory below `models/` (also what the feature looks for).
     pub name: &'static str,
+    /// What it is for.
     pub function: Function,
     /// Hugging Face repository and its commit.
     pub repo: &'static str,
+    /// See `repo`.
     pub revision: &'static str,
+    /// Its licence.
     pub licence: &'static str,
+    /// Its files.
     pub files: &'static [ModelFile],
 }
 
 impl Model {
+    /// The size of all its files in bytes.
     pub fn size(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
 
+    /// The repository's web page.
     pub fn source_url(&self) -> String {
         format!("https://huggingface.co/{}", self.repo)
     }
@@ -187,6 +197,7 @@ pub const MODELS: &[Model] = &[
     },
 ];
 
+/// The model of a name.
 pub fn model(name: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.name == name)
 }
@@ -209,14 +220,18 @@ pub fn data_dir() -> Option<PathBuf> {
 /// The marker written last into an installed model's directory.
 const MARKER: &str = "commscraft-model.json";
 
+/// Whether a model is installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
+    /// Not installed.
     Missing,
     /// Installed at another revision (or by hand, without our marker).
     Outdated,
+    /// Installed at its revision.
     Current,
 }
 
+/// The state of model `m` below `root`.
 pub fn status_in(root: &Path, m: &Model) -> Status {
     let dir = root.join(m.name);
     match std::fs::read_to_string(dir.join(MARKER)) {
@@ -227,6 +242,7 @@ pub fn status_in(root: &Path, m: &Model) -> Status {
     }
 }
 
+/// The state of model `m` in the model directory.
 pub fn status(m: &Model) -> Status {
     root().map_or(Status::Missing, |r| status_in(&r, m))
 }

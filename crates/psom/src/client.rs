@@ -42,105 +42,170 @@ pub enum Event {
     Connected,
     /// cMeetingReady: the meeting state was sent (§3.2.4.1.1.1, p. 56).
     Ready,
+    /// cSetUrlBase: the URL base the meeting names.
     UrlBase(String),
+    /// cUsersAdded: users (ID, URI, name).
     UsersAdded(Vec<(i64, String, String)>),
+    /// cUsersRemoved: their IDs.
     UsersRemoved(Vec<i64>),
+    /// cContentAdded: new content and its type.
     ContentAdded {
+        /// The content's ID.
         content: i64,
+        /// Its type.
         kind: String,
     },
+    /// cContentRemoved.
     ContentRemoved(i64),
+    /// cSetActiveContent.
     ActiveContent(i64),
+    /// cSetActivePresenter.
     ActivePresenter(i64),
+    /// cSetTitle.
     Title {
+        /// The content's ID.
         content: i64,
+        /// The title.
         title: String,
     },
+    /// cSetPresentInfo: whether and by whom it is presented.
     Presented {
+        /// The content's ID.
         content: i64,
+        /// Whether it is presented.
         presented: bool,
+        /// The presenter's user ID.
         presenter: i64,
     },
+    /// cSetOwnerId.
     Owner {
+        /// The content's ID.
         content: i64,
+        /// The owner's user ID.
         user: i64,
     },
+    /// cSetNativeFileInfo: the file behind the content.
     FileInfo {
+        /// The content's ID.
         content: i64,
+        /// The file name.
         name: String,
+        /// The size in bytes.
         size: i64,
     },
+    /// cSetQuestion: a poll's question and choices.
     PollQuestion {
+        /// The poll's content ID.
         content: i64,
+        /// The question.
         question: String,
+        /// The choices.
         choices: Vec<String>,
     },
+    /// cSetResults: the votes per choice.
     PollResults {
+        /// The poll's content ID.
         content: i64,
+        /// The votes, in the order of the choices.
         results: Vec<i64>,
     },
+    /// cSetOpenState.
     PollOpen {
+        /// The poll's content ID.
         content: i64,
+        /// Whether votes are taken.
         open: bool,
     },
+    /// cSetResultsState.
     PollResultsVisible {
+        /// The poll's content ID.
         content: i64,
+        /// Whether the results are shown to everyone.
         visible: bool,
     },
+    /// cSetLocalVote: our own vote.
     PollLocalVote {
+        /// The poll's content ID.
         content: i64,
+        /// The choice.
         choice: i64,
     },
     /// The number of annotations (ink, shapes, text) on a whiteboard or slide set.
     Annotations {
+        /// The content's ID.
         content: i64,
+        /// The number.
         count: usize,
     },
     /// Annotations added to a whiteboard or slide set, with their properties
     /// (cAddAnnotationBatch, §3.1.4.1.12.1, pp. 46–47).
     AnnotationsAdded {
+        /// The content's ID.
         content: i64,
+        /// The annotations.
         added: Vec<Annotation>,
     },
     /// Annotations whose properties or text changed, as they are now (cChangePropertiesBatch,
     /// cChangeTextBatch).
     AnnotationsUpdated {
+        /// The content's ID.
         content: i64,
+        /// The annotations.
         updated: Vec<Annotation>,
     },
     /// The server refused an annotation request (the cError… method's name).
     AnnotationRefused {
+        /// The content's ID.
         content: i64,
+        /// The method's name.
         what: String,
     },
     /// Content we asked for exists now (cContentCreated, §3.2.4.1.3.1).
     ContentCreated {
+        /// The content's ID.
         content: i64,
+        /// The cookie of our request.
         cookie: i64,
     },
     /// Creating content failed: the step and the server's reason.
     CreationFailed {
+        /// The cookie of our request.
         cookie: i64,
+        /// The step and the reason.
         why: String,
     },
     /// Annotations removed; `all` for cClearAnnotations.
     AnnotationsRemoved {
+        /// The content's ID.
         content: i64,
+        /// The annotations' IDs.
         ids: Vec<i64>,
+        /// See above.
         all: bool,
     },
+    /// cSetSlideCount.
     Slides {
+        /// The content's ID.
         content: i64,
+        /// The number of slides.
         count: i64,
     },
+    /// cSetLocation: where the presentation is.
     SlideLocation {
+        /// The content's ID.
         content: i64,
+        /// The location as sent.
         location: String,
     },
+    /// cSetNotesTitles: the shared notes' titles.
     NotesTitles {
+        /// The content's ID.
         content: i64,
+        /// The notebook.
         notebook: String,
+        /// The section.
         section: String,
+        /// The page.
         page: String,
     },
     /// The server closed the connection (Close, or Break with its reason).
@@ -151,11 +216,15 @@ pub enum Event {
 /// Annotation Properties table names the properties; their values are strings).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Annotation {
+    /// The annotation's ID.
     pub id: i64,
+    /// Its generation.
     pub gen: i64,
     /// 0 drawing, 1 text, 2 image, 3 telepointer (§3.1.4.1.12, sAddAnnotation, p. 84).
     pub kind: i64,
+    /// The owner's user ID.
     pub owner: i64,
+    /// The properties (name, value).
     pub properties: Vec<(String, String)>,
 }
 
@@ -166,8 +235,11 @@ pub const MAX_PROPERTIES: usize = 32;
 /// positions and the characters; an empty string deletes the range.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextDelta {
+    /// Where the range begins.
     pub begin: i64,
+    /// Where it ends.
     pub end: i64,
+    /// The new characters.
     pub characters: String,
 }
 
@@ -268,6 +340,7 @@ struct ContentEntry {
     extension: Option<i64>,
 }
 
+/// The PSOM client of one meeting content connection (sans I/O).
 pub struct Client {
     state: State,
     buf: Vec<u8>,
@@ -357,6 +430,7 @@ impl Client {
         std::mem::take(&mut self.out)
     }
 
+    /// Whether versioning finished and the root channel is open.
     pub fn is_open(&self) -> bool {
         self.state == State::Open
     }

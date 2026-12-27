@@ -20,15 +20,19 @@ pub const LICENCE_URL: &str = "https://www.openh264.org/BINARY_LICENSE.txt";
 /// One release of Cisco's binary for one architecture.
 #[derive(Debug, Clone, Copy)]
 pub struct Binary {
+    /// The release.
     pub version: &'static str,
     /// The library's name, the one the AppImage's FFmpeg needs.
     pub soname: &'static str,
+    /// Where Cisco serves it.
     pub url: &'static str,
     /// The bzip2 archive Cisco serves: size and SHA-256 (hex).
     pub archive_size: u64,
+    /// See `archive_size`.
     pub archive_sha256: &'static str,
     /// The library inside (Cisco's signed SHA-256 file names this value).
     pub size: u64,
+    /// See `size`.
     pub sha256: &'static str,
 }
 
@@ -82,6 +86,7 @@ pub fn dir() -> Option<PathBuf> {
     crate::models::data_dir().map(|d| d.join("openh264"))
 }
 
+/// Whether the library is there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     /// Not downloaded (or the file there is not Cisco's).

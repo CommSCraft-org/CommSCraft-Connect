@@ -16,6 +16,7 @@ const NS_MESSAGES: &str = "http://schemas.microsoft.com/exchange/services/2006/m
 /// `soapAction` of the two operations ([MS-OXWAVLS] §7, p. 61; [MS-OXWOOF] §6, p. 30).
 pub const GET_USER_AVAILABILITY_ACTION: &str =
     "\"http://schemas.microsoft.com/exchange/services/2006/messages/GetUserAvailability\"";
+/// See [`GET_USER_AVAILABILITY_ACTION`].
 pub const GET_USER_OOF_SETTINGS_ACTION: &str =
     "\"http://schemas.microsoft.com/exchange/services/2006/messages/GetUserOofSettings\"";
 /// Length of a free/busy block in minutes (OB-13: 15 minutes, as `PT15M` in MS-PRES §2.2.2.7.8).
@@ -26,17 +27,24 @@ pub const SLOTS: u64 = 384;
 /// Most events and blocks kept from an answer, and the longest subject, location and message
 /// (design).
 pub const MAX_EVENTS: usize = 512;
+/// See [`MAX_EVENTS`].
 pub const MAX_SLOTS: usize = 2048;
+/// See [`MAX_EVENTS`].
 pub const MAX_TEXT: usize = 256;
+/// See [`MAX_EVENTS`].
 pub const MAX_MESSAGE: usize = 1024;
 
 /// Free/busy state of a block or event ([MS-OXWAVLS] §3.1.4.1.4.1 merged string digits,
 /// pp. 42–43; LegacyFreeBusyType).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FreeBusy {
+    /// Free.
     Free,
+    /// Tentative.
     Tentative,
+    /// Busy.
     Busy,
+    /// Out of facility.
     Oof,
     /// No data (4) or WorkingElsewhere: shown as free.
     NoData,
@@ -79,29 +87,41 @@ impl FreeBusy {
 /// One appointment ([MS-OXWAVLS] §3.1.4.1.3.1 CalendarEvent, §3.1.4.1.3.3 details).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarEvent {
+    /// Start (Unix time, UTC).
     pub start: u64,
+    /// End (Unix time, UTC).
     pub end: u64,
+    /// Its free/busy state.
     pub busy: FreeBusy,
     /// Subject and location only for an event that is not private (IsPrivate).
     pub subject: Option<String>,
+    /// See `subject`.
     pub location: Option<String>,
 }
 
 /// A time-zone transition (SerializableTimeZoneTime, §3.1.4.1.3.20).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transition {
+    /// `Bias` in minutes.
     pub bias: i32,
+    /// `Time`.
     pub time: String,
+    /// `DayOrder`.
     pub day_order: u8,
+    /// `Month`.
     pub month: u8,
+    /// `DayOfWeek`.
     pub day_of_week: String,
 }
 
 /// One working period (WorkingPeriod, §3.1.4.1.3.26).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkingPeriod {
+    /// The days (`DayOfWeek`, a list).
     pub days: String,
+    /// `StartTimeInMinutes`.
     pub start_minutes: u32,
+    /// `EndTimeInMinutes`.
     pub end_minutes: u32,
 }
 
@@ -109,9 +129,13 @@ pub struct WorkingPeriod {
 /// checked values are written into the presence document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkingHours {
+    /// The time zone's `Bias` in minutes.
     pub bias: i32,
+    /// The change to standard time.
     pub standard: Option<Transition>,
+    /// The change to daylight saving time.
     pub daylight: Option<Transition>,
+    /// The working periods.
     pub periods: Vec<WorkingPeriod>,
 }
 
@@ -231,8 +255,11 @@ impl WorkingHours {
 pub struct Availability {
     /// Start of the first block (Unix time, UTC).
     pub start: u64,
+    /// The free/busy blocks from `start`, of [`INTERVAL_MINUTES`] each.
     pub slots: Vec<FreeBusy>,
+    /// The appointments.
     pub events: Vec<CalendarEvent>,
+    /// The working hours, if sent and valid.
     pub working_hours: Option<WorkingHours>,
 }
 
@@ -403,17 +430,22 @@ pub fn parse_availability(xml: &str, start: u64) -> Result<Availability, Error> 
 /// OofState ([MS-OXWOOF] §2.2.5.2, p. 15).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OofState {
+    /// Off.
     Disabled,
+    /// On.
     Enabled,
+    /// On for the scheduled time.
     Scheduled,
 }
 
 /// The automatic replies of the user ([MS-OXWOOF] §2.2.4.4 UserOofSettings, pp. 13–14).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Oof {
+    /// The state.
     pub state: OofState,
     /// Duration of a scheduled reply (UTC, §2.2.4.4: "SHOULD … be specified in UTC").
     pub start: Option<u64>,
+    /// See `start`.
     pub end: Option<u64>,
     /// The internal reply as plain text.
     pub message: String,

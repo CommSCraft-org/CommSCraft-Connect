@@ -27,12 +27,15 @@
 use super::{checked_sip_uri, printable, Error, NS_PUBLISH, NS_STATE};
 use commscraft_xml::{escape, xs_datetime, Limits};
 
+/// Namespace of the calendarData category.
 pub const NS_CALENDAR_DATA: &str = "http://schemas.microsoft.com/2006/09/sip/calendarData";
+/// Namespace of the note category.
 pub const NS_NOTE: &str = "http://schemas.microsoft.com/2006/09/sip/note";
 const NS_EX_TYPES: &str = "http://schemas.microsoft.com/exchange/services/2006/types";
 /// Longest subject, location and note text published (design; [`printable`] bounds every text
 /// from the network to 256 characters as well).
 pub const MAX_TEXT: usize = 256;
+/// See [`MAX_TEXT`].
 pub const MAX_NOTE: usize = 256;
 /// Longest free/busy value (base64 of 384 blocks of 2 bits is 128 characters; design bound).
 pub const MAX_FREE_BUSY: usize = 1024;
@@ -40,8 +43,11 @@ pub const MAX_FREE_BUSY: usize = 1024;
 /// The ongoing meeting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meeting {
+    /// Start (Unix time, UTC).
     pub start: u64,
+    /// The subject.
     pub subject: Option<String>,
+    /// The location.
     pub location: Option<String>,
 }
 
@@ -54,6 +60,7 @@ pub struct Calendar {
     pub working_hours: Option<String>,
     /// Start of the first block and the base64 free/busy value ([`free_busy_value`]).
     pub free_busy: Option<(u64, String)>,
+    /// The ongoing meeting.
     pub meeting: Option<Meeting>,
     /// The automatic reply as plain text while it is on.
     pub out_of_office: Option<String>,

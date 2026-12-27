@@ -23,6 +23,7 @@ use commscraft_helper_ipc::{Channel, Message};
 pub const COMMAND: &str = "infer-captions";
 /// The setting keys.
 pub const LANGUAGE: &str = "language";
+/// See [`LANGUAGE`].
 pub const TRANSLATE: &str = "translate";
 /// Messages waiting for the helper's worker (20–100 ms of audio each; design).
 const QUEUE: usize = 200;

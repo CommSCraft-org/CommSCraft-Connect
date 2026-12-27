@@ -8,31 +8,40 @@ use super::{be16, be32, Error};
 
 /// Payload-specific feedback ([RFC4585] §6.1).
 pub const PT_PSFB: u8 = 206;
+/// Feedback message type: picture loss indication (RFC 4585 §6.3.1).
 pub const FMT_PLI: u8 = 1;
+/// Feedback message type: application layer feedback (RFC 4585 §6.4).
 pub const FMT_AFB: u8 = 15;
 /// AFB type of the video source request.
 pub const AFB_VSR: u16 = 1;
 /// Requested MSI: no source / the sender chooses (§2.2.12.2, p. 29).
 pub const SOURCE_NONE: u32 = 0xffff_ffff;
+/// See [`SOURCE_NONE`].
 pub const SOURCE_ANY: u32 = 0xffff_fffe;
 /// Most entries in one VSR and the size of one entry.
 pub const MAX_VSR_ENTRIES: usize = 20;
+/// See [`MAX_VSR_ENTRIES`].
 pub const VSR_ENTRY_LEN: usize = 0x44;
 const VSR_HEADER_LEN: usize = 20;
 /// Frame rate bits of a VSR entry (bit 4 = 30 fps).
 pub const FPS_7_5: u32 = 1 << 0;
+/// 15 fps.
 pub const FPS_15: u32 = 1 << 2;
+/// 30 fps.
 pub const FPS_30: u32 = 1 << 4;
 /// VSR entry flag: only (scalable) constrained baseline profile.
 pub const FLAG_CONSTRAINED_BASELINE: u8 = 1 << 1;
 /// Aspect ratio bits: 4:3 and 16:9.
 pub const ASPECT_4_3: u8 = 1 << 0;
+/// 16:9.
 pub const ASPECT_16_9: u8 = 1 << 1;
 
 /// A picture loss indication.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pli {
+    /// The SSRC of the sender of the feedback.
     pub sender_ssrc: u32,
+    /// The SSRC of the stream it is about.
     pub media_ssrc: u32,
     /// Extended PLI: request ID and the sync-frame request bits (bit n = priority ID n).
     pub extended: Option<(u16, u64)>,
@@ -41,32 +50,50 @@ pub struct Pli {
 /// One set of video parameters a receiver asks for (§2.2.12.2, pp. 29–32).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VsrEntry {
+    /// The payload type asked for.
     pub payload_type: u8,
     /// Maximum UCConfig mode supported; only 1 is allowed.
     pub ucconfig_mode: u8,
+    /// Flags (see [`FLAG_CONSTRAINED_BASELINE`]).
     pub flags: u8,
+    /// Aspect ratios (see [`ASPECT_4_3`], [`ASPECT_16_9`]).
     pub aspect_ratios: u8,
+    /// Largest width.
     pub max_width: u16,
+    /// Largest height.
     pub max_height: u16,
+    /// The least bit rate.
     pub min_bitrate: u32,
+    /// The bit rate per histogram level.
     pub bitrate_per_level: u32,
+    /// The bit rate histogram.
     pub bitrate_histogram: [u16; 10],
+    /// Frame rates (see [`FPS_7_5`] …).
     pub frame_rates: u32,
+    /// The number of MUST instances.
     pub must_instances: u16,
+    /// The number of MAY instances.
     pub may_instances: u16,
+    /// The quality histogram.
     pub quality_histogram: [u16; 8],
+    /// The largest number of pixels.
     pub max_pixels: u32,
 }
 
 /// A video source request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vsr {
+    /// The SSRC of the sender of the request.
     pub sender_ssrc: u32,
+    /// The SSRC of the stream it is about.
     pub media_ssrc: u32,
     /// MSI of the requested source, or [`SOURCE_NONE`] / [`SOURCE_ANY`].
     pub msi: u32,
+    /// The request's ID.
     pub request_id: u16,
+    /// A key frame is asked for.
     pub key_frame: bool,
+    /// The entries.
     pub entries: Vec<VsrEntry>,
 }
 
@@ -184,7 +211,9 @@ impl Vsr {
 /// A feedback message read from an RTCP packet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Feedback {
+    /// A picture loss indication.
     Pli(Pli),
+    /// A video source request.
     Vsr(Vsr),
 }
 
@@ -241,8 +270,11 @@ pub fn parse(pkt: &[u8]) -> Result<Option<Feedback>, Error> {
 
 /// Fast retransmission interval and count, slow interval and count (§3.2.2, p. 41; RT-26).
 pub const FAST_MS: u64 = 190;
+/// See [`FAST_MS`].
 pub const FAST_COUNT: u32 = 4;
+/// See [`FAST_MS`].
 pub const SLOW_MS: u64 = 3000;
+/// See [`FAST_MS`].
 pub const SLOW_COUNT: u32 = 5;
 
 /// When a feedback message is sent again: once at once, then 4 times every 190 ms, then – for a
@@ -280,6 +312,7 @@ impl Retransmit {
         true
     }
 
+    /// Whether all sendings are done.
     pub fn finished(&self) -> bool {
         self.sent >= 1 + FAST_COUNT + if self.vsr { SLOW_COUNT } else { 0 }
     }

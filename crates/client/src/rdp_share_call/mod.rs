@@ -28,9 +28,11 @@ mod unsupported;
 #[cfg(not(target_os = "linux"))]
 pub use unsupported::*;
 
+/// Commands to a screen sharing thread.
 pub enum ToShare {
     /// The viewer's answer: start ICE (we offered, so we are the controlling side).
     Start {
+        /// The negotiated RDP stream.
         rdp: Box<sdp::screen::NegotiatedRdp>,
     },
     /// The user's answer to the viewer's request for control.
@@ -39,14 +41,17 @@ pub enum ToShare {
     GiveControl(bool),
     /// The call switched from video to RDP: the picture goes over RDP from now on.
     Resume,
+    /// Ends the sharing thread.
     Stop,
 }
 
+/// Reports of a screen sharing thread (with its call id).
 pub enum FromShare {
     /// Our data stream for the offer.
     Ready(u32, Box<sdp::Local>),
     /// ICE chose the path: the final offer (IC-07).
     Selected(u32, Box<sdp::Local>),
+    /// Something to tell the user.
     Notice(u32, String),
     /// The viewer asks for control: answer with [`ToShare::AnswerControl`].
     ControlRequest(u32),
@@ -56,6 +61,8 @@ pub enum FromShare {
     Ended(u32, String),
 }
 
+/// The handle of a screen sharing thread.
 pub struct ShareHandle {
+    /// Where its commands go.
     pub tx: Sender<ToShare>,
 }

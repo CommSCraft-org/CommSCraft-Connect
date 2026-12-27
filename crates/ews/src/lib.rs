@@ -9,6 +9,8 @@
 //! values are stripped of control characters and bounded in length and count; a redirect is
 //! only reported – the caller decides whether to follow it (only to HTTPS, at most a few times).
 
+#![warn(missing_docs)]
+
 use commscraft_xml::{escape, Element, Limits};
 
 pub mod calendar;
@@ -16,6 +18,7 @@ pub mod history;
 pub mod offline_im;
 pub mod ucs;
 
+/// The Content-Type of the SOAP requests.
 pub const CONTENT_TYPE: &str = "text/xml; charset=utf-8";
 /// `soapAction` of GetUserSettings ([MS-OXWSADISC] §3.1.4.4, p. 49).
 pub const GET_USER_SETTINGS_ACTION: &str =
@@ -26,6 +29,7 @@ const NS_ADISC: &str = "http://schemas.microsoft.com/exchange/2010/Autodiscover"
 pub const MAX_MAILBOX: usize = 256;
 /// Most settings kept from an answer, and the longest value (design).
 pub const MAX_SETTINGS: usize = 64;
+/// See [`MAX_SETTINGS`].
 pub const MAX_VALUE: usize = 2048;
 
 /// The settings the client asks for: the EWS endpoint (internal first) and the photo endpoint
@@ -37,9 +41,12 @@ pub const SETTINGS: [&str; 4] = [
     "ExternalPhotosUrl",
 ];
 
+/// Why a request was not built or an answer refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// Not a usable mailbox address.
     BadMailbox,
+    /// The answer is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
     /// Not a SOAP envelope with a GetUserSettings answer.
     WrongDocument(&'static str),
@@ -254,18 +261,28 @@ pub fn parse_user_settings(xml: &str) -> Result<UserSettings, Error> {
 /// The image sizes of GetUserPhoto ([MS-OXWSPHOTO] §3.1.5.1.1, p. 9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhotoSize {
+    /// 48 × 48.
     Hr48,
+    /// 64 × 64.
     Hr64,
+    /// 96 × 96.
     Hr96,
+    /// 120 × 120.
     Hr120,
+    /// 240 × 240.
     Hr240,
+    /// 360 × 360.
     Hr360,
+    /// 432 × 432.
     Hr432,
+    /// 504 × 504.
     Hr504,
+    /// 648 × 648.
     Hr648,
 }
 
 impl PhotoSize {
+    /// The size as the request names it (`HR96x96`, …).
     pub fn code(self) -> &'static str {
         match self {
             PhotoSize::Hr48 => "HR48x48",
@@ -320,7 +337,9 @@ pub fn photo_url(base: &str, email: &str, size: PhotoSize) -> Result<String, Err
 pub enum PhotoAnswer {
     /// 200: the image (its Content-Type and ETag, if sent).
     Image {
+        /// The Content-Type.
         content_type: Option<String>,
+        /// The ETag.
         etag: Option<String>,
     },
     /// 304: unchanged since the ETag sent in If-None-Match.

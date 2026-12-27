@@ -133,6 +133,7 @@ fn open_alert(device: &str) -> Option<(alsa::Playback, u32)> {
     })
 }
 
+/// The sounds of the client: ringing, notifications, music on hold.
 pub struct Cues {
     ring: Option<Sound>,
     notify: Option<Sound>,
@@ -221,6 +222,7 @@ impl Cues {
         }
     }
 
+    /// Stops every ringing.
     pub fn stop_all(&mut self) {
         for (_, stop) in std::mem::take(&mut self.ringing) {
             stop.store(true, Ordering::Relaxed);
@@ -273,10 +275,12 @@ impl HoldMedia {
         self.music = music.filter(|_| hold).map(|m| m.looped_at(rate));
     }
 
+    /// Mutes (`true`) or unmutes the microphone.
     pub fn set_user_muted(&mut self, muted: bool) {
         self.user_muted = muted;
     }
 
+    /// Whether music is playing (we hold with music).
     pub fn has_music(&self) -> bool {
         self.music.is_some()
     }
@@ -286,6 +290,7 @@ impl HoldMedia {
         self.user_muted && self.music.is_none()
     }
 
+    /// The frame to send: the music while it plays, else the microphone's.
     pub fn frame(&mut self, microphone: &[i16]) -> Vec<i16> {
         match self.music.as_mut() {
             Some(m) => m.next_frame(microphone.len()),

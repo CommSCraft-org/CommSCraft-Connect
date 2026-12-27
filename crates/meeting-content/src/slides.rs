@@ -32,9 +32,12 @@ pub const MAX_LEVEL: u8 = 10;
 /// names included, stays within [`crate::MAX_MESSAGE`].
 pub const MAX_SLIDE: usize = crate::MAX_MESSAGE - 1024;
 
+/// One slide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slide {
+    /// Width (1/100 mm).
     pub width: u32,
+    /// Height (1/100 mm).
     pub height: u32,
     /// The page's fill.
     pub background: Option<u32>,
@@ -42,91 +45,135 @@ pub struct Slide {
     pub items: Vec<Item>,
 }
 
+/// A rectangle (1/100 mm).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rect {
+    /// Left.
     pub x: i32,
+    /// Top.
     pub y: i32,
+    /// Width.
     pub w: u32,
+    /// Height.
     pub h: u32,
 }
 
+/// A shape's outline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Line {
+    /// 0xRRGGBB.
     pub colour: u32,
     /// 0: the thinnest line shown.
     pub width: u32,
 }
 
+/// One item of a slide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     /// A polygon (closed) or a polyline; a closed one may be filled.
     Shape {
+        /// The corners.
         points: Vec<(i32, i32)>,
+        /// Closed (a polygon) or open.
         closed: bool,
+        /// The fill (0xRRGGBB), if any.
         fill: Option<u32>,
+        /// The outline, if any.
         line: Option<Line>,
     },
     /// Text laid out by the viewer within `rect`.
     Text {
+        /// Where the text goes.
         rect: Rect,
+        /// Its vertical alignment.
         valign: VAlign,
+        /// The paragraphs.
         paragraphs: Vec<Paragraph>,
     },
     /// A picture stretched to `rect`.
-    Picture { rect: Rect, source: Source },
+    Picture {
+        /// See above.
+        rect: Rect,
+        /// Where the picture is.
+        source: Source,
+    },
 }
 
 /// Where a picture is: in the slide, or shared by the presentation's slides (a master's
 /// background, a logo) as [`crate::Object::Picture`] of that place, sent once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
+    /// In the slide.
     Inline(Picture),
+    /// Shared, at this place.
     Shared(u16),
 }
 
+/// Vertical alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VAlign {
+    /// At the top.
     Top,
+    /// In the middle.
     Middle,
+    /// At the bottom.
     Bottom,
 }
 
+/// Horizontal alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
+    /// At the start of the line.
     Start,
+    /// Centred.
     Centre,
+    /// At the end of the line.
     End,
+    /// Justified.
     Justify,
 }
 
+/// A paragraph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paragraph {
+    /// Its alignment.
     pub align: Align,
     /// 0: no list; 1 … [`MAX_LEVEL`]: a list item at that level, with a bullet.
     pub level: u8,
+    /// Its runs.
     pub runs: Vec<Run>,
 }
 
+/// A run of text in one format.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     /// One line: no CR or LF.
     pub text: String,
     /// 1/10 pt.
     pub size: u16,
+    /// 0xRRGGBB.
     pub colour: u32,
+    /// Bold.
     pub bold: bool,
+    /// Italic.
     pub italic: bool,
+    /// Underlined.
     pub underline: bool,
 }
 
+/// A picture's format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
+    /// PNG.
     Png,
+    /// JPEG.
     Jpeg,
 }
 
+/// A picture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picture {
+    /// Its format.
     pub format: Format,
     /// The encoded picture; only its signature is checked here, the viewer decodes it within
     /// its own bounds.

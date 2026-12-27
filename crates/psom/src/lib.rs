@@ -4,6 +4,8 @@
 //! K-PO-3). Sources: [MS-PSOM] 20250520 §2.2.2.2 (pp. 24–25), §3.1.1.1 (pp. 26–27), appendix A §6
 //! (pp. 102–104), examples §4.1.4–4.1.5 (pp. 93–96).
 
+#![warn(missing_docs)]
+
 /// Record type of an RPC message (§2.2.2, p. 21).
 pub const RPC_MESSAGE: u8 = 0x16;
 /// Encoding of a null distributed object reference (§3.1.1.1.4, p. 27).
@@ -11,8 +13,10 @@ pub const NULL_REFERENCE: u8 = 0x8c;
 /// Upper bound of the encoded String length (§6.2, p. 104).
 pub const MAX_STRING_LEN: usize = 0xffff;
 
+/// Why a value or message was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// The input ends inside a value.
     Truncated,
     /// Lead byte 0x84, 0x86, 0x8C or 0x8E: data lengths 5 and 7 are never used by GenericInt;
     /// 0x84, 0x86 and 0x8C have other meanings (§2.2.2.2, p. 25; §3.1.1.1.4, p. 27).
@@ -25,6 +29,7 @@ pub enum Error {
     StringTooLong,
     /// Characters outside U+0001…U+FFFF: §6.2 describes the 1-, 2- and 3-byte UTF-8 forms only.
     UnsupportedCharacter(char),
+    /// Not well-formed UTF-8.
     InvalidUtf8,
     /// Frame type other than 0x16, or MessageLength inconsistent with the frame.
     BadFrame,
@@ -149,8 +154,11 @@ pub fn decode_string(input: &[u8]) -> Result<(String, usize), Error> {
 /// An RPC (call method) message: ProxyId, MethodIndex and the encoded parameters (§2.2.2.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RpcCall {
+    /// The proxy.
     pub proxy_id: i64,
+    /// The method's index.
     pub method_index: u8,
+    /// The encoded parameters.
     pub parameters: Vec<u8>,
 }
 

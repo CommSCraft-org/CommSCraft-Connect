@@ -39,8 +39,11 @@ pub fn now() -> u64 {
 
 /// A provider with its endpoints and the device key of this sign-in.
 pub struct Provider {
+    /// The identity provider.
     pub idp: IdentityProvider,
+    /// Its metadata.
     pub meta: metadata::Metadata,
+    /// The device key.
     pub key: DeviceKey,
 }
 
@@ -247,11 +250,15 @@ impl Provider {
 
 /// A connection that took over the endpoint (make-before-break, SR-84).
 pub struct Moved {
+    /// The new connection.
     pub conn: commscraft_net::SipConnection,
+    /// Its registrar.
     pub reg: commscraft_register::Registrar<commscraft_net::OsRandom>,
+    /// Its registration.
     pub registration: commscraft_register::Registration,
     /// `host:port` of the new connection for Via.
     pub via_host: String,
+    /// The local address of the new connection.
     pub local_ip: std::net::IpAddr,
 }
 

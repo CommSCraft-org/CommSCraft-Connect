@@ -26,12 +26,16 @@ mod unsupported;
 #[cfg(not(target_os = "linux"))]
 pub use unsupported::*;
 
+/// Commands to a video thread.
 pub enum ToVideo {
     /// The negotiated video stream: start ICE, camera, decoder.
     Start {
+        /// The negotiated video stream.
         video: Box<sdp::video::NegotiatedVideo>,
+        /// Whether we are the controlling ICE agent.
         controlling: bool,
     },
+    /// Hold (`true`) or resume.
     Hold(bool),
     /// In a meeting: the media source ID of the video to watch (CA-12, CA-13).
     Source(u32),
@@ -43,9 +47,11 @@ pub enum ToVideo {
     Control(commscraft_session::media_control::VideoControl),
     /// The SFrame keys of a new epoch of an end-to-end meeting (SR-104).
     E2eeKey(Box<commscraft_e2ee::media::EpochKey>),
+    /// Ends the video thread.
     Stop,
 }
 
+/// Reports of a video thread (with its call id).
 pub enum FromVideo {
     /// Gathering done: our video stream for the INVITE or the 200 OK.
     Ready(u32, Box<sdp::video::VideoLocal>),
@@ -64,10 +70,13 @@ pub enum FromVideo {
     SlotFrame(u32, u8, u32, u32, Vec<u8>),
     /// Our own camera picture, small, for the self view (embedded mode).
     SelfFrame(u32, u32, u32, Vec<u8>),
+    /// The video failed (the reason).
     Failed(u32, String),
 }
 
+/// The handle of a video thread.
 pub struct VideoHandle {
+    /// Where its commands go.
     pub tx: Sender<ToVideo>,
 }
 

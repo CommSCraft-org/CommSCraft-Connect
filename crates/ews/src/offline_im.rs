@@ -29,13 +29,16 @@ use commscraft_xml::{escape, xs_datetime};
 
 const NS_TYPES: &str = "http://schemas.microsoft.com/exchange/services/2006/types";
 const NS_MESSAGES: &str = "http://schemas.microsoft.com/exchange/services/2006/messages";
+/// `soapAction` of ResolveNames.
 pub const RESOLVE_NAMES_ACTION: &str =
     "\"http://schemas.microsoft.com/exchange/services/2006/messages/ResolveNames\"";
+/// `soapAction` of CreateItem.
 pub const CREATE_ITEM_ACTION: &str = super::history::CREATE_ITEM_ACTION;
 /// The item class of the mail (observed).
 pub const ITEM_CLASS: &str = "IPM.Note.Microsoft.Missed";
 /// Limits (design).
 pub const MAX_MESSAGES: usize = 50;
+/// See [`MAX_MESSAGES`].
 pub const MAX_TEXT: usize = 4096;
 const MAX_NAME: usize = 256;
 const MAX_URI: usize = 256;
@@ -46,18 +49,26 @@ pub const DELAY_SECS: u64 = 120;
 /// One message for the signed-out contact: Unix time and text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
+    /// Unix time.
     pub time: u64,
+    /// The text.
     pub text: String,
 }
 
 /// The mail to send: who writes, to whom (the mailbox found by [`parse_resolve`]) and what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Missed {
+    /// The sender's SIP URI.
     pub from_uri: String,
+    /// The sender's display name.
     pub from_name: String,
+    /// The recipient's SIP URI.
     pub to_uri: String,
+    /// The recipient's display name.
     pub to_name: String,
+    /// The recipient's mail address.
     pub to_address: String,
+    /// The messages.
     pub messages: Vec<Message>,
 }
 

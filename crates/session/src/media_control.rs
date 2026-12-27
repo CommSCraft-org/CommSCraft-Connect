@@ -30,8 +30,10 @@ pub enum VideoControl {
     Freeze,
 }
 
+/// Why a media control body was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// Not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
     /// The root element is not `media_control`.
     NotMediaControl,

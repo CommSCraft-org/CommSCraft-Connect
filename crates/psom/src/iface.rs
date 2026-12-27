@@ -14,28 +14,46 @@
 /// The kinds of distributed objects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {
+    /// The connection manager.
     ConnMgr,
+    /// The meeting.
     Meeting,
+    /// The content manager.
     ContentManager,
+    /// The content user manager.
     ContentUserManager,
+    /// The upload manager.
     UploadManager,
+    /// An upload stream.
     UploadStream,
+    /// One content.
     Content,
+    /// Content shared as its file only (NativeFileOnlyContent).
     NativeFileOnly,
+    /// A PowerPoint presentation.
     Ppt,
+    /// An annotation container.
     AnnotationContainer,
+    /// A whiteboard.
     Whiteboard,
+    /// A poll.
     Poll,
+    /// Shared notes.
     SharedNotes,
+    /// Questions and answers.
     Qna,
+    /// Shared links.
     SharedLinks,
 }
 
 /// One version of an interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Version {
+    /// The version number.
     pub version: i32,
+    /// The server interface's hash.
     pub server_hash: i64,
+    /// The client interface's hash.
     pub client_hash: i64,
     /// The client interface's methods (what the server calls on us), as declared.
     pub client: &'static [&'static str],
@@ -55,8 +73,11 @@ impl Version {
 /// An interface: its DOInterface name and the versions we implement.
 #[derive(Debug, Clone, Copy)]
 pub struct Interface {
+    /// The kind.
     pub kind: Kind,
+    /// The DOInterface name.
     pub name: &'static str,
+    /// The versions.
     pub versions: &'static [Version],
 }
 
@@ -96,6 +117,7 @@ pub fn server_index_nth(kind: Kind, v: &Version, name: &str, nth: usize) -> Opti
 /// ConnMgr client interface hash (§3.2.3.1.3, p. 55) and server interface hash (§3.3.3.1.3,
 /// p. 80).
 pub const CONNMGR_CLIENT_HASH: i64 = 8_322_047_979_521_208_965;
+/// See [`CONNMGR_CLIENT_HASH`].
 pub const CONNMGR_SERVER_HASH: i64 = -8_221_414_758_688_209_204;
 
 /// K-PO-4 (observed in the lab): for most interfaces the server announces exactly the sums of the
@@ -535,10 +557,12 @@ pub const INTERFACES: &[Interface] = &[
     },
 ];
 
+/// The interface of a kind.
 pub fn interface(kind: Kind) -> Option<&'static Interface> {
     INTERFACES.iter().find(|i| i.kind == kind)
 }
 
+/// The interface of a DOInterface name.
 pub fn by_name(name: &str) -> Option<&'static Interface> {
     INTERFACES.iter().find(|i| i.name == name)
 }

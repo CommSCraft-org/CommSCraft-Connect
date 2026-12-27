@@ -117,6 +117,7 @@ impl Trust {
         Some(config?.join("trusted-domains.d").join(name))
     }
 
+    /// Whether the user trusts `host` for this account.
     pub fn trusts(&self, host: &str) -> bool {
         let Some(host) = commscraft_url::dns_host(host) else {
             return false;
@@ -171,6 +172,7 @@ pub struct GrantConsent {
 }
 
 impl GrantConsent {
+    /// The consents stored for `account`.
     pub fn load(account: &str) -> Self {
         Self::load_in(config_dir().as_deref(), account)
     }
@@ -302,6 +304,7 @@ pub fn autodiscover(
 /// A CommSCraft Core named by the SIP domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommSCraftCore {
+    /// Where to connect.
     pub target: d::wellknown::WebSocketTarget,
     /// The identity provider whose DPoP-bound tokens the server takes (SR-84), if any.
     pub idp: Option<d::wellknown::IdentityProvider>,

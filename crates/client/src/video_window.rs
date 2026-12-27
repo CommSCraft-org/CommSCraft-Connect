@@ -65,6 +65,7 @@ fn read_unit(input: &mut impl Read) -> std::io::Result<Option<Vec<u8>>> {
 /// The largest shared screen sent to the window as it is; larger ones are scaled down (design:
 /// bounds the pipe's units).
 pub const MAX_RAW_WIDTH: u32 = 2560;
+/// See [`MAX_RAW_WIDTH`].
 pub const MAX_RAW_HEIGHT: u32 = 1600;
 /// The largest raw picture on the pipe: its size header and the pixels.
 const MAX_RAW_UNIT: usize = 8 + MAX_RAW_WIDTH as usize * MAX_RAW_HEIGHT as usize * 4;
@@ -135,6 +136,7 @@ pub fn scaled_bgrx(w: u16, h: u16, rgba: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 /// Largest picture handed back to an embedding client (design: the conversation window's
 /// stage; a 640×360 RGBA picture is 0.9 MB).
 pub const EMBED_WIDTH: u32 = 640;
+/// See [`EMBED_WIDTH`].
 pub const EMBED_HEIGHT: u32 = 360;
 /// Pictures handed back per second at most (design).
 const EMBED_FPS: u64 = 15;
@@ -159,6 +161,7 @@ pub fn embedded() -> bool {
 
 /// The self view's size: a small picture in the corner of the stage.
 pub const SELF_VIEW_WIDTH: u32 = 320;
+/// See [`SELF_VIEW_WIDTH`].
 pub const SELF_VIEW_HEIGHT: u32 = 180;
 
 /// An I420 picture as RGBA no larger than `max_w × max_h` (aspect kept, nearest sampling;
@@ -384,6 +387,7 @@ fn video_gpu_files() -> Vec<std::path::PathBuf> {
 /// How far the sandbox could be applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sandbox {
+    /// Every rule applies.
     Full,
     /// The kernel knows only part of the rules.
     Partial,
@@ -535,6 +539,7 @@ pub fn confine_infer(devices: &[std::path::PathBuf]) -> Result<(), i32> {
     }
 }
 
+/// The video helper process's main (arguments: id, mode, codec); returns its exit code.
 pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
     // The arguments are only strings; the profile follows from the mode (issues #207, #315).
     let id = args.next().unwrap_or_default();

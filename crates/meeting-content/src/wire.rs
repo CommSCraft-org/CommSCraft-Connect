@@ -545,6 +545,7 @@ pub fn picture_object_len(p: &Picture) -> usize {
 }
 
 impl Op {
+    /// The operation's wire form.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer(Vec::new());
         match self {

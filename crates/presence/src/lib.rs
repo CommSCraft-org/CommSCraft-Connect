@@ -17,14 +17,22 @@
 //! - names, notes and activities are only data: [`printable`] removes control characters before
 //!   anything reaches a terminal.
 
+#![warn(missing_docs)]
+
 use commscraft_sip_msg::Message;
 use commscraft_xml::{escape, Element, Limits};
 
+/// Namespace of the publication document.
 pub const NS_PUBLISH: &str = "http://schemas.microsoft.com/2006/09/sip/rich-presence";
+/// Namespace of the state category.
 pub const NS_STATE: &str = "http://schemas.microsoft.com/2006/09/sip/state";
+/// Namespace of the categories document.
 pub const NS_CATEGORIES: &str = "http://schemas.microsoft.com/2006/09/sip/categories";
+/// Namespace of the batch subscription.
 pub const NS_BATCH: &str = "http://schemas.microsoft.com/2006/01/sip/batch-subscribe";
+/// Namespace of the category list.
 pub const NS_CATEGORY_LIST: &str = "http://schemas.microsoft.com/2006/09/sip/categorylist";
+/// Namespace of the resource list meta-information (RFC 4662).
 pub const NS_RLMI: &str = "urn:ietf:params:xml:ns:rlmi";
 /// Contact list schema namespace ([MS-SIP] §9.1); the examples use no namespace.
 pub const NS_CONTACTS: &str = "http://schemas.microsoft.com/sip/types";
@@ -35,8 +43,10 @@ pub const USER_STATE_INSTANCE: u32 = 0x2400_0000;
 /// Largest number of resources per batch (SIP-01: servers allow typically 100–250).
 pub const MAX_BATCH: usize = 100;
 
+/// Why a document was refused or a request not built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// The document is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
     /// The document is not what was expected (root, namespace, attribute).
     WrongDocument(&'static str),
@@ -44,6 +54,7 @@ pub enum Error {
     BadMultipart,
     /// A URI that is not safe to put into a request.
     UnsafeUri,
+    /// More than [`MAX_BATCH`] resources in one batch.
     TooManyResources,
     /// A value outside its allowed range (e.g. a routing wait above 1200 s).
     OutOfRange,
@@ -58,17 +69,26 @@ impl From<commscraft_xml::Error> for Error {
 /// Availability classes (PR-30; MS-PRES §2.2.2.7.1, p. 51).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Availability {
+    /// 0 … 2999.
     Unknown,
+    /// 3000 … 4499.
     Online,
+    /// 4500 … 5999.
     Idle,
+    /// 6000 … 7499.
     Busy,
+    /// 7500 … 8999.
     BusyIdle,
+    /// 9000 … 11999.
     DoNotDisturb,
+    /// 12000 … 17999.
     Away,
+    /// 18000 and above.
     Offline,
 }
 
 impl Availability {
+    /// The class of an availability number.
     pub fn from_number(n: u32) -> Self {
         match n {
             0..=2999 => Self::Unknown,
@@ -91,11 +111,17 @@ impl Availability {
 /// `availability` and `activity`, §6, pp. 217–218 of v20180427).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserStatus {
+    /// Available.
     Online,
+    /// Busy.
     Busy,
+    /// Do not disturb.
     DoNotDisturb,
+    /// Be right back.
     BeRightBack,
+    /// Away.
     Away,
+    /// Off work.
     OffWork,
     /// Appear offline: a manual state in the offline class (≥ 18000, PR-30); the server's
     /// aggregation takes the greatest availability of the newest manual state ([MS-PRES]
@@ -104,6 +130,7 @@ pub enum UserStatus {
 }
 
 impl UserStatus {
+    /// The availability number published.
     pub fn availability(self) -> u32 {
         match self {
             Self::Online => 3500,
@@ -120,6 +147,7 @@ impl UserStatus {
         (self == Self::OffWork).then_some("off-work")
     }
 
+    /// Reads a status name (`online`, `busy`, `dnd`, `away`, `brb`, `off-work`, …).
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "online" | "available" => Some(Self::Online),
@@ -311,16 +339,21 @@ pub struct Forwarding {
     /// Team members (`team` list) and whether they ring after `user_seconds` (`team_ring`,
     /// routing version 2; RE-71, §3.9.5.1.2–3.9.5.1.4, pp. 59–61; example §4.7.4, p. 86).
     pub team: Vec<String>,
+    /// See `team`.
     pub team_ring: bool,
     /// Delegates (`delegates` list) and whether they ring (`delegate_ring`); `skip_primary`: only
     /// the delegates ring unless the caller is a delegate or in `breakthrough`.
     pub delegates: Vec<String>,
+    /// See `delegates`.
     pub delegate_ring: bool,
+    /// See `delegates`.
     pub skip_primary: bool,
+    /// See `delegates`.
     pub breakthrough: Vec<String>,
     /// Version 2 waits: seconds the user rings before the team or delegates (`user`), seconds the
     /// team or delegates ring (`team2`); 0 … 1200 each, the example uses 10.
     pub user_seconds: Option<u32>,
+    /// See `user_seconds`.
     pub team_seconds: Option<u32>,
 }
 
@@ -435,13 +468,18 @@ impl Forwarding {
 
 /// The self subscription ([MS-PRES] §2.2.2.3, pp. 35–38; PR-13).
 pub const NS_ROAMING_SELF: &str = "http://schemas.microsoft.com/2006/09/sip/roaming-self";
+/// The Content-Type of the self subscription's documents.
 pub const ROAMING_SELF_TYPE: &str = "application/vnd-microsoft-roaming-self+xml";
+/// The Event of the self subscription.
 pub const ROAMING_SELF_EVENT: &str = "vnd-microsoft-roaming-self";
+/// Namespace of the self subscription's extensions.
 pub const NS_ROAMING_SELF_EX: &str = "http://schemas.microsoft.com/2007/09/sip/roaming-self-ex";
 /// Delegate management ([MS-PRES] §2.2.2.10, pp. 81–84; PR-21).
 pub const NS_DELEGATES: &str = "http://schemas.microsoft.com/2007/09/sip/delegates";
+/// Namespace of the delegate management request.
 pub const NS_DELEGATE_MANAGEMENT: &str =
     "http://schemas.microsoft.com/2007/09/sip/delegate-management";
+/// The Content-Type of the delegate management request.
 pub const SET_DELEGATE_TYPE: &str = "application/msrtc-setDelegate+xml";
 /// Most delegates taken from one document (design).
 pub const MAX_DELEGATES: usize = 32;
@@ -449,6 +487,7 @@ pub const MAX_DELEGATES: usize = 32;
 /// The delegate list as the server keeps it (§2.2.2.10.1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Delegates {
+    /// The list's version.
     pub version: u32,
     /// Checked SIP URIs of the delegates.
     pub uris: Vec<String>,
@@ -570,7 +609,9 @@ pub fn publish_picture_body(
 /// and whether the picture is shown (`displayADPhoto`, absent: shown).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SelfPictureCard {
+    /// The card's version per container.
     pub versions: std::collections::BTreeMap<u32, u32>,
+    /// `displayADPhoto`.
     pub shown: Option<bool>,
 }
 
@@ -842,13 +883,17 @@ pub fn publish_phone_state_body(
 /// (§2.2.2.7.1, machineState).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MachineActivity {
+    /// In use.
     #[default]
     Active,
+    /// Idle.
     Idle,
+    /// Away.
     Away,
 }
 
 impl MachineActivity {
+    /// The availability number published.
     pub fn availability(self) -> u32 {
         match self {
             Self::Active => 3500,
@@ -930,9 +975,11 @@ pub enum ContactDocument {
     Full,
     /// `contactDelta` ([MS-SIP] §3.7.5.2): a change; the client fetches the full list again.
     Delta,
+    /// Anything else.
     Other,
 }
 
+/// The kind of a roaming contacts document.
 pub fn contact_document_kind(xml: &str) -> ContactDocument {
     match commscraft_xml::parse(xml, &Limits::default()) {
         Ok(r) if r.name == "contactList" => ContactDocument::Full,
@@ -944,8 +991,11 @@ pub fn contact_document_kind(xml: &str) -> ContactDocument {
 /// One failed operation of a 409 `application/msrtc-fault+xml` (PR-05; example §4.2.1, p. 138).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VersionConflict {
+    /// The operation's index.
     pub index: u32,
+    /// The version it was sent with.
     pub version: u32,
+    /// The current version.
     pub cur_version: u32,
 }
 
@@ -1083,8 +1133,11 @@ pub fn ucs_headers(m: &mut Message) {
 /// One body part of a `multipart/related` document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
+    /// The part's Content-Type.
     pub content_type: String,
+    /// Its Content-ID.
     pub content_id: Option<String>,
+    /// Its body.
     pub body: String,
 }
 
@@ -1168,11 +1221,15 @@ pub fn split_multipart(body: &str, boundary: &str) -> Result<Vec<Part>, Error> {
 /// What a client shows for one contact.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContactPresence {
+    /// The contact's URI.
     pub uri: String,
     /// From the aggregateState of the state category (PR-30, PR-32).
     pub availability: Option<u32>,
+    /// The activity token.
     pub activity: Option<String>,
+    /// The display name.
     pub display_name: Option<String>,
+    /// The note.
     pub note: Option<String>,
     /// The note is the out-of-office message (note type `OOF`, PR-37; function 16).
     pub note_is_oof: bool,
@@ -1242,7 +1299,9 @@ pub fn utc_seconds(s: &str) -> Option<u64> {
 pub struct ExchangePhoto {
     /// The EWS endpoint (`…/Exchange.asmx`), HTTPS only.
     pub ews_url: String,
+    /// The mailbox address.
     pub mailbox: Option<String>,
+    /// The photo's hash.
     pub hash: Option<String>,
 }
 
@@ -1323,6 +1382,7 @@ fn url_host(url: &str) -> String {
 }
 
 impl ContactPresence {
+    /// The availability class.
     pub fn class(&self) -> Availability {
         self.availability
             .map_or(Availability::Unknown, Availability::from_number)
@@ -1473,8 +1533,11 @@ pub fn parse_categories(xml: &str) -> Result<ContactPresence, Error> {
 /// State of one resource in the RLMI part (PR-15; RFC 4662).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceState {
+    /// The resource's URI.
     pub uri: String,
+    /// Its state (`active`, `pending`, `terminated`).
     pub state: String,
+    /// The reason, if given.
     pub reason: Option<String>,
     /// For `resubscribe`: the GRUU of the pool that hosts the contact (§3.4.5.1.3.1, p. 102),
     /// checked; absent for contacts of other deployments (then a single SUBSCRIBE, §4.6).
@@ -1535,9 +1598,12 @@ pub fn parse_batch(msg: &Message) -> Result<(Vec<ResourceState>, Vec<ContactPres
     Ok((states, contacts))
 }
 
+/// A contact list group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
+    /// The group's ID.
     pub id: u32,
+    /// Its name.
     pub name: String,
     /// `externalURI`: "auxiliary resources for the group", e.g. an LDAP URI with its members
     /// ([MS-SIP] §2.2.4.1, p. 18); kept printable and bounded (256 characters).
@@ -1552,10 +1618,14 @@ pub struct Group {
 /// type is another special group, anything else a plain group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupExtension {
+    /// A group of the user's own.
     Plain,
+    /// A distribution group.
     Distribution {
+        /// The list's mail address.
         email: String,
     },
+    /// The favourites.
     Pinned,
     /// A `groupExtension` of another type: a special group, not one of its own to show.
     Other,
@@ -1597,22 +1667,32 @@ pub fn group_extension(external: &str) -> GroupExtension {
     }
 }
 
+/// A contact list entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contact {
+    /// The contact's URI.
     pub uri: String,
+    /// The name.
     pub name: String,
+    /// The group IDs.
     pub groups: Vec<u32>,
+    /// Whether the presence is subscribed.
     pub subscribed: bool,
     /// The entry carries a `contactExtension` (e.g. a phone number, PR-52) this client does not
     /// keep: changing the entry would lose it.
     pub extension: bool,
 }
 
+/// The contact list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContactList {
+    /// `deltaNum`.
     pub delta_num: Option<u64>,
+    /// `ucsMode`.
     pub ucs_mode: Option<String>,
+    /// The groups.
     pub groups: Vec<Group>,
+    /// The contacts.
     pub contacts: Vec<Contact>,
     /// Entries that were skipped because their URI is not a safe SIP URI (printable form).
     pub skipped: Vec<String>,
@@ -1669,14 +1749,17 @@ pub fn parse_contact_list(xml: &str) -> Result<ContactList, Error> {
 const NS_SUBSCRIPTION_CONTEXT: &str =
     "http://schemas.microsoft.com/2008/09/sip/SubscriptionContext";
 const NS_SUBSCRIBERS: &str = "http://schemas.microsoft.com/2006/09/sip/presence-subscribers";
+/// The Content-Type of the setSubscribers request.
 pub const SET_SUBSCRIBER_TYPE: &str = "application/msrtc-presence-setsubscriber+xml";
 
 /// Someone who subscribed to our presence (PR-19; [MS-PRES] §2.2.2.6.1, pp. 48–49).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subscriber {
+    /// The subscriber's URI.
     pub uri: String,
     /// As the subscriber sent it: not a proof of who it is, unlike the URI.
     pub name: String,
+    /// We acknowledged the subscriber.
     pub acknowledged: bool,
     /// The subscriber made us its delegate: its subscription carried the `delegation` element,
     /// which the server copies into the entry's `context` (PR-53; [MS-PRES] 20250520
@@ -1730,6 +1813,7 @@ const NS_CONTAINER_MANAGEMENT: &str =
 /// The removing action: `remove` in the schema (§6.11) and the example (§4.9.2); the prose of
 /// §2.2.2.5.2 says `delete`. The schema is authoritative.
 const MEMBER_REMOVE: &str = "remove";
+/// The Content-Type of the setContainerMembers request.
 pub const SET_CONTAINER_MEMBERS_TYPE: &str = "application/msrtc-setcontainermembers+xml";
 /// The Blocked Contacts container (OB-05, PR-60).
 pub const BLOCKED_CONTAINER: u32 = 32000;
@@ -1737,14 +1821,20 @@ pub const BLOCKED_CONTAINER: u32 = 32000;
 /// The privacy relationships: the containers of OB-05.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Relationship {
+    /// External contacts (container 100).
     External,
+    /// Colleagues (200).
     Colleagues,
+    /// Workgroup (300).
     Workgroup,
+    /// Friends and family (400).
     Family,
+    /// Blocked contacts ([`BLOCKED_CONTAINER`]).
     Blocked,
 }
 
 impl Relationship {
+    /// All relationships.
     pub const ALL: [Relationship; 5] = [
         Relationship::External,
         Relationship::Colleagues,
@@ -1753,6 +1843,7 @@ impl Relationship {
         Relationship::Blocked,
     ];
 
+    /// The container's ID.
     pub fn container(self) -> u32 {
         match self {
             Relationship::External => 100,
@@ -1763,6 +1854,7 @@ impl Relationship {
         }
     }
 
+    /// Its name (`external`, `colleagues`, …).
     pub fn name(self) -> &'static str {
         match self {
             Relationship::External => "external",
@@ -1773,6 +1865,7 @@ impl Relationship {
         }
     }
 
+    /// The relationship of a name.
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|r| r.name() == s)
     }
@@ -1781,15 +1874,20 @@ impl Relationship {
 /// One member of a container ([MS-PRES] §2.2.2.5.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
+    /// The member type (`user`, `domain`, …).
     pub kind: String,
+    /// Its value.
     pub value: Option<String>,
 }
 
 /// A container with its membership version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Container {
+    /// The container's ID.
     pub id: u32,
+    /// Its membership version.
     pub version: u32,
+    /// Its members.
     pub members: Vec<Member>,
 }
 
@@ -1834,9 +1932,13 @@ pub fn member_value(uri: &str) -> Result<String, Error> {
 /// One user added to or removed from a container at its current version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberChange {
+    /// The container's ID.
     pub container: u32,
+    /// Its current version.
     pub version: u32,
+    /// Add (`true`) or remove.
     pub add: bool,
+    /// The user (the member's value).
     pub user: String,
 }
 
@@ -1906,23 +2008,35 @@ const MAX_GROUP: u32 = 63;
 pub enum ContactEdit {
     /// Adds or replaces a contact.
     Set {
+        /// The contact's URI.
         uri: String,
+        /// The name.
         name: String,
+        /// The group IDs.
         groups: Vec<u32>,
+        /// Whether the presence is subscribed.
         subscribed: bool,
     },
+    /// Deletes a contact.
     Delete {
+        /// The contact's URI.
         uri: String,
     },
+    /// Adds a group.
     AddGroup {
+        /// Its name.
         name: String,
     },
+    /// Renames a group.
     RenameGroup {
+        /// The group's ID.
         id: u32,
+        /// The new name.
         name: String,
     },
     /// The group must be empty (§3.7.4.4).
     DeleteGroup {
+        /// The group's ID.
         id: u32,
     },
 }

@@ -17,10 +17,14 @@ pub const FOLDER: &str = "CommSCraft-Connect";
 /// The folder names of earlier versions, the newest first.
 const OLD_FOLDERS: [&str; 2] = ["CommSCraft", "commscraft"];
 
+/// The kind of directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// Configuration.
     Config,
+    /// Cache.
     Cache,
+    /// Data.
     Data,
 }
 

@@ -14,15 +14,19 @@ const NS_TYPES: &str = "http://schemas.microsoft.com/exchange/services/2006/type
 const NS_MESSAGES: &str = "http://schemas.microsoft.com/exchange/services/2006/messages";
 /// Most groups and contacts read from a list (design).
 pub const MAX_GROUPS: usize = 256;
+/// See [`MAX_GROUPS`].
 pub const MAX_PERSONAS: usize = 2000;
 /// Longest item identifier and display name accepted (design).
 pub const MAX_ID: usize = 512;
+/// See [`MAX_ID`].
 pub const MAX_NAME: usize = 256;
 
 /// An Exchange item identifier ([MS-OXWSCORE] ItemIdType): `Id` and, if sent, `ChangeKey`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemId {
+    /// `Id`.
     pub id: String,
+    /// `ChangeKey`.
     pub change_key: Option<String>,
 }
 
@@ -55,11 +59,17 @@ impl ItemId {
 /// The kind of a group ([MS-OXWSCOS] §2.2.4.2, pp. 14–15).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupKind {
+    /// `IPM.DistList.MOC.Tagged`.
     Tagged,
+    /// `IPM.DistList.MOC.OtherContacts`.
     OtherContacts,
+    /// `IPM.DistList.MOC.UserGroup`: a group of the user.
     UserGroup,
+    /// `IPM.DistList.MOC.DG`: a distribution group.
     DistributionGroup,
+    /// `IPM.DistList.MOC.Favorites`.
     Favorites,
+    /// Any other kind.
     Other,
 }
 
@@ -79,8 +89,11 @@ impl GroupKind {
 /// A group of the list (ImGroupType, §2.2.4.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImGroup {
+    /// The name.
     pub name: String,
+    /// The kind.
     pub kind: GroupKind,
+    /// The identifier.
     pub id: Option<ItemId>,
     /// The identifiers of the member contacts (MemberCorrelationKey).
     pub members: Vec<String>,
@@ -92,9 +105,13 @@ pub struct ImGroup {
 /// A contact of the list (PersonaType, [MS-OXWSPERS] §2.2.4.19).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Persona {
+    /// The identifier.
     pub id: ItemId,
+    /// The display name.
     pub name: String,
+    /// The IM (SIP) address.
     pub im_address: Option<String>,
+    /// The mail address.
     pub email: Option<String>,
     /// The contact items behind the persona (Attributions/Attribution/SourceId, §2.2.4.1 of
     /// [MS-OXWSPERS]). K-EX-2: the groups' MemberCorrelationKey names these items, not the
@@ -120,7 +137,9 @@ impl Persona {
 /// The whole list (ImItemListType, §2.2.4.3).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImList {
+    /// The groups.
     pub groups: Vec<ImGroup>,
+    /// The contacts.
     pub personas: Vec<Persona>,
 }
 
@@ -130,26 +149,56 @@ pub enum UcsOp {
     /// GetImItemList (§3.1.4.6, pp. 40–44).
     GetList,
     /// AddImGroup (§3.1.4.3, p. 27).
-    AddGroup { name: String },
+    AddGroup {
+        /// Its name.
+        name: String,
+    },
     /// SetImGroup (§3.1.4.12, p. 65).
-    RenameGroup { group: ItemId, name: String },
+    RenameGroup {
+        /// The group.
+        group: ItemId,
+        /// The new name.
+        name: String,
+    },
     /// RemoveImGroup (§3.1.4.11, p. 61).
-    RemoveGroup { group: ItemId },
+    RemoveGroup {
+        /// The group.
+        group: ItemId,
+    },
     /// RemoveDistributionGroupFromImList (§3.1.4.9, pp. 52–56): a distribution group off the
     /// list, by its group identifier.
-    RemoveDistributionGroup { group: ItemId },
+    RemoveDistributionGroup {
+        /// The group.
+        group: ItemId,
+    },
     /// AddNewImContactToGroup (§3.1.4.4, p. 31): a new contact by IM address.
     AddNewContact {
+        /// The IM address (`sip:…`).
         im_address: String,
+        /// The display name, if given.
         name: Option<String>,
+        /// The group, if given (`GroupId`).
         group: Option<ItemId>,
     },
     /// AddImContactToGroup (§3.1.4.2): a contact of the list into one more group.
-    AddContactToGroup { contact: ItemId, group: ItemId },
+    AddContactToGroup {
+        /// The contact.
+        contact: ItemId,
+        /// The group.
+        group: ItemId,
+    },
     /// RemoveImContactFromGroup (§3.1.4.10, p. 57).
-    RemoveContactFromGroup { contact: ItemId, group: ItemId },
+    RemoveContactFromGroup {
+        /// The contact.
+        contact: ItemId,
+        /// The group.
+        group: ItemId,
+    },
     /// RemoveContactFromImList (§3.1.4.8, p. 48).
-    RemoveContact { contact: ItemId },
+    RemoveContact {
+        /// The contact.
+        contact: ItemId,
+    },
 }
 
 impl UcsOp {

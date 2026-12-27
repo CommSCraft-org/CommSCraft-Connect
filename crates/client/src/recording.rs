@@ -13,12 +13,14 @@ use std::path::{Path, PathBuf};
 /// Largest recording (design): about 6 hours at 16 kHz.
 pub const MAX_BYTES: u64 = 700 * 1024 * 1024;
 
+/// A call recording being written.
 pub struct Recorder {
     file: File,
     rate: u32,
     data: u64,
     /// The newest microphone frame, mixed into the next played frame.
     mic: Vec<i16>,
+    /// The file.
     pub path: PathBuf,
 }
 

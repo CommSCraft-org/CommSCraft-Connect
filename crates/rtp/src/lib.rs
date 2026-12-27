@@ -16,13 +16,19 @@
 //! inside the report) and at most 20 per report (§2.2.11), unknown types are skipped; nothing
 //! here allocates per received octet beyond the packet itself.
 
+#![warn(missing_docs)]
+
 /// Largest RTP/RTCP packet (RT-01).
 pub const MAX_PACKET: usize = 1500;
 
+/// Why a packet was refused or not built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
+    /// Not a well-formed packet.
     Malformed,
+    /// Beyond a bound.
     TooLarge,
+    /// Not RTP version 2.
     Version,
 }
 
@@ -42,12 +48,18 @@ fn be32(p: &[u8], at: usize) -> Result<u32, Error> {
 
 // ----- RTP header (RFC 3550 §5.1) ---------------------------------------------------------------
 
+/// An RTP header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
+    /// The marker bit.
     pub marker: bool,
+    /// The payload type.
     pub payload_type: u8,
+    /// The sequence number.
     pub sequence: u16,
+    /// The timestamp.
     pub timestamp: u32,
+    /// The SSRC.
     pub ssrc: u32,
     /// Contributing sources (from mixers; the first is the dominant speaker, RT-07).
     pub csrc: Vec<u32>,
@@ -56,7 +68,9 @@ pub struct Header {
 /// A parsed RTP packet: header and payload (padding removed, header extension skipped).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet<'a> {
+    /// The header.
     pub header: Header,
+    /// The payload.
     pub payload: &'a [u8],
 }
 
@@ -192,9 +206,13 @@ pub fn audio_level(p: &[u8], id: u8) -> Option<(bool, u8)> {
 /// [RFC 9626]: https://www.rfc-editor.org/rfc/rfc9626
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FrameMarking {
+    /// S: the first packet of a frame.
     pub start: bool,
+    /// E: the last packet of a frame.
     pub end: bool,
+    /// I: an independent (key) frame.
     pub independent: bool,
+    /// D: a discardable frame.
     pub discardable: bool,
 }
 
@@ -298,11 +316,13 @@ pub fn level_dbov(samples: &[i16]) -> u8 {
 /// The sending side of one RTP stream.
 #[derive(Debug, Clone)]
 pub struct Sender {
+    /// Our SSRC.
     pub ssrc: u32,
     sequence: u16,
     timestamp: u32,
     /// Counters for the sender report.
     pub packets: u32,
+    /// See `packets`.
     pub octets: u32,
 }
 
@@ -321,6 +341,7 @@ impl Sender {
         }
     }
 
+    /// The current RTP timestamp.
     pub fn timestamp(&self) -> u32 {
         self.timestamp
     }
@@ -446,10 +467,12 @@ impl Receiver {
         true
     }
 
+    /// The extended highest sequence number received (RFC 3550 §6.4.1).
     pub fn extended_max(&self) -> u32 {
         self.cycles.wrapping_add(u32::from(self.max_seq))
     }
 
+    /// The interarrival jitter in timestamp units (RFC 3550 §6.4.1).
     pub fn jitter(&self) -> u32 {
         self.jitter16 >> 4
     }
@@ -486,14 +509,22 @@ impl Receiver {
 
 // ----- RTCP (RFC 3550 §6) -----------------------------------------------------------------------
 
+/// A report block (RFC 3550 §6.4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReportBlock {
+    /// The source it is about.
     pub ssrc: u32,
+    /// Fraction lost (of 256).
     pub fraction_lost: u8,
+    /// Cumulative number of packets lost.
     pub cumulative_lost: i32,
+    /// Extended highest sequence number received.
     pub highest_sequence: u32,
+    /// Interarrival jitter.
     pub jitter: u32,
+    /// Last SR timestamp.
     pub lsr: u32,
+    /// Delay since last SR (1/65536 s).
     pub dlsr: u32,
 }
 
@@ -531,9 +562,13 @@ impl ReportBlock {
 /// Sender information of an SR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SenderInfo {
+    /// NTP timestamp.
     pub ntp: u64,
+    /// RTP timestamp.
     pub rtp_timestamp: u32,
+    /// Sender's packet count.
     pub packets: u32,
+    /// Sender's octet count.
     pub octets: u32,
 }
 
@@ -543,56 +578,98 @@ pub struct SenderInfo {
 pub enum Extension {
     /// Type 1 (§2.2.11.1): the receiver's estimate; −3/−5/−6 are the special values.
     Bandwidth {
+        /// The stream estimated.
         ssrc: u32,
+        /// The estimate (or a special value).
         bps: u32,
+        /// The confidence, if given.
         confidence: Option<u8>,
     },
     /// Type 4 (§2.2.11.2): a lost video packet.
-    PacketLoss { sequence: u16 },
+    PacketLoss {
+        /// Its sequence number.
+        sequence: u16,
+    },
     /// Type 5 (§2.2.11.3).
-    VideoPreference { width: u16, height: u16 },
+    VideoPreference {
+        /// Width in pixels.
+        width: u16,
+        /// Height in pixels.
+        height: u16,
+    },
     /// Type 6 (§2.2.11.4): `n` padding words of 4 octets.
-    Padding { words: u16 },
+    Padding {
+        /// See above.
+        words: u16,
+    },
     /// Type 7 (§2.2.11.5).
     PolicyBandwidth(u32),
     /// Type 8 (§2.2.11.6).
     TurnBandwidth(u32),
     /// Type 9 (§2.2.11.7): frames of 10 ms; quality 0 unknown, 1 good, 2 poor, 3 bad.
     AudioHealer {
+        /// The stream.
         ssrc: u32,
+        /// Frames concealed.
         concealed: u32,
+        /// Frames stretched.
         stretched: u32,
+        /// Frames compressed.
         compressed: u32,
+        /// Frames in all.
         total: u32,
+        /// The quality.
         quality: u8,
+        /// The FEC distance (0 … 3).
         fec_distance: u8,
     },
     /// Type 10 (§2.2.11.8).
     ReceiverLimit(u32),
     /// Type 11 (§2.2.11.9).
     PacketTrain {
+        /// The stream.
         ssrc: u32,
+        /// The L bit: the train's last packet.
         last: bool,
+        /// The packet's index in the train.
         index: u8,
+        /// The count field (7 bits).
         count: u8,
+        /// The bytes field.
         bytes: u16,
     },
     /// Type 12 (§2.2.11.10).
     PeerInfo {
+        /// The stream.
         ssrc: u32,
+        /// Inbound link bandwidth.
         inbound: u32,
+        /// Outbound link bandwidth.
         outbound: u32,
+        /// The N bit (no cache).
         no_cache: bool,
     },
     /// Type 13 (§2.2.11.11): NTP timestamp and the congestion bit mask.
-    Congestion { ntp: u64, info: u8 },
+    Congestion {
+        /// See above.
+        ntp: u64,
+        /// See above.
+        info: u8,
+    },
     /// Type 14 (§2.2.11.12): modality 2 = video.
-    ModalityLimit { modality: u8, bps: u32 },
+    ModalityLimit {
+        /// See above.
+        modality: u8,
+        /// The limit.
+        bps: u32,
+    },
 }
 
 /// Bandwidth estimate special values (§2.2.11.1).
 pub const BANDWIDTH_PACKET_PAIR: u32 = 0xffff_fffd;
+/// See [`BANDWIDTH_PACKET_PAIR`].
 pub const BANDWIDTH_PACKET_TRAIN: u32 = 0xffff_fffb;
+/// See [`BANDWIDTH_PACKET_PAIR`].
 pub const BANDWIDTH_SEND_TRAIN: u32 = 0xffff_fffa;
 /// Most profile extensions per report (§2.2.11).
 pub const MAX_EXTENSIONS: usize = 20;
@@ -786,7 +863,9 @@ fn read_extensions(p: &[u8]) -> Vec<Extension> {
 /// SDES PRIV "MS-EVT" media quality (§2.2.10.1, RT-22): `known` = the m mask, `bad` = the q mask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Quality {
+    /// See above.
     pub known: u32,
+    /// See above.
     pub bad: u32,
 }
 
@@ -824,28 +903,43 @@ impl Quality {
 /// RTCP packet types handled here (others are skipped).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rtcp {
+    /// A sender report.
     SenderReport {
+        /// The sender's SSRC.
         ssrc: u32,
+        /// Its sender information.
         info: SenderInfo,
+        /// The report blocks.
         reports: Vec<ReportBlock>,
+        /// The profile extensions.
         extensions: Vec<Extension>,
     },
+    /// A receiver report.
     ReceiverReport {
+        /// The sender's SSRC.
         ssrc: u32,
+        /// The report blocks.
         reports: Vec<ReportBlock>,
+        /// The profile extensions.
         extensions: Vec<Extension>,
     },
     /// SDES PRIV "MS-EVT" (RT-22).
     MediaQuality {
+        /// The source.
         ssrc: u32,
+        /// Its quality masks.
         quality: Quality,
     },
     /// SDES CNAME items (other items are skipped).
     Cname {
+        /// The source.
         ssrc: u32,
+        /// Its CNAME.
         cname: String,
     },
+    /// A BYE.
     Bye {
+        /// The sources leaving.
         sources: Vec<u32>,
     },
     /// Picture loss indication or video source request (RT-25).
@@ -884,11 +978,17 @@ pub fn compound(
 /// and the SDES PRIV "MS-EVT" item after the CNAME.
 #[derive(Debug, Clone, Copy)]
 pub struct Report<'a> {
+    /// Our SSRC.
     pub ssrc: u32,
+    /// Sender information: an SR with it, an RR without.
     pub info: Option<SenderInfo>,
+    /// The report blocks.
     pub reports: &'a [ReportBlock],
+    /// The profile extensions.
     pub extensions: &'a [Extension],
+    /// Our CNAME.
     pub cname: &'a str,
+    /// The MS-EVT quality item, if any.
     pub quality: Option<Quality>,
 }
 
@@ -924,6 +1024,7 @@ fn report_packet(
 }
 
 impl Report<'_> {
+    /// The compound packet.
     pub fn build(&self) -> Vec<u8> {
         let mut out = report_packet(self.ssrc, self.info, self.reports, self.extensions);
         sdes(&mut out, self.ssrc, self.cname, self.quality);
@@ -1154,13 +1255,17 @@ pub fn dtmf_event(c: char) -> Option<u8> {
     }
 }
 
+/// The character of a DTMF event (see [`dtmf_event`]).
 pub fn dtmf_char(event: u8) -> Option<char> {
     "0123456789*#ABCD!".chars().nth(usize::from(event))
 }
 
+/// A telephone event payload (RFC 4733 §2.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TelephoneEvent {
+    /// The event (see [`dtmf_event`]).
     pub event: u8,
+    /// The E bit: the event's last packet.
     pub end: bool,
     /// Power level in −dBm0 (0 … 63).
     pub volume: u8,
@@ -1169,6 +1274,7 @@ pub struct TelephoneEvent {
 }
 
 impl TelephoneEvent {
+    /// The payload's four octets.
     pub fn encode(&self) -> [u8; 4] {
         let d = self.duration.to_be_bytes();
         [
@@ -1231,16 +1337,22 @@ pub mod feedback;
 /// encoded frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedundantBlock<'a> {
+    /// See above.
     pub payload_type: u8,
+    /// See above.
     pub timestamp_offset: u16,
+    /// See above.
     pub data: &'a [u8],
 }
 
 /// A RED payload: at most [`MAX_RED_BLOCKS`] redundant blocks (oldest first) and the primary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Red<'a> {
+    /// The redundant blocks, oldest first.
     pub redundant: Vec<RedundantBlock<'a>>,
+    /// The primary's payload type.
     pub primary_type: u8,
+    /// The primary encoding.
     pub primary: &'a [u8],
 }
 
@@ -1248,6 +1360,7 @@ pub struct Red<'a> {
 pub const MAX_RED_BLOCKS: usize = 1;
 /// The 14-bit timestamp offset and 10-bit block length of RFC 2198 §3.
 pub const MAX_RED_OFFSET: u32 = (1 << 14) - 1;
+/// See [`MAX_RED_OFFSET`].
 pub const MAX_RED_BLOCK: usize = (1 << 10) - 1;
 
 impl<'a> Red<'a> {
