@@ -19,17 +19,22 @@ use super::*;
 pub const H264UC_PT: u8 = 122;
 /// Our dynamic payload types of VP9 and AV1.
 pub const VP9_PT: u8 = 98;
+/// See [`VP9_PT`].
 pub const AV1_PT: u8 = 99;
 
 /// The video codecs of the main video line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VideoCodec {
+    /// H.264 UC.
     H264Uc,
+    /// VP9.
     Vp9,
+    /// AV1.
     Av1,
 }
 
 impl VideoCodec {
+    /// Its payload type.
     pub fn payload_type(self) -> u8 {
         match self {
             VideoCodec::H264Uc => H264UC_PT,
@@ -38,6 +43,7 @@ impl VideoCodec {
         }
     }
 
+    /// Its name for the user.
     pub fn name(self) -> &'static str {
         match self {
             VideoCodec::H264Uc => "H.264 UC",
@@ -87,9 +93,11 @@ pub const SSRC_RANGE_MAX: u32 = 4_294_967_040;
 pub struct Feedback {
     /// Video source requests.
     pub send_src: bool,
+    /// See `send_src`.
     pub recv_src: bool,
     /// Picture loss indications.
     pub send_pli: bool,
+    /// See `send_pli`.
     pub recv_pli: bool,
 }
 
@@ -97,20 +105,30 @@ pub struct Feedback {
 /// we take besides H.264 UC, in our order of preference (AV1, VP9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VideoLocal {
+    /// The transport.
     pub media: Local,
+    /// Our SSRC range (first, last; `a=x-ssrc-range`).
     pub ssrc_range: (u32, u32),
+    /// The further codecs.
     pub codecs: Vec<VideoCodec>,
 }
 
 /// The negotiated video stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NegotiatedVideo {
+    /// The codec.
     pub codec: VideoCodec,
+    /// Its payload type.
     pub payload_type: u8,
+    /// Where to send RTP.
     pub remote_rtp: Endpoint,
+    /// Where to send RTCP.
     pub remote_rtcp: Endpoint,
+    /// The peer's key; `None` = plaintext.
     pub remote_key: Option<Key>,
+    /// The peer's ICE credentials and candidates.
     pub remote_ice: Option<Ice>,
+    /// The direction the peer gave.
     pub direction: Direction,
     /// The payload type of FEC, if both sides take it (SD-28).
     pub fec_payload_type: Option<u8>,

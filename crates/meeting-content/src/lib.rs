@@ -35,6 +35,8 @@
 //! in all, [`MAX_POINTS`] points per stroke, texts and choices as the constants say; a message
 //! beyond them is refused whole.
 
+#![warn(missing_docs)]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
@@ -69,6 +71,7 @@ pub const MAX_TIME: u64 = 1 << 48;
 /// How far a write's time may be past the board's clock.
 pub const MAX_AHEAD: u64 = 1 << 20;
 
+/// Why an operation was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// Not an operation, or beyond a bound.
@@ -80,73 +83,116 @@ pub enum Error {
 /// An object's ID, chosen at random by its creator (128 bits: collisions do not happen).
 pub type ObjectId = [u8; 16];
 
+/// The drawing tool of a stroke.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
+    /// A pen.
     Pen,
+    /// A highlighter.
     Highlighter,
+    /// A straight line.
     Line,
 }
 
+/// An object of the meeting's content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Object {
     /// A whiteboard: anyone renames or clears it. Strokes and texts up to `cleared` are gone.
-    Whiteboard { title: String, cleared: u64 },
+    Whiteboard {
+        /// The title.
+        title: String,
+        /// See above.
+        cleared: u64,
+    },
     /// A stroke on a whiteboard; coordinates in the board's own units.
     Stroke {
+        /// The whiteboard.
         board: ObjectId,
+        /// The tool.
         tool: Tool,
         /// 0xRRGGBB.
         colour: u32,
+        /// The line width.
         width: u16,
+        /// The points.
         points: Vec<(i32, i32)>,
     },
     /// A text on a whiteboard.
     Text {
+        /// The whiteboard.
         board: ObjectId,
+        /// Where it starts.
         at: (i32, i32),
+        /// 0xRRGGBB.
         colour: u32,
+        /// The font size.
         size: u16,
+        /// The text.
         text: String,
     },
     /// A poll: only its creator changes it.
     Poll {
+        /// The question.
         question: String,
+        /// The choices.
         choices: Vec<String>,
+        /// Whether votes are taken.
         open: bool,
     },
     /// Shared notes: their text is in their paragraphs ([`Object::Paragraph`], see
     /// [`notes`]). Like a whiteboard's, their deletion is a clear: paragraphs up to `cleared`
     /// are gone in any order.
-    Note { title: String, cleared: u64 },
+    Note {
+        /// The title.
+        title: String,
+        /// See above.
+        cleared: u64,
+    },
     /// One paragraph of a note, in the order of `pos` (then of the ID): members change
     /// different paragraphs at the same time without losing each other's words.
     Paragraph {
+        /// The note.
         note: ObjectId,
+        /// See above.
         pos: u64,
+        /// The text.
         text: String,
     },
     /// What is presented to everybody (under [`PRESENTED`]; [`PRESENTED`] itself: nothing).
-    Presented { content: ObjectId },
+    Presented {
+        /// The object presented.
+        content: ObjectId,
+    },
     /// A presentation of `slides` slides ([`Object::Slide`]), shown at slide `at` (from 0):
     /// anyone moves it on. Like a whiteboard's, its deletion is a clear: slides up to `cleared`
     /// are gone in any order.
     Deck {
+        /// The title.
         title: String,
+        /// See above.
         slides: u16,
+        /// See above.
         at: u16,
+        /// See above.
         cleared: u64,
     },
     /// One slide of a presentation, its place `index` (from 0).
     Slide {
+        /// The presentation.
         deck: ObjectId,
+        /// See above.
         index: u16,
+        /// The slide.
         slide: Box<slides::Slide>,
     },
     /// A picture a presentation's slides share, its place `index` (see
     /// [`slides::Source::Shared`]).
     Picture {
+        /// The presentation.
         deck: ObjectId,
+        /// See above.
         index: u16,
+        /// The picture.
         picture: slides::Picture,
     },
 }
@@ -205,20 +251,32 @@ impl Object {
     }
 }
 
+/// An operation on the board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
     /// Create or change an object.
     Set {
+        /// The object.
         id: ObjectId,
+        /// The write's time.
         time: u64,
+        /// Its new state.
         object: Object,
     },
     /// Delete an object.
-    Delete { id: ObjectId, time: u64 },
+    Delete {
+        /// The object.
+        id: ObjectId,
+        /// The write's time.
+        time: u64,
+    },
     /// Vote on a poll: the choice's position.
     Vote {
+        /// The poll.
         poll: ObjectId,
+        /// The vote's time.
         time: u64,
+        /// See above.
         choice: u8,
     },
     /// The whole board for a member who joined: objects (with their creator and last
@@ -226,11 +284,14 @@ pub enum Op {
     Snapshot(Box<Snapshot>),
 }
 
+/// The whole board, for a member who joined.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Snapshot {
     /// The time up to which the board forgot deletions (see [`MAX_TOMBSTONES`]).
     pub horizon: u64,
+    /// The objects.
     pub objects: Vec<Entry>,
+    /// The votes: poll, voter, time, choice.
     pub votes: Vec<(ObjectId, String, u64, u8)>,
 }
 
@@ -247,9 +308,13 @@ impl Op {
 /// An object as a board keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
+    /// The object's ID.
     pub id: ObjectId,
+    /// The member who created it.
     pub creator: String,
+    /// The time of the last write.
     pub time: u64,
+    /// The member who wrote last.
     pub writer: String,
     /// `None`: deleted.
     pub object: Option<Object>,
@@ -276,6 +341,7 @@ pub struct Board {
 }
 
 impl Board {
+    /// An empty board.
     pub fn new() -> Self {
         Self::default()
     }

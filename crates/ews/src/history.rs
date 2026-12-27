@@ -24,26 +24,35 @@ use commscraft_xml::{escape, xs_datetime};
 
 const NS_TYPES: &str = "http://schemas.microsoft.com/exchange/services/2006/types";
 const NS_MESSAGES: &str = "http://schemas.microsoft.com/exchange/services/2006/messages";
+/// `soapAction` of CreateItem.
 pub const CREATE_ITEM_ACTION: &str =
     "\"http://schemas.microsoft.com/exchange/services/2006/messages/CreateItem\"";
 /// Limits (design).
 pub const MAX_LINES: usize = 5000;
+/// See [`MAX_LINES`].
 pub const MAX_LINE: usize = 4096;
+/// See [`MAX_LINES`].
 pub const MAX_PARTICIPANTS: usize = 250;
+/// See [`MAX_LINES`].
 pub const MAX_SUBJECT: usize = 255;
 
 /// One participant: display name and mail address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Participant {
+    /// The display name.
     pub name: String,
+    /// The mail address.
     pub address: String,
 }
 
 /// One line of the conversation: Unix time, the sender's display name, the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
+    /// Unix time.
     pub time: u64,
+    /// The sender's display name.
     pub sender: String,
+    /// The text.
     pub text: String,
 }
 
@@ -52,6 +61,7 @@ pub struct Line {
 pub struct Conversation {
     /// The other participants (the user is the mailbox owner).
     pub participants: Vec<Participant>,
+    /// The lines.
     pub lines: Vec<Line>,
 }
 
@@ -204,8 +214,10 @@ pub fn parse_save_answer(xml: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// `soapAction` of FindItem.
 pub const FIND_ITEM_ACTION: &str =
     "\"http://schemas.microsoft.com/exchange/services/2006/messages/FindItem\"";
+/// `soapAction` of GetItem.
 pub const GET_ITEM_ACTION: &str =
     "\"http://schemas.microsoft.com/exchange/services/2006/messages/GetItem\"";
 /// Most entries listed (design).
@@ -216,7 +228,9 @@ pub const MAX_BODY: usize = 256 * 1024;
 /// One entry of the Conversation History folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
+    /// The item.
     pub id: crate::ucs::ItemId,
+    /// Its subject.
     pub subject: String,
     /// When it was saved (Unix seconds).
     pub at: Option<u64>,

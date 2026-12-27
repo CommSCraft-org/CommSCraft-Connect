@@ -16,14 +16,18 @@
 //! media only with an explicit policy (`Encryption::Off`: provisioned `DoNotSupport` and the
 //! user's explicit yes, issue #212) – never as a silent fallback.
 
+#![warn(missing_docs)]
+
 use std::net::IpAddr;
 
 use commscraft_sipae::base64;
 
+/// The largest SDP body taken.
 pub const MAX_SDP: usize = 16 * 1024;
 const MAX_LINES: usize = 512;
 const MAX_MEDIA: usize = 16;
 const MAX_CANDIDATES: usize = 64;
+/// The SRTP suite AES_CM_128_HMAC_SHA1_80 (RFC 4568 §6.2.1).
 pub const SUITE: &str = "AES_CM_128_HMAC_SHA1_80";
 /// RTP payload type for telephone events in all examples (SD-25).
 pub const DTMF_PT: u8 = 101;
@@ -37,9 +41,12 @@ pub const OPUS_PT: u8 = 111;
 /// codec), offered with Opus only.
 pub const DTMF48_PT: u8 = 100;
 
+/// Why a description was refused or no agreement found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// Larger than [`MAX_SDP`] or beyond another bound.
     TooLarge,
+    /// A line that does not follow the syntax (which one).
     Syntax(&'static str),
     /// No audio stream, or none with a codec we support.
     NoAudio,
@@ -54,16 +61,22 @@ pub enum Error {
 /// One `m=` section.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Media {
+    /// The media type (`audio`, `video`, …).
     pub kind: String,
+    /// The port.
     pub port: u16,
+    /// The transport protocol (`RTP/AVP`, `RTP/SAVP`, …).
     pub proto: String,
+    /// The payload types.
     pub formats: Vec<u8>,
+    /// The media level `c=` address.
     pub connection: Option<IpAddr>,
     /// Attributes in order: (name, value) with the value trimmed.
     pub attributes: Vec<(String, String)>,
 }
 
 impl Media {
+    /// The value of the first attribute of that name.
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attributes
             .iter()
@@ -71,6 +84,7 @@ impl Media {
             .map(|(_, v)| v.as_str())
     }
 
+    /// The values of all attributes of that name.
     pub fn attrs<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
         self.attributes
             .iter()
@@ -79,11 +93,16 @@ impl Media {
     }
 }
 
+/// A session description.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Session {
+    /// The `o=` address.
     pub origin_address: Option<IpAddr>,
+    /// The session level `c=` address.
     pub connection: Option<IpAddr>,
+    /// The session level attributes (name, value).
     pub attributes: Vec<(String, String)>,
+    /// The `m=` sections.
     pub media: Vec<Media>,
 }
 
@@ -171,9 +190,13 @@ pub fn parse(body: &[u8]) -> Result<Session, Error> {
 /// RFC 7587) between peers that both offer it – an SfB peer does not, and picks its codecs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Codec {
+    /// G.722.
     G722,
+    /// G.711 µ-law.
     Pcmu,
+    /// G.711 A-law.
     Pcma,
+    /// Opus.
     Opus,
 }
 
@@ -280,6 +303,7 @@ pub enum Suite {
 }
 
 impl Suite {
+    /// The suite's name in `a=crypto`.
     pub fn name(self) -> &'static str {
         match self {
             Suite::AesCm128HmacSha1_80 => SUITE,
@@ -310,9 +334,12 @@ const MAX_MATERIAL: usize = 44;
 /// An SRTP master key and salt of one suite, with the 1-byte MKI of AES_CM keys.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Key {
+    /// The `a=crypto` tag.
     pub tag: u32,
+    /// The suite.
     pub suite: Suite,
     material: [u8; MAX_MATERIAL],
+    /// The MKI, if the key has one.
     pub mki: Option<u8>,
 }
 
@@ -434,29 +461,46 @@ impl Key {
 
 // ----- ICE attributes (SD-41) -------------------------------------------------------------------
 
+/// The transport of a candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
+    /// UDP.
     Udp,
+    /// TCP, opening the connection.
     TcpActive,
+    /// TCP, accepting the connection.
     TcpPassive,
 }
 
+/// A candidate's type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CandidateType {
+    /// A local interface address.
     Host,
+    /// An address as a STUN or TURN server sees it.
     ServerReflexive,
+    /// An address on a TURN server.
     Relay,
 }
 
+/// An `a=candidate` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
+    /// The foundation.
     pub foundation: String,
+    /// The component (1 RTP, 2 RTCP).
     pub component: u8,
+    /// The transport.
     pub transport: Transport,
+    /// The priority.
     pub priority: u32,
+    /// The address.
     pub address: IpAddr,
+    /// The port.
     pub port: u16,
+    /// The type.
     pub kind: CandidateType,
+    /// The related address and port (`raddr`, `rport`).
     pub related: Option<(IpAddr, u16)>,
 }
 
@@ -483,6 +527,7 @@ impl Candidate {
         s
     }
 
+    /// Reads the value of an `a=candidate` line.
     pub fn parse(v: &str) -> Result<Self, Error> {
         let f: Vec<&str> = v.split_whitespace().collect();
         let get = |i: usize| f.get(i).copied().ok_or(Error::Syntax("candidate"));
@@ -536,8 +581,11 @@ impl Candidate {
 /// ICE credentials and candidates of one side.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ice {
+    /// The user name fragment.
     pub ufrag: String,
+    /// The password.
     pub pwd: String,
+    /// The candidates.
     pub candidates: Vec<Candidate>,
     /// `a=ice-options:ice2` ([RFC 8839] §5.6; the option of RFC 8445 §10): the agent follows
     /// RFC 8445. Ours only at
@@ -597,6 +645,7 @@ fn ice_of(s: &Session, m: &Media) -> Option<Ice> {
 pub struct Fingerprint(pub [u8; 32]);
 
 impl Fingerprint {
+    /// The value of `a=fingerprint` (`sha-256 AB:CD:…`).
     pub fn attribute(&self) -> String {
         let hex: Vec<String> = self.0.iter().map(|b| format!("{b:02X}")).collect();
         format!("sha-256 {}", hex.join(":"))
@@ -656,7 +705,9 @@ impl Setup {
 /// Our or the peer's DTLS parameters of a media description.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dtls {
+    /// The certificate fingerprint.
     pub fingerprint: Fingerprint,
+    /// The `a=setup` role.
     pub setup: Setup,
 }
 
@@ -697,7 +748,10 @@ pub enum Encryption {
     Required,
     /// `Support`: offer RTP/AVP with a key (optional SRTP, §3.1.5.8). CommSCraft still refuses a
     /// plaintext answer unless `allow_plaintext` – design decision (security by design).
-    Optional { allow_plaintext: bool },
+    Optional {
+        /// A plaintext answer is taken.
+        allow_plaintext: bool,
+    },
     /// `DoNotSupport`: no keys, plaintext RTP.
     Off,
 }
@@ -705,11 +759,17 @@ pub enum Encryption {
 /// What we put into an audio offer or answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Local {
+    /// The address.
     pub address: IpAddr,
+    /// The RTP port.
     pub rtp_port: u16,
+    /// The RTCP port.
     pub rtcp_port: u16,
+    /// Our SRTP key, if we encrypt.
     pub key: Option<Key>,
+    /// Our ICE credentials and candidates.
     pub ice: Option<Ice>,
+    /// The direction.
     pub direction: Direction,
     /// Final offer of the controlling agent: the chosen remote candidates per component
     /// (ice-19 §9.1.2.2, syntax §15.2: `a=remote-candidates`, SD-41).
@@ -794,11 +854,16 @@ fn sfu_of(s: &Session, m: &Media) -> Option<u8> {
     })
 }
 
+/// The direction of a stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
+    /// Both ways.
     SendRecv,
+    /// Only sending.
     SendOnly,
+    /// Only receiving.
     RecvOnly,
+    /// Neither way.
     Inactive,
 }
 
@@ -1011,18 +1076,24 @@ pub fn offer(local: &Local, policy: Encryption) -> String {
 /// The negotiated audio stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Negotiated {
+    /// The codec.
     pub codec: Codec,
+    /// Its payload type.
     pub payload_type: u8,
+    /// The telephone event payload type, if both sides listed it.
     pub dtmf_payload_type: Option<u8>,
     /// Redundant audio ([MS-RTPRADEX]): the symmetric dynamic payload type, if both sides
     /// listed it.
     pub red_payload_type: Option<u8>,
     /// Where to send RTP and RTCP (the default candidate; ICE may replace it).
     pub remote_rtp: (IpAddr, u16),
+    /// See `remote_rtp`.
     pub remote_rtcp: (IpAddr, u16),
     /// The peer's key (it encrypts with it, we decrypt with it); `None` = plaintext.
     pub remote_key: Option<Key>,
+    /// The peer's ICE credentials and candidates.
     pub remote_ice: Option<Ice>,
+    /// The direction the peer gave.
     pub direction: Direction,
     /// The peer streams music on hold (`a=sendonly` + `a=feature:MoH`, MS-SDPEXT §3.1.5.27).
     pub music_on_hold: bool,

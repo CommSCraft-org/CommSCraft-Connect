@@ -149,9 +149,13 @@ pub fn sharer_offer(video: &VideoLocal, policy: Encryption) -> Result<String, Er
 /// What the viewer needs of a sharer's RDP line (SD-80, SD-81).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NegotiatedRdp {
+    /// The sharer's SRTP key.
     pub remote_key: Option<Key>,
+    /// The sharer's ICE credentials and candidates.
     pub remote_ice: Option<Ice>,
+    /// Where to send.
     pub remote_rtp: Endpoint,
+    /// `x-applicationsharing-session-id`, if given.
     pub session_id: Option<String>,
     /// The ID of the RTP header extension `abs-send-time` both sides use ([RFC8285]): the
     /// Windows clients send every RDP packet with it (observed in the lab).
