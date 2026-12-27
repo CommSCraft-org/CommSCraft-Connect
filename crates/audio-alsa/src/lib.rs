@@ -1,24 +1,24 @@
-//! Audio device adapter (L2) for Linux: microphone and speaker through the ALSA API.
+//! Audio device adapter (L2): microphone and speaker. Linux through the ALSA API, Windows
+//! (WASAPI) and macOS (CoreAudio) through cpal; the same blocking frame interface on all three.
 //!
-//! ALSA/PipeWire: on PipeWire systems the ALSA device
+//! Linux, ALSA/PipeWire: on PipeWire systems the ALSA device
 //! `default` is routed to PipeWire by its ALSA plugin (pipewire-alsa), so one backend covers both;
-//! sample-rate conversion is left to ALSA `plug`/PipeWire. System libraries only
-//! behind adapter crates – this is the only crate that links libasound (through the safe API of
-//! the `alsa` crate; `unsafe_code` stays forbidden here as everywhere).
+//! sample-rate conversion is left to ALSA `plug`/PipeWire. Windows and macOS: the device runs
+//! at its own format and rate (shared-mode audio); the samples are mixed down to mono, converted
+//! to 16 bit and to the codec's rate here ([`resample`]). System libraries only behind adapter
+//! crates – this is the only crate that links the audio system (through the safe APIs of the
+//! `alsa` and `cpal` crates; `unsafe_code` stays forbidden here as everywhere).
 //!
 //! Security by design and robustness: the device name is checked; only mono 16-bit PCM at the
-//! codec rates 8000/16000 Hz with frames of 10 … 60 ms; the negotiated rate must equal the
-//! requested one (no silent mismatch); buffers are bounded (4 frames); under-/overruns are
-//! recovered (`snd_pcm_recover`) instead of failing the call. The adapter only moves samples; it
-//! never interprets data from the network.
-
-use alsa::pcm::{Access, Format, HwParams, PCM};
-use alsa::{Direction, ValueOr};
+//! codec rates (8000, 16000, 44100, 48000 Hz) with frames of 10 … 60 ms; the negotiated rate must equal the
+//! requested one (no silent mismatch; Windows and macOS convert instead); buffers are bounded
+//! (4 frames); under-/overruns are recovered instead of failing the call. The adapter only
+//! moves samples; it never interprets data from the network.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     BadConfig(&'static str),
-    /// The device could not be opened or configured (ALSA error text).
+    /// The device could not be opened or configured (the audio system's error text).
     Device(String),
     /// The device runs at another rate than requested.
     Rate {
@@ -39,14 +39,11 @@ impl std::fmt::Display for Error {
     }
 }
 
-fn dev(e: alsa::Error) -> Error {
-    Error::Device(e.to_string())
-}
-
 /// Device and frame layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
-    /// ALSA device name; `default` follows the system (PipeWire on current desktops).
+    /// Device name (Linux: the ALSA name; Windows and macOS: the device's name as the system
+    /// shows it); `default` follows the system (PipeWire on current Linux desktops).
     pub device: String,
     /// The microphone's device when it is another one (empty: `device`).
     pub capture_device: String,
@@ -69,10 +66,22 @@ impl Default for Config {
 
 impl Config {
     pub fn validate(&self) -> Result<(), Error> {
+        // ALSA names are plain (`hw:1,0`, `plughw:CARD=USB`); Windows and macOS name devices
+        // as shown to the user ("Microphone (USB Audio)").
         let name = |d: &str| {
             d.len() <= 128
-                && d.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || ":,._-=".contains(c))
+                && d.chars().all(|c| {
+                    if cfg!(target_os = "linux") {
+                        c.is_ascii_alphanumeric() || ":,._-=".contains(c)
+                    } else {
+                        // No control, format or bidi characters (they would reorder or hide
+                        // what the name shows), no whitespace but the space.
+                        !c.is_control()
+                            && (c == ' ' || !c.is_whitespace())
+                            && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+                                | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+                    }
+                })
         };
         let name_ok = !self.device.is_empty() && name(&self.device) && name(&self.capture_device);
         if !name_ok {
@@ -89,135 +98,39 @@ impl Config {
 
     /// Samples per frame (mono).
     pub fn frame_samples(&self) -> usize {
-        (self.rate / 1000 * self.frame_ms) as usize
-    }
-}
-
-fn open(cfg: &Config, dir: Direction) -> Result<PCM, Error> {
-    cfg.validate()?;
-    let device = match dir {
-        Direction::Capture if !cfg.capture_device.is_empty() => &cfg.capture_device,
-        _ => &cfg.device,
-    };
-    let pcm = PCM::new(device, dir, false).map_err(dev)?;
-    {
-        let hw = HwParams::any(&pcm).map_err(dev)?;
-        hw.set_channels(1).map_err(dev)?;
-        hw.set_rate(cfg.rate, ValueOr::Nearest).map_err(dev)?;
-        hw.set_format(Format::s16()).map_err(dev)?;
-        hw.set_access(Access::RWInterleaved).map_err(dev)?;
-        let frame = cfg.frame_samples() as alsa::pcm::Frames;
-        hw.set_period_size_near(frame, ValueOr::Nearest)
-            .map_err(dev)?;
-        hw.set_buffer_size_near(frame * 4).map_err(dev)?;
-        pcm.hw_params(&hw).map_err(dev)?;
-    }
-    let got = pcm
-        .hw_params_current()
-        .and_then(|h| h.get_rate())
-        .map_err(dev)?;
-    if got != cfg.rate {
-        return Err(Error::Rate {
-            wanted: cfg.rate,
-            got,
-        });
-    }
-    Ok(pcm)
-}
-
-/// Microphone.
-pub struct Capture {
-    pcm: PCM,
-    frame: usize,
-}
-
-impl Capture {
-    pub fn open(cfg: &Config) -> Result<Self, Error> {
-        let pcm = open(cfg, Direction::Capture)?;
-        pcm.start().map_err(dev)?;
-        Ok(Capture {
-            pcm,
-            frame: cfg.frame_samples(),
-        })
+        frame_samples(self.rate, self.frame_ms)
     }
 
-    pub fn frame_samples(&self) -> usize {
-        self.frame
-    }
-
-    /// Blocks until one frame is read; `out` is resized to the frame. An overrun is recovered
-    /// and the frame filled from the restarted stream.
-    pub fn read_frame(&mut self, out: &mut Vec<i16>) -> Result<(), Error> {
-        out.clear();
-        out.resize(self.frame, 0);
-        let io = self.pcm.io_i16().map_err(dev)?;
-        let mut done = 0;
-        let mut recoveries = 0;
-        while done < self.frame {
-            let Some(rest) = out.get_mut(done..) else {
-                break;
-            };
-            match io.readi(rest) {
-                Ok(n) => done += n,
-                Err(e) if recoveries < 3 => {
-                    recoveries += 1;
-                    self.pcm.try_recover(e, true).map_err(dev)?;
-                }
-                Err(e) => return Err(dev(e)),
-            }
+    /// The microphone's device.
+    pub fn capture_name(&self) -> &str {
+        if self.capture_device.is_empty() {
+            &self.device
+        } else {
+            &self.capture_device
         }
-        Ok(())
     }
 }
 
-/// Speaker.
-pub struct Playback {
-    pcm: PCM,
-    frame: usize,
+/// Samples in a frame of `ms` milliseconds at `rate` Hz (mono).
+fn frame_samples(rate: u32, ms: u32) -> usize {
+    usize::try_from(rate / 1000 * ms).unwrap_or(0)
 }
 
-impl Playback {
-    pub fn open(cfg: &Config) -> Result<Self, Error> {
-        Ok(Playback {
-            pcm: open(cfg, Direction::Playback)?,
-            frame: cfg.frame_samples(),
-        })
-    }
-
-    pub fn frame_samples(&self) -> usize {
-        self.frame
-    }
-
-    /// Blocks until `samples` are queued. An underrun is recovered.
-    pub fn write(&mut self, samples: &[i16]) -> Result<(), Error> {
-        let io = self.pcm.io_i16().map_err(dev)?;
-        let mut done = 0;
-        let mut recoveries = 0;
-        while done < samples.len() {
-            let Some(rest) = samples.get(done..) else {
-                break;
-            };
-            match io.writei(rest) {
-                Ok(n) => done += n,
-                Err(e) if recoveries < 3 => {
-                    recoveries += 1;
-                    self.pcm.try_recover(e, true).map_err(dev)?;
-                }
-                Err(e) => return Err(dev(e)),
-            }
-        }
-        Ok(())
-    }
-
-    /// Plays out what is queued. The device stays usable: `snd_pcm_drain` leaves the PCM in the
-    /// SETUP state, where a further write fails with EBADFD that `snd_pcm_recover` cannot repair,
-    /// so it is prepared again (ALSA library reference, PCM state machine: drain → SETUP,
-    /// prepare → PREPARED).
-    pub fn drain(&mut self) -> Result<(), Error> {
-        self.pcm.drain().map_err(dev)?;
-        self.pcm.prepare().map_err(dev)
-    }
+fn dev(e: impl std::fmt::Display) -> Error {
+    Error::Device(e.to_string())
 }
+
+#[cfg(any(not(target_os = "linux"), test))]
+mod resample;
+
+#[cfg(target_os = "linux")]
+mod alsa_io;
+#[cfg(target_os = "linux")]
+pub use alsa_io::{Capture, Playback};
+#[cfg(not(target_os = "linux"))]
+mod cpal_io;
+#[cfg(not(target_os = "linux"))]
+pub use cpal_io::{Capture, Playback};
 
 #[cfg(test)]
 mod tests {
@@ -242,7 +155,11 @@ mod tests {
         assert_eq!(opus.frame_samples(), 960);
         for bad in [
             Config {
-                device: "hw:0;rm -rf".into(),
+                device: if cfg!(target_os = "linux") {
+                    "hw:0;rm -rf".into()
+                } else {
+                    "Mic\u{202E}(USB)".into()
+                },
                 ..Config::default()
             },
             Config {
@@ -250,7 +167,7 @@ mod tests {
                 ..Config::default()
             },
             Config {
-                capture_device: "hw:1 x".into(),
+                capture_device: "x".repeat(129),
                 ..Config::default()
             },
             Config {

@@ -683,13 +683,20 @@ mod tests {
         assert!(deadline_for(1_500_000_000) < Duration::from_secs(10 * 3600));
     }
 
-    /// A symbolic link at the destination is never written through.
+    /// A symbolic link at the destination is never written through. Windows makes one only with
+    /// a privilege (the CI runner has it); without, there is nothing to test.
     #[test]
     fn a_symbolic_link_at_the_destination_is_refused() {
         let victim = tmp("victim");
         std::fs::write(&victim, b"keep").unwrap();
         let dest = tmp("link");
+        let _ = std::fs::remove_file(&dest);
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&victim, &dest).unwrap();
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_file(&victim, &dest).is_err() {
+            return;
+        }
         let body = vec![7u8; 4];
         let m = Mock::default();
         m.responses.lock().unwrap().push((
