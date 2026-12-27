@@ -1320,8 +1320,12 @@ fn run(
     // A policy without NTLM needs Kerberos: it is used then even if not chosen in the form.
     let kerberos = (form.kerberos || (!auth.sip.ntlm && auth.sip.kerberos)).then(|| {
         Box::new(commscraft_gssapi::Kerberos::new(
-            commscraft_gssapi::Credentials::Password {
-                principal: commscraft_gssapi::user_principal(&user, &form.domain, &user_domain),
+            commscraft_register::principal::Credentials::Password {
+                principal: commscraft_register::principal::user_principal(
+                    &user,
+                    &form.domain,
+                    &user_domain,
+                ),
                 password: zeroize::Zeroizing::new(password.reveal().to_string()),
             },
         ))

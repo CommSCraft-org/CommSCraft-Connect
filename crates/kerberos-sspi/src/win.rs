@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use windows_sys::Win32::Foundation::{SEC_E_OK, SEC_I_CONTINUE_NEEDED};
+use windows_sys::Win32::Foundation::{FILETIME, SEC_E_OK, SEC_I_CONTINUE_NEEDED};
 use windows_sys::Win32::Security::Authentication::Identity::{
     AcquireCredentialsHandleW, DeleteSecurityContext, FreeContextBuffer, FreeCredentialsHandle,
     InitializeSecurityContextW, MakeSignature, QueryContextAttributesW, SecBuffer, SecBufferDesc,
@@ -24,7 +24,9 @@ use windows_sys::Win32::Security::Authentication::Identity::{
     SEC_CHANNEL_BINDINGS,
 };
 use windows_sys::Win32::Security::Credentials::SecHandle;
+use windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
 use windows_sys::Win32::System::Rpc::{SEC_WINNT_AUTH_IDENTITY_UNICODE, SEC_WINNT_AUTH_IDENTITY_W};
+use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use zeroize::Zeroizing;
 
 /// UTF-16 with a closing NUL, as the wide SSPI functions take names.
@@ -59,26 +61,23 @@ impl Credential {
         let package = wide("Kerberos");
         // UTF-16 copies without a closing NUL (the lengths count characters without it); the
         // password copy is wiped when dropped.
-        let mut user: Vec<u16> = identity
-            .map(|(principal, _)| principal.encode_utf16().collect())
-            .unwrap_or_default();
-        let mut password: Zeroizing<Vec<u16>> = Zeroizing::new(
-            identity
-                .map(|(_, secret)| secret.encode_utf16().collect())
-                .unwrap_or_default(),
-        );
-        let auth = match identity {
-            Some(_) => Some(SEC_WINNT_AUTH_IDENTITY_W {
-                User: user.as_mut_ptr(),
-                UserLength: len32(user.len())?,
-                Domain: std::ptr::null_mut(),
-                DomainLength: 0,
-                Password: password.as_mut_ptr(),
-                PasswordLength: len32(password.len())?,
-                Flags: SEC_WINNT_AUTH_IDENTITY_UNICODE,
-            }),
-            None => None,
+        let (mut user, mut password): (Vec<u16>, Zeroizing<Vec<u16>>) = match identity {
+            Some((principal, secret)) => (
+                principal.encode_utf16().collect(),
+                Zeroizing::new(secret.encode_utf16().collect()),
+            ),
+            None => (Vec::new(), Zeroizing::new(Vec::new())),
         };
+        let (user_len, password_len) = (len32(user.len())?, len32(password.len())?);
+        let auth = identity.is_some().then(|| SEC_WINNT_AUTH_IDENTITY_W {
+            User: user.as_mut_ptr(),
+            UserLength: user_len,
+            Domain: std::ptr::null_mut(),
+            DomainLength: 0,
+            Password: password.as_mut_ptr(),
+            PasswordLength: password_len,
+            Flags: SEC_WINNT_AUTH_IDENTITY_UNICODE,
+        });
         let auth_ptr = auth
             .as_ref()
             .map_or(std::ptr::null(), |a| std::ptr::from_ref(a).cast());
@@ -127,6 +126,8 @@ impl Drop for Credential {
 pub(crate) struct Context {
     handle: SecHandle,
     max_signature: usize,
+    /// When the context expires, as InitializeSecurityContextW reports it (100 ns since 1601).
+    expiry: i64,
     /// Kept alive as long as the context (a context refers to its credential).
     _cred: Arc<Credential>,
 }
@@ -157,6 +158,32 @@ fn channel_bindings(application_data: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// The two buffers of a signature call: the signed data, then the signature token. They
+/// point into `data` and `token`, which the caller keeps alive past the call.
+fn data_and_token(data: &mut [u8], token: &mut [u8]) -> Result<[SecBuffer; 2], String> {
+    Ok([
+        SecBuffer {
+            cbBuffer: len32(data.len())?,
+            BufferType: SECBUFFER_DATA,
+            pvBuffer: data.as_mut_ptr().cast(),
+        },
+        SecBuffer {
+            cbBuffer: len32(token.len())?,
+            BufferType: SECBUFFER_TOKEN,
+            pvBuffer: token.as_mut_ptr().cast(),
+        },
+    ])
+}
+
+/// The descriptor of `buffers`, pointing to them.
+fn describe(buffers: &mut [SecBuffer; 2]) -> SecBufferDesc {
+    SecBufferDesc {
+        ulVersion: SECBUFFER_VERSION,
+        cBuffers: 2,
+        pBuffers: buffers.as_mut_ptr(),
+    }
+}
+
 impl Context {
     /// A context for the service principal `spn` and its first token; with `integrity` the
     /// context must offer signatures. More than one token is not part of the sign-in (§4.2).
@@ -168,24 +195,20 @@ impl Context {
     ) -> Result<(Context, Vec<u8>), String> {
         let target = wide(spn);
         let mut bindings = channel_binding.map(channel_bindings).transpose()?;
-        let mut input_buffers = match &mut bindings {
-            Some(b) => vec![SecBuffer {
+        let mut bindings_buffer = match &mut bindings {
+            Some(b) => Some(SecBuffer {
                 cbBuffer: len32(b.len())?,
                 BufferType: SECBUFFER_CHANNEL_BINDINGS,
                 pvBuffer: b.as_mut_ptr().cast(),
-            }],
-            None => Vec::new(),
+            }),
+            None => None,
         };
-        let input = SecBufferDesc {
+        let input = bindings_buffer.as_mut().map(|b| SecBufferDesc {
             ulVersion: SECBUFFER_VERSION,
-            cBuffers: len32(input_buffers.len())?,
-            pBuffers: input_buffers.as_mut_ptr(),
-        };
-        let input_ptr = if input_buffers.is_empty() {
-            std::ptr::null()
-        } else {
-            std::ptr::from_ref(&input)
-        };
+            cBuffers: 1,
+            pBuffers: b,
+        });
+        let input_ptr = input.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
         let mut output_buffer = SecBuffer {
             cbBuffer: 0,
             BufferType: SECBUFFER_TOKEN,
@@ -204,8 +227,8 @@ impl Context {
         let mut attributes = 0u32;
         let mut expiry = 0i64;
         // SAFETY: the credential handle is valid while `cred` lives; `target` is NUL-terminated
-        // UTF-16; `input_ptr` is null or points to `input`, whose one buffer points into
-        // `bindings` with its length; `output` points to `output_buffer`, which SSPI fills with
+        // UTF-16; `input_ptr` is null or points to `input`, whose one buffer, `bindings_buffer`,
+        // points into `bindings` with its length; `output` points to `output_buffer`, which SSPI fills with
         // a buffer it allocates (ISC_REQ_ALLOCATE_MEMORY); all of them live until after the
         // call; `handle`, `attributes` and `expiry` are valid for writes.
         let code = unsafe {
@@ -245,6 +268,7 @@ impl Context {
         let mut ctx = Context {
             handle,
             max_signature: 0,
+            expiry,
             _cred: cred,
         };
         if code == SEC_I_CONTINUE_NEEDED {
@@ -260,6 +284,31 @@ impl Context {
             ctx.max_signature = ctx.sizes()?.cbMaxSignature as usize;
         }
         Ok((ctx, token))
+    }
+
+    /// Seconds until the context expires (`None`: no usable time). The page gives the expiry
+    /// in local time ("InitializeSecurityContext (Kerberos)", ptsExpiry); it is compared with
+    /// the current local and the current UTC time and the shorter remainder is taken, so a
+    /// context is never kept past its end, whichever clock the package used.
+    pub(crate) fn seconds_left(&self) -> Option<u64> {
+        let mut utc = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        // SAFETY: `utc` is a FILETIME valid for writes during the call.
+        unsafe { GetSystemTimeAsFileTime(&mut utc) };
+        let mut local = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        // SAFETY: both pointers are FILETIMEs of this frame that live past the call.
+        let local_ok = unsafe { FileTimeToLocalFileTime(&utc, &mut local) } != 0;
+        let ticks = |t: &FILETIME| (i64::from(t.dwHighDateTime) << 32) | i64::from(t.dwLowDateTime);
+        let mut now = vec![ticks(&utc)];
+        if local_ok {
+            now.push(ticks(&local));
+        }
+        crate::seconds_left(self.expiry, &now)
     }
 
     fn sizes(&self) -> Result<SecPkgContext_Sizes, String> {
@@ -292,26 +341,11 @@ impl Context {
         // SSPI takes mutable buffers; `data` is copied so the caller's stays as it is.
         let mut message = data.to_vec();
         let mut signature = vec![0u8; self.max_signature];
-        let mut buffers = [
-            SecBuffer {
-                cbBuffer: len32(message.len())?,
-                BufferType: SECBUFFER_DATA,
-                pvBuffer: message.as_mut_ptr().cast(),
-            },
-            SecBuffer {
-                cbBuffer: len32(signature.len())?,
-                BufferType: SECBUFFER_TOKEN,
-                pvBuffer: signature.as_mut_ptr().cast(),
-            },
-        ];
-        let desc = SecBufferDesc {
-            ulVersion: SECBUFFER_VERSION,
-            cBuffers: len32(buffers.len())?,
-            pBuffers: buffers.as_mut_ptr(),
-        };
+        let mut buffers = data_and_token(&mut message, &mut signature)?;
+        let desc = describe(&mut buffers);
         // SAFETY: the context handle is valid; `desc` points to `buffers`, whose two buffers
-        // point into `message` and `signature` with their lengths; all live until after the
-        // call. The package keeps its own sequence numbers (sequence number 0).
+        // point into `message` and `signature` with their lengths (`data_and_token`); all live
+        // until after the call. The package keeps its own sequence numbers (sequence number 0).
         let code = unsafe { MakeSignature(&self.handle, 0, &desc, 0) };
         if code != SEC_E_OK {
             return Err(status(code));
@@ -324,27 +358,12 @@ impl Context {
     /// Whether `signature` is a valid signature of `data` (GSS_VerifyMIC).
     pub(crate) fn verify_signature(&mut self, data: &[u8], signature: &[u8]) -> bool {
         let mut message = data.to_vec();
+        // The token too: SSPI may change it in place while checking.
         let mut token = signature.to_vec();
-        let (Ok(message_len), Ok(token_len)) = (len32(message.len()), len32(token.len())) else {
+        let Ok(mut buffers) = data_and_token(&mut message, &mut token) else {
             return false;
         };
-        let mut buffers = [
-            SecBuffer {
-                cbBuffer: message_len,
-                BufferType: SECBUFFER_DATA,
-                pvBuffer: message.as_mut_ptr().cast(),
-            },
-            SecBuffer {
-                cbBuffer: token_len,
-                BufferType: SECBUFFER_TOKEN,
-                pvBuffer: token.as_mut_ptr().cast(),
-            },
-        ];
-        let desc = SecBufferDesc {
-            ulVersion: SECBUFFER_VERSION,
-            cBuffers: 2,
-            pBuffers: buffers.as_mut_ptr(),
-        };
+        let desc = describe(&mut buffers);
         let mut qop = 0u32;
         // SAFETY: as for MakeSignature; `qop` is valid for writes.
         let code = unsafe { VerifySignature(&self.handle, &desc, 0, &mut qop) };

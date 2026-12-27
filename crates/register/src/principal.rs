@@ -2,15 +2,48 @@
 //! (system GSSAPI on Linux, SSPI on Windows): the user's principal and the service principals
 //! the client asks tickets for. Pure functions, no platform code.
 
+/// Where a Kerberos adapter takes its credentials from (shared by the adapters of every
+/// platform, so the sign-in code chooses them once).
+pub enum Credentials {
+    /// The signed-in user's own, with no password: on Windows the logon session (single
+    /// sign-on), elsewhere the default ticket cache.
+    SignedInUser,
+    /// A principal, `user@REALM`, and its password (the GSSAPI adapter first tries a ticket
+    /// for it in the cache).
+    Password {
+        /// The Kerberos principal, `user@REALM`.
+        principal: String,
+        /// Its password, wiped when dropped and once the credential is acquired.
+        password: zeroize::Zeroizing<String>,
+    },
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Credentials::SignedInUser => f.write_str("SignedInUser"),
+            Credentials::Password { principal, .. } => {
+                write!(
+                    f,
+                    "Password {{ principal: {principal:?}, password: <redacted> }}"
+                )
+            }
+        }
+    }
+}
+
 /// The user's Kerberos principal for a sign-in (inference: Active Directory names its realm after
 /// the DNS name of the domain, in capitals; MS-SIPAE leaves the client principal to the system).
 ///
-/// In this order: a user name in UPN form (`name@domain`) gives its own realm; else a domain given
+/// A user name in the down-level form `DOMAIN\user` counts as its name only. Then, in this
+/// order: a user name in UPN form (`name@domain`) gives its own realm; else a domain given
 /// as DNS name (it contains a dot – a NetBIOS name like `CONTOSO` is no realm) is the realm; else
 /// the SIP domain. So a SIP domain that differs from the account's domain still works when the
 /// domain field holds the account's DNS domain.
 pub fn user_principal(user: &str, domain: &str, sip_domain: &str) -> String {
+    // The down-level form `DOMAIN\user`: its NetBIOS domain is no realm, only the name counts.
     let user = user.trim();
+    let user = user.rsplit_once('\\').map_or(user, |(_, name)| name);
     if let Some((name, realm)) = user.rsplit_once('@') {
         if !name.is_empty() && !realm.is_empty() {
             return format!("{name}@{}", realm.to_ascii_uppercase());
@@ -70,6 +103,15 @@ mod tests {
         assert_eq!(
             user_principal(" alice ", "corp.contoso.com.", "contoso.com"),
             "alice@CORP.CONTOSO.COM"
+        );
+        // The down-level form: the NetBIOS domain is dropped, the realm comes as above.
+        assert_eq!(
+            user_principal("CORP\\alice", "corp.contoso.com", "contoso.com"),
+            "alice@CORP.CONTOSO.COM"
+        );
+        assert_eq!(
+            user_principal("CORP\\alice", "CORP", "contoso.com"),
+            "alice@CONTOSO.COM"
         );
     }
 

@@ -30,38 +30,11 @@
 
 #![warn(missing_docs)]
 
+pub use commscraft_register::principal::Credentials;
 use commscraft_register::{KerberosContext, KerberosProvider};
-use zeroize::Zeroizing;
 
 #[cfg(windows)]
 mod win;
-
-/// Where the Kerberos credentials come from.
-pub enum Credentials {
-    /// The signed-in Windows user's own (single sign-on).
-    SignedInUser,
-    /// A principal, `user@REALM`, and its password.
-    Password {
-        /// The Kerberos principal, `user@REALM`.
-        principal: String,
-        /// Its password, wiped when dropped.
-        password: Zeroizing<String>,
-    },
-}
-
-impl std::fmt::Debug for Credentials {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Credentials::SignedInUser => f.write_str("SignedInUser"),
-            Credentials::Password { principal, .. } => {
-                write!(
-                    f,
-                    "Password {{ principal: {principal:?}, password: <redacted> }}"
-                )
-            }
-        }
-    }
-}
 
 /// The registrar's Kerberos provider.
 pub struct Kerberos {
@@ -96,20 +69,34 @@ impl Kerberos {
         if let Some(c) = &self.cred {
             return Ok(c.clone());
         }
-        let cred = match &self.credentials {
+        let cred = match &mut self.credentials {
             Credentials::SignedInUser => win::Credential::acquire(None)?,
             Credentials::Password {
                 principal,
                 password,
-            } => win::Credential::acquire(Some((principal, password)))?,
+            } => {
+                let cred = win::Credential::acquire(Some((principal, password)))?;
+                // Not needed again: later contexts use the credential. Overwritten, not only
+                // emptied.
+                zeroize::Zeroize::zeroize(&mut **password);
+                cred
+            }
         };
-        if let Credentials::Password { password, .. } = &mut self.credentials {
-            // Not needed again: later contexts use the credential.
-            password.clear();
-        }
         let cred = std::sync::Arc::new(cred);
         self.cred = Some(cred.clone());
         Ok(cred)
+    }
+
+    /// A context for `spn` with the shared credential, and its first token.
+    fn initialize(
+        &mut self,
+        spn: &str,
+        integrity: bool,
+        channel_binding: Option<&[u8]>,
+    ) -> Result<(win::Context, Vec<u8>), String> {
+        let cred = self.credential()?;
+        win::Context::initialize(cred, spn, integrity, channel_binding)
+            .map_err(|e| format!("no Kerberos ticket for {spn} ({e})"))
     }
 }
 
@@ -124,24 +111,20 @@ impl KerberosProvider for Kerberos {
     ) -> Result<Vec<u8>, String> {
         let spn = commscraft_register::principal::http_service_principal(host)
             .ok_or("unusable web service host name")?;
-        let cred = self.credential()?;
-        let (_ctx, token) = win::Context::initialize(cred, &spn, false, channel_binding)
-            .map_err(|e| format!("no Kerberos ticket for {spn} ({e})"))?;
+        let (_ctx, token) = self.initialize(&spn, false, channel_binding)?;
         Ok(token)
     }
 
     fn context(&mut self, target: &str) -> Result<KerberosContext, String> {
         let spn = commscraft_register::principal::service_principal(target)
             .ok_or("unusable Kerberos target name")?;
-        let cred = self.credential()?;
-        let (ctx, token) = win::Context::initialize(cred, spn, true, None)
-            .map_err(|e| format!("no Kerberos ticket for {spn} ({e})"))?;
+        let (ctx, token) = self.initialize(spn, true, None)?;
+        // The registrar renews the security association before the ticket ends.
+        let lifetime = ctx.seconds_left();
         Ok(KerberosContext {
             token,
             mic: Box::new(KerberosMic(ctx)),
-            // The expiry SSPI reports is in local time (InitializeSecurityContext (Kerberos),
-            // ptsExpiry): not used, so the registrar renews within its own maximum.
-            lifetime: None,
+            lifetime,
         })
     }
 }
@@ -151,6 +134,17 @@ impl KerberosProvider for Kerberos {
     fn context(&mut self, _target: &str) -> Result<KerberosContext, String> {
         Err("the Windows Kerberos package is only available on Windows".into())
     }
+}
+
+/// The whole seconds from the earliest of `now` to `expiry`, both in 100 ns ticks since 1601
+/// (FILETIME); `None` for no time or the "never" value (the largest tick count), 0 when past.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn seconds_left(expiry: i64, now: &[i64]) -> Option<u64> {
+    if expiry <= 0 || expiry == i64::MAX {
+        return None;
+    }
+    let left = now.iter().map(|n| expiry.saturating_sub(*n).max(0)).min()?;
+    u64::try_from(left / 10_000_000).ok()
 }
 
 /// MakeSignature / VerifySignature of an established Kerberos context, the SSPI functions for
@@ -182,12 +176,28 @@ impl commscraft_sipae::Mic for KerberosMic {
 mod tests {
     use super::*;
 
+    /// The remaining time takes the earlier clock, and "never", no time or a past end are not
+    /// taken for a long lifetime.
+    #[test]
+    fn the_shorter_remainder_counts() {
+        let hour = 3_600 * 10_000_000i64;
+        let end = 100 * hour;
+        assert_eq!(
+            seconds_left(end, &[end - 2 * hour, end - hour]),
+            Some(3_600)
+        );
+        assert_eq!(seconds_left(end, &[end + hour]), Some(0));
+        assert_eq!(seconds_left(i64::MAX, &[end]), None);
+        assert_eq!(seconds_left(0, &[end]), None);
+        assert_eq!(seconds_left(end, &[]), None);
+    }
+
     /// The password never shows in debug output.
     #[test]
     fn the_password_is_not_printed() {
         let k = Kerberos::new(Credentials::Password {
             principal: "alice@CONTOSO.TEST".into(),
-            password: Zeroizing::new("secret-password".into()),
+            password: zeroize::Zeroizing::new("secret-password".into()),
         });
         let shown = format!("{k:?}");
         assert!(shown.contains("alice@CONTOSO.TEST"));
@@ -219,7 +229,7 @@ mod tests {
     fn no_kdc_is_an_error() {
         let mut k = Kerberos::new(Credentials::Password {
             principal: "alice@INVALID.TEST".into(),
-            password: Zeroizing::new("wrong".into()),
+            password: zeroize::Zeroizing::new("wrong".into()),
         });
         assert!(k.context("sip/pool.invalid.test").is_err());
         assert!(k

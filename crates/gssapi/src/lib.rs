@@ -19,44 +19,14 @@
 
 #![warn(missing_docs)]
 
-pub use commscraft_register::principal::{
-    http_service_principal, service_principal, user_principal,
-};
+pub use commscraft_register::principal::Credentials;
+use commscraft_register::principal::{http_service_principal, service_principal};
 use commscraft_register::{KerberosContext, KerberosProvider};
 use commscraft_sipae::{Error as SipaeError, Mic};
 use libgssapi::context::{ClientCtx, CtxFlags, SecurityContext};
 use libgssapi::credential::{Cred, CredUsage};
 use libgssapi::name::Name;
 use libgssapi::oid::{OidSet, GSS_MECH_KRB5, GSS_NT_KRB5_PRINCIPAL, GSS_NT_USER_NAME};
-use zeroize::Zeroizing;
-
-/// Where the Kerberos credentials come from.
-pub enum Credentials {
-    /// The default ticket cache.
-    Cache,
-    /// The ticket cache if it holds a usable ticket for `principal`, otherwise `principal` and
-    /// its password.
-    Password {
-        /// The Kerberos principal, `user@REALM`.
-        principal: String,
-        /// Its password, wiped when dropped.
-        password: Zeroizing<String>,
-    },
-}
-
-impl std::fmt::Debug for Credentials {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Credentials::Cache => f.write_str("Cache"),
-            Credentials::Password { principal, .. } => {
-                write!(
-                    f,
-                    "Password {{ principal: {principal:?}, password: <redacted> }}"
-                )
-            }
-        }
-    }
-}
 
 /// The registrar's Kerberos provider.
 pub struct Kerberos {
@@ -86,8 +56,10 @@ impl Kerberos {
         }
         let mechs = Self::mechs()?;
         let cred = match &self.credentials {
-            Credentials::Cache => Cred::acquire(None, None, CredUsage::Initiate, Some(&mechs))
-                .map_err(|e| format!("no Kerberos ticket ({e})"))?,
+            Credentials::SignedInUser => {
+                Cred::acquire(None, None, CredUsage::Initiate, Some(&mechs))
+                    .map_err(|e| format!("no Kerberos ticket ({e})"))?
+            }
             Credentials::Password {
                 principal,
                 password,
@@ -111,8 +83,9 @@ impl Kerberos {
             }
         };
         if let Credentials::Password { password, .. } = &mut self.credentials {
-            // Not needed again: later contexts use the credential.
-            password.clear();
+            // Not needed again: later contexts use the credential. Overwritten, not only
+            // emptied.
+            zeroize::Zeroize::zeroize(&mut **password);
         }
         self.cred = Some(cred.clone());
         Ok(cred)
@@ -213,7 +186,7 @@ mod tests {
         .unwrap();
         std::env::set_var("KRB5_CONFIG", &conf);
         std::env::set_var("KRB5CCNAME", format!("FILE:{}", dir.join("cc").display()));
-        let mut k = Kerberos::new(Credentials::Cache);
+        let mut k = Kerberos::new(Credentials::SignedInUser);
         assert!(k.context("sip/pool.contoso.com").is_err());
         assert!(k.context("not-a-principal").is_err());
         let _ = std::fs::remove_dir_all(&dir);

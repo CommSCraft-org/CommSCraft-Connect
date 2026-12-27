@@ -31,4 +31,4 @@ zeroize.workspace = true
 # The SSPI functions on Windows (MIT or Apache-2.0, Microsoft's bindings; the version of the
 # lock file already).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Security_Credentials", "Win32_System_Rpc"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authentication_Identity", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Rpc", "Win32_System_SystemInformation"] }

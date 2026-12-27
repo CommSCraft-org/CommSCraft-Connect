@@ -70,13 +70,13 @@ pub(crate) fn read_password() -> Result<Password, String> {
     // Windows has no `stty`: the console's echo is switched off there by `rpassword`.
     #[cfg(windows)]
     if tty {
-        let pw = zeroize::Zeroizing::new(
-            rpassword::prompt_password("Password: ").map_err(|e| e.to_string())?,
-        );
-        if pw.is_empty() {
+        // `Password` wipes it when dropped.
+        let pw =
+            Password::new(rpassword::prompt_password("Password: ").map_err(|e| e.to_string())?);
+        if pw.reveal().is_empty() {
             return Err("empty password".into());
         }
-        return Ok(Password::new(pw.to_string()));
+        return Ok(pw);
     }
     let mut echo_off = None;
     if tty {
