@@ -224,6 +224,44 @@ impl<'de> Visitor<'de> for FieldEntryVisitor {
     }
 }
 
+/// CommSCraft patch (RUSTSEC-2026-0724): the reply serial of a header that cannot be read as a
+/// whole, taken from the fields read before the first one that fails (if any of them is it).
+#[derive(Type)]
+#[zvariant(signature = "a(yv)")]
+pub(crate) struct ReplySerialScan(pub Option<NonZeroU32>);
+
+impl<'de> Deserialize<'de> for ReplySerialScan {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(ReplySerialScanVisitor)
+    }
+}
+
+struct ReplySerialScanVisitor;
+
+impl<'de> Visitor<'de> for ReplySerialScanVisitor {
+    type Value = ReplySerialScan;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("D-Bus message header fields")
+    }
+
+    fn visit_seq<V>(self, mut visitor: V) -> Result<ReplySerialScan, V::Error>
+    where
+        V: SeqAccess<'de>,
+    {
+        let mut serial = None;
+        while let Ok(Some(entry)) = visitor.next_element::<FieldEntry<'de>>() {
+            if let FieldEntry::ReplySerial(s) = entry {
+                serial = Some(s);
+            }
+        }
+        Ok(ReplySerialScan(serial))
+    }
+}
+
 /// CommSCraft patch: the field's variant, read only if its signature is `expected`.
 fn typed<'de, V, T>(visitor: &mut V, expected: &Signature) -> Result<T, V::Error>
 where

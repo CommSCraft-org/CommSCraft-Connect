@@ -24,6 +24,11 @@ pub enum Error {
     InvalidField,
     /// Data too large.
     ExcessData,
+    /// CommSCraft patch (RUSTSEC-2026-0724): a reply was dropped, as it could not be read; the
+    /// serial of the call it answers, if that could be read. The connection reads on, and only
+    /// that call fails, with [`Error::InvalidReply`].
+    #[doc(hidden)]
+    UnreadableReply(Option<std::num::NonZeroU32>),
     /// A [zvariant](https://docs.rs/zvariant) error.
     Variant(VariantError),
     /// A [zbus_names](https://docs.rs/zbus_names) error.
@@ -72,6 +77,7 @@ impl PartialEq for Error {
             (Self::Handshake(_), Self::Handshake(_)) => true,
             (Self::InvalidReply, Self::InvalidReply) => true,
             (Self::ExcessData, Self::ExcessData) => true,
+            (Self::UnreadableReply(a), Self::UnreadableReply(b)) => a == b,
             (Self::IncorrectEndian, Self::IncorrectEndian) => true,
             (Self::MethodError(_, _, _), Self::MethodError(_, _, _)) => true,
             (Self::MissingField, Self::MissingField) => true,
@@ -100,6 +106,7 @@ impl error::Error for Error {
             Error::Address(_) => None,
             Error::InputOutput(e) => Some(e),
             Error::ExcessData => None,
+            Error::UnreadableReply(_) => None,
             Error::Handshake(_) => None,
             Error::IncorrectEndian => None,
             Error::Variant(e) => Some(e),
@@ -128,6 +135,7 @@ impl fmt::Display for Error {
             Error::InterfaceNotFound => write!(f, "Interface not found"),
             Error::Address(e) => write!(f, "address error: {e}"),
             Error::ExcessData => write!(f, "excess data"),
+            Error::UnreadableReply(_) => write!(f, "a reply that could not be read was dropped"),
             Error::InputOutput(e) => write!(f, "I/O error: {e}"),
             Error::Handshake(e) => write!(f, "D-Bus handshake failed: {e}"),
             Error::IncorrectEndian => write!(f, "incorrect endian"),
@@ -169,6 +177,7 @@ impl Error {
             Error::InterfaceNotFound => Some("interface not found"),
             Error::Address(e) => Some(e),
             Error::ExcessData => Some("excess data"),
+            Error::UnreadableReply(_) => Some("unreadable reply dropped"),
             Error::InputOutput(_) => Some("i/o error"),
             Error::Handshake(e) => Some(e),
             Error::IncorrectEndian => Some("incorrect endian"),
@@ -198,6 +207,7 @@ impl Clone for Error {
             Error::InterfaceNotFound => Error::InterfaceNotFound,
             Error::Address(e) => Error::Address(e.clone()),
             Error::ExcessData => Error::ExcessData,
+            Error::UnreadableReply(s) => Error::UnreadableReply(*s),
             Error::InputOutput(e) => Error::InputOutput(e.clone()),
             Error::Handshake(e) => Error::Handshake(e.clone()),
             Error::IncorrectEndian => Error::IncorrectEndian,

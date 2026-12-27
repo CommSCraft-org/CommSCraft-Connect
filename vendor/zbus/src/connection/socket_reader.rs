@@ -61,6 +61,18 @@ impl SocketReader {
         loop {
             trace!("Waiting for message on the socket..");
             let msg = self.read_socket().await;
+            // CommSCraft patch (RUSTSEC-2026-0724): a reply that could not be read was dropped;
+            // only the call it answers fails, and the connection reads on.
+            if let Err(crate::Error::UnreadableReply(serial)) = &msg {
+                if let Some(serial) = serial {
+                    self.pending_method_calls.complete_call(
+                        *serial,
+                        crate::message::Sequence::LAST,
+                        Err(crate::Error::InvalidReply),
+                    );
+                }
+                continue;
+            }
             match &msg {
                 Ok(msg) => {
                     trace!("Message received on the socket: {:?}", msg);
@@ -168,4 +180,44 @@ pub(super) struct SocketStatus {
     pub activity_event: Event,
     pub closed: AtomicBool,
     pub closed_event: Event,
+}
+
+// CommSCraft patch (RUSTSEC-2026-0724): a reply that cannot be read fails only its own call.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connection::socket::unreadable_message_tests::{Bytes, framed, unreadable_reply};
+    use std::num::NonZeroU32;
+    use zvariant::Value;
+
+    #[test]
+    fn an_unreadable_reply_fails_only_its_call() {
+        let pending = PendingMethodCalls::default();
+        let first = pending.register_call(NonZeroU32::new(7).unwrap());
+        let second = pending.register_call(NonZeroU32::new(8).unwrap());
+        let mut stream = unreadable_reply(7);
+        let mut good = framed(vec![(5, Value::from(8u32)), (7, Value::from(":1.1"))]);
+        good[1] = 2;
+        stream.extend(good);
+        let reader = SocketReader::new(
+            Box::new(Bytes::new(stream)),
+            Arc::new(Mutex::new(HashMap::new())),
+            pending.clone(),
+            vec![],
+            #[cfg(unix)]
+            vec![],
+            Arc::new(SocketStatus {
+                activity_event: Event::new(),
+                closed: AtomicBool::new(false),
+                closed_event: Event::new(),
+            }),
+        );
+        // Reads both, then ends at the end of the stream.
+        crate::utils::block_on(reader.receive_msg());
+        assert_eq!(
+            crate::utils::block_on(first).unwrap_err(),
+            crate::Error::InvalidReply
+        );
+        assert!(crate::utils::block_on(second).is_ok());
+    }
 }

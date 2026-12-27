@@ -18,7 +18,7 @@ mod vsock;
 use async_io::Async;
 #[cfg(feature = "async-io")]
 use std::sync::Arc;
-use std::{io, mem};
+use std::{io, mem, num::NonZeroU32};
 use tracing::trace;
 
 use crate::{
@@ -95,15 +95,16 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
     ) -> crate::Result<Message> {
         // CommSCraft patch (RUSTSEC-2026-0724): a message is framed from the fixed fields of its
         // first 16 bytes alone (endianness, body length, header fields length). Once framed, a
-        // signal, method call or message of an unknown type that the parser refuses – a header
-        // it cannot read, too large – ends only that message, not the connection: it is dropped
-        // and the next one is read. Any peer on the bus can send those, so one of them can no
-        // longer cut the program off from the bus. As before the patch, the connection still
-        // ends on errors of the stream itself (I/O, an unknown endianness byte), where the
-        // framing is lost; on a refused reply (method return or error), so the call waiting for
-        // it fails instead of waiting for ever (a reply is delivered only from the peer called);
-        // and while descriptors received with the handshake are pending, which only the other
-        // end of the connection can send.
+        // message the parser refuses – a header it cannot read, too large – ends only that
+        // message, not the connection: it is dropped and the next one is read. Any peer on the
+        // bus can send such a message, so one of them can no longer cut the program off from the
+        // bus. A dropped reply (method return or error) is reported as
+        // `Error::UnreadableReply` with the serial of the call it answers, if that can be read,
+        // so the socket reader fails only that call instead of leaving it waiting. As before the
+        // patch, the connection still ends on errors of the stream itself (I/O, an unknown
+        // endianness byte, a length that overflows), where the framing is lost, and while
+        // descriptors received with the handshake are pending, which only the other end of the
+        // connection can send.
         loop {
             #[cfg(unix)]
             let mut fds = vec![];
@@ -152,16 +153,28 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
             // The message type is the second byte: 2 a method return, 3 an error.
             let is_reply = matches!(bytes.get(1), Some(2 | 3));
             #[cfg(unix)]
-            let droppable = !is_reply && already_received_fds.is_empty();
+            let droppable = already_received_fds.is_empty();
             #[cfg(not(unix))]
-            let droppable = !is_reply;
+            let droppable = true;
             if total_len > MAX_MESSAGE_SIZE {
                 if !droppable {
                     return Err(crate::Error::ExcessData);
                 }
                 trace!("Dropping a message of {} bytes, above the limit", total_len);
+                // For a reply, its header is read (if it is within the limit itself) to find
+                // the call it answers; the rest is thrown away unread.
+                let mut serial = None;
+                if is_reply && header_len <= MAX_MESSAGE_SIZE {
+                    self.fill(&mut bytes, header_len, already_received_bytes)
+                        .await?;
+                    let fields = serialized::Data::new(&bytes[..], Context::new_dbus(endian, 0));
+                    serial = reply_serial(&fields, header_len);
+                }
                 self.discard(total_len - bytes.len(), already_received_bytes)
                     .await?;
+                if is_reply {
+                    return Err(crate::Error::UnreadableReply(serial));
+                }
                 continue;
             }
 
@@ -239,12 +252,56 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
             let bytes = serialized::Data::new_fds(bytes, ctxt, fds);
             #[cfg(not(unix))]
             let bytes = serialized::Data::new(bytes, ctxt);
-            match Message::from_raw_parts(bytes, seq) {
+            match Message::from_raw_parts(bytes.clone(), seq) {
                 Ok(msg) => return Ok(msg),
                 Err(e) if !droppable => return Err(e),
+                Err(e) if is_reply => {
+                    trace!("Dropping a reply whose header could not be read: {:?}", e);
+                    return Err(crate::Error::UnreadableReply(reply_serial(
+                        &bytes, header_len,
+                    )));
+                }
                 Err(e) => trace!("Dropping a message whose header could not be read: {:?}", e),
             }
         }
+    }
+
+    /// CommSCraft patch: read into `buf` until it holds `len` bytes, taking first what was
+    /// buffered; descriptors received on the way are closed (the message is dropped).
+    #[doc(hidden)]
+    async fn fill(
+        &mut self,
+        buf: &mut Vec<u8>,
+        len: usize,
+        buffered: &mut Vec<u8>,
+    ) -> crate::Result<()> {
+        let from_buffer = len.saturating_sub(buf.len()).min(buffered.len());
+        buf.extend(buffered.drain(..from_buffer));
+        let mut pos = buf.len();
+        buf.resize(len.max(pos), 0);
+        while pos < len {
+            let read = {
+                #[cfg(unix)]
+                {
+                    self.recvmsg(&mut buf[pos..]).await?.0
+                }
+                #[cfg(not(unix))]
+                {
+                    self.recvmsg(&mut buf[pos..]).await?
+                }
+            };
+            if read == 0 {
+                return Err(crate::Error::InputOutput(
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "failed to receive message",
+                    )
+                    .into(),
+                ));
+            }
+            pos += read;
+        }
+        Ok(())
     }
 
     /// CommSCraft patch: read `len` bytes of a message that is dropped and throw them away,
@@ -504,23 +561,44 @@ fn frame(bytes: &[u8]) -> crate::Result<(Endian, usize, usize)> {
             .ok_or(crate::Error::ExcessData)
     };
     let (body_len, fields_len) = (word(4)?, word(12)?);
-    let header_len = MIN_MESSAGE_SIZE + fields_len;
-    let total_len = header_len + padding_for_8_bytes(header_len) + body_len;
+    // Checked, so a length near the top of a 32-bit `usize` cannot wrap: the framing would be
+    // lost, so that ends the connection.
+    let header_len = MIN_MESSAGE_SIZE
+        .checked_add(fields_len)
+        .ok_or(crate::Error::ExcessData)?;
+    let total_len = header_len
+        .checked_add(padding_for_8_bytes(header_len))
+        .and_then(|n| n.checked_add(body_len))
+        .ok_or(crate::Error::ExcessData)?;
     Ok((endian, header_len, total_len))
+}
+
+/// CommSCraft patch (RUSTSEC-2026-0724): the serial of the call a reply answers, read from its
+/// header fields even if they cannot be read as a whole; `data` is the message from its start.
+fn reply_serial(data: &serialized::Data<'_, '_>, header_len: usize) -> Option<NonZeroU32> {
+    use crate::message::header::PRIMARY_HEADER_SIZE;
+    if header_len > data.len() || header_len < PRIMARY_HEADER_SIZE {
+        return None;
+    }
+    data.slice(PRIMARY_HEADER_SIZE..header_len)
+        .deserialize::<crate::message::ReplySerialScan>()
+        .ok()
+        .and_then(|(scan, _)| scan.0)
 }
 
 // CommSCraft patch (RUSTSEC-2026-0724): a framed message whose header cannot be read is dropped
 // and the next one is read; a broken stream still ends the connection.
 #[cfg(test)]
-mod unreadable_message_tests {
+pub(crate) mod unreadable_message_tests {
     use super::{ReadHalf, RecvmsgResult};
     use crate::message::Message;
+    use std::num::NonZeroU32;
     use zvariant::{Endian, ObjectPath, Value, serialized::Context};
 
     /// Bytes handed out in pieces as a socket would; `gap` zero bytes are made up after the
     /// first `gap_at` bytes, so a stream can be large without being held.
     #[derive(Debug)]
-    struct Bytes {
+    pub(crate) struct Bytes {
         data: Vec<u8>,
         pos: usize,
         gap_at: usize,
@@ -528,7 +606,7 @@ mod unreadable_message_tests {
     }
 
     impl Bytes {
-        fn new(data: Vec<u8>) -> Self {
+        pub(crate) fn new(data: Vec<u8>) -> Self {
             Bytes {
                 data,
                 pos: 0,
@@ -568,17 +646,17 @@ mod unreadable_message_tests {
         }
     }
 
-    fn framed(fields: Vec<(u8, Value<'_>)>) -> Vec<u8> {
+    pub(crate) fn framed(fields: Vec<(u8, Value<'_>)>) -> Vec<u8> {
         let ctxt = Context::new_dbus(Endian::Little, 0);
         let header = (b'l', 4u8, 0u8, 1u8, 0u32, 9u32, fields);
         let mut bytes = zvariant::to_bytes(ctxt, &header).unwrap().to_vec();
-        while bytes.len() % 8 != 0 {
+        while !bytes.len().is_multiple_of(8) {
             bytes.push(0);
         }
         bytes
     }
 
-    fn signal(member: &'static str) -> Vec<(u8, Value<'static>)> {
+    pub(crate) fn signal(member: &'static str) -> Vec<(u8, Value<'static>)> {
         vec![
             (1, Value::from(ObjectPath::from_static_str_unchecked("/a"))),
             (2, Value::from("org.example.I")),
@@ -628,18 +706,51 @@ mod unreadable_message_tests {
         assert_eq!(member(&m).as_deref(), Some("Good"));
     }
 
-    #[test]
-    fn an_unreadable_reply_ends_the_connection() {
-        // A method return whose reply serial is of the wrong type: the call waiting for it must
-        // fail, so the connection ends as before the patch; the same for one above the limit.
-        let mut reply = framed(vec![(5, Value::from("1")), (7, Value::from(":1.1"))]);
+    /// A reply (type 2) to the call of `serial`, whose sender field is of the wrong type.
+    pub(crate) fn unreadable_reply(serial: u32) -> Vec<u8> {
+        let mut reply = framed(vec![(5, Value::from(serial)), (7, Value::from(1u32))]);
         reply[1] = 2;
-        reply.extend(framed(signal("Good")));
-        assert!(crate::utils::block_on(next(&mut Bytes::new(reply))).is_err());
-        let mut big = framed(signal("Big"));
+        reply
+    }
+
+    #[test]
+    fn an_unreadable_reply_is_reported_with_its_call() {
+        let mut stream = unreadable_reply(7);
+        // An error (type 3) to the call of serial 9, claimed to be above the limit.
+        let mut big = framed(vec![(5, Value::from(9u32)), (7, Value::from(":1.1"))]);
         big[1] = 3;
-        big[4..8].copy_from_slice(&(129u32 * 1024 * 1024).to_le_bytes());
-        assert!(crate::utils::block_on(next(&mut Bytes::new(big))).is_err());
+        let body = 129 * 1024 * 1024;
+        big[4..8].copy_from_slice(&(body as u32).to_le_bytes());
+        let gap_at = stream.len() + big.len();
+        stream.extend(big);
+        stream.extend(framed(signal("Good")));
+        let mut socket = Bytes {
+            data: stream,
+            pos: 0,
+            gap_at,
+            gap: body,
+        };
+        let first = crate::utils::block_on(next(&mut socket)).unwrap_err();
+        assert_eq!(first, crate::Error::UnreadableReply(NonZeroU32::new(7)));
+        let second = crate::utils::block_on(next(&mut socket)).unwrap_err();
+        assert_eq!(second, crate::Error::UnreadableReply(NonZeroU32::new(9)));
+        // The stream is still in step.
+        let m = crate::utils::block_on(next(&mut socket)).unwrap();
+        assert_eq!(member(&m).as_deref(), Some("Good"));
+    }
+
+    #[test]
+    fn a_length_that_overflows_ends_the_connection() {
+        // A header fields length that does not fit beside the rest, as on a 32-bit target.
+        let mut bytes = framed(signal("Good"))[..16].to_vec();
+        bytes[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        let frame = super::frame(&bytes);
+        if usize::BITS <= 32 {
+            assert!(frame.is_err());
+        } else {
+            assert!(frame.is_ok());
+        }
     }
 
     #[cfg(unix)]

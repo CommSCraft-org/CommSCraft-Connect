@@ -13,8 +13,8 @@ mod field_code;
 pub(crate) use field_code::FieldCode;
 
 mod fields;
-pub(crate) use fields::Fields;
 use fields::QuickFields;
+pub(crate) use fields::{Fields, ReplySerialScan};
 
 mod body;
 pub use body::Body;
@@ -343,7 +343,7 @@ mod tests {
             let ctxt = Context::new_dbus(Endian::Little, 0);
             let header = (b'l', 1u8, flags, 1u8, 0u32, 7u32, fields);
             let mut bytes = zvariant::to_bytes(ctxt, &header)?.to_vec();
-            while bytes.len() % 8 != 0 {
+            while !bytes.len().is_multiple_of(8) {
                 bytes.push(0);
             }
             Message::from_raw_parts(zvariant::serialized::Data::new(bytes, ctxt), 0)
