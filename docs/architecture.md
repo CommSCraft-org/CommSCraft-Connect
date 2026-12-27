@@ -15,8 +15,8 @@ functions as they are today; `docs/security.md` gives the rule behind each check
 
 | Program | Start | Main loop |
 |---|---|---|
-| Terminal client | `apps/commscraft-connect-cli/src/main.rs`: `main` → `run` (sign-in) | `interactive`: one loop over the SIP connection and the channels of the media threads |
-| Desktop client | `apps/commscraft-connect/src/main.rs`: `main` (the window, egui) | `session.rs`: `Worker::start` starts the worker thread, `run` signs in and runs the session; the window and the worker talk only through two bounded channels |
+| Terminal client | `apps/commscraft-connect-cli/src/main.rs`: `main` → `run` (sign-in, helped by `connect.rs`) | `interactive`: one loop in five marked parts (engine outputs, renewal, server, call threads, command lines) |
+| Desktop client | `apps/commscraft-connect/src/main.rs`: `main` (the window, egui) | `session/mod.rs`: `Worker::start` starts the worker thread, `run` signs in and runs the session; `session/commands.rs` takes the window's requests, `session/events.rs` the engine's events. The window and the worker talk only through two bounded channels |
 
 **A sign-in**, in order:
 
@@ -25,7 +25,9 @@ functions as they are today; `docs/security.md` gives the rule behind each check
 2. `net`: TLS through rustls, with the certificate checked and never switched off.
 3. `register::Registrar`: the REGISTER and its authentication. MS-SIPAE comes from `sipae`,
    with `ntlm`, `gssapi` (Kerberos, Linux), `tlsdsk` or an identity provider token (`oidc`).
-4. `session::Engine::new(config, registrar)`: the session engine.
+4. `session::Engine::new(config, registrar)`: the session engine (`crates/session`: `lib.rs`
+   holds the state and the three entry points, `api.rs` the commands and events, one module per
+   feature).
 
 The engine is a state machine without I/O. It takes `command` (from the user), `on_message`
 (from the server) and `on_tick` (time), and returns `Output`s that the program carries out:
