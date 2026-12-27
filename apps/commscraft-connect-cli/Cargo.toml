@@ -14,9 +14,6 @@ commscraft-net = { path = "../../crates/net" }
 commscraft-oidc = { path = "../../crates/oidc" }
 commscraft-register = { path = "../../crates/register" }
 commscraft-tlsdsk = { path = "../../crates/tlsdsk" }
-commscraft-ocauthws = { path = "../../crates/ocauthws" }
-commscraft-xml = { path = "../../crates/xml" }
-commscraft-sip-identity = { path = "../../crates/sip-identity" }
 commscraft-provisioning = { path = "../../crates/provisioning" }
 commscraft-discovery = { path = "../../crates/discovery" }
 commscraft-sip-msg = { path = "../../crates/sip-msg" }
@@ -27,23 +24,17 @@ commscraft-session = { path = "../../crates/session" }
 commscraft-e2ee = { path = "../../crates/e2ee" }
 commscraft-meeting-content = { path = "../../crates/meeting-content" }
 commscraft-odp = { path = "../../crates/odp" }
-commscraft-tones = { path = "../../crates/tones" }
 commscraft-dlx = { path = "../../crates/dlx" }
 commscraft-ews = { path = "../../crates/ews" }
 commscraft-abs = { path = "../../crates/abs" }
 commscraft-audio-alsa = { path = "../../crates/audio-alsa" }
 commscraft-g711 = { path = "../../crates/g711" }
 commscraft-g722 = { path = "../../crates/g722" }
-commscraft-call-media = { path = "../../crates/call-media" }
 commscraft-conf = { path = "../../crates/conf" }
 commscraft-psom = { path = "../../crates/psom" }
 commscraft-xccos = { path = "../../crates/xccos" }
-commscraft-qoe = { path = "../../crates/qoe" }
-commscraft-turn-bwm = { path = "../../crates/turn-bwm" }
 commscraft-sdp = { path = "../../crates/sdp" }
 commscraft-rtp = { path = "../../crates/rtp" }
-commscraft-avedgea = { path = "../../crates/avedgea" }
-commscraft-ntlm = { path = "../../crates/ntlm" }
 commscraft-url = { path = "../../crates/url" }
 zeroize.workspace = true
 

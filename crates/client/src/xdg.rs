@@ -108,9 +108,14 @@ mod tests {
             std::fs::create_dir_all(base.join(old)).unwrap();
             std::fs::write(base.join(old).join(old), "x").unwrap();
         }
+        // A file system that folds case (macOS by default) holds one folder for both names.
+        let folds = base.join("COMMSCRAFT").exists();
         assert_eq!(subfolder(&base), base.join(FOLDER));
         assert!(base.join(FOLDER).join("CommSCraft").exists());
-        assert!(base.join("commscraft").exists(), "the older one stays");
+        assert!(
+            folds || base.join("commscraft").exists(),
+            "the older one stays"
+        );
         let links = std::env::temp_dir().join(format!("cs-xdg-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&links);
         std::fs::create_dir_all(&links).unwrap();
