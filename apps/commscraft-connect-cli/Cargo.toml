@@ -38,9 +38,15 @@ commscraft-rtp = { path = "../../crates/rtp" }
 commscraft-url = { path = "../../crates/url" }
 zeroize.workspace = true
 
-# Kerberos (GSSAPI): Linux only for now.
+# Kerberos (GSSAPI) on Linux.
 [target.'cfg(target_os = "linux")'.dependencies]
 commscraft-gssapi = { path = "../../crates/gssapi" }
+
+# Kerberos (SSPI) and the console password prompt on Windows (rpassword: Apache-2.0, the
+# console mode set through windows-sys inside it).
+[target.'cfg(windows)'.dependencies]
+commscraft-kerberos-sspi = { path = "../../crates/kerberos-sspi" }
+rpassword = "=8.0.0"
 
 [lints]
 workspace = true

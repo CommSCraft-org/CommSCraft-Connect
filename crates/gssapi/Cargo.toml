@@ -8,11 +8,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+zeroize.workspace = true
 commscraft-register = { path = "../register" }
 commscraft-sipae = { path = "../sipae" }
 # Safe Rust binding to libgssapi_krb5 (MIT licence); the unsafe code stays in that crate.
 libgssapi = { version = "=0.11.0", default-features = false }
-zeroize.workspace = true
 
 [lints]
 workspace = true

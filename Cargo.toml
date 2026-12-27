@@ -28,6 +28,7 @@ members = [
     "crates/sipae",
     "crates/register",
     "crates/gssapi",
+    "crates/kerberos-sspi",
     "crates/ocauthws",
     "crates/rdp-view",
     "crates/rdp-share",
@@ -94,6 +95,8 @@ unreachable = "deny"
 indexing_slicing = "deny"
 
 [workspace.dependencies]
+# Microsoft's Windows bindings, one pin for the Windows-only modules (features per crate).
+windows-sys = "=0.61.2"
 md4 = "0.11.0"
 md-5 = "0.11.0"
 hmac = "0.13.0"

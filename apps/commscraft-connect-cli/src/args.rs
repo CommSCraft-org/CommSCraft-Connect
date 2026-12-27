@@ -4,7 +4,7 @@ use super::*;
 
 pub(crate) const USAGE: &str =
     "usage: commscraft-connect-cli sign-in|presence|im|interactive --aor sip:USER@DOMAIN --user NTLM_USER --domain NTLM_DOMAIN \
-[--server HOST[:PORT]] [--ca-file PEM] [--epid HEX] [--verbose] [--discover-only] [--trust-domain DOMAIN] [--kerberos] [--tls-dsk] [--ntlm-legacy] [--compression] [--tcp-only] \
+[--server HOST[:PORT]] [--ca-file PEM] [--epid HEX] [--verbose] [--discover-only] [--trust-domain DOMAIN] [--kerberos] [--signed-in-user] [--tls-dsk] [--ntlm-legacy] [--compression] [--tcp-only] \
 [--set-status online|busy|dnd|away] [--max-contacts N] [--to sip:URI --text TEXT [--wait S]] --authorized
        commscraft-connect-cli audio-check [--device ALSA_DEVICE] [--codec g722|pcma]   (local, no network)
        commscraft-connect-cli openh264 [status|install|remove]   (AppImage: Cisco's H.264 codec)
@@ -66,6 +66,9 @@ im        signs in, opens a 1:1 conversation with --to, sends --text, shows answ
 --kerberos    sign in with Kerberos when the server offers it: the ticket of USER@REALM from the
               ticket cache (kinit), else the password; the realm is the SIP domain in capitals, the
               KDC comes from the system's Kerberos configuration (KRB5_CONFIG). Falls back to NTLM.
+--signed-in-user  Kerberos with the ticket you already have, no password asked: on Windows
+              the signed-in Windows user's (single sign-on), on Linux the ticket cache (kinit).
+              Implies --kerberos-only, as NTLM needs the password. Not on macOS.
 --kerberos-only  Kerberos and nothing else, for the registration and the web services: when
               Kerberos cannot complete the sign-in fails instead of falling back to NTLM (implies
               --kerberos). It narrows the administrator's policy in
@@ -111,6 +114,9 @@ pub(crate) struct Args {
     pub(crate) kerberos: bool,
     /// SR-90: Kerberos only (narrows the administrator's policy).
     pub(crate) kerberos_only: bool,
+    /// Function 5: Kerberos with the ticket at hand (Windows: the signed-in user; Linux: the
+    /// ticket cache), no password asked; implies Kerberos only.
+    pub(crate) signed_in_user: bool,
     /// Function 6: sign in with TLS-DSK and a user certificate when the server offers it.
     pub(crate) tls_dsk: bool,
     /// Function 16: publish calendar and out-of-office state from Exchange (interactive).
@@ -178,6 +184,7 @@ pub(crate) fn parse_args() -> Result<Args, String> {
         websocket: None,
         kerberos: false,
         kerberos_only: false,
+        signed_in_user: false,
         tls_dsk: false,
         calendar: true,
         history: true,
@@ -220,6 +227,11 @@ pub(crate) fn parse_args() -> Result<Args, String> {
             "--kerberos-only" => {
                 a.kerberos = true;
                 a.kerberos_only = true;
+            }
+            "--signed-in-user" => {
+                a.kerberos = true;
+                a.kerberos_only = true;
+                a.signed_in_user = true;
             }
             "--tls-dsk" => a.tls_dsk = true,
             "--set-status" => {

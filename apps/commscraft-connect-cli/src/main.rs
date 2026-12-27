@@ -53,10 +53,16 @@ use commscraft_client::setup::{load_or_create_epid, Trust};
 use commscraft_client::{
     calls, cues, file_call, meeting_content, rdp_call, rdp_share_call, video_call,
 };
+#[cfg(target_os = "linux")]
+use commscraft_gssapi as kerberos_adapter;
+#[cfg(windows)]
+use commscraft_kerberos_sspi as kerberos_adapter;
 use commscraft_net::{OsRandom, SipConnection, TlsClient};
 use commscraft_presence::{ContactEdit, ContactList};
 use commscraft_provisioning as prov;
 use commscraft_register::keepalive::KeepAlive;
+#[cfg(any(target_os = "linux", windows))]
+use commscraft_register::principal::{user_principal, Credentials};
 use commscraft_register::{Config, Event, Password, Random, Registrar};
 use commscraft_sip_msg::dialog::Dialog;
 use commscraft_sip_msg::Message;
@@ -221,9 +227,14 @@ fn run(a: Args) -> Result<(), String> {
     if signed_in.is_none() && (a.user.is_empty() || a.domain.is_empty()) {
         return Err(USAGE.into());
     }
-    let password = match signed_in {
-        Some(_) => Password::new(String::new()),
-        None => read_password()?,
+    if a.signed_in_user && cfg!(not(any(target_os = "linux", windows))) {
+        return Err("--signed-in-user is available on Windows and Linux only".into());
+    }
+    // No password for tokens or for a ticket at hand (Kerberos only then, so it is not used).
+    let password = if signed_in.is_some() || a.signed_in_user {
+        Password::new(String::new())
+    } else {
+        read_password()?
     };
     let headers = |p: &commscraft_client::signin::Provider,
                    t: &commscraft_oidc::token::Tokens,
@@ -309,19 +320,30 @@ fn run(a: Args) -> Result<(), String> {
     // SIP domain; see `user_principal`); the ticket cache is used when it holds a ticket for it,
     // else the password.
     // A policy without NTLM needs Kerberos: it is used then even without --kerberos.
-    #[cfg(target_os = "linux")]
-    let kerberos = (a.kerberos || (!auth.sip.ntlm && auth.sip.kerberos)).then(|| {
-        Box::new(commscraft_gssapi::Kerberos::new(
-            commscraft_gssapi::Credentials::Password {
-                principal: commscraft_gssapi::user_principal(&a.user, &a.domain, &user_domain),
+    let wants_kerberos = a.kerberos || (!auth.sip.ntlm && auth.sip.kerberos);
+    // The adapter of the platform: system GSSAPI on Linux, the Kerberos security package
+    // (SSPI) on Windows; macOS (GSS.framework) is being ported, NTLM, TLS-DSK and OAuth sign in
+    // there.
+    #[cfg(any(target_os = "linux", windows))]
+    let kerberos = wants_kerberos.then(|| {
+        let credentials = if a.signed_in_user {
+            Credentials::SignedInUser
+        } else {
+            Credentials::Password {
+                principal: user_principal(&a.user, &a.domain, &user_domain),
                 password: zeroize::Zeroizing::new(password.reveal().to_string()),
-            },
-        ))
+            }
+        };
+        Box::new(kerberos_adapter::Kerberos::new(credentials))
+            as Box<dyn commscraft_register::KerberosProvider>
     });
-    // Windows and macOS: Kerberos (SSPI, GSS.framework) is being ported; NTLM, TLS-DSK and
-    // OAuth sign in there.
-    #[cfg(not(target_os = "linux"))]
-    let kerberos: Option<Box<dyn commscraft_register::KerberosProvider>> = None;
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let kerberos: Option<Box<dyn commscraft_register::KerberosProvider>> = {
+        // No adapter yet: the wish is noted, the registrar signs in with NTLM or ends the
+        // sign-in when only Kerberos is allowed.
+        let _ = wants_kerberos;
+        None
+    };
     let reg_template = cfg.clone();
     let mut reg =
         Registrar::new(cfg, password, rng).map_err(|e| format!("configuration: {e:?}"))?;
