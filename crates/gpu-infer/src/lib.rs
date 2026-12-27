@@ -6,6 +6,8 @@
 //! software rasteriser (a "GPU" that is the CPU) is refused, since tract does that better.
 //! Validation errors of wgpu are caught and returned instead of ending the process.
 
+#![warn(missing_docs)]
+
 use std::sync::{Arc, Mutex};
 
 use wgpu::util::DeviceExt;
@@ -20,6 +22,7 @@ const KERNELS: &str = include_str!("kernels.wgsl");
 /// The largest buffer asked for (design: 1 GiB; the encoder needs well below).
 const MAX_BUFFER: u64 = 1 << 30;
 
+/// Why a GPU computation could not be done.
 #[derive(Debug)]
 pub enum Error {
     /// No usable GPU (none, only a software one, or not the chosen one).
@@ -89,10 +92,12 @@ pub struct Buffer {
 }
 
 impl Buffer {
+    /// The number of f32 values.
     pub fn len(&self) -> usize {
         self.len
     }
 
+    /// Whether the tensor holds no values.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -122,6 +127,7 @@ pub struct Gpu {
     /// Large products with 128 × 128 tiles (faster on some GPUs, slower on others: measured
     /// once when the GPU is opened).
     big_tiles: bool,
+    /// The adapter's name and its driver, as shown to the user.
     pub name: String,
 }
 

@@ -12,6 +12,8 @@
 //!
 //! Evidence: `docs/protocol/evidence/41-e2ee-mls-sframe.md`.
 
+#![warn(missing_docs)]
+
 use std::collections::HashMap;
 
 use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};

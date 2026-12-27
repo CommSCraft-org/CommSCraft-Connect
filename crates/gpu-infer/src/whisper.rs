@@ -37,6 +37,7 @@ struct Layer {
     fc2: (Buffer, Buffer),
 }
 
+/// The Whisper encoder with its weights on the GPU (see the module header).
 pub struct Encoder {
     gpu: Arc<Gpu>,
     mels: usize,
@@ -239,6 +240,7 @@ impl Encoder {
         })
     }
 
+    /// The GPU the model's weights are on.
     pub fn gpu(&self) -> &Arc<Gpu> {
         &self.gpu
     }

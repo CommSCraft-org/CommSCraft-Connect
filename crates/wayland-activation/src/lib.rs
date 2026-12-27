@@ -10,6 +10,8 @@
 //! eframe/winit created (raw pointers from `raw-window-handle`), without taking ownership. The
 //! pointers are kept in [`Activator`], whose owner forgets them before the window is destroyed.
 
+#![warn(missing_docs)]
+
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Mutex;

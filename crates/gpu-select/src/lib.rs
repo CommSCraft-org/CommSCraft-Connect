@@ -8,14 +8,20 @@
 //! proprietary driver needs its own device files besides (`/dev/nvidiactl`, `/dev/nvidia0`,
 //! `/dev/nvidia-uvm`). Reads of `/sys` are short and bounded; nothing is opened for writing.
 
+#![warn(missing_docs)]
+
 use std::path::{Path, PathBuf};
 
 /// Who made the GPU (PCI vendor ID).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Vendor {
+    /// AMD (0x1002).
     Amd,
+    /// Intel (0x8086).
     Intel,
+    /// NVIDIA (0x10de).
     Nvidia,
+    /// Any other vendor, with its PCI vendor ID.
     Other(u16),
 }
 
@@ -29,6 +35,7 @@ impl Vendor {
         }
     }
 
+    /// The vendor's name for the user: `"AMD"`, `"Intel"`, `"NVIDIA"`, else `"GPU"`.
     pub fn name(self) -> &'static str {
         match self {
             Vendor::Amd => "AMD",
@@ -44,6 +51,7 @@ impl Vendor {
 pub struct Gpu {
     /// `renderD128` …
     pub node: String,
+    /// Who made it.
     pub vendor: Vendor,
     /// The kernel driver (`amdgpu`, `i915`, `xe`, `nouveau`, `nvidia` …).
     pub driver: String,

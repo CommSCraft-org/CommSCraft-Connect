@@ -20,6 +20,8 @@
 //! followed (`FILE_FLAG_OPEN_REPARSE_POINT`, Microsoft Learn, CreateFileW: the reparse point
 //! itself is opened, so a link is no regular file and refused).
 
+#![warn(missing_docs)]
+
 use std::io::{Read, Write};
 use std::path::Path;
 

@@ -4,12 +4,15 @@
 //! `docs/protocol/evidence/38-ietf-foundations-and-archive-sources.md` (IE-03, IE-04, IE-05) and
 //! `docs/protocol/evidence/39-evidence-for-open-points.md` (OB-09, secondary).
 
+#![warn(missing_docs)]
+
 /// XOR value of the STUN FINGERPRINT attribute (IE-03).
 pub const FINGERPRINT_XOR: u32 = 0x5354_554e;
 
 /// Index and value of the misprinted entry in the CRC table printed in [MS-ICE2] §3.1.4.8.2
 /// (pp. 25–26): entry 90 reads `8BBE8EA` instead of `8BBEB8EA` (IC-14).
 pub const MS_ICE2_MISPRINT_INDEX: usize = 90;
+/// The misprinted value of that entry.
 pub const MS_ICE2_MISPRINT_VALUE: u32 = 0x08bb_e8ea;
 
 /// Standard reflected CRC-32 table (polynomial 0xEDB88320, ITU V.42).

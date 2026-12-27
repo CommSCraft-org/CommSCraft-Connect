@@ -12,6 +12,8 @@
 //! taken only from the characters an ALSA device name of CommSCraft may contain, so it cannot
 //! add PCM arguments of its own.
 
+#![warn(missing_docs)]
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -27,6 +29,7 @@ pub enum Kind {
 /// One audio device of the desktop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
+    /// Whether it plays or records.
     pub kind: Kind,
     /// PipeWire's `node.name` (stable across restarts).
     pub node: String,
@@ -44,6 +47,7 @@ impl Device {
 /// Why the list could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// PipeWire could not be asked; the text says why.
     PipeWire(String),
 }
 

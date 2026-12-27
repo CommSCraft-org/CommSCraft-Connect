@@ -26,6 +26,8 @@
 //! Not yet covered: the keep-alive negotiation (RG-22); following a preferred registrar (RG-32) is
 //! reported to the caller, which decides after its own domain check.
 
+#![warn(missing_docs)]
+
 pub mod keepalive;
 
 use commscraft_ntlm::messages as ntlm;
@@ -44,13 +46,16 @@ const FILETIME_UNIX_OFFSET: u64 = 11_644_473_600;
 /// Longest life of a security association, and the margin before its end (AE-35: NTLM 8 h,
 /// Kerberos min(ticket, 8 h), minus a buffer of at least 5 minutes).
 pub const SA_MAX_LIFETIME: u64 = 8 * 3600;
+/// How long before the end of the SA it is renewed (seconds).
 pub const SA_RENEW_MARGIN: u64 = 300;
 
 /// A Kerberos security context for the SIP server, as an adapter crate creates it ([MS-SIPAE]
 /// §3.2.5.1 step 5, AE-25): the KRB_AP_REQ token for `gssapi-data`, the context's GSS_GetMIC /
 /// GSS_VerifyMIC, and how long its ticket lasts.
 pub struct KerberosContext {
+    /// The KRB_AP_REQ token for `gssapi-data`.
     pub token: Vec<u8>,
+    /// The context's GSS_GetMIC and GSS_VerifyMIC.
     pub mic: Box<dyn Mic + Send>,
     /// Seconds the ticket stays valid, if known.
     pub lifetime: Option<u64>,
@@ -92,7 +97,9 @@ pub enum TlsDskStep {
     Send(Vec<u8>),
     /// The handshake is complete: the signing keys and how long the certificate stays valid.
     Done {
+        /// The signing keys of the handshake.
         mic: Box<dyn Mic + Send>,
+        /// Seconds the certificate stays valid, if known.
         lifetime: Option<u64>,
     },
 }
@@ -107,11 +114,13 @@ pub trait TlsDskHandshake: Send {
 
 /// Creates TLS-DSK handshakes for the server `target` (the challenge's `targetname`).
 pub trait TlsDskProvider: Send {
+    /// Starts a handshake with the server named `target`, or says why there is none.
     fn start(&mut self, target: &str) -> Result<TlsDskStart, String>;
 }
 
 /// Source of cryptographically secure random bytes (the OS CSPRNG in the adapter layer).
 pub trait Random {
+    /// Fills `buf` with random bytes.
     fn fill(&mut self, buf: &mut [u8]);
 }
 
@@ -119,6 +128,7 @@ pub trait Random {
 pub struct Password(String);
 
 impl Password {
+    /// Takes the password over.
     pub fn new(p: String) -> Self {
         Self(p)
     }
@@ -148,6 +158,7 @@ impl std::fmt::Debug for Password {
 /// [RFC 7118]: https://www.rfc-editor.org/rfc/rfc7118
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Transport {
+    /// Via transport `TLS`, URI parameter `transport=tls` (the default).
     #[default]
     Tls,
     /// Via transport `WSS` (§5.1), URI parameter `transport=ws` (§5.2).
@@ -177,26 +188,32 @@ impl Transport {
 /// (the compatibility behaviour: TLS-DSK, then Kerberos, then NTLM).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mechanisms {
+    /// Kerberos v5.
     pub kerberos: bool,
+    /// NTLM.
     pub ntlm: bool,
+    /// TLS-DSK (a user certificate).
     pub tls_dsk: bool,
     /// A token of the server's identity provider (OpenID Connect, SR-84).
     pub oauth: bool,
 }
 
 impl Mechanisms {
+    /// Every mechanism.
     pub const ALL: Mechanisms = Mechanisms {
         kerberos: true,
         ntlm: true,
         tls_dsk: true,
         oauth: true,
     };
+    /// No mechanism.
     pub const NONE: Mechanisms = Mechanisms {
         kerberos: false,
         ntlm: false,
         tls_dsk: false,
         oauth: false,
     };
+    /// Kerberos and nothing else.
     pub const KERBEROS_ONLY: Mechanisms = Mechanisms {
         kerberos: true,
         ..Mechanisms::NONE
@@ -218,7 +235,9 @@ impl Mechanisms {
 /// photos, Exchange, UCWA, the certificate and web ticket services) over HTTP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthPolicy {
+    /// For the SIP registration.
     pub sip: Mechanisms,
+    /// For the web services over HTTP.
     pub web: Mechanisms,
 }
 
@@ -232,6 +251,7 @@ impl Default for AuthPolicy {
 }
 
 impl AuthPolicy {
+    /// Only what both policies allow, for SIP and for the web services.
     pub fn narrow(self, other: AuthPolicy) -> AuthPolicy {
         AuthPolicy {
             sip: self.sip.narrow(other.sip),
@@ -251,14 +271,19 @@ pub struct Config {
     pub epid: String,
     /// Local address of the TLS connection for Via and Contact.
     pub local_host: String,
+    /// Local port of the TLS connection.
     pub local_port: u16,
+    /// The `User-Agent` header (letters, digits and `./-_ ()` only).
     pub user_agent: String,
     /// NTLM user and domain (the account, not the SIP URI).
     pub user: String,
+    /// The NTLM domain.
     pub domain: String,
+    /// The workstation name in the NTLM AUTHENTICATE.
     pub workstation: String,
     /// `ms-subnet` (RG-06), if known.
     pub subnet: Option<String>,
+    /// The client's MS-SIPAE security policy (lowest accepted version).
     pub policy: Policy,
     /// Leave out the optional MS-NLMP §3.1.5.2.1 additions (MIC, MsvAvFlags, channel bindings,
     /// target name) and send the LMv2 response, as in the MS-NLMP §4.2.4 example. Still NTLMv2.
@@ -271,16 +296,24 @@ pub struct Config {
     pub auth: AuthPolicy,
 }
 
+/// A value of the [`Config`] that cannot go into a header safely.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
+    /// `aor` is not a `sip:` URI with an `@`.
     Aor,
+    /// `registrar_uri` is not a `sip:` URI.
     RegistrarUri,
+    /// `epid` gives no instance UUID.
     Epid,
+    /// `local_host` has characters a host or address cannot have.
     LocalHost,
+    /// `user_agent` has characters outside `./-_ ()`, letters and digits.
     UserAgent,
+    /// `subnet` is not an address.
     Subnet,
 }
 
+/// Why a registration failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
     /// The server rejected the credentials (401/407 after the AUTHENTICATE, or 403; AE-33).
@@ -312,6 +345,7 @@ pub enum Failure {
 pub struct Registration {
     /// The GRUU assigned by the registrar (without quotes), if any.
     pub gruu: Option<String>,
+    /// Seconds the binding is valid (the 200's expiry).
     pub expires: u64,
     /// When the refresh has to be sent (shorter than the expiry, RG-21).
     pub refresh_at: u64,
@@ -319,12 +353,16 @@ pub struct Registration {
     pub keepalive_timeout: Option<u64>,
 }
 
+/// What the registrar asks the caller to do or tells it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// Send this message (request, or the answer to a NOTIFY) on the registrar connection.
     Send(Message),
+    /// Registered; the binding and its timers.
     Registered(Registration),
+    /// The binding was removed at our request (signed out).
     Unregistered,
+    /// The registration failed; the reason.
     Failed(Failure),
     /// The registrar removed the binding (deregister NOTIFY, RG-30/RG-31). The registration is over.
     Deregistered(Deregistration),
@@ -336,13 +374,16 @@ pub enum Event {
     /// Which authentication protocol the sign-in uses, and why another one if a stronger one
     /// was wanted.
     Authentication {
+        /// The protocol in use.
         scheme: Scheme,
+        /// Why not a stronger one, if one was wanted.
         fallback: Option<String>,
     },
     /// TLS-DSK is offered but there is no user certificate: get one from `sts_uri` (an HTTPS URL
     /// of the server, checked by the caller like any web service) and call [`Registrar::start`]
     /// again.
     CertificateNeeded {
+        /// The certificate service's URL.
         sts_uri: String,
     },
 }
@@ -350,8 +391,11 @@ pub enum Event {
 /// Target of a registrar redirect (validated, TLS only).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedirectTarget {
+    /// The host.
     pub host: String,
+    /// The port.
     pub port: u16,
+    /// Whether the host lies in the user's SIP domain.
     pub in_user_domain: bool,
 }
 
@@ -398,11 +442,15 @@ enum Phase {
 /// nonce, no response, no key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NtlmInfo {
+    /// The MS-SIPAE version of the challenge.
     pub sipae_version: Option<u32>,
+    /// NegotiateFlags the server offered.
     pub offered_flags: u32,
+    /// NegotiateFlags the client chose, once known.
     pub chosen_flags: Option<u32>,
     /// (AV_PAIR name, value) for the name pairs 1 … 5.
     pub names: Vec<(&'static str, String)>,
+    /// Whether the CHALLENGE carries MsvAvTimestamp.
     pub has_timestamp: bool,
     /// MIC and the other §3.1.5.2.1 additions are sent.
     pub modern: bool,
@@ -552,6 +600,7 @@ impl<R: Random> Registrar<R> {
         self.cfg.transport
     }
 
+    /// A registrar for `cfg`; the values that go into headers are checked first.
     pub fn new(cfg: Config, password: Password, mut rng: R) -> Result<Self, ConfigError> {
         let instance = validate(&cfg)?;
         let mut call_id = [0u8; 16];
@@ -665,6 +714,9 @@ impl<R: Random> Registrar<R> {
         Some(f(&user, password))
     }
 
+    /// The NTLM answer to a web service's CHALLENGE (HTTP, MS-NTHT), made with the account's
+    /// credentials; refused when the policy allows no NTLM for the web services. `negotiate` is
+    /// the NEGOTIATE sent, for the MIC; `server_certificate` gives the channel binding.
     pub fn http_ntlm(
         &mut self,
         negotiate: &[u8],
@@ -720,6 +772,7 @@ impl<R: Random> Registrar<R> {
         self.ntlm_info.as_ref()
     }
 
+    /// Whether the registration is in force.
     pub fn is_registered(&self) -> bool {
         matches!(self.phase, Phase::Registered { .. })
     }
@@ -1599,7 +1652,9 @@ impl<R: Random> Registrar<R> {
     }
 }
 
+/// Test support for other crates (see its header); never part of a release build.
 #[cfg(any(test, feature = "testing"))]
+#[allow(missing_docs)]
 pub mod testing;
 #[cfg(test)]
 mod tests;

@@ -13,6 +13,8 @@
 //!
 //! Pure functions without allocation per sample; all lookups are bounded (no panics).
 
+#![warn(missing_docs)]
+
 /// A-law decision value `x_n` for n = 0 … 128 (Table 1a column 5; x_128 = 4096 is virtual).
 fn alaw_x(n: u32) -> i32 {
     let n = n.min(128) as i32;
@@ -133,11 +135,14 @@ pub fn decode_ulaw(code: u8) -> i16 {
 /// The two laws as RTP payloads (RFC 3551: PCMU = 0, PCMA = 8; 8000 Hz, one octet per sample).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Law {
+    /// μ-law (PCMU, payload type 0).
     Ulaw,
+    /// A-law (PCMA, payload type 8).
     Alaw,
 }
 
 impl Law {
+    /// The static RTP payload type (RFC 3551 §6, table 4).
     pub fn payload_type(self) -> u8 {
         match self {
             Law::Ulaw => 0,
@@ -145,6 +150,7 @@ impl Law {
         }
     }
 
+    /// Appends one octet per 16-bit sample to `out`.
     pub fn encode(self, pcm: &[i16], out: &mut Vec<u8>) {
         out.extend(pcm.iter().map(|&s| match self {
             Law::Ulaw => encode_ulaw(s),
@@ -152,6 +158,7 @@ impl Law {
         }));
     }
 
+    /// Appends one 16-bit sample per octet to `out`.
     pub fn decode(self, payload: &[u8], out: &mut Vec<i16>) {
         out.extend(payload.iter().map(|&c| match self {
             Law::Ulaw => decode_ulaw(c),

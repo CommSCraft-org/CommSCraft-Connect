@@ -10,17 +10,25 @@ use crate::{parse_name_addr, Error, Message};
 
 const MAX_ROUTES: usize = 16;
 
+/// A SIP dialog (RFC 3261 §12): its identifiers, the peer's target and route set, and the
+/// local sequence number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dialog {
+    /// The Call-ID.
     pub call_id: String,
+    /// The local URI (From of our requests).
     pub local_uri: String,
+    /// The local tag.
     pub local_tag: String,
+    /// The remote URI (To of our requests).
     pub remote_uri: String,
+    /// The remote tag.
     pub remote_tag: String,
     /// Request-URI of in-dialog requests (the peer's Contact, §12.1.2).
     pub remote_target: String,
     /// Route set: the Record-Route URIs of the 2xx in reverse order (§12.1.2), as name-addrs.
     pub route_set: Vec<String>,
+    /// The CSeq number of our last request in the dialog.
     pub local_cseq: u32,
 }
 

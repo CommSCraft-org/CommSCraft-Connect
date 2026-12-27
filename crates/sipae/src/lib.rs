@@ -18,12 +18,15 @@
 //! The crate is sans-I/O: the caller supplies random numbers (`crand`) from a CSPRNG and the
 //! clock; NTLM context establishment and Kerberos/TLS-DSK live elsewhere.
 
+#![warn(missing_docs)]
+
 pub mod base64;
 
 use commscraft_sip_msg::{read_quoted, Message};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
+/// Why an authentication header or a signature was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The header value is not a valid challenge or authentication-info (AE-10, AE-11).
@@ -63,8 +66,11 @@ impl From<commscraft_sip_msg::Error> for Error {
 /// Authentication protocol (AE-02).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scheme {
+    /// NTLM ([MS-NLMP]).
     Ntlm,
+    /// Kerberos v5 through GSS-API.
     Kerberos,
+    /// TLS-DSK (a client certificate from the server's certificate provisioning service).
     TlsDsk,
 }
 
@@ -168,13 +174,19 @@ fn parse_version(v: Option<String>) -> Result<Option<u32>, Error> {
 /// A WWW-Authenticate or Proxy-Authenticate challenge for NTLM, Kerberos or TLS-DSK (AE-10, AE-51).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Challenge {
+    /// The authentication protocol offered.
     pub scheme: Scheme,
+    /// The `realm` parameter.
     pub realm: String,
+    /// The `targetname` parameter (the server's identity for the protocol).
     pub targetname: String,
+    /// The `opaque` parameter, returned in later requests of the SA.
     pub opaque: Option<String>,
+    /// The `gssapi-data` parameter (Base64 token of the protocol).
     pub gssapi_data: Option<String>,
     /// Absent before version 3 (§1.7, p. 12).
     pub version: Option<u32>,
+    /// The `sts-uri` parameter of TLS-DSK (where to get a certificate).
     pub sts_uri: Option<String>,
     /// True for Proxy-Authenticate: the SA then signs with Proxy-Authorization (§3.2.4.1 step 5).
     pub proxy: bool,
@@ -214,15 +226,21 @@ impl Challenge {
 /// Authentication-Info or Proxy-Authentication-Info of a signed server message (AE-11).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthInfo {
+    /// The authentication protocol of the SA.
     pub scheme: Scheme,
+    /// The `realm` parameter.
     pub realm: String,
+    /// The `targetname` parameter.
     pub targetname: String,
     /// `srand` as received (8 hex digits); used verbatim in the buffer.
     pub srand: String,
     /// `snum` as received; used verbatim in the buffer.
     pub snum_text: String,
+    /// `snum` as a number, for the replay window.
     pub snum: u64,
+    /// The server's signature (`rspauth`, decoded from hex).
     pub rspauth: Vec<u8>,
+    /// The `opaque` parameter, if present.
     pub opaque: Option<String>,
 }
 
@@ -241,6 +259,7 @@ fn decode_hex(s: &str) -> Option<Vec<u8>> {
 }
 
 impl AuthInfo {
+    /// Parses the header value; `srand` must be 8 hex digits and `rspauth` hex.
     pub fn parse(value: &str) -> Result<Self, Error> {
         let (scheme, params) = parse_auth_params(value)?;
         let scheme = Scheme::parse(scheme).ok_or(Error::BadAuthHeader)?;
@@ -276,20 +295,26 @@ impl AuthInfo {
 /// (§3.2.4.1), a verified server message only P-Asserted-Identity (§3.2.5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
+    /// A message we send.
     Outgoing,
+    /// A message we received.
     Incoming,
 }
 
 /// Inputs of the signature buffer that come from the SA and the auth header.
 #[derive(Debug, Clone, Copy)]
 pub struct BufferParams<'a> {
+    /// The authentication protocol of the SA.
     pub scheme: Scheme,
     /// `crand` (outgoing) or `srand` (incoming), as sent.
     pub rand: &'a str,
     /// `cnum` or `snum`, as sent.
     pub num: &'a str,
+    /// The `realm` parameter.
     pub realm: &'a str,
+    /// The `targetname` parameter.
     pub targetname: &'a str,
+    /// The protocol version (absent before version 3).
     pub version: Option<u32>,
 }
 
@@ -427,7 +452,9 @@ impl ReplayWindow {
 /// GSS_GetMIC / GSS_VerifyMIC of the authentication protocol bound to an SA (§3.2.4.1 step 3,
 /// §3.2.5.2 step 3).
 pub trait Mic {
+    /// GSS_GetMIC: the signature of `buffer`.
     fn get_mic(&mut self, buffer: &[u8]) -> Result<Vec<u8>, Error>;
+    /// GSS_VerifyMIC: whether `token` is the signature of `buffer`.
     fn verify_mic(&mut self, buffer: &[u8], token: &[u8]) -> bool;
 }
 
@@ -532,7 +559,9 @@ impl Default for Policy {
 /// SA states (§3.2.1, p. 19).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaState {
+    /// Waiting for the server's first signed message.
     Establishing,
+    /// A server message verified; the SA is in use.
     Established,
 }
 
@@ -561,6 +590,7 @@ impl<M: Mic> std::fmt::Debug for SecurityAssociation<M> {
 /// Result of a successful verification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verified {
+    /// The `snum` of the verified message.
     pub snum: u64,
     /// True if this message moved the SA to "established" (AE-33).
     pub newly_established: bool,
@@ -586,10 +616,12 @@ impl<M: Mic> SecurityAssociation<M> {
         })
     }
 
+    /// The SA's state.
     pub fn state(&self) -> SaState {
         self.state
     }
 
+    /// The challenge the SA was created from.
     pub fn challenge(&self) -> &Challenge {
         &self.challenge
     }

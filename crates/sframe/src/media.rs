@@ -22,18 +22,24 @@ pub const EPOCH_BITS: u32 = 4;
 /// A media stream of a member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
+    /// The audio stream.
     Audio = 0,
+    /// The camera's video stream.
     Video = 1,
+    /// A shared screen's video stream.
     Screen = 2,
 }
 
 /// The SFrame base key of one epoch for this member.
 #[derive(Clone)]
 pub struct EpochKey {
+    /// The MLS epoch these keys belong to.
     pub epoch: u64,
+    /// The epoch's exporter secret from MLS (RFC 9420 §8.5), wiped when dropped.
     pub base_key: Zeroizing<Vec<u8>>,
     /// Leaves of the ratchet tree.
     pub group_size: u32,
+    /// This member's leaf index in the tree.
     pub own_index: u32,
 }
 
@@ -61,6 +67,7 @@ impl std::fmt::Debug for MediaKeys {
 }
 
 impl MediaKeys {
+    /// Keys without an epoch yet.
     pub fn new() -> Result<Self, Error> {
         Ok(Self {
             sframe: MlsSframe::new(EPOCH_BITS)?,
