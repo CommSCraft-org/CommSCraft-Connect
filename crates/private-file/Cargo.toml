@@ -9,7 +9,8 @@ publish.workspace = true
 
 # The workspace forbids unsafe code; this crate denies it instead, so that exactly one
 # module (`win`, the Win32 security API for owners and access lists) can allow it. The other
-# lints are those of the workspace.
+# lints are those of the workspace (keep in step with `[workspace.lints]` in the root
+# Cargo.toml).
 [lints.rust]
 unsafe_code = "deny"
 

@@ -150,39 +150,70 @@ impl Drop for Descriptor {
     }
 }
 
-fn trusted_owner(t: &Trusted, owner: PSID) -> bool {
-    t.user.is(owner) || t.admins.is(owner) || t.system.is(owner)
+impl Trusted {
+    /// Who may own a private file.
+    fn owner(&self, sid: PSID) -> bool {
+        self.user.is(sid) || self.admins.is(sid) || self.system.is(sid)
+    }
+
+    /// Whom its access list may allow: the owners and `OWNER RIGHTS`.
+    fn admits(&self, sid: PSID) -> bool {
+        self.owner(sid) || self.owner_rights.is(sid)
+    }
 }
 
-/// Whether the opened file or directory (opened with `READ_CONTROL`, as every read is) is
-/// private, see the module documentation; anything that cannot be read counts as not private.
-pub fn is_private(file: &File) -> bool {
-    let Some(t) = trusted() else {
-        return false;
-    };
+/// The owner (and with `DACL_SECURITY_INFORMATION` the access list) of an opened file,
+/// pointing into the descriptor they come with.
+struct Security {
+    _descriptor: Descriptor,
+    owner: PSID,
+    dacl: *mut ACL,
+}
+
+/// Reads `info` of the opened file (opened with `READ_CONTROL`, as every read is).
+fn query(file: &File, info: u32) -> Option<Security> {
     let mut owner: PSID = null_mut();
     let mut dacl: *mut ACL = null_mut();
     let mut sd: PSECURITY_DESCRIPTOR = null_mut();
-    // SAFETY: the handle is an open file of ours; the out pointers are valid; the descriptor
-    // is freed by `Descriptor`, and `owner` and `dacl` point into it only while it lives.
+    let wants_dacl = info & DACL_SECURITY_INFORMATION != 0;
+    // SAFETY: the handle is an open file of ours; the out pointers are valid (the DACL one
+    // only when asked for); the descriptor is freed by `Descriptor`, which `Security` keeps
+    // alive as long as `owner` and `dacl`, pointing into it, are used.
     let r = unsafe {
         GetSecurityInfo(
             file.as_raw_handle(),
             SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            info,
             &mut owner,
             null_mut(),
-            &mut dacl,
+            if wants_dacl { &mut dacl } else { null_mut() },
             null_mut(),
             &mut sd,
         )
     };
-    let _sd = Descriptor(sd);
+    let descriptor = Descriptor(sd);
+    (r == ERROR_SUCCESS).then_some(Security {
+        _descriptor: descriptor,
+        owner,
+        dacl,
+    })
+}
+
+/// Whether the opened file or directory is private, see the module documentation; anything
+/// that cannot be read counts as not private.
+pub fn is_private(file: &File) -> bool {
+    let Some(t) = trusted() else {
+        return false;
+    };
+    let Some(sec) = query(file, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION) else {
+        return false;
+    };
     // A null DACL admits everyone.
-    if r != ERROR_SUCCESS || dacl.is_null() || !trusted_owner(t, owner) {
+    if sec.dacl.is_null() || !t.owner(sec.owner) {
         return false;
     }
-    // SAFETY: `dacl` is the valid ACL inside the live descriptor.
+    let dacl = sec.dacl;
+    // SAFETY: `dacl` is the valid ACL inside the live descriptor of `sec`.
     let count = unsafe { (*dacl).AceCount };
     (0..u32::from(count)).all(|i| {
         let mut ace: *mut c_void = null_mut();
@@ -204,7 +235,7 @@ pub fn is_private(file: &File) -> bool {
                 let sid =
                     unsafe { std::ptr::addr_of_mut!((*ace.cast::<ACCESS_ALLOWED_ACE>()).SidStart) }
                         .cast::<c_void>();
-                t.user.is(sid) || t.system.is(sid) || t.admins.is(sid) || t.owner_rights.is(sid)
+                t.admits(sid)
             }
             // Object and callback entries: not what this crate writes, refused.
             _ => false,
@@ -212,29 +243,12 @@ pub fn is_private(file: &File) -> bool {
     })
 }
 
-/// Whether the opened file or directory belongs to this user, the system or the
-/// administrators.
-pub fn is_owned(file: &File) -> bool {
-    let Some(t) = trusted() else {
-        return false;
-    };
-    let mut owner: PSID = null_mut();
-    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
-    // SAFETY: as in `is_private`, without the DACL.
-    let r = unsafe {
-        GetSecurityInfo(
-            file.as_raw_handle(),
-            SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION,
-            &mut owner,
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            &mut sd,
-        )
-    };
-    let _sd = Descriptor(sd);
-    r == ERROR_SUCCESS && trusted_owner(t, owner)
+/// Whether the opened file or directory belongs to this user (only then may its access list
+/// be replaced, as only the owner's mode is narrowed on Unix).
+pub fn is_mine(file: &File) -> bool {
+    trusted()
+        .zip(query(file, OWNER_SECURITY_INFORMATION))
+        .is_some_and(|(t, sec)| t.user.is(sec.owner))
 }
 
 /// Gives the opened file or directory (opened with `WRITE_DAC`) the protected access list of

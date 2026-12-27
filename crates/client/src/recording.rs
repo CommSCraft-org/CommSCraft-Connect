@@ -71,14 +71,8 @@ impl Recorder {
     pub fn create(dir: &Path, rate: u32, now_secs: u64) -> std::io::Result<Recorder> {
         std::fs::create_dir_all(dir)?;
         let path = dir.join(format!("meeting-{now_secs}.wav"));
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.mode(0o600);
-        }
-        let mut file = o.open(&path)?;
+        // Private: 0600, on Windows the protected access list.
+        let mut file = crate::private_file::create_new(&path)?;
         file.write_all(&header(rate, 0))?;
         Ok(Recorder {
             file,

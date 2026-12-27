@@ -189,16 +189,13 @@ fn candidates(name: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 /// Creates a new file for `name` in `dir` that did not exist before (`O_EXCL`), readable and
-/// writable by the user only; the next candidate name when one is taken.
+/// writable by the user only (0600, on Windows the protected access list); the next candidate
+/// name when one is taken.
 fn create_private(dir: &Path, name: &str) -> std::io::Result<(PathBuf, File)> {
     let mut last = std::io::Error::other("no free name");
     for candidate in candidates(name) {
         let p = dir.join(candidate);
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        match o.open(&p) {
+        match crate::private_file::create_new(&p) {
             Ok(f) => return Ok((p, f)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = e,
             Err(e) => return Err(e),

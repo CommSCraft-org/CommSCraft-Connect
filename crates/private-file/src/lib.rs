@@ -58,13 +58,13 @@ pub mod sys {
     }
 
     /// A new file: 0600, never through a link.
-    pub fn private_new(o: &mut OpenOptions) -> &mut OpenOptions {
+    pub(crate) fn private_new(o: &mut OpenOptions) -> &mut OpenOptions {
         o.mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
     }
 
     /// A new file is private by its mode already.
-    pub fn seal(_: &File) -> std::io::Result<()> {
+    pub(crate) fn seal(_: &File) -> std::io::Result<()> {
         Ok(())
     }
 
@@ -91,7 +91,8 @@ pub mod sys {
 
     use windows_sys::Win32::Foundation::GENERIC_WRITE;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL, WRITE_DAC,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        READ_CONTROL, WRITE_DAC,
     };
 
     use super::win;
@@ -99,11 +100,11 @@ pub mod sys {
     /// A new directory gets its access list in [`own_dir`].
     pub fn private_dirs(_: &mut DirBuilder) {}
 
-    /// An existing directory (no link: opened as itself): owned by this user (or the system,
-    /// the administrators), then given the protected access list, inherited by its contents.
+    /// An existing directory (no link: opened as itself): private already, or owned by this
+    /// user and then given the protected access list, inherited by its contents.
     pub fn own_dir(dir: &Path, _: &Metadata) -> Result<(), String> {
         let handle = OpenOptions::new()
-            .access_mode(READ_CONTROL | WRITE_DAC)
+            .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL | WRITE_DAC)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(dir)
             .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -111,7 +112,12 @@ pub mod sys {
         if !meta.is_dir() {
             return Err(format!("{} is not a directory", dir.display()));
         }
-        if !win::is_owned(&handle) {
+        // Already private: left as it is (setting the list again would pass it on to every
+        // file inside).
+        if win::is_private(&handle) {
+            return Ok(());
+        }
+        if !win::is_mine(&handle) {
             return Err(format!("{} belongs to another user", dir.display()));
         }
         win::protect(&handle, true).map_err(|e| format!("{}: {e}", dir.display()))
@@ -123,14 +129,14 @@ pub mod sys {
     }
 
     /// A new file, never through a link, with the right to set its access list ([`seal`]).
-    pub fn private_new(o: &mut OpenOptions) -> &mut OpenOptions {
+    pub(crate) fn private_new(o: &mut OpenOptions) -> &mut OpenOptions {
         o.access_mode(GENERIC_WRITE | READ_CONTROL | WRITE_DAC)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
     }
 
     /// A new file (from [`private_new`]): the protected access list, before anything is
     /// written.
-    pub fn seal(file: &File) -> std::io::Result<()> {
+    pub(crate) fn seal(file: &File) -> std::io::Result<()> {
         win::protect(file, false)
     }
 
@@ -140,9 +146,10 @@ pub mod sys {
         win::is_private(file)
     }
 
-    /// A file for secrets: the same (the access list rules out readers as well as writers).
-    pub fn secret(file: &File, meta: &Metadata) -> bool {
-        private(file, meta)
+    /// A file for secrets: checked by [`private`] already, whose access list rules out
+    /// readers as well as writers.
+    pub fn secret(_: &File, _: &Metadata) -> bool {
+        true
     }
 }
 
@@ -214,6 +221,15 @@ pub fn exists(path: &Path, max: u64) -> bool {
     open_checked(path, max).is_some()
 }
 
+/// Creates the new private file `path` (0600, or the protected access list on Windows,
+/// before anything is written), never through a link; an existing file or link is an error.
+pub fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
+    let file =
+        sys::private_new(std::fs::OpenOptions::new().write(true).create_new(true)).open(path)?;
+    sys::seal(&file)?;
+    Ok(file)
+}
+
 /// Replaces `path` with `data` atomically (see the module documentation); the directory is
 /// created or checked first.
 pub fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -229,10 +245,8 @@ pub fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
     let tmp = dir.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()));
-    let written = sys::private_new(std::fs::OpenOptions::new().write(true).create_new(true))
-        .open(&tmp)
+    let written = create_new(&tmp)
         .and_then(|mut f| {
-            sys::seal(&f)?;
             f.write_all(data)?;
             f.sync_all()
         })
@@ -243,6 +257,14 @@ pub fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
     written
 }
 
+/// A fresh temporary directory for a test.
+#[cfg(test)]
+fn temp(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("cc-private-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
 // The fixtures make Unix modes, links and FIFOs.
 #[cfg(test)]
 #[cfg(unix)]
@@ -250,13 +272,6 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
-
-    fn temp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("cc-private-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
-    }
 
     /// SR-88: directories are made 0700 (an existing wider one is narrowed); a symbolic link
     /// or a file in place of the directory is refused.
@@ -357,13 +372,6 @@ mod tests {
 mod windows_tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use std::path::PathBuf;
-
-    fn temp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("cc-private-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
-    }
 
     fn grant_everyone(path: &Path, right: &str) {
         // S-1-1-0: Everyone.
