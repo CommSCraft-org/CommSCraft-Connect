@@ -1,8 +1,4 @@
-//! Opus for calls (RFC 6716, RTP payload RFC 7587) through the system's FFmpeg: registered with
-//! the media core once, if the FFmpeg has `libopus`. Offers then list Opus before the SfB
-//! codecs; an SfB peer or server ignores it and answers with G.722 or G.711 as before.
-//!
-//! Diagnosis: `COMMSCRAFT_NO_OPUS=1` leaves Opus out (offers exactly as without it).
+//! Opus on Linux; the shared types and the documentation are in the parent module.
 
 use std::sync::Once;
 

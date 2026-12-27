@@ -1,9 +1,53 @@
-# CommSCraft architecture (planned)
+# CommSCraft architecture
 
-> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-26 · **Change:** minor (crates `meeting-content` and `odp` listed; dimpl with post-quantum DTLS in vendor/dimpl; patched eframe in vendor/eframe)
+> **Last reviewed:** 2026-11-01 · **Last updated:** 2026-12-27 · **Change:** minor (reading guide for reviewers, the platform pattern; crate `private-file`; crates `meeting-content` and `odp` listed; dimpl with post-quantum DTLS in vendor/dimpl; patched eframe in vendor/eframe)
 
 Rules for working in the code are in
 [`AGENTS.md`](../AGENTS.md).
+
+## Reading guide for reviewers
+
+Where to start, and how a sign-in and a call move through the code. Names are files and
+functions as they are today; `docs/security.md` gives the rule behind each check (`SR-nn`), and
+`docs/security-tests.md` the tests that hold it.
+
+**Entry points**
+
+| Program | Start | Main loop |
+|---|---|---|
+| Terminal client | `apps/commscraft-connect-cli/src/main.rs`: `main` → `run` (sign-in) | `interactive`: one loop over the SIP connection and the channels of the media threads |
+| Desktop client | `apps/commscraft-connect/src/main.rs`: `main` (the window, egui) | `session.rs`: `Worker::start` starts the worker thread, `run` signs in and runs the session; the window and the worker talk only through two bounded channels |
+
+**A sign-in**, in order:
+
+1. `discovery`: Autodiscover and DNS find the server. A redirect is followed only inside the
+   user's SIP domain or to a server the user trusts.
+2. `net`: TLS through rustls, with the certificate checked and never switched off.
+3. `register::Registrar`: the REGISTER and its authentication. MS-SIPAE comes from `sipae`,
+   with `ntlm`, `gssapi` (Kerberos, Linux), `tlsdsk` or an identity provider token (`oidc`).
+4. `session::Engine::new(config, registrar)`: the session engine.
+
+The engine is a state machine without I/O. It takes `command` (from the user), `on_message`
+(from the server) and `on_tick` (time), and returns `Output`s that the program carries out:
+messages to send, events to show.
+
+**A call:** `Command::Call` in the engine makes the INVITE. The audio runs in a media thread
+of its own (`client::calls::spawn`), which does gathering, ICE, SRTP and the codecs over
+`call-media`, and plays and records through `audio-alsa`. The thread reports
+`calls::FromMedia::Ready` with the local description, and only then does the program hand it
+to the engine. Video (`client::video_call`) and screen viewing (`client::rdp_call`) work the
+same way, each with its own thread and channel.
+
+**Platforms:** a module that differs between platforms is a directory with three files:
+
+- `mod.rs`: the messages and types shared by every platform, and the documentation;
+- `linux.rs`: the implementation;
+- `unsupported.rs`: the stand-in on Windows and macOS. It says what is not there yet, and it
+  never pretends to work.
+
+Apart from the shared part, `mod.rs` only chooses between the two files. Modules only Linux
+has, which nothing calls on other platforms (`infer`, `video_split`, `video_window`), are left
+out in `lib.rs` instead.
 
 ## Principles
 
@@ -16,7 +60,7 @@ Rules for working in the code are in
   numbers and padding, MS-ICE2 duplicate check with the misprinted CRC table, NTLM sequence number
   100, SHA-1 in the endpoint ID derivation), the variant is a named, tested code path.
 
-## Crates that exist (2026-10-27)
+## Crates
 
 | Crate | Layer | Job | Evidence |
 |---|---|---|---|
@@ -87,7 +131,8 @@ Dependencies (pure Rust): RustCrypto `md4`, `md-5`, `hmac`, `sha1`, `aes`, plus
 
 ## Layers (proposal)
 
-A crate may only depend on crates in lower layers.
+The layering first planned, kept for its direction: a crate may only depend on crates in
+lower layers. Some names here were never made; the crates that exist are listed above.
 
 | Layer | Crate | Job |
 |---|---|---|
@@ -104,9 +149,12 @@ A crate may only depend on crates in lower layers.
 | adapters | `net-tokio`, `audio-pipewire`, `video-*`, `rdp-*`, `gssapi` | OS and library bindings |
 | apps | `commscraft-connect`, `commscraft-connect-cli` | Desktop app; command-line tool for offline checks against fixtures |
 
-## Linux integration (planned)
+## Linux integration
 
-- Audio via PipeWire with echo cancellation; video capture via PipeWire/V4L2.
-- Screen sharing viewer first; sharing one's own screen later via xdg-desktop-portal.
-- Credentials and certificates in the system keyring (Secret Service).
-- URL handlers for `lync:`, `lync15:` and `conf:` meeting links.
+- Audio through ALSA (`audio-alsa`; PipeWire and PulseAudio take it through their ALSA plugin);
+  cameras through V4L2, or the Camera portal in the Flatpak.
+- Screen sharing both ways: viewing in the client; sharing one's own screen or a window through
+  the ScreenCast and RemoteDesktop portals of xdg-desktop-portal (`screen-capture`).
+- The password in the system keyring (Secret Service, or its portal in a sandbox) on request.
+- Not there: URL handlers for `lync:`, `lync15:` and `conf:` meeting links (meetings are joined
+  with their link inside the client).

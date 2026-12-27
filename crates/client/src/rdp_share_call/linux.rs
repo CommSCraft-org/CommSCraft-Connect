@@ -1,4 +1,5 @@
-//! Sharing the own screen over RDP on Linux (the messages are in the parent module).
+//! Sharing the own screen on Linux; the shared types and the documentation are in the parent
+//! module.
 
 use super::*;
 use std::net::IpAddr;

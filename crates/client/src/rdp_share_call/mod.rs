@@ -12,17 +12,21 @@
 //! control (the sharer drops it otherwise), only through the portal the user allowed, and every
 //! key and button held is released when control ends or the share stops.
 //!
-//! The messages are the same on every platform; the share runs on Linux (its capture is the
-//! RemoteDesktop portal), not yet on Windows and macOS.
+//! Runs on Linux; on Windows and macOS the stand-in refuses the share (being ported).
 
 use std::sync::mpsc::Sender;
 
 use commscraft_sdp as sdp;
 
+// The platform's part: Linux, or the stand-in that says what is not there yet.
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::*;
+#[cfg(not(target_os = "linux"))]
+mod unsupported;
+#[cfg(not(target_os = "linux"))]
+pub use unsupported::*;
 
 pub enum ToShare {
     /// The viewer's answer: start ICE (we offered, so we are the controlling side).
@@ -55,27 +59,3 @@ pub enum FromShare {
 pub struct ShareHandle {
     pub tx: Sender<ToShare>,
 }
-
-#[cfg(not(target_os = "linux"))]
-mod elsewhere {
-    use std::net::IpAddr;
-    use std::sync::mpsc::Sender;
-
-    use super::{FromShare, ShareHandle};
-    use crate::screen::{Capture, Switch};
-
-    /// No capture exists on this platform, so this is never called.
-    pub fn spawn(
-        _: u32,
-        _: IpAddr,
-        _: String,
-        _: String,
-        capture: Capture,
-        _: Option<Switch>,
-        _: Sender<FromShare>,
-    ) -> ShareHandle {
-        match capture {}
-    }
-}
-#[cfg(not(target_os = "linux"))]
-pub use elsewhere::*;
