@@ -62,10 +62,22 @@ pub(crate) fn oidc_sign_in(
     Ok((provider, tokens))
 }
 
-/// Reads the password without echo (via `stty`), or the first line of a non-terminal stdin.
+/// Reads the password without echo (via `stty`, on Windows the console mode), or the first
+/// line of a non-terminal stdin.
 pub(crate) fn read_password() -> Result<Password, String> {
     let stdin = std::io::stdin();
     let tty = stdin.is_terminal();
+    // Windows has no `stty`: the console's echo is switched off there by `rpassword`.
+    #[cfg(windows)]
+    if tty {
+        let pw = zeroize::Zeroizing::new(
+            rpassword::prompt_password("Password: ").map_err(|e| e.to_string())?,
+        );
+        if pw.is_empty() {
+            return Err("empty password".into());
+        }
+        return Ok(Password::new(pw.to_string()));
+    }
     let mut echo_off = None;
     if tty {
         eprint!("Password: ");

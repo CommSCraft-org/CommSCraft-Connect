@@ -29,6 +29,7 @@
 #![warn(missing_docs)]
 
 pub mod keepalive;
+pub mod principal;
 
 use commscraft_ntlm::messages as ntlm;
 use commscraft_sip_msg::{parse_name_addr, read_quoted, Message};
