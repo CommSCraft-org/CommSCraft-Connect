@@ -23,11 +23,7 @@ pub fn dir() -> Option<PathBuf> {
 
 /// The stored member, if its file is private and well formed.
 pub fn load(path: &Path) -> Option<Member> {
-    let (data, meta) = crate::private_file::read_with_meta(path, MAX_FILE as u64)?;
-    let data = zeroize::Zeroizing::new(data);
-    if !crate::private_file::sys::secret(&meta) {
-        return None;
-    }
+    let data = zeroize::Zeroizing::new(crate::private_file::read_secret(path, MAX_FILE as u64)?);
     Member::decode(&data).ok()
 }
 

@@ -105,6 +105,19 @@ impl Drop for Preview {
     }
 }
 
+/// Spawns the video stream of a call. An empty `camera` means viewing a shared screen: receive
+/// only, with the request of `wanted_screen`.
+pub fn spawn(
+    id: u32,
+    local_ip: std::net::IpAddr,
+    relay: Option<commscraft_call_media::Relay>,
+    bwm: Option<commscraft_call_media::BwmConfig>,
+    camera: String,
+    events: Sender<FromVideo>,
+) -> VideoHandle {
+    spawn_with(id, local_ip, relay, bwm, camera, E2ee::Off, events)
+}
+
 #[cfg(not(target_os = "linux"))]
 mod elsewhere {
     use std::net::IpAddr;
@@ -120,18 +133,7 @@ mod elsewhere {
 
     pub fn set_data_saver(_: bool) {}
 
-    pub fn spawn(
-        id: u32,
-        local_ip: IpAddr,
-        relay: Option<cm::Relay>,
-        bwm: Option<cm::BwmConfig>,
-        camera: String,
-        events: Sender<FromVideo>,
-    ) -> VideoHandle {
-        spawn_with(id, local_ip, relay, bwm, camera, E2ee::Off, events)
-    }
-
-    /// The call goes on without video: told once, the stream's messages are taken and dropped.
+    /// The call goes on without video: told once; what is sent to the stream goes nowhere.
     pub fn spawn_with(
         id: u32,
         _: IpAddr,
@@ -141,12 +143,22 @@ mod elsewhere {
         _: E2ee,
         events: Sender<FromVideo>,
     ) -> VideoHandle {
-        let (tx, rx) = mpsc::channel::<ToVideo>();
+        let (tx, _) = mpsc::channel::<ToVideo>();
         let _ = events.send(FromVideo::Failed(id, NOT_YET.into()));
-        let _ = std::thread::Builder::new()
-            .name("video (none)".into())
-            .spawn(move || while !matches!(rx.recv(), Ok(ToVideo::Stop) | Err(_)) {});
         VideoHandle { tx }
+    }
+
+    /// No capture exists on this platform, so this is never called.
+    pub fn spawn_sharing(
+        _: u32,
+        _: IpAddr,
+        _: Option<cm::Relay>,
+        _: Option<cm::BwmConfig>,
+        capture: crate::screen::Capture,
+        _: E2ee,
+        _: Sender<FromVideo>,
+    ) -> VideoHandle {
+        match capture {}
     }
 
     pub fn start_preview(_: &str) -> Preview {

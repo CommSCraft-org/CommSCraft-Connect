@@ -345,7 +345,7 @@ pub fn folder() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("COMMSCRAFT_TRANSCRIPT_DIR") {
         return Some(PathBuf::from(d));
     }
-    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let home = crate::xdg::home()?;
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config"));

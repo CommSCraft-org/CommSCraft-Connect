@@ -138,6 +138,15 @@ fn open_checked(path: &Path, max: u64) -> Option<(std::fs::File, std::fs::Metada
 /// The content of a private file of at most `max` octets, with its metadata (for its age).
 pub fn read_with_meta(path: &Path, max: u64) -> Option<(Vec<u8>, std::fs::Metadata)> {
     let (file, meta) = open_checked(path, max)?;
+    read_open(file, meta, max)
+}
+
+/// Reads an opened, checked file whole, never past `max` even if it grows.
+fn read_open(
+    file: std::fs::File,
+    meta: std::fs::Metadata,
+    max: u64,
+) -> Option<(Vec<u8>, std::fs::Metadata)> {
     let mut data = Vec::with_capacity(usize::try_from(meta.len()).ok()?);
     file.take(max.saturating_add(1))
         .read_to_end(&mut data)
@@ -151,10 +160,13 @@ pub fn read(path: &Path, max: u64) -> Option<Vec<u8>> {
 }
 
 /// The content of a file for secrets (keys): a private file of at most `max` octets that
-/// nobody else can read either.
+/// nobody else can read either (checked before a byte is read).
 pub fn read_secret(path: &Path, max: u64) -> Option<Vec<u8>> {
-    let (data, meta) = read_with_meta(path, max)?;
-    sys::secret(&meta).then_some(data)
+    let (file, meta) = open_checked(path, max)?;
+    if !sys::secret(&meta) {
+        return None;
+    }
+    read_open(file, meta, max).map(|(d, _)| d)
 }
 
 /// The text of a private file of at most `max` octets (UTF-8).

@@ -3,14 +3,11 @@
 use super::*;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::Duration;
 
 use commscraft_call_media::{self as cm, CallMedia};
-use commscraft_rdp_view as rv;
-/// The mouse buttons of the shared screen.
-use commscraft_sdp as sdp;
 
 use crate::video_call::FromVideo;
 

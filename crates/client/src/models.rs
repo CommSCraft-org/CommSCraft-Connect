@@ -364,49 +364,6 @@ pub fn remove_in(root: &Path, m: &Model) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
-    use {commscraft_net::download::Stream, commscraft_net::NetError, sha2::Digest, std::io::Read};
-
-    #[cfg(unix)]
-    struct Reply(std::io::Cursor<Vec<u8>>);
-
-    #[cfg(unix)]
-    impl Stream for Reply {
-        fn send(&mut self, _: &[u8]) -> Result<(), NetError> {
-            Ok(())
-        }
-        fn recv(&mut self, buf: &mut [u8]) -> Result<usize, NetError> {
-            self.0.read(buf).map_err(NetError::Io)
-        }
-    }
-
-    /// Answers with the next file in turn (the installer asks in manifest order).
-    #[cfg(unix)]
-    struct Seq(std::sync::Mutex<Vec<Vec<u8>>>);
-
-    #[cfg(unix)]
-    impl Connector for Seq {
-        fn open(&self, host: &str, _: u16) -> Result<Box<dyn Stream>, NetError> {
-            assert_eq!(host, "huggingface.co");
-            let body = self.0.lock().unwrap().remove(0);
-            Ok(Box::new(Reply(std::io::Cursor::new(
-                [
-                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len())
-                        .into_bytes(),
-                    body,
-                ]
-                .concat(),
-            ))))
-        }
-    }
-
-    #[cfg(unix)]
-    fn sha_hex(b: &[u8]) -> String {
-        sha2::Sha256::digest(b)
-            .iter()
-            .map(|x| format!("{x:02x}"))
-            .collect()
-    }
 
     /// The manifest is well-formed: checksums are 64 hex digits, local names are plain file
     /// names, sizes are sane, URLs go to the model host only.
@@ -427,76 +384,123 @@ mod tests {
         assert!(allowed_host("us.aws.cdn.hf.co"));
     }
 
-    /// Install: files checked and moved into place with the marker; status Current; an old
-    /// revision's marker reads Outdated; remove clears it.
+    /// Installing needs the private files' Unix checks.
     #[cfg(unix)]
-    #[test]
-    fn install_status_remove() {
-        let root = std::env::temp_dir().join(format!("cc-models-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let bodies: Vec<Vec<u8>> = vec![b"{\"a\":1}".to_vec(), b"tok".to_vec()];
-        let files: &'static [ModelFile] = Box::leak(
-            vec![
-                ModelFile {
-                    remote: "config.json",
-                    local: "config.json",
-                    size: bodies[0].len() as u64,
-                    sha256: Box::leak(sha_hex(&bodies[0]).into_boxed_str()),
-                },
-                ModelFile {
-                    remote: "x/tokenizer.json",
-                    local: "tokenizer.json",
-                    size: bodies[1].len() as u64,
-                    sha256: Box::leak(sha_hex(&bodies[1]).into_boxed_str()),
-                },
-            ]
-            .into_boxed_slice(),
-        );
-        let m = Model {
-            name: "test",
-            function: Function::Captions,
-            repo: "o/r",
-            revision: "0123456789012345678901234567890123456789",
-            licence: "test",
-            files,
+    mod install {
+        use super::*;
+        use {
+            commscraft_net::download::Stream, commscraft_net::NetError, sha2::Digest, std::io::Read,
         };
-        assert_eq!(status_in(&root, &m), Status::Missing);
-        let c = Seq(std::sync::Mutex::new(bodies.clone()));
-        let mut last = (String::new(), 0, 0);
-        install_in(&c, &root, &m, "t", &mut |f, d, t| {
-            last = (f.to_string(), d, t);
-            true
-        })
-        .unwrap();
-        assert_eq!(last, ("tokenizer.json".into(), 10, 10));
-        assert_eq!(
-            std::fs::read(root.join("test/tokenizer.json")).unwrap(),
-            b"tok"
-        );
-        assert!(!root.join("test.partial").exists());
-        assert_eq!(status_in(&root, &m), Status::Current);
-        // Issue #316: the installed files pass the check …
-        assert!(verify_in(&root.join("test"), &m).is_ok());
-        // … a copy changed on disk (same size, other bytes), cut short or replaced by a link
-        // does not.
-        let bad = root.join("bad");
-        std::fs::create_dir_all(&bad).unwrap();
-        std::fs::write(bad.join("config.json"), &bodies[0]).unwrap();
-        std::fs::write(bad.join("tokenizer.json"), b"tak").unwrap();
-        assert!(verify_in(&bad, &m).is_err_and(|e| e.contains("checksum")));
-        std::fs::write(bad.join("tokenizer.json"), b"t").unwrap();
-        assert!(verify_in(&bad, &m).is_err_and(|e| e.contains("size")));
-        std::fs::remove_file(bad.join("tokenizer.json")).unwrap();
-        std::os::unix::fs::symlink(root.join("test/tokenizer.json"), bad.join("tokenizer.json"))
+
+        struct Reply(std::io::Cursor<Vec<u8>>);
+
+        impl Stream for Reply {
+            fn send(&mut self, _: &[u8]) -> Result<(), NetError> {
+                Ok(())
+            }
+            fn recv(&mut self, buf: &mut [u8]) -> Result<usize, NetError> {
+                self.0.read(buf).map_err(NetError::Io)
+            }
+        }
+
+        /// Answers with the next file in turn (the installer asks in manifest order).
+        struct Seq(std::sync::Mutex<Vec<Vec<u8>>>);
+
+        impl Connector for Seq {
+            fn open(&self, host: &str, _: u16) -> Result<Box<dyn Stream>, NetError> {
+                assert_eq!(host, "huggingface.co");
+                let body = self.0.lock().unwrap().remove(0);
+                Ok(Box::new(Reply(std::io::Cursor::new(
+                    [
+                        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len())
+                            .into_bytes(),
+                        body,
+                    ]
+                    .concat(),
+                ))))
+            }
+        }
+
+        fn sha_hex(b: &[u8]) -> String {
+            sha2::Sha256::digest(b)
+                .iter()
+                .map(|x| format!("{x:02x}"))
+                .collect()
+        }
+
+        /// Install: files checked and moved into place with the marker; status Current; an old
+        /// revision's marker reads Outdated; remove clears it.
+        #[test]
+        fn install_status_remove() {
+            let root = std::env::temp_dir().join(format!("cc-models-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let bodies: Vec<Vec<u8>> = vec![b"{\"a\":1}".to_vec(), b"tok".to_vec()];
+            let files: &'static [ModelFile] = Box::leak(
+                vec![
+                    ModelFile {
+                        remote: "config.json",
+                        local: "config.json",
+                        size: bodies[0].len() as u64,
+                        sha256: Box::leak(sha_hex(&bodies[0]).into_boxed_str()),
+                    },
+                    ModelFile {
+                        remote: "x/tokenizer.json",
+                        local: "tokenizer.json",
+                        size: bodies[1].len() as u64,
+                        sha256: Box::leak(sha_hex(&bodies[1]).into_boxed_str()),
+                    },
+                ]
+                .into_boxed_slice(),
+            );
+            let m = Model {
+                name: "test",
+                function: Function::Captions,
+                repo: "o/r",
+                revision: "0123456789012345678901234567890123456789",
+                licence: "test",
+                files,
+            };
+            assert_eq!(status_in(&root, &m), Status::Missing);
+            let c = Seq(std::sync::Mutex::new(bodies.clone()));
+            let mut last = (String::new(), 0, 0);
+            install_in(&c, &root, &m, "t", &mut |f, d, t| {
+                last = (f.to_string(), d, t);
+                true
+            })
             .unwrap();
-        assert!(verify_in(&bad, &m).is_err());
-        let newer = Model {
-            revision: "9999999999999999999999999999999999999999",
-            ..m
-        };
-        assert_eq!(status_in(&root, &newer), Status::Outdated);
-        remove_in(&root, &m).unwrap();
-        assert_eq!(status_in(&root, &m), Status::Missing);
-        let _ = std::fs::remove_dir_all(&root);
+            assert_eq!(last, ("tokenizer.json".into(), 10, 10));
+            assert_eq!(
+                std::fs::read(root.join("test/tokenizer.json")).unwrap(),
+                b"tok"
+            );
+            assert!(!root.join("test.partial").exists());
+            assert_eq!(status_in(&root, &m), Status::Current);
+            // Issue #316: the installed files pass the check …
+            assert!(verify_in(&root.join("test"), &m).is_ok());
+            // … a copy changed on disk (same size, other bytes), cut short or replaced by a link
+            // does not.
+            let bad = root.join("bad");
+            std::fs::create_dir_all(&bad).unwrap();
+            std::fs::write(bad.join("config.json"), &bodies[0]).unwrap();
+            std::fs::write(bad.join("tokenizer.json"), b"tak").unwrap();
+            assert!(verify_in(&bad, &m).is_err_and(|e| e.contains("checksum")));
+            std::fs::write(bad.join("tokenizer.json"), b"t").unwrap();
+            assert!(verify_in(&bad, &m).is_err_and(|e| e.contains("size")));
+            std::fs::remove_file(bad.join("tokenizer.json")).unwrap();
+            std::os::unix::fs::symlink(
+                root.join("test/tokenizer.json"),
+                bad.join("tokenizer.json"),
+            )
+            .unwrap();
+            assert!(verify_in(&bad, &m).is_err());
+            let newer = Model {
+                revision: "9999999999999999999999999999999999999999",
+                ..m
+            };
+            assert_eq!(status_in(&root, &newer), Status::Outdated);
+            remove_in(&root, &m).unwrap();
+            assert_eq!(status_in(&root, &m), Status::Missing);
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 }

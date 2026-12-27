@@ -96,7 +96,7 @@ pub fn download_folder() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("COMMSCRAFT_DOWNLOAD_DIR") {
         return Some(PathBuf::from(d));
     }
-    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let home = crate::xdg::home()?;
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config"));
@@ -117,7 +117,10 @@ pub fn download_folder() -> Option<PathBuf> {
 }
 
 /// The offered name as a plain file name: the last path element, without control characters,
-/// leading dots or characters file systems refuse, at most 200 octets; "file" if nothing stays.
+/// leading dots, trailing dots and spaces (Windows drops them silently) or characters file
+/// systems refuse, at most 200 octets; a Windows device name (`CON`, `NUL`, `COM1.txt`, …)
+/// gets a `_` in front, on every platform, so the file never opens a device; "file" if
+/// nothing stays.
 pub fn safe_name(offered: &str) -> String {
     let last = offered.rsplit(['/', '\\']).next().unwrap_or_default();
     let mut name: String = last
@@ -128,10 +131,35 @@ pub fn safe_name(offered: &str) -> String {
     while name.len() > 200 {
         name.pop();
     }
+    let name = name.trim_end_matches(['.', ' ']);
     if name.is_empty() {
         "file".into()
+    } else if is_device(name) {
+        format!("_{name}")
     } else {
-        name
+        name.to_string()
+    }
+}
+
+/// Whether Windows takes `name` for a device: the part before the first dot, without trailing
+/// spaces, is a reserved device name in any case (Microsoft Learn, "Naming Files, Paths, and
+/// Namespaces": CON, PRN, AUX, NUL, COM0–9, LPT0–9, also with the superscript digits 1–3).
+fn is_device(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    match stem.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" => true,
+        s => s
+            .strip_prefix("COM")
+            .or_else(|| s.strip_prefix("LPT"))
+            .is_some_and(|n| {
+                matches!(n, "¹" | "²" | "³")
+                    || (n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()))
+            }),
     }
 }
 
@@ -209,11 +237,7 @@ fn fits(dir: &Path, size: u64) -> Result<(), String> {
     if size > MAX_RECEIVE_BYTES {
         return Err("the file is larger than CommSCraft accepts (64 GiB)".into());
     }
-    #[cfg(unix)]
-    let free = rustix::fs::statvfs(dir)
-        .map(|s| s.f_bavail.saturating_mul(s.f_frsize))
-        .unwrap_or(0);
-    #[cfg(windows)]
+    // The space an unprivileged user may take (statvfs `f_bavail`, GetDiskFreeSpaceEx).
     let free = fs4::available_space(dir).unwrap_or(0);
     if size.saturating_add(FREE_SPACE_RESERVE) > free {
         return Err("not enough free space in the download folder".into());
@@ -557,6 +581,23 @@ mod tests {
         assert!(safe_name(&"x".repeat(500)).len() <= 200);
         // Bidirectional overrides and zero-width characters are taken out.
         assert_eq!(safe_name("x\u{202E}fdp.exe"), "xfdp.exe");
+        // Windows devices and the names Windows changes silently.
+        for device in [
+            "NUL",
+            "con",
+            "COM1.txt",
+            "lpt9.tar.gz",
+            "Aux .log",
+            "COM¹",
+            "CONIN$",
+        ] {
+            assert_eq!(safe_name(device), format!("_{device}"), "{device}");
+        }
+        assert_eq!(safe_name("report.pdf. . "), "report.pdf");
+        assert_eq!(safe_name("..."), "file");
+        for plain in ["CONSOLE.txt", "COM10", "nul-ish", "LPT"] {
+            assert_eq!(safe_name(plain), plain, "{plain}");
+        }
         assert_eq!(safe_name("a\u{200B}b\u{2066}c\u{FEFF}.txt"), "abc.txt");
     }
 

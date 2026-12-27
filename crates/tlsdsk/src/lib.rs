@@ -161,7 +161,6 @@ impl Identity {
     /// two-file layout are removed afterwards.
     pub fn store(&self, dir: &Path) -> Result<(), Error> {
         let storage = |e: std::io::Error| Error::Storage(e.to_string());
-        private_dir(dir).map_err(storage)?;
         let length = u32::try_from(self.certificate.len())
             .map_err(|_| Error::Storage("certificate too large".into()))?;
         let mut pair = Zeroizing::new(Vec::with_capacity(
@@ -170,17 +169,21 @@ impl Identity {
         pair.extend_from_slice(&length.to_be_bytes());
         pair.extend_from_slice(&self.certificate);
         pair.extend_from_slice(&self.key_pkcs8);
-        replace_private(dir, IDENTITY_FILE, &pair).map_err(storage)?;
+        // The directory is checked (a real one, 0700) or made by the replace.
+        commscraft_private_file::replace(&dir.join(IDENTITY_FILE), &pair).map_err(storage)?;
         for old in LEGACY_FILES {
             match std::fs::remove_file(dir.join(old)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(storage(e)),
                 _ => {}
             }
         }
-        // The renames themselves are durable once the directory is synced.
+        // The renames themselves are durable once the directory is synced (Unix; Windows
+        // opens no directory as a file, and its rename is durable by itself).
+        #[cfg(unix)]
         std::fs::File::open(dir)
             .and_then(|d| d.sync_all())
-            .map_err(storage)
+            .map_err(storage)?;
+        Ok(())
     }
 
     /// The stored identity, if it is still valid (at least `margin` seconds) and the key fits.
@@ -211,16 +214,6 @@ impl Identity {
             },
         )
     }
-}
-
-/// The private files (directory 0700, files 0600, never through a link, replaced atomically):
-/// one module for every platform.
-fn private_dir(dir: &Path) -> std::io::Result<()> {
-    commscraft_private_file::ensure_dir(dir).map_err(std::io::Error::other)
-}
-
-fn replace_private(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
-    commscraft_private_file::replace(&dir.join(name), data)
 }
 
 /// The file holding the certificate and the key together.

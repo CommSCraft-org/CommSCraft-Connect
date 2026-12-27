@@ -1727,7 +1727,6 @@ fn interactive(
     let (rdp_tx, rdp_rx) = mpsc::channel::<rdp_call::FromRdp>();
     // Function 43, our own share over RDP: the sharing thread (by its ID), the shares waiting
     // for their data stream (id → whom), the call of each share (id → call).
-    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     let (share_tx, share_rx) = mpsc::channel::<rdp_share_call::FromShare>();
     let mut share_handles: BTreeMap<u32, rdp_share_call::ShareHandle> = BTreeMap::new();
     let mut pending_rdp_share: BTreeMap<u32, String> = BTreeMap::new();
@@ -3363,7 +3362,11 @@ fn interactive(
                     println!("* [window {id}] control declined (reason {reason:#010x})")
                 }
                 rdp_call::FromRdp::Ended(id, why) => {
-                    pending_rdp.remove(&id);
+                    // A shared window not answered yet is declined.
+                    if let Some(call) = pending_rdp.remove(&id) {
+                        rdp_handles.remove(&call);
+                        outputs.extend(engine.command(C::Hangup { call }, now()));
+                    }
                     pending_conf_rdp.remove(&id);
                     rdp_call_of.remove(&id);
                     println!("* [window {id}] {why}");
@@ -3556,6 +3559,18 @@ fn interactive(
                 video_call::FromVideo::Failed(vid, why) => {
                     println!("* [video {vid}] video ended: {why}");
                     video_handles.remove(&vid);
+                    ready_video.remove(&vid);
+                    // A call that waited for this stream goes on with audio only.
+                    if let Some((&aid, _)) = video_for_audio.iter().find(|(_, &v)| v == vid) {
+                        video_for_audio.remove(&aid);
+                        if let Some(local) = ready_audio.remove(&aid) {
+                            let _ = media_tx.send(calls::FromMedia::Ready(aid, local));
+                        }
+                    }
+                    // A shared screen not answered yet is declined.
+                    if let Some(call) = pending_screen.remove(&vid) {
+                        outputs.extend(engine.command(C::Hangup { call }, now()));
+                    }
                 }
             }
         }
@@ -3972,60 +3987,50 @@ fn interactive(
                         println!("* this meeting has no application sharing");
                         continue;
                     }
-                    #[cfg(not(target_os = "linux"))]
-                    println!("* sharing the screen is not available on this platform yet");
-                    #[cfg(target_os = "linux")]
-                    {
-                        let capture = match std::env::var("COMMSCRAFT_SCREEN_NODE")
-                            .ok()
-                            .and_then(|n| n.trim().parse::<u32>().ok())
-                        {
-                            Some(node) => commscraft_screen_capture::start(
-                                commscraft_screen_capture::Source::Node(node),
-                            ),
-                            None => commscraft_screen_capture::start_portal(true),
-                        };
-                        match capture {
-                            Ok(c) => {
-                                let vid = next_media;
-                                next_media = next_media.wrapping_add(1).max(1);
-                                // A meeting's media: IPv4 relay only (the conferencing server
-                                // refuses IPv6).
-                                let relay = engine.media_relay().and_then(calls::relay_from).map(
-                                    |mut r| {
+                    let capture = commscraft_client::screen::start(false);
+                    match capture {
+                        Ok(c) => {
+                            let vid = next_media;
+                            next_media = next_media.wrapping_add(1).max(1);
+                            // A meeting's media: IPv4 relay only (the conferencing server
+                            // refuses IPv6).
+                            let relay =
+                                engine
+                                    .media_relay()
+                                    .and_then(calls::relay_from)
+                                    .map(|mut r| {
                                         r.ipv4_only |= meeting.is_some();
                                         r
-                                    },
-                                );
-                                // SR-104: an end-to-end meeting's screen is SFrame, never plaintext.
-                                let e2ee = meeting.is_some_and(|m| engine.conference_e2ee(m));
-                                let h = video_call::spawn_sharing(
-                                    vid,
-                                    local_ip,
-                                    relay,
-                                    None,
-                                    c,
-                                    video_call::E2ee::when(e2ee, video_call::E2ee::Screen),
-                                    video_tx.clone(),
-                                );
-                                if let Some(m) = meeting.filter(|_| e2ee) {
-                                    send_known_keys(&h, e2ee_keys.get(&m));
-                                    e2ee_screens.insert(vid, m);
-                                }
-                                video_handles.insert(vid, h);
-                                match meeting {
-                                    Some(m) => {
-                                        pending_conf_share.insert(vid, m);
-                                    }
-                                    None => {
-                                        pending_share.insert(vid, arg.clone());
-                                    }
-                                }
-                                println!("* preparing to share the screen …");
+                                    });
+                            // SR-104: an end-to-end meeting's screen is SFrame, never plaintext.
+                            let e2ee = meeting.is_some_and(|m| engine.conference_e2ee(m));
+                            let h = video_call::spawn_sharing(
+                                vid,
+                                local_ip,
+                                relay,
+                                None,
+                                c,
+                                video_call::E2ee::when(e2ee, video_call::E2ee::Screen),
+                                video_tx.clone(),
+                            );
+                            if let Some(m) = meeting.filter(|_| e2ee) {
+                                send_known_keys(&h, e2ee_keys.get(&m));
+                                e2ee_screens.insert(vid, m);
                             }
-                            Err(e) => println!("* screen not shared: {e}"),
+                            video_handles.insert(vid, h);
+                            match meeting {
+                                Some(m) => {
+                                    pending_conf_share.insert(vid, m);
+                                }
+                                None => {
+                                    pending_share.insert(vid, arg.clone());
+                                }
+                            }
+                            println!("* preparing to share the screen …");
                         }
+                        Err(e) => println!("* screen not shared: {e}"),
                     }
+
                     None
                 }
                 "/call" | "/callback" | "/callfor" | "/videocall" => {
@@ -4432,54 +4437,42 @@ fn interactive(
                     }
                     // A PipeWire node in COMMSCRAFT_SCREEN_NODE skips the dialog (tests with a
                     // video test source; no input then, the viewer only watches).
-                    #[cfg(not(target_os = "linux"))]
-                    println!("* sharing the screen is not available on this platform yet");
-                    #[cfg(target_os = "linux")]
-                    {
-                        let capture = match std::env::var("COMMSCRAFT_SCREEN_NODE")
-                            .ok()
-                            .and_then(|n| n.trim().parse::<u32>().ok())
-                        {
-                            Some(node) => commscraft_screen_capture::start(
-                                commscraft_screen_capture::Source::Node(node),
-                            ),
-                            None => commscraft_screen_capture::start_remote_portal(true),
-                        };
-                        match capture {
-                            Ok(c) => {
-                                let id = next_media;
-                                next_media = next_media.wrapping_add(1).max(1);
-                                share_handles.insert(
+                    let capture = commscraft_client::screen::start(true);
+                    match capture {
+                        Ok(c) => {
+                            let id = next_media;
+                            next_media = next_media.wrapping_add(1).max(1);
+                            share_handles.insert(
+                                id,
+                                rdp_share_call::spawn(
                                     id,
-                                    rdp_share_call::spawn(
-                                        id,
-                                        local_ip,
-                                        engine.own_aor().to_string(),
-                                        // In a meeting the MCU stands for the attendees.
-                                        match meeting {
-                                            Some(n) => {
-                                                engine.conference_sharing_uri(n).unwrap_or_default()
-                                            }
-                                            None => arg.clone(),
-                                        },
-                                        c,
-                                        None,
-                                        share_tx.clone(),
-                                    ),
-                                );
-                                match meeting {
-                                    Some(conversation) => {
-                                        pending_conf_rdp_share.insert(id, conversation);
-                                    }
-                                    None => {
-                                        pending_rdp_share.insert(id, arg.clone());
-                                    }
+                                    local_ip,
+                                    engine.own_aor().to_string(),
+                                    // In a meeting the MCU stands for the attendees.
+                                    match meeting {
+                                        Some(n) => {
+                                            engine.conference_sharing_uri(n).unwrap_or_default()
+                                        }
+                                        None => arg.clone(),
+                                    },
+                                    c,
+                                    None,
+                                    share_tx.clone(),
+                                ),
+                            );
+                            match meeting {
+                                Some(conversation) => {
+                                    pending_conf_rdp_share.insert(id, conversation);
                                 }
-                                println!("* [share {id}] preparing to share the screen over RDP …");
+                                None => {
+                                    pending_rdp_share.insert(id, arg.clone());
+                                }
                             }
-                            Err(e) => println!("* screen not shared: {e}"),
+                            println!("* [share {id}] preparing to share the screen over RDP …");
                         }
+                        Err(e) => println!("* screen not shared: {e}"),
                     }
+
                     None
                 }
                 "/grant" | "/givecontrol" => {

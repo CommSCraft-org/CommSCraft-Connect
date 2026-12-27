@@ -4,6 +4,11 @@
 //! (owner's rule). Earlier versions used `CommSCraft` and before that `commscraft`; such a
 //! folder is renamed once when `CommSCraft-Connect` does not exist yet. The same holds for the
 //! subfolders in the user's download, videos and documents folders ([`subfolder`]).
+//!
+//! Windows: the profile's folders instead – `%APPDATA%` for the configuration, `%LOCALAPPDATA%`
+//! for the cache and the data (keys stay on this computer) – whose inherited access list admits
+//! only the user, the system and administrators (SR-88); `HOME` and `$XDG_*` are not used there,
+//! since they may point anywhere.
 
 use std::path::{Path, PathBuf};
 
@@ -19,6 +24,7 @@ pub enum Kind {
     Data,
 }
 
+#[cfg(not(windows))]
 impl Kind {
     fn var(self) -> &'static str {
         match self {
@@ -38,13 +44,33 @@ impl Kind {
 }
 
 /// The base directory of a kind; a relative `$XDG_*` is ignored (the specification: "invalid").
+#[cfg(not(windows))]
 fn base(kind: Kind) -> Option<PathBuf> {
     std::env::var_os(kind.var())
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(kind.default_under_home()))
-        })
+        .or_else(|| home().map(|h| h.join(kind.default_under_home())))
+}
+
+/// The profile folder of a kind (an absolute path only).
+#[cfg(windows)]
+fn base(kind: Kind) -> Option<PathBuf> {
+    let var = match kind {
+        Kind::Config => "APPDATA",
+        Kind::Cache | Kind::Data => "LOCALAPPDATA",
+    };
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
+/// The user's home folder: `HOME`, on Windows the profile (`USERPROFILE`); an absolute path
+/// only.
+pub fn home() -> Option<PathBuf> {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
 }
 
 /// `<parent>/CommSCraft-Connect` in a user folder (downloads, videos, documents), after moving

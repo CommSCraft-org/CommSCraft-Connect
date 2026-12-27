@@ -2,13 +2,12 @@
 
 use super::*;
 use std::net::IpAddr;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use commscraft_call_media::{self as cm, CallMedia};
 use commscraft_rdp_share::{self as rs, inject};
 use commscraft_screen_capture as sc;
-use commscraft_sdp as sdp;
 
 /// Longest wait for the first captured frame, whose size the RDP session announces (design).
 const FIRST_FRAME_TIMEOUT_MS: u64 = 10_000;

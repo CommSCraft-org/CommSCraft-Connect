@@ -287,7 +287,6 @@ mod tests {
 
     /// SR-88: a kept full file is 0600 and replaced whole by a refresh; a symbolic link, a
     /// FIFO or a file writable by others in its place is no kept book (a cache miss).
-    #[cfg(unix)]
     #[test]
     fn kept_books_are_private_regular_files() {
         use std::os::unix::fs::PermissionsExt;

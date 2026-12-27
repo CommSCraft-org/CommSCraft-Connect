@@ -466,19 +466,6 @@ fn wanted_screen() -> feedback::VsrEntry {
     }
 }
 
-/// Spawns the video stream of a call. An empty `camera` means viewing a shared screen: receive
-/// only, with the request of [`wanted_screen`].
-pub fn spawn(
-    id: u32,
-    local_ip: IpAddr,
-    relay: Option<cm::Relay>,
-    bwm: Option<cm::BwmConfig>,
-    camera: String,
-    events: Sender<FromVideo>,
-) -> VideoHandle {
-    spawn_with(id, local_ip, relay, bwm, camera, E2ee::Off, events)
-}
-
 /// [`spawn`] with the SFrame key context `e2ee` of an end-to-end meeting (SR-104): its camera
 /// video, or viewing its shared screen (no camera). Then SFrame with the group's keys
 /// ([`ToVideo::E2eeKey`]), never plaintext.

@@ -98,7 +98,6 @@ mod tests {
 
     /// One file per account and group (case does not matter), private, read back as written;
     /// a symbolic link in place of the file is not followed.
-    #[cfg(unix)]
     #[test]
     fn answers_are_kept_per_account_and_group() {
         let base = std::env::temp_dir().join(format!("commscraft-dl-{}", std::process::id()));
@@ -151,7 +150,6 @@ mod tests {
 
     /// SR-88: a refreshed answer replaces the kept one; an answer over the budget is neither
     /// kept nor read, and a directory or a file writable by others in its place is no answer.
-    #[cfg(unix)]
     #[test]
     fn kept_answers_are_bounded_and_private() {
         use std::os::unix::fs::PermissionsExt;

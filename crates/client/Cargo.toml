@@ -51,17 +51,15 @@ bzip2.workspace = true
 commscraft-private-file = { path = "../private-file" }
 zeroize.workspace = true
 
+# The free space of a folder on every platform (MIT or Apache-2.0, a safe API).
+fs4 = { version = "=1.1.1", default-features = false }
+
 [lints]
 workspace = true
 
-# File modes, owners and the no-follow flag (`private_file::sys`), the free space of a folder.
-[target.'cfg(unix)'.dependencies]
+# The error codes the video window's system call filter returns (its tests).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = "0.2"
-rustix = { version = "=1.1.6", default-features = false, features = ["fs", "process", "std"] }
-
-# The free space of a folder on Windows (MIT or Apache-2.0, a safe API).
-[target.'cfg(windows)'.dependencies]
-fs4 = { version = "=1.1.1", default-features = false }
 
 # Video, screen sharing, Opus (FFmpeg), live captions and the sandboxed helper processes: Linux
 # only for now (Windows and macOS are being ported).
