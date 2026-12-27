@@ -258,7 +258,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "commscraft-discovery"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-e2ee"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "commscraft-mls-suite",
  "commscraft-sframe",
@@ -303,15 +303,15 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ice"
-version = "2.2.1"
+version = "2.2.2"
 
 [[package]]
 name = "commscraft-meeting-content"
-version = "2.2.1"
+version = "2.2.2"
 
 [[package]]
 name = "commscraft-mls-suite"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "aws-lc-rs",
  "libcrux-ml-kem",
@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ntlm"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "hmac 0.13.0",
  "md-5 0.11.0",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-odp"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "commscraft-meeting-content",
  "commscraft-xml",
@@ -346,7 +346,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-oidc"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "aws-lc-rs",
  "commscraft-url",
@@ -357,11 +357,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "2.2.1"
+version = "2.2.2"
 
 [[package]]
 name = "commscraft-rdp-view"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -374,11 +374,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rtp"
-version = "2.2.1"
+version = "2.2.2"
 
 [[package]]
 name = "commscraft-sdp"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -386,7 +386,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sframe"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "aws-lc-rs",
  "zeroize",
@@ -394,11 +394,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "2.2.1"
+version = "2.2.2"
 
 [[package]]
 name = "commscraft-sipae"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -408,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "commscraft-ice",
  "hmac 0.13.0",
@@ -420,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "commscraft-stun",
  "zeroize",
@@ -428,15 +428,15 @@ dependencies = [
 
 [[package]]
 name = "commscraft-url"
-version = "2.2.1"
+version = "2.2.2"
 
 [[package]]
 name = "commscraft-video-payload"
-version = "2.2.1"
+version = "2.2.2"
 
 [[package]]
 name = "commscraft-xml"
-version = "2.2.1"
+version = "2.2.2"
 
 [[package]]
 name = "const-oid"
