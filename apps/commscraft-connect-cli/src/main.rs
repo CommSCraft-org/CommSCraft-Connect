@@ -1727,6 +1727,7 @@ fn interactive(
     let (rdp_tx, rdp_rx) = mpsc::channel::<rdp_call::FromRdp>();
     // Function 43, our own share over RDP: the sharing thread (by its ID), the shares waiting
     // for their data stream (id → whom), the call of each share (id → call).
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     let (share_tx, share_rx) = mpsc::channel::<rdp_share_call::FromShare>();
     let mut share_handles: BTreeMap<u32, rdp_share_call::ShareHandle> = BTreeMap::new();
     let mut pending_rdp_share: BTreeMap<u32, String> = BTreeMap::new();

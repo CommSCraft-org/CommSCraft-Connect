@@ -29,6 +29,7 @@ pub const SYSTEM_FILE: &str = "/etc/xdg/CommSCraft-Connect/auth-policy.conf";
 /// does not exist, so a policy is never lost with the new name (SR-90).
 pub const LEGACY_SYSTEM_FILE: &str = "/etc/xdg/CommSCraft/auth-policy.conf";
 /// The largest policy read, and the most lines (design: a few lines per domain).
+#[cfg(unix)]
 const MAX_FILE: u64 = 64 * 1024;
 const MAX_LINES: usize = 1000;
 

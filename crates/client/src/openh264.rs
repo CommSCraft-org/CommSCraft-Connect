@@ -253,6 +253,7 @@ mod tests {
     }
 
     /// Only the AppImage the running binary lies in counts, not one that started this program.
+    #[cfg(unix)]
     #[test]
     fn appimage_only_our_own() {
         let dir = temp("image");

@@ -364,13 +364,13 @@ pub fn remove_in(root: &Path, m: &Model) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use commscraft_net::download::Stream;
-    use commscraft_net::NetError;
-    use sha2::Digest;
-    use std::io::Read;
+    #[cfg(unix)]
+    use {commscraft_net::download::Stream, commscraft_net::NetError, sha2::Digest, std::io::Read};
 
+    #[cfg(unix)]
     struct Reply(std::io::Cursor<Vec<u8>>);
 
+    #[cfg(unix)]
     impl Stream for Reply {
         fn send(&mut self, _: &[u8]) -> Result<(), NetError> {
             Ok(())
@@ -381,8 +381,10 @@ mod tests {
     }
 
     /// Answers with the next file in turn (the installer asks in manifest order).
+    #[cfg(unix)]
     struct Seq(std::sync::Mutex<Vec<Vec<u8>>>);
 
+    #[cfg(unix)]
     impl Connector for Seq {
         fn open(&self, host: &str, _: u16) -> Result<Box<dyn Stream>, NetError> {
             assert_eq!(host, "huggingface.co");
@@ -398,6 +400,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn sha_hex(b: &[u8]) -> String {
         sha2::Sha256::digest(b)
             .iter()

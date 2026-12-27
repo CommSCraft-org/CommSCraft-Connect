@@ -92,6 +92,7 @@ fn prune(dir: &std::path::Path) {
 }
 
 #[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
 

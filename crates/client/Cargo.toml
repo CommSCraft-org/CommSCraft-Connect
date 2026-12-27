@@ -40,7 +40,6 @@ commscraft-conf = { path = "../conf" }
 commscraft-h264uc = { path = "../h264uc" }
 commscraft-psom = { path = "../psom" }
 commscraft-rdp-view = { path = "../rdp-view" }
-commscraft-rdp-share = { path = "../rdp-share" }
 commscraft-rtp = { path = "../rtp" }
 commscraft-session = { path = "../session" }
 commscraft-ft = { path = "../ft" }
@@ -49,7 +48,6 @@ commscraft-video-effects = { path = "../video-effects" }
 serde_json = "1.0.157"
 sha2.workspace = true
 bzip2.workspace = true
-commscraft-gpu-select = { path = "../gpu-select" }
 commscraft-private-file = { path = "../private-file" }
 zeroize.workspace = true
 
@@ -68,6 +66,8 @@ fs4 = { version = "=1.1.1", default-features = false }
 # Video, screen sharing, Opus (FFmpeg), live captions and the sandboxed helper processes: Linux
 # only for now (Windows and macOS are being ported).
 [target.'cfg(target_os = "linux")'.dependencies]
+commscraft-rdp-share = { path = "../rdp-share" }
+commscraft-gpu-select = { path = "../gpu-select" }
 commscraft-video-ffmpeg = { path = "../video-ffmpeg" }
 commscraft-captions = { path = "../captions" }
 commscraft-translate = { path = "../translate" }

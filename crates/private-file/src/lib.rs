@@ -289,14 +289,12 @@ mod tests {
         std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o666)).unwrap();
         assert!(read(&open, 64).is_none());
         let fifo = base.join("fifo");
-        rustix::fs::mknodat(
-            rustix::fs::CWD,
-            &fifo,
-            rustix::fs::FileType::Fifo,
-            rustix::fs::Mode::from_raw_mode(0o600),
-            0,
-        )
-        .unwrap();
+        // mkfifo(1): rustix has no mknodat on macOS.
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
         // O_NONBLOCK: opening a FIFO without a writer does not hang; it is no regular file.
         assert!(read(&fifo, 64).is_none());
         assert!(read(&base.join("missing"), 64).is_none());
