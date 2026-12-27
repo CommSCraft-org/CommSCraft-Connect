@@ -195,31 +195,45 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
             if !already_received_fds.is_empty() {
                 use crate::message::header::PRIMARY_HEADER_SIZE;
 
-                let ctxt = Context::new_dbus(endian, PRIMARY_HEADER_SIZE);
-                let encoded_fields =
-                    serialized::Data::new(&bytes[PRIMARY_HEADER_SIZE..header_len], ctxt);
-                // CommSCraft patch: a header that cannot be read, or a descriptor count that does
-                // not fit, drops this message like any other unreadable one. Which of the
-                // descriptors received with the handshake belong to it is then unknown, so they
-                // are all closed: a later message missing them is refused on its own.
-                let num_pending = match encoded_fields
-                    .deserialize::<crate::message::Fields<'_>>()
-                    .map(|(fields, _)| fields.unix_fds.unwrap_or(0) as usize)
-                {
-                    Ok(required) => required.checked_sub(fds.len()).filter(|n| *n > 0),
-                    Err(_) => None,
+                // CommSCraft patch: the header fields are read with every descriptor at hand (those
+                // from the handshake, then those received with this message), as the parser of the
+                // whole message will, so a field it skips is read the same here. Only the number
+                // of descriptors the message needs is taken from them. A message whose header
+                // cannot be read, or that needs more descriptors than there are, is dropped like
+                // any other unreadable one; which of the handshake's descriptors were its own is
+                // then unknown, so they are all closed, and a later message missing them is
+                // refused on its own. A message that needs none of them leaves them as they are.
+                // The descriptors are duplicated for this read and closed again right after it.
+                let at_hand = already_received_fds
+                    .iter()
+                    .chain(fds.iter())
+                    .map(|fd| fd.as_fd().try_clone_to_owned())
+                    .collect::<io::Result<Vec<OwnedFd>>>()?;
+                let required = {
+                    let ctxt = Context::new_dbus(endian, PRIMARY_HEADER_SIZE);
+                    let fields = bytes
+                        .get(PRIMARY_HEADER_SIZE..header_len)
+                        .unwrap_or_default();
+                    serialized::Data::new_fds(fields, ctxt, at_hand)
+                        .deserialize::<crate::message::Fields<'_>>()
+                        .map(|(fields, _)| fields.unix_fds.unwrap_or(0) as usize)
                 };
-                let Some(num_pending) = num_pending.filter(|n| *n <= already_received_fds.len())
+                let num_pending = required.map(|n| n.saturating_sub(fds.len()));
+                let Some(num_pending) = num_pending
+                    .ok()
+                    .filter(|n| *n <= already_received_fds.len())
                 else {
                     trace!("Dropping a message whose header could not be read");
                     already_received_fds.clear();
                     continue;
                 };
-                // All previously received FDs must go first in the list.
-                let mut already_received: Vec<_> =
-                    already_received_fds.drain(..num_pending).collect();
-                mem::swap(&mut already_received, &mut fds);
-                fds.extend(already_received);
+                if num_pending > 0 {
+                    // All previously received FDs must go first in the list.
+                    let mut already_received: Vec<_> =
+                        already_received_fds.drain(..num_pending).collect();
+                    mem::swap(&mut already_received, &mut fds);
+                    fds.extend(already_received);
+                }
             }
 
             let ctxt = Context::new_dbus(endian, 0);
@@ -613,6 +627,35 @@ mod unreadable_message_tests {
         };
         let m = crate::utils::block_on(next(&mut socket)).unwrap();
         assert_eq!(member(&m).as_deref(), Some("Good"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_descriptor_from_the_handshake_goes_to_a_message_with_an_unknown_fd_field() {
+        use std::os::fd::AsFd;
+        let stdin = std::io::stdin();
+        let mut fields: Vec<(u8, Value<'_>)> = signal("WithFd");
+        fields.push((42, Value::from(zvariant::Fd::from(&stdin))));
+        fields.push((9, Value::from(1u32)));
+        let fd = stdin.as_fd().try_clone_to_owned().unwrap();
+        let mut fds = vec![fd];
+        let mut socket = Bytes::new(framed(fields));
+        let m = crate::utils::block_on(socket.receive_message(1, &mut vec![], &mut fds)).unwrap();
+        assert_eq!(member(&m).as_deref(), Some("WithFd"));
+        assert_eq!(m.data().fds().len(), 1);
+        assert!(fds.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_message_needing_no_descriptor_leaves_those_of_the_handshake() {
+        use std::os::fd::AsFd;
+        let fd = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
+        let mut fds = vec![fd];
+        let mut socket = Bytes::new(framed(signal("Good")));
+        let m = crate::utils::block_on(socket.receive_message(1, &mut vec![], &mut fds)).unwrap();
+        assert_eq!(member(&m).as_deref(), Some("Good"));
+        assert_eq!(fds.len(), 1);
     }
 
     #[cfg(unix)]
