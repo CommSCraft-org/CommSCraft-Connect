@@ -1,0 +1,32 @@
+# Temporary while porting the client to Windows and macOS: every error at once (removed
+# before the branch is merged).
+name: port-probe
+
+on:
+  push:
+    branches: [windows-client]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Check the client and the terminal client
+        run: |
+          cargo check --locked --keep-going -p commscraft-client -p commscraft-connect-cli 2>&1 \
+            | grep -E -A3 '^error|could not compile|failed to run custom build' | head -1500
