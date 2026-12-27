@@ -14,10 +14,15 @@ use commscraft_rdp_view as rv;
 pub use commscraft_rdp_view::Button;
 use commscraft_sdp as sdp;
 
+// The platform's part: Linux, or the stand-in that says what is not there yet.
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::*;
+#[cfg(not(target_os = "linux"))]
+mod unsupported;
+#[cfg(not(target_os = "linux"))]
+pub use unsupported::*;
 
 pub enum ToRdp {
     /// The answered RDP stream: start ICE and the viewer.
@@ -79,30 +84,3 @@ pub enum FromRdp {
 pub struct RdpHandle {
     pub tx: Sender<ToRdp>,
 }
-
-#[cfg(not(target_os = "linux"))]
-mod elsewhere {
-    use std::net::IpAddr;
-    use std::sync::mpsc::{self, Sender};
-
-    use super::{FromRdp, RdpHandle, ToRdp};
-    use crate::video_call::FromVideo;
-
-    /// The viewing ends at once: not there yet on this platform.
-    pub fn spawn(
-        id: u32,
-        _: IpAddr,
-        _: String,
-        events: Sender<FromRdp>,
-        _: Sender<FromVideo>,
-    ) -> RdpHandle {
-        let (tx, _) = mpsc::channel::<ToRdp>();
-        let _ = events.send(FromRdp::Ended(
-            id,
-            "viewing a shared screen is not available on this platform yet".into(),
-        ));
-        RdpHandle { tx }
-    }
-}
-#[cfg(not(target_os = "linux"))]
-pub use elsewhere::*;
