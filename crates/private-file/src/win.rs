@@ -17,7 +17,7 @@
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::windows::io::AsRawHandle;
-use std::ptr::{null, null_mut};
+use std::ptr::{null, null_mut, NonNull};
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE};
@@ -228,13 +228,16 @@ fn check(file: &File, dir: bool) -> bool {
     // SAFETY: `dacl` is the valid ACL inside the live descriptor of `sec`.
     let count = unsafe { (*dacl).AceCount };
     (0..u32::from(count)).all(|i| {
-        let mut ace: *mut c_void = null_mut();
-        // SAFETY: `i` is below the ACL's entry count; `ace` receives a pointer into the ACL.
-        if unsafe { GetAce(dacl, i, &mut ace) } == 0 || ace.is_null() {
+        let mut raw: *mut c_void = null_mut();
+        // SAFETY: `i` is below the ACL's entry count; `raw` receives a pointer into the ACL.
+        if unsafe { GetAce(dacl, i, &mut raw) } == 0 {
             return false;
         }
-        // SAFETY: every entry starts with an ACE_HEADER.
-        let header = unsafe { *ace.cast::<ACE_HEADER>() };
+        let Some(ace) = NonNull::new(raw) else {
+            return false;
+        };
+        // SAFETY: a non-null entry of the live ACL; every entry starts with an ACE_HEADER.
+        let header = unsafe { ace.cast::<ACE_HEADER>().read() };
         if !dir && u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
             // Passed on to what is created inside: of no account for a file.
             return true;
@@ -244,9 +247,10 @@ fn check(file: &File, dir: bool) -> bool {
             ACCESS_ALLOWED_ACE_TYPE => {
                 // SAFETY: an ACCESS_ALLOWED_ACE: its SID begins at `SidStart`, inside the entry
                 // (IsValidSid checks it before it is compared).
-                let sid =
-                    unsafe { std::ptr::addr_of_mut!((*ace.cast::<ACCESS_ALLOWED_ACE>()).SidStart) }
-                        .cast::<c_void>();
+                let sid = unsafe {
+                    std::ptr::addr_of_mut!((*ace.cast::<ACCESS_ALLOWED_ACE>().as_ptr()).SidStart)
+                }
+                .cast::<c_void>();
                 t.admits(sid)
             }
             // Object and callback entries: not what this crate writes, refused.
