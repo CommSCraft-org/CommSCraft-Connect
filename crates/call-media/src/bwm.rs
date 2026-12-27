@@ -66,6 +66,7 @@ pub fn video_amount() -> bwm::Amount {
 pub struct BwmConfig {
     /// SIP Call-ID of the call (for the check, §2.2.13); may be empty.
     pub call_id: String,
+    /// The bandwidth policy's location profile of the two ends (MS-TURNBWM §2.2.14).
     pub profile: bwm::LocationProfile,
     /// The caller's ICE candidates from the offer (of this stream's media line): set for the
     /// callee, which then checks.

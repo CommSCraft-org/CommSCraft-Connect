@@ -24,6 +24,8 @@
 //! and at most [`MAX_PDU`] bytes; the input buffer and a static channel's reassembly are bounded;
 //! every decode error ends the session; IronRDP's decoders run behind `catch_unwind`.
 
+#![warn(missing_docs)]
+
 mod gfx;
 pub mod inject;
 mod rle;
@@ -104,6 +106,7 @@ pub enum Error {
     Protocol(String),
     /// The viewer wanted something we do not offer (a security protocol, encryption).
     Refused(String),
+    /// A message beyond a bound.
     TooLarge,
 }
 
@@ -113,33 +116,50 @@ pub use commscraft_rdp_view::Button;
 /// Mouse and keyboard input from the viewer, in screen coordinates of the shared screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteInput {
+    /// The pointer moved.
     Move {
+        /// Column.
         x: u16,
+        /// Row.
         y: u16,
     },
+    /// A button was pressed or released.
     Button {
+        /// Column.
         x: u16,
+        /// Row.
         y: u16,
+        /// Which button.
         button: Button,
+        /// Pressed (`true`) or released.
         down: bool,
     },
     /// The wheel turned: positive away from the user (vertical) or to the right (horizontal),
     /// in units of 120 per notch (§2.2.8.1.1.3.1.1.3).
     Wheel {
+        /// Column.
         x: u16,
+        /// Row.
         y: u16,
+        /// See above.
         delta: i16,
+        /// See above.
         horizontal: bool,
     },
     /// A key by its scan code (set 1); `extended` for the E0 keys (§2.2.8.1.2.2.1).
     Key {
+        /// The scan code.
         scancode: u8,
+        /// See above.
         extended: bool,
+        /// Pressed (`true`) or released.
         down: bool,
     },
     /// A character as UTF-16 code unit (§2.2.8.1.2.2.2).
     Unicode {
+        /// The code unit.
         unit: u16,
+        /// Pressed (`true`) or released.
         down: bool,
     },
 }
@@ -236,6 +256,7 @@ pub enum Event {
 pub struct Config {
     /// The shared screen's size.
     pub width: u16,
+    /// See `width`.
     pub height: u16,
     /// The viewer's SIP URI: its name in the participant list (MS-RTASPF §3.1).
     pub viewer_uri: String,

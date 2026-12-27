@@ -25,6 +25,8 @@
 //! entities beyond the predefined ones); every field is bounded (names, IDs, sizes); the framing
 //! reader keeps at most one frame and fails closed on an unknown type.
 
+#![warn(missing_docs)]
+
 pub mod frame;
 pub mod transfer;
 
@@ -41,6 +43,7 @@ pub const MAX_ID: usize = 128;
 /// Largest control message read (design).
 pub const MAX_MESSAGE: usize = 16 * 1024;
 
+/// Why a control message was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// Not well-formed, or not a file transfer message.
@@ -54,16 +57,22 @@ pub enum Error {
 /// A file as offered: its ID (a GUID in braces), name and size in octets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileInfo {
+    /// The file's ID.
     pub id: String,
+    /// The file name.
     pub name: String,
+    /// The size in octets.
     pub size: u64,
 }
 
 /// The result of a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
+    /// Done.
     Success,
+    /// Accepted; the result follows.
     Pending,
+    /// Refused or failed (see `reason`).
     Failure,
 }
 
@@ -81,30 +90,48 @@ impl Code {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
     /// The sender offers a file (in the INVITE).
-    Publish { request: u32, file: FileInfo },
+    Publish {
+        /// The request's ID.
+        request: u32,
+        /// The file.
+        file: FileInfo,
+    },
     /// The receiver asks for the file (its ID and name; the size is known from the offer).
     Download {
+        /// The request's ID.
         request: u32,
+        /// The file's ID.
         id: String,
+        /// The file name.
         name: String,
     },
     /// Either side stops a transfer (`transfer` = the ID of the download request).
     Cancel {
+        /// The request's ID.
         request: u32,
+        /// See above.
         transfer: u32,
+        /// The file's ID.
         id: String,
     },
     /// The answer to a request; `reason` with a failure (`requestCancelled`, …).
     Response {
+        /// The ID of the request answered.
         request: u32,
+        /// The result.
         code: Code,
+        /// See above.
         reason: Option<String>,
     },
     /// The receiver's report: octets `from` … `to` (inclusive) of transfer `transfer` arrived.
     Progress {
+        /// The report's notify ID.
         notify: u32,
+        /// See above.
         transfer: u32,
+        /// See above.
         from: u64,
+        /// See above.
         to: u64,
     },
 }

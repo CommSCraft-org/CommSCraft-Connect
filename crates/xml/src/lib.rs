@@ -13,12 +13,20 @@
 //! Namespaces (Namespaces in XML 1.0) are resolved for elements; attribute prefixes are kept as
 //! written (protocol documents use unprefixed attributes).
 
+#![warn(missing_docs)]
+
+/// Bounds of one parse (see [`Limits::default`] for the values).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
+    /// The longest input (bytes).
     pub max_input: usize,
+    /// The deepest nesting of elements.
     pub max_depth: usize,
+    /// The most attributes of one element.
     pub max_attributes: usize,
+    /// The longest element or attribute name.
     pub max_name_len: usize,
+    /// The most nodes of the document.
     pub max_nodes: usize,
 }
 
@@ -34,50 +42,74 @@ impl Default for Limits {
     }
 }
 
+/// Why a document was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// Longer than [`Limits::max_input`].
     TooLarge,
+    /// Nested deeper than [`Limits::max_depth`].
     TooDeep,
+    /// An element with more than [`Limits::max_attributes`] attributes.
     TooManyAttributes,
+    /// More than [`Limits::max_nodes`] nodes.
     TooManyNodes,
+    /// A name longer than [`Limits::max_name_len`].
     NameTooLong,
     /// `<!DOCTYPE`, `<!ENTITY` or another markup declaration.
     DtdNotAllowed,
+    /// An entity reference other than the five predefined ones.
     UnknownEntity,
+    /// A character reference that is no XML character.
     BadCharReference,
+    /// A namespace prefix without a declaration.
     UnboundPrefix,
+    /// An attribute given twice on one element.
     DuplicateAttribute,
+    /// An end tag that does not match its start tag.
     MismatchedTag,
     /// Any other well-formedness error, with the byte offset.
     Syntax(usize),
+    /// The input ends before a construct is closed (tag, comment, CDATA, …).
     Unterminated,
+    /// There is no root element.
     NoRoot,
+    /// Content after the root element.
     TrailingContent,
 }
 
+/// An attribute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attribute {
+    /// The name as written (with its prefix, if any).
     pub name: String,
+    /// The value, with references resolved.
     pub value: String,
 }
 
+/// A child of an element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Node {
+    /// An element.
     Element(Element),
+    /// Text, with references resolved (CDATA included).
     Text(String),
 }
 
+/// An element with its namespace, attributes and children.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Element {
     /// Local name (without prefix).
     pub name: String,
     /// Resolved namespace URI, if any.
     pub namespace: Option<String>,
+    /// The attributes, in their order.
     pub attributes: Vec<Attribute>,
+    /// The children, in their order.
     pub children: Vec<Node>,
 }
 
 impl Element {
+    /// The value of an attribute, by its name as written.
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attributes
             .iter()
@@ -85,6 +117,7 @@ impl Element {
             .map(|a| a.value.as_str())
     }
 
+    /// The child elements (text left out).
     pub fn elements(&self) -> impl Iterator<Item = &Element> {
         self.children.iter().filter_map(|n| match n {
             Node::Element(e) => Some(e),
@@ -92,10 +125,12 @@ impl Element {
         })
     }
 
+    /// The first child element with this local name.
     pub fn child(&self, name: &str) -> Option<&Element> {
         self.elements().find(|e| e.name == name)
     }
 
+    /// The child elements with this local name.
     pub fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Element> + 'a {
         self.elements().filter(move |e| e.name == name)
     }

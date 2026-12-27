@@ -12,13 +12,19 @@
 //! with the bounded XML reader (no DTD); returned SIP URIs are checked before use; all display
 //! text is stripped of control characters; result count bounded.
 
+#![warn(missing_docs)]
+
 use commscraft_xml::{escape, Element, Limits};
 
+/// The SOAPAction of SearchAbEntry.
 pub const SOAP_ACTION: &str = "\"DistributionListExpander/IAddressBook/SearchAbEntry\"";
+/// The request's Content-Type.
 pub const CONTENT_TYPE: &str = "text/xml; charset=utf-8";
 const NS_SOAP: &str = "http://schemas.xmlsoap.org/soap/envelope/";
 const NS_DLX: &str = "DistributionListExpander";
+/// The longest search text (characters).
 pub const MAX_QUERY: usize = 256;
+/// The most entries asked for.
 pub const MAX_RESULTS: u32 = 20;
 /// Attributes searched (AD names, MS-DLX §3.1.1 <1>; the same set as SIPE, secondary).
 const SEARCH_LIST: &str = "displayName,givenName,sn,mail,mailNickname,msRTCSIP-PrimaryUserAddress";
@@ -27,10 +33,14 @@ telephoneNumber,mobile,PhotoRelPath,PhotoHash,PhotoSize";
 /// Longest photo path and hash accepted (design).
 const MAX_PHOTO_NAME: usize = 128;
 
+/// Why a request could not be built or an answer was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// The search text is empty.
     EmptyQuery,
+    /// The search text is longer than [`MAX_QUERY`].
     QueryTooLong,
+    /// The answer is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
     /// Not a SOAP envelope with a SearchAbEntry answer.
     WrongDocument(&'static str),
@@ -64,13 +74,19 @@ pub fn search_request(query: &str) -> Result<String, Error> {
 /// One found entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entry {
+    /// The display name.
     pub display_name: Option<String>,
     /// Checked `sip:` URI (from `msRTCSIP-PrimaryUserAddress`).
     pub sip_uri: Option<String>,
+    /// The mail address.
     pub mail: Option<String>,
+    /// The job title.
     pub title: Option<String>,
+    /// The department.
     pub department: Option<String>,
+    /// The company.
     pub company: Option<String>,
+    /// The phone number.
     pub phone: Option<String>,
     /// The entry's photo (DL-06): a checked file name relative to the address book folder.
     pub photo: Option<Photo>,
@@ -84,6 +100,7 @@ pub struct Photo {
     pub rel_path: String,
     /// Changes when the photo changes (letters, digits, `-` only); usable as a cache key.
     pub hash: Option<String>,
+    /// The photo's size in bytes, if given.
     pub size: Option<u32>,
 }
 
@@ -259,11 +276,15 @@ pub fn expand_request(group: &str) -> Result<String, Error> {
 /// ResponseState of an expansion (§3.1.4.1.4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExpandStatus {
+    /// The list was expanded.
     Success,
     /// The list has more members than the server returns (default above 100).
     MemberCountLimitExceeded,
+    /// The user may not expand this list.
     NotAuthorized,
+    /// There is no such list.
     NotFound,
+    /// The server takes no more expansions at the moment.
     SimultaneousRequestLimitExceeded,
     /// `Invalid` or an unknown value.
     Invalid,
@@ -272,8 +293,11 @@ pub enum ExpandStatus {
 /// A member of a distribution list (ActiveDirectoryObjectInfo, §3.1.4.1.3.5).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Member {
+    /// The display name.
     pub display_name: Option<String>,
+    /// The mail address.
     pub mail: Option<String>,
+    /// The mail nickname.
     pub mail_nickname: Option<String>,
     /// Checked `sip:` URI.
     pub sip_uri: Option<String>,
@@ -282,8 +306,11 @@ pub struct Member {
 /// The answer to an expansion: status, users and nested lists (DlxGroup, §3.1.4.1.3.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expansion {
+    /// How the expansion went.
     pub status: ExpandStatus,
+    /// The users of the list.
     pub users: Vec<Member>,
+    /// The lists nested in it.
     pub nested_groups: Vec<Member>,
 }
 

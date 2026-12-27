@@ -55,6 +55,7 @@ pub struct Issuer {
 }
 
 impl Issuer {
+    /// An issuer signing with `current`; `previous` are the keys of a rotation still trusted.
     pub fn new(current: CoreKey, previous: Vec<CoreKey>) -> Result<Self, Error> {
         if previous.len() >= MAX_CORE_KEYS {
             return Err(Error::TooLarge);

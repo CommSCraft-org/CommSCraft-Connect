@@ -20,6 +20,7 @@ use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 use zeroize::Zeroizing;
 
+/// The DPoP device key (see the module header).
 pub struct DeviceKey {
     pair: EcdsaKeyPair,
     pkcs8: Zeroizing<Vec<u8>>,
@@ -49,6 +50,7 @@ pub struct ProofFor<'a> {
 }
 
 impl DeviceKey {
+    /// A new key pair from the system's random source.
     pub fn generate() -> Result<Self, Error> {
         let doc =
             EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())

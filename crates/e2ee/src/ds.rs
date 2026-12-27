@@ -19,10 +19,13 @@ use crate::MAX_MEMBERS;
 /// A message for one participant (by authenticated SIP URI).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Out {
+    /// The participant's SIP URI.
     pub to: String,
+    /// The message.
     pub message: DsMessage,
 }
 
+/// The delivery service of one conference's group (the Core's side).
 #[derive(Debug, Default)]
 pub struct Ds {
     /// The group's epoch, once the creator's first commit or creation is known.
@@ -40,6 +43,7 @@ pub struct Ds {
 }
 
 impl Ds {
+    /// A service with no group yet.
     pub fn new() -> Self {
         Self::default()
     }

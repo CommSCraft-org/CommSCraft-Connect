@@ -18,6 +18,8 @@
 //! key live in zeroized memory and have no printable form; every answer is bounded; only `https`
 //! endpoints of the named issuer; tokens must be DPoP-bound.
 
+#![warn(missing_docs)]
+
 pub mod authorize;
 pub mod b64;
 pub mod dpop;
@@ -29,9 +31,12 @@ pub mod token;
 
 pub use b64::{form, form_decode};
 
+/// Why a document or an answer was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// Larger than the limit.
     TooLarge,
+    /// Not the document the protocol describes.
     Malformed,
     /// The metadata or an answer names another issuer.
     Issuer,

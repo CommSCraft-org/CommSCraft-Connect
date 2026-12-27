@@ -46,10 +46,12 @@ pub enum Depth {
     Bpp16,
     /// One byte each, blue first.
     Bpp24,
+    /// One byte each, blue first, and an unused byte.
     Bpp32,
 }
 
 impl Depth {
+    /// Bits per pixel.
     pub fn bits(self) -> u16 {
         match self {
             Depth::Bpp15 => 15,

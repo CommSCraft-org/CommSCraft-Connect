@@ -17,6 +17,8 @@
 //! - HMAC-SHA256 is used when both sides announce version ≥ 3 (TU-14), never downgraded after;
 //! - the password is held zeroised-on-drop; retransmissions are bounded (650 ms × 9, TU-27).
 
+#![warn(missing_docs)]
+
 use std::net::SocketAddr;
 
 pub mod rfc8656;
@@ -26,13 +28,21 @@ pub use udp::UdpClient;
 use commscraft_stun::{self as stun, Integrity, Message};
 use zeroize::Zeroizing;
 
+/// Allocate request.
 pub const ALLOCATE: u16 = 0x0003;
+/// Allocate response.
 pub const ALLOCATE_RESPONSE: u16 = 0x0103;
+/// Allocate error response.
 pub const ALLOCATE_ERROR: u16 = 0x0113;
+/// Send request.
 pub const SEND: u16 = 0x0004;
+/// Data indication.
 pub const DATA_INDICATION: u16 = 0x0115;
+/// Set Active Destination request.
 pub const SET_ACTIVE_DESTINATION: u16 = 0x0006;
+/// Set Active Destination response.
 pub const SET_ACTIVE_DESTINATION_RESPONSE: u16 = 0x0106;
+/// Set Active Destination error response.
 pub const SET_ACTIVE_DESTINATION_ERROR: u16 = 0x0116;
 
 /// MS-Version we announce: MS-ICE2 + HMAC-SHA256 + IPv6 (4, TU-15: [MS-TURN] §2.2.2.17,
@@ -40,21 +50,28 @@ pub const SET_ACTIVE_DESTINATION_ERROR: u16 = 0x0116;
 pub const OUR_VERSION: u32 = 4;
 /// Retransmission (TU-27).
 pub const RETRANSMIT_MS: u64 = 650;
+/// See [`RETRANSMIT_MS`].
 pub const MAX_RETRANSMITS: u32 = 9;
 const MAX_CHALLENGES: u32 = 3;
 const MAX_PERMISSIONS: usize = 40;
 
+/// The connection to the TURN server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
+    /// UDP.
     Udp,
+    /// TCP.
     Tcp,
 }
 
 /// MS-Service Quality stream type (§2.2.2.22).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
+    /// Audio.
     Audio = 1,
+    /// Video.
     Video = 2,
+    /// Data.
     Data = 4,
 }
 
@@ -74,25 +91,34 @@ impl std::fmt::Debug for Credentials {
     }
 }
 
+/// What the client reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// Relay (MAPPED-ADDRESS) and our public address as seen by the server (XOR-MAPPED), lifetime.
     /// `alternate`: the IPv6 relay when the server allocated both families (MS-Alternate Mapped
     /// Address, [MS-TURN] §2.2.2.23, p. 36).
     Allocated {
+        /// The relayed address.
         relayed: SocketAddr,
+        /// See above.
         alternate: Option<SocketAddr>,
+        /// Our public address, if the server named it.
         reflexive: Option<SocketAddr>,
+        /// The lifetime in seconds.
         lifetime: u32,
     },
     /// The server named another address for the next Allocate (TU-21, UDP).
     AlternateServer(SocketAddr),
     /// Data from a peer, TURN-encapsulated (Data Indication) or raw after Set Active Destination.
     Data {
+        /// The peer: the sender of an encapsulated packet, or the active destination for raw data.
         from: Option<SocketAddr>,
+        /// The data.
         data: Vec<u8>,
     },
+    /// The active destination is set.
     ActiveDestination(SocketAddr),
+    /// Setting the active destination failed (error code, 0 = timeout).
     ActiveDestinationFailed(u16),
     /// The allocation is gone or could not be made (error code, 0 = timeout).
     Failed(u16),
@@ -101,7 +127,9 @@ pub enum Event {
     /// The authenticated answer to a bandwidth admission control request ([MS-TURNBWM] §3.1):
     /// all its attributes and the transaction ID (the site responses are XOR-coded with it).
     Bac {
+        /// The answer's attributes.
         attributes: Vec<(u16, Vec<u8>)>,
+        /// Its transaction ID.
         transaction: [u8; 16],
     },
     /// The bandwidth request was refused or not answered (error code, 0 = timeout); the
@@ -171,6 +199,7 @@ impl std::fmt::Debug for Client {
 pub type Wire = Vec<u8>;
 
 impl Client {
+    /// A client for one allocation.
     pub fn new(creds: Credentials, transport: Transport, stream: Stream, random: Random) -> Self {
         Client {
             creds,
@@ -199,6 +228,7 @@ impl Client {
         self.bandwidth
     }
 
+    /// The relayed address, once allocated.
     pub fn relayed(&self) -> Option<SocketAddr> {
         self.relayed
     }

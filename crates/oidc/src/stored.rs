@@ -8,9 +8,13 @@ use zeroize::Zeroizing;
 /// The longest stored secret we read back.
 pub const MAX_STORED: usize = 64 * 1024;
 
+/// What is kept of a sign-in in the keyring: the issuer, the refresh token and the device key.
 pub struct Stored {
+    /// The issuer.
     pub issuer: String,
+    /// The refresh token, wiped when dropped.
     pub refresh: Zeroizing<String>,
+    /// The DPoP device key the tokens are bound to.
     pub key: DeviceKey,
 }
 

@@ -16,6 +16,8 @@
 //! spectrogram, encoder, greedy decoding); [`Vocabulary`] turns the token IDs back into text
 //! (byte-level BPE as in GPT-2, read from `tokenizer.json`).
 
+#![warn(missing_docs)]
+
 pub mod mel;
 pub mod segment;
 pub mod vocab;
@@ -51,6 +53,7 @@ const FILES: [&str; 5] = [
     "decoder_with_past_model.onnx",
 ];
 
+/// Why captions cannot be made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// A model file is missing or unreadable.
@@ -104,6 +107,7 @@ struct Shape {
 /// Another way to run the encoder (the GPU, I-22): the log-mel spectrogram (`n_mels` rows of
 /// `frames` values) in, `frames / 2` rows of the model width out.
 pub trait Encode: Send {
+    /// The encoder output for `frames` mel frames.
     fn encode(&self, mel: &[f32], frames: usize) -> Result<Vec<f32>, String>;
 }
 
@@ -388,6 +392,7 @@ impl Transcriber {
         self.calibration.as_ref().is_some_and(|c| c.seen == 2)
     }
 
+    /// Runs the decoder through `d` (the GPU) from now on.
     pub fn use_decoder(&mut self, d: Box<dyn Decode>) {
         self.decoder = Some(d);
     }

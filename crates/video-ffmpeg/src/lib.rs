@@ -12,6 +12,8 @@
 //! A decoder on the GPU keeps these limits and moves to the CPU for good when input or driver keep
 //! failing or the picture size keeps changing: a hostile stream cannot keep working on the driver.
 
+#![warn(missing_docs)]
+
 use std::os::fd::OwnedFd;
 
 use ffmpeg_next as ff;
@@ -24,16 +26,19 @@ pub use hw::set_device as set_vaapi_device;
 pub const MAX_ACCESS_UNIT: usize = 2 * 1024 * 1024;
 /// Largest picture accepted (design: 1920 × 1088).
 pub const MAX_WIDTH: u32 = 1920;
+/// See [`MAX_WIDTH`].
 pub const MAX_HEIGHT: u32 = 1088;
 /// Largest picture the decoder accepts, in pixels.
 pub const MAX_PIXELS: u64 = MAX_WIDTH as u64 * MAX_HEIGHT as u64;
 
+/// Why a codec or a window could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// FFmpeg reported an error (its message).
     Ffmpeg(String),
     /// No usable H.264 encoder in the system's FFmpeg.
     NoEncoder,
+    /// No usable decoder in the system's FFmpeg.
     NoDecoder,
     /// No usable GPU encoder (VA-API device, surface pool or upload failed).
     NoHardware(String),
@@ -43,6 +48,7 @@ pub enum Error {
     NoCamera(String),
     /// A size or rate outside the supported range.
     BadParameter(&'static str),
+    /// Input beyond a bound (an access unit, an audio payload).
     TooLarge,
 }
 
@@ -63,8 +69,11 @@ pub fn init() -> Result<(), Error> {
 /// `(width/2) × (height/2)`, without padding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picture {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
+    /// The three planes.
     pub data: Vec<u8>,
 }
 
@@ -198,8 +207,11 @@ fn from_nv12(f: &ff::frame::Video) -> Result<Picture, Error> {
 /// AV1 between CommSCraft peers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VideoCodec {
+    /// H.264.
     H264,
+    /// VP9.
     Vp9,
+    /// AV1.
     Av1,
 }
 
@@ -276,7 +288,9 @@ pub fn screen_av1_available() -> bool {
 /// Encoder settings for one H.264 UC layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncoderConfig {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
     /// Frames per second (the frame rate table of MS-H264PF: 7.5 … 60; whole numbers here).
     pub fps: u32,
@@ -492,6 +506,7 @@ impl Encoder {
         }
     }
 
+    /// The settings the encoder was opened with.
     pub fn config(&self) -> EncoderConfig {
         self.config
     }
@@ -534,18 +549,25 @@ const DRM_GR88: u32 = u32::from_le_bytes(*b"GR88");
 /// One plane of a [`DmaBuf`].
 #[derive(Debug)]
 pub struct DmaBufPlane {
+    /// The buffer.
     pub fd: OwnedFd,
+    /// Where the plane starts (bytes).
     pub offset: u32,
+    /// Bytes per row.
     pub stride: u32,
 }
 
 /// A decoded picture in GPU memory, for a window that shows it without copying.
 pub struct DmaBuf {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
     /// DRM format code.
     pub fourcc: u32,
+    /// DRM format modifier.
     pub modifier: u64,
+    /// The planes.
     pub planes: Vec<DmaBufPlane>,
     /// Keeps the surface from being reused while the picture is in use.
     _mapped: ff::frame::Video,
@@ -833,6 +855,7 @@ pub struct Scaler {
 }
 
 impl Scaler {
+    /// A scaler from size `from` to size `to` (width, height).
     pub fn new(from: (u32, u32), to: (u32, u32)) -> Result<Scaler, Error> {
         check_size(from.0, from.1)?;
         check_size(to.0, to.1)?;
@@ -848,6 +871,7 @@ impl Scaler {
         Ok(Scaler { ctx, to })
     }
 
+    /// The picture at the target size.
     pub fn scale(&mut self, picture: &Picture) -> Result<Picture, Error> {
         let src = to_frame(picture)?;
         let mut dst = ff::frame::Video::new(ff::format::Pixel::YUV420P, self.to.0, self.to.1);
@@ -860,10 +884,15 @@ impl Scaler {
 /// through the camera portal, 2 bytes per pixel).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rgb4 {
+    /// B, G, R and an unused byte.
     Bgrx,
+    /// R, G, B and an unused byte.
     Rgbx,
+    /// B, G, R, alpha.
     Bgra,
+    /// R, G, B, alpha.
     Rgba,
+    /// YUYV 4:2:2.
     Yuyv,
 }
 
@@ -885,11 +914,13 @@ pub struct RgbConverter {
 }
 
 impl RgbConverter {
+    /// A converter to I420 of size `to` (width, height).
     pub fn new(to: (u32, u32)) -> Result<RgbConverter, Error> {
         check_size(to.0, to.1)?;
         Ok(RgbConverter { ctx: None, to })
     }
 
+    /// One frame (`stride` bytes per row) as I420 of the target size.
     pub fn convert(
         &mut self,
         width: u32,

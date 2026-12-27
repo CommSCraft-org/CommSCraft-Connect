@@ -17,6 +17,7 @@ const MAX_PIECE_CHARS: usize = 48;
 /// The longest input encoded (characters; a caption is far shorter; design).
 const MAX_TEXT: usize = 2000;
 
+/// The SentencePiece unigram tokenizer (see the module header).
 pub struct Unigram {
     pieces: HashMap<String, (u32, f64)>,
     by_id: Vec<String>,
@@ -27,6 +28,7 @@ pub struct Unigram {
 }
 
 impl Unigram {
+    /// Reads the tokenizer from a `tokenizer.json`, within bounds.
     pub fn from_json(json: &[u8]) -> Result<Self, Error> {
         let v: serde_json::Value =
             serde_json::from_slice(json).map_err(|e| Error::Model(format!("tokenizer: {e}")))?;
@@ -76,14 +78,17 @@ impl Unigram {
         })
     }
 
+    /// The number of pieces.
     pub fn len(&self) -> usize {
         self.by_id.len()
     }
 
+    /// Whether there is no piece.
     pub fn is_empty(&self) -> bool {
         self.by_id.is_empty()
     }
 
+    /// The ID of a piece, if it exists.
     pub fn id(&self, piece: &str) -> Option<u32> {
         self.pieces.get(piece).map(|p| p.0)
     }

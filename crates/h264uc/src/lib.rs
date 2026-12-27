@@ -11,15 +11,21 @@
 //! access unit and fragment reassembly are bounded; malformed or out-of-order input discards the
 //! access unit instead of passing partial data to a decoder.
 
+#![warn(missing_docs)]
+
 /// RTP clock rate of H.264 UC (PL-01; §2.2.1, p. 9).
 pub const CLOCK_RATE: u32 = 90_000;
 /// NAL unit types used here ([RFC6184] §5.2, [RFC6190] §4.9).
 pub const NAL_IDR: u8 = 5;
+/// Supplemental enhancement information.
 pub const NAL_SEI: u8 = 6;
 /// Prefix NAL unit of SVC ([MSFT-H264UCConfig] §7.1: before the first slice of every frame).
 pub const NAL_PREFIX: u8 = 14;
+/// Single-time aggregation packet (STAP-A).
 pub const NAL_STAP_A: u8 = 24;
+/// Fragmentation unit (FU-A).
 pub const NAL_FU_A: u8 = 28;
+/// Payload content scalability information (PACSI).
 pub const NAL_PACSI: u8 = 30;
 /// UUID of the stream layout SEI message (PL-03; §2.2.5, p. 11).
 pub const STREAM_LAYOUT_UUID: [u8; 16] = [
@@ -36,11 +42,14 @@ pub const MIN_MTU: usize = 200;
 /// (26 + 16 × n < 255).
 pub const MAX_LAYERS: usize = 14;
 
+/// Why an access unit could not be packetized or a payload was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// No NAL unit in the access unit.
     Empty,
+    /// Larger than [`MAX_ACCESS_UNIT`] or more than [`MAX_NALS`] NAL units.
     TooLarge,
+    /// An MTU below [`MIN_MTU`].
     BadMtu,
     /// Input that does not follow the format (the reason names the rule).
     Malformed(&'static str),
@@ -98,9 +107,13 @@ pub fn split_annex_b(au: &[u8]) -> Result<Vec<&[u8]>, Error> {
 /// One layer of the stream layout (PL-03; §2.2.5, pp. 11–12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayerDescription {
+    /// Coded width in pixels.
     pub coded_width: u16,
+    /// Coded height in pixels.
     pub coded_height: u16,
+    /// Display width in pixels.
     pub display_width: u16,
+    /// Display height in pixels.
     pub display_height: u16,
     /// Target bit rate in bits per second.
     pub bitrate: u32,
@@ -158,6 +171,7 @@ impl StreamLayout {
         Ok(StreamLayout { present, layers })
     }
 
+    /// Whether the layout describes its layers (a full layout, not an update).
     pub fn is_full(&self) -> bool {
         !self.layers.is_empty()
     }
@@ -281,14 +295,17 @@ impl StreamLayout {
 /// What a PACSI NAL unit says about the NAL units it precedes ([RFC6190] §4.9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pacsi {
+    /// The NRI of the PACSI's NAL unit header.
     pub nri: u8,
     /// I bit: an IDR picture follows.
     pub idr: bool,
+    /// The priority ID (PRID) of the layer.
     pub prid: u8,
     /// CS-DON of the first NAL unit that follows (T bit set).
     pub donc: Option<u16>,
     /// S and E bits: first / last VCL NAL unit of the layer representation follows.
     pub start: bool,
+    /// The E bit (see `start`).
     pub end: bool,
     /// A stream layout SEI message in the PACSI, if any.
     pub layout: Option<StreamLayout>,
@@ -387,7 +404,9 @@ impl Pacsi {
 /// One RTP payload of an access unit and its marker bit (PL-01).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Payload {
+    /// The payload.
     pub data: Vec<u8>,
+    /// The RTP marker bit (the last packet of the access unit).
     pub marker: bool,
 }
 
@@ -608,9 +627,13 @@ fn fu_a(nal: &[u8], mtu: usize) -> Result<Vec<Vec<u8>>, Error> {
 /// One received RTP packet of an H.264 UC stream (one SSRC).
 #[derive(Debug, Clone, Copy)]
 pub struct RtpIn<'a> {
+    /// The RTP sequence number.
     pub seq: u16,
+    /// The RTP timestamp.
     pub timestamp: u32,
+    /// The RTP marker bit.
     pub marker: bool,
+    /// The payload.
     pub payload: &'a [u8],
 }
 
@@ -619,12 +642,18 @@ pub struct RtpIn<'a> {
 pub enum Output {
     /// A complete access unit in Annex B format for the decoder.
     AccessUnit {
+        /// Its RTP timestamp.
         timestamp: u32,
+        /// The NAL units with start codes.
         data: Vec<u8>,
+        /// Whether it holds an IDR picture.
         idr: bool,
     },
     /// An access unit was lost or discarded (the caller may ask for a key frame).
-    Lost { timestamp: u32 },
+    Lost {
+        /// Its RTP timestamp.
+        timestamp: u32,
+    },
 }
 
 #[derive(Debug)]
@@ -648,6 +677,7 @@ pub struct Depacketizer {
 }
 
 impl Depacketizer {
+    /// A depacketizer without a stream layout yet.
     pub fn new() -> Depacketizer {
         Depacketizer::default()
     }

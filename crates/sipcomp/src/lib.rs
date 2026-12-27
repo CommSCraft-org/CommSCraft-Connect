@@ -16,16 +16,21 @@
 //! written; the last byte is padded with zero bits. Every token is at least 8 bits long, so a
 //! decoder stops when fewer than 8 bits remain.
 
+#![warn(missing_docs)]
+
 /// History buffer size (CP-06).
 pub const HISTORY_SIZE: usize = 8192;
 /// Compression flags (CP-05; MS-SIPCOMP §2.2.4, p. 10).
 pub const PACKET_FLUSHED: u8 = 0x8;
+/// The packet's data goes to the front of the history buffer.
 pub const PACKET_AT_FRONT: u8 = 0x4;
+/// The packet is compressed.
 pub const PACKET_COMPRESSED: u8 = 0x2;
 
 const MIN_MATCH: usize = 3;
 const MAX_LENGTH: usize = 8191;
 
+/// Why a packet could not be compressed or decompressed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// PACKET_FLUSHED together with PACKET_COMPRESSED, or a bit outside the three flags. The
@@ -48,8 +53,15 @@ pub enum Error {
 /// A literal byte or a copy-tuple `<offset, length>` (RFC 2118 §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Token {
+    /// A byte as it is.
     Literal(u8),
-    Copy { offset: u16, length: u16 },
+    /// A copy from the history.
+    Copy {
+        /// How many bytes back the copy starts.
+        offset: u16,
+        /// How many bytes are copied.
+        length: u16,
+    },
 }
 
 #[derive(Default)]
@@ -251,7 +263,9 @@ pub fn tokenize(history: &[u8], start: usize, end: usize) -> Vec<Token> {
 /// One compressed (or flushed) packet payload with its flags.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {
+    /// The packet's flags (`PACKET_*`).
     pub flags: u8,
+    /// The packet's data.
     pub payload: Vec<u8>,
 }
 
@@ -273,6 +287,7 @@ impl Default for Compressor {
 }
 
 impl Compressor {
+    /// Compresses one packet of at most [`HISTORY_SIZE`] bytes.
     pub fn compress(&mut self, data: &[u8]) -> Result<Packet, Error> {
         if data.len() > HISTORY_SIZE {
             return Err(Error::HistoryOverflow);
@@ -366,6 +381,7 @@ impl Decompressor {
         Ok(pos)
     }
 
+    /// Decompresses one packet with its flags; a flushed packet resets the history first.
     pub fn decompress(&mut self, flags: u8, payload: &[u8]) -> Result<Vec<u8>, Error> {
         check_flags(flags)?;
         if flags & PACKET_FLUSHED != 0 {
@@ -506,6 +522,7 @@ pub struct Inbound {
     pub peer_compressed: bool,
     /// Packets received, and how many of them were compressed (diagnostics).
     pub packets: u64,
+    /// How many of them were compressed.
     pub compressed: u64,
 }
 
@@ -549,6 +566,7 @@ pub struct Outbound {
     compressor: Compressor,
     /// Packets sent, and how many of them were compressed (diagnostics).
     pub packets: u64,
+    /// How many of them were compressed.
     pub compressed: u64,
 }
 

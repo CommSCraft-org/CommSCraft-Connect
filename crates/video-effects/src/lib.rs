@@ -11,6 +11,8 @@
 //! and must not send the camera picture unchanged (`video_call` sends a neutral picture then).
 //! Inputs are bounded: only I420 pictures of a sane size, background images up to 40 megapixels.
 
+#![warn(missing_docs)]
+
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -23,6 +25,7 @@ pub mod improve;
 const MODEL: &[u8] = include_bytes!("../../../assets/models/selfie_segmentation_landscape.onnx");
 /// The model's input size.
 pub const MASK_W: usize = 256;
+/// The model's input height.
 pub const MASK_H: usize = 144;
 /// The largest camera picture we process (design: up to 1920 × 1080).
 const MAX_SIDE: u32 = 4096;
@@ -34,8 +37,10 @@ const KEEP: f32 = 0.4;
 /// What is done to the camera picture.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum Effect {
+    /// No effect.
     #[default]
     Off,
+    /// The background blurred.
     Blur,
     /// The background replaced by this picture (I420 at the camera's size, scaled on first use).
     Replace(Arc<Background>),
@@ -44,10 +49,12 @@ pub enum Effect {
 }
 
 impl Effect {
+    /// Whether an effect is chosen.
     pub fn is_on(&self) -> bool {
         !matches!(self, Effect::Off)
     }
 
+    /// Whether the avatar replaces the camera.
     pub fn is_avatar(&self) -> bool {
         matches!(self, Effect::Avatar(_))
     }
@@ -56,11 +63,15 @@ impl Effect {
 /// A decoded background picture (RGB), scaled to the camera picture when used.
 #[derive(Debug, PartialEq)]
 pub struct Background {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
+    /// The pixels, three bytes each.
     pub rgb: Vec<u8>,
 }
 
+/// Why a picture could not be processed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// Not an I420 picture of a sane size.
@@ -110,6 +121,7 @@ pub fn load_background(path: &std::path::Path) -> Result<Background, Error> {
 static EFFECT: Mutex<Option<Effect>> = Mutex::new(None);
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 
+/// Sets the effect of calls.
 pub fn set_effect(e: Effect) {
     if let Ok(mut g) = EFFECT.lock() {
         *g = Some(e);
@@ -117,6 +129,7 @@ pub fn set_effect(e: Effect) {
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
+/// The effect of calls.
 pub fn effect() -> Effect {
     EFFECT
         .lock()
@@ -129,6 +142,7 @@ pub fn effect() -> Effect {
 /// (`None`: the preview shows the calls' effect). Calls never follow it (issue I-14).
 static PREVIEW: Mutex<Option<Effect>> = Mutex::new(None);
 
+/// Sets the effect of the preview (`None`: the calls' effect).
 pub fn set_preview_effect(e: Option<Effect>) {
     if let Ok(mut g) = PREVIEW.lock() {
         *g = e;
@@ -214,6 +228,7 @@ impl Effects {
         }
     }
 
+    /// The effect applied.
     pub fn effect(&self) -> &Effect {
         &self.effect
     }

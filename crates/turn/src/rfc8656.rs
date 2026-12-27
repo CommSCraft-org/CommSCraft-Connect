@@ -36,19 +36,33 @@ use zeroize::Zeroizing;
 
 use crate::{Credentials, Event, Random, Wire};
 
+/// Allocate request.
 pub const ALLOCATE: u16 = 0x0003;
+/// Allocate success response.
 pub const ALLOCATE_RESPONSE: u16 = 0x0103;
+/// Allocate error response.
 pub const ALLOCATE_ERROR: u16 = 0x0113;
+/// Refresh request.
 pub const REFRESH: u16 = 0x0004;
+/// Refresh success response.
 pub const REFRESH_RESPONSE: u16 = 0x0104;
+/// Refresh error response.
 pub const REFRESH_ERROR: u16 = 0x0114;
+/// Send indication.
 pub const SEND_INDICATION: u16 = 0x0016;
+/// Data indication.
 pub const DATA_INDICATION: u16 = 0x0017;
+/// CreatePermission request.
 pub const CREATE_PERMISSION: u16 = 0x0008;
+/// CreatePermission success response.
 pub const CREATE_PERMISSION_RESPONSE: u16 = 0x0108;
+/// CreatePermission error response.
 pub const CREATE_PERMISSION_ERROR: u16 = 0x0118;
+/// ChannelBind request.
 pub const CHANNEL_BIND: u16 = 0x0009;
+/// ChannelBind success response.
 pub const CHANNEL_BIND_RESPONSE: u16 = 0x0109;
+/// ChannelBind error response.
 pub const CHANNEL_BIND_ERROR: u16 = 0x0119;
 /// UDP in REQUESTED-TRANSPORT (RFC 8656 §18.7: protocol number in the first octet).
 pub const TRANSPORT_UDP: u8 = 17;
@@ -152,6 +166,7 @@ pub fn nonce_features(nonce: &[u8]) -> Option<u32> {
 }
 
 impl Client {
+    /// A client for one allocation.
     pub fn new(creds: Credentials, random: Random) -> Self {
         Client {
             creds,
@@ -193,6 +208,7 @@ impl Client {
         }
     }
 
+    /// The relayed address, once allocated.
     pub fn relayed(&self) -> Option<SocketAddr> {
         self.relayed
     }

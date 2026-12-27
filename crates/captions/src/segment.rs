@@ -21,6 +21,7 @@ const SPEECH_FACTOR: f32 = 3.0;
 /// The quietest level counted as speech (RMS of -1 … 1 samples; design).
 const MIN_LEVEL: f32 = 0.004;
 
+/// Cuts the call audio into utterances (see the module header).
 pub struct Segmenter {
     rate: usize,
     buf: Vec<f32>,

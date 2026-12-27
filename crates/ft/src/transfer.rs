@@ -19,6 +19,7 @@ pub const PROGRESS_NOTIFY: u32 = 4;
 /// The reason of a declined offer or a stopped transfer (secondary: SIPE's description).
 pub const CANCELLED: &str = "requestCancelled";
 
+/// How a transfer stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// Still going.
@@ -44,6 +45,7 @@ pub struct Sender {
 }
 
 impl Sender {
+    /// The sender of an offered file.
     pub fn new(file: FileInfo) -> Self {
         Self {
             file,
@@ -58,10 +60,12 @@ impl Sender {
         self.all_sent = true;
     }
 
+    /// The file offered.
     pub fn file(&self) -> &FileInfo {
         &self.file
     }
 
+    /// How the transfer stands.
     pub fn outcome(&self) -> &Outcome {
         &self.outcome
     }
@@ -172,14 +176,17 @@ impl Receiver {
         }
     }
 
+    /// The file offered.
     pub fn file(&self) -> &FileInfo {
         &self.file
     }
 
+    /// How the transfer stands.
     pub fn outcome(&self) -> &Outcome {
         &self.outcome
     }
 
+    /// Octets received so far.
     pub fn received(&self) -> u64 {
         self.received
     }

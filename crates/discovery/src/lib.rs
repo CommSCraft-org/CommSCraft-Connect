@@ -18,91 +18,125 @@
 //!   the domain are dropped (CON-16);
 //! - TLS only: plain TCP SRV records and DHCP results are not used (MS-CONMGMT allows them).
 
+#![warn(missing_docs)]
+
 pub mod wellknown;
 
 use commscraft_url::{dns_host, in_domain, parse_https, HttpsUrl};
 use commscraft_xml::{Element, Limits};
 
+/// The Accept header of an Autodiscover request.
 pub const ACCEPT: &str = "application/vnd.microsoft.rtc.autodiscover+xml;v=1";
 /// AD-12.
 pub const MAX_REDIRECTS: usize = 10;
 /// Upper bound for an Autodiscover answer (inference: the examples are below 2 KiB).
 pub const MAX_BODY: usize = 64 * 1024;
 
+/// Why the discovery failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The address of record is not `sip:user@domain`.
     BadAor,
     /// Neither lyncdiscoverinternal nor lyncdiscover answered usefully: use DNS SRV.
     NotFound,
+    /// More than [`MAX_REDIRECTS`] redirects.
     TooManyRedirects,
+    /// A redirect to a URL already visited.
     RedirectLoop,
     /// A redirect or link that is not an acceptable HTTPS URL.
     UnsafeUrl,
     /// Not an Autodiscover document, or not the expected content.
     BadResponse(&'static str),
+    /// The answer is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
 }
 
+/// Where the client is, as the Autodiscover answer says (`AccessLocation`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessLocation {
+    /// Inside the organisation's network.
     Internal,
+    /// Outside it.
     External,
 }
 
 /// What the HTTPS adapter got back for a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Response {
+    /// An HTTP answer.
     Http {
+        /// The status code.
         status: u16,
+        /// The `Location` header.
         location: Option<String>,
+        /// The `Content-Type` header.
         content_type: Option<String>,
+        /// The body.
         body: String,
     },
     /// DNS, connection or TLS failure (certificate validation failures included).
     Failed,
 }
 
+/// Where a SIP target came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
+    /// The Autodiscover answer.
     Autodiscover,
+    /// DNS SRV `_sipinternaltls._tcp`.
     SrvInternalTls,
+    /// DNS SRV `_sip._tls`.
     SrvTls,
+    /// The fallback host names (`sipinternal`, `sip`, `sipexternal` on port 443).
     Fallback,
 }
 
 /// A SIP server to try, always over TLS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SipTarget {
+    /// The host.
     pub host: String,
+    /// The port.
     pub port: u16,
+    /// Where it came from.
     pub source: Source,
+    /// Whether the host lies in the user's SIP domain.
     pub in_user_domain: bool,
 }
 
+/// A web service link of the Autodiscover answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebLink {
+    /// The link's `token` (which service).
     pub token: String,
+    /// The URL.
     pub url: HttpsUrl,
+    /// Whether the host lies in the user's SIP domain.
     pub in_user_domain: bool,
 }
 
+/// What the discovery found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Outcome {
+    /// Where the client is, if the answer says.
     pub access_location: Option<AccessLocation>,
     /// In the order to try: the access point for the reported location first.
     pub targets: Vec<SipTarget>,
+    /// The web service links.
     pub links: Vec<WebLink>,
     /// The host whose answer named the access points, after all redirects (shown when the
     /// user is asked to trust a target outside the SIP domain).
     pub answered_by: Option<String>,
 }
 
+/// What to do next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     /// GET this URL with `Accept: ACCEPT`.
     Fetch(String),
+    /// The discovery is complete.
     Done(Outcome),
+    /// The discovery failed.
     Failed(Error),
 }
 
@@ -114,8 +148,10 @@ enum Stage {
     Finished,
 }
 
+/// Settings of the discovery.
 #[derive(Debug, Clone)]
 pub struct Config {
+    /// The user's address of record (`sip:user@domain`).
     pub aor: String,
     /// Also try `http://` as MS-OCDISCWS §3.2.1.1 asks. Default: off.
     pub allow_plain_http: bool,
@@ -161,6 +197,7 @@ fn token_value(value: &str, wanted: &str) -> bool {
 }
 
 impl Autodiscover {
+    /// Starts a discovery for the user; [`Error::BadAor`] for an address that is not `sip:user@domain`.
     pub fn new(cfg: &Config) -> Result<Self, Error> {
         let (user, domain) = sip_domain(&cfg.aor).ok_or(Error::BadAor)?;
         Ok(Self {
@@ -176,6 +213,7 @@ impl Autodiscover {
         })
     }
 
+    /// The user's SIP domain.
     pub fn domain(&self) -> &str {
         &self.domain
     }
@@ -402,9 +440,13 @@ impl Autodiscover {
 /// A DNS SRV answer (RFC 2782).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SrvRecord {
+    /// The priority (lower first).
     pub priority: u16,
+    /// The weight among records of the same priority.
     pub weight: u16,
+    /// The port.
     pub port: u16,
+    /// The target host.
     pub target: String,
 }
 

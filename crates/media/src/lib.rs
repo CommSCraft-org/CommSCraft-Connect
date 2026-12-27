@@ -15,6 +15,8 @@
 //! jitter buffer is bounded (50 packets) and drops late or far-ahead packets; packets > 1500
 //! octets are dropped; the playout never blocks or panics.
 
+#![warn(missing_docs)]
+
 use std::collections::BTreeMap;
 
 use commscraft_g711 as g711;
@@ -29,9 +31,11 @@ use commscraft_srtp as srtp;
 pub const RED_ON_LOSS: u8 = 5;
 /// Peer reports in a row without loss after which redundancy stops (inference).
 pub const RED_OFF_REPORTS: u32 = 6;
+/// Length of an audio frame (ms).
 pub const FRAME_MS: u32 = 20;
 /// Target jitter-buffer delay in frames (design: 60 ms) and its bound.
 pub const JITTER_FRAMES: u32 = 3;
+/// See [`JITTER_FRAMES`].
 pub const MAX_BUFFERED: usize = 50;
 /// After this many frames played from an empty buffer the playout starts over and waits for
 /// the target delay again (design value: 100 ms) – a peer that paused (hold, silence) resumes
@@ -45,9 +49,13 @@ pub const AUDIO_CAPACITY_BPS: u32 = sdp::video::MEDIABW_KBPS * 1000;
 /// [MS-RTP] §3.2.2/§3.2.6: packet pair fast rate (250 ms, 40 times), packet train fast rate
 /// (1 s, 21 times), five packet train packets after the pair (§2.2.7).
 pub const PAIR_FAST_MS: u64 = 250;
+/// See [`PAIR_FAST_MS`].
 pub const PAIR_FAST_COUNT: u32 = 40;
+/// See [`PAIR_FAST_MS`].
 pub const TRAIN_FAST_MS: u64 = 1000;
+/// See [`PAIR_FAST_MS`].
 pub const TRAIN_FAST_COUNT: u32 = 21;
+/// See [`PAIR_FAST_MS`].
 pub const TRAIN_PACKETS: u8 = 5;
 /// Policy and TURN bandwidth: sent at least five times per value ([MS-RTP] §3.2, RT-27).
 const BANDWIDTH_REPEAT: u8 = 5;
@@ -58,11 +66,15 @@ const DTMF_STEP: u16 = 160;
 /// What a received datagram is (RFC 5761 §4, STUN-02 §10.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// A STUN message.
     Stun,
     /// A DTLS record (DTLS-SRTP, SR-85).
     Dtls,
+    /// An RTP packet.
     Rtp,
+    /// An RTCP packet.
     Rtcp,
+    /// Anything else.
     Other,
 }
 
@@ -80,6 +92,7 @@ pub fn classify(p: &[u8]) -> Kind {
     }
 }
 
+/// Why a stream could not be set up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// The negotiated codec is not one we implement (or Opus without a registered coder).
@@ -120,7 +133,9 @@ fn srtp_context(k: &sdp::Key) -> Result<srtp::Context, Error> {
 /// samples at the coder's rate to one payload and back. Errors are reported as `false`; the
 /// frame is then not sent, or concealed like a lost one.
 pub trait AudioCodec: Send {
+    /// Encodes one frame; `false` on an error.
     fn encode(&mut self, pcm: &[i16], out: &mut Vec<u8>) -> bool;
+    /// Decodes one payload; `false` on an error.
     fn decode(&mut self, payload: &[u8], out: &mut Vec<i16>) -> bool;
 }
 
@@ -128,7 +143,9 @@ pub trait AudioCodec: Send {
 /// 48 kHz, a mixer 16 kHz; Opus codes and decodes at 8, 12, 16, 24 or 48 kHz).
 #[derive(Clone, Copy)]
 pub struct OpusProvider {
+    /// The device side's sample rate.
     pub sample_rate: u32,
+    /// Makes a coder for a sample rate.
     pub new: fn(u32) -> Result<Box<dyn AudioCodec>, String>,
 }
 
@@ -160,9 +177,13 @@ enum Decoder {
 /// Statistics for the user interface and diagnostics.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Stats {
+    /// RTP packets sent.
     pub sent: u64,
+    /// RTP packets received.
     pub received: u64,
+    /// Packets dropped.
     pub dropped: u64,
+    /// Frames concealed (lost or not decodable).
     pub concealed: u64,
     /// Frames handed to the speaker since playout started.
     pub played: u64,
@@ -210,18 +231,27 @@ impl Acc {
 /// Utilization/Packets; QE-02). Only what RTP/RTCP measures (OB-47: no MOS estimates).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StreamQuality {
+    /// The stream's SSRC.
     pub ssrc: u32,
+    /// Packets counted.
     pub packets: u64,
+    /// Average jitter (ms).
     pub jitter_avg_ms: Option<u32>,
+    /// Largest jitter (ms).
     pub jitter_max_ms: Option<u32>,
     /// Loss rate in parts per million (fraction lost / 256, RFC 3550 §6.4.1).
     pub loss_avg_ppm: Option<u32>,
+    /// Largest loss rate (parts per million).
     pub loss_max_ppm: Option<u32>,
+    /// Average round trip (ms).
     pub rtt_avg_ms: Option<u32>,
+    /// Largest round trip (ms).
     pub rtt_max_ms: Option<u32>,
     /// The latest report's figures (the live view of the call; MCE-03).
     pub jitter_now_ms: Option<u32>,
+    /// See `jitter_now_ms`.
     pub loss_now_ppm: Option<u32>,
+    /// See `jitter_now_ms`.
     pub rtt_now_ms: Option<u32>,
 }
 
@@ -234,6 +264,7 @@ pub struct CallQuality {
     pub outbound: StreamQuality,
     /// Codec name as in the SDP (rtpmap) and its sample rate.
     pub codec: &'static str,
+    /// See `codec`.
     pub sample_rate: u32,
     /// The counters of the call (received, dropped, concealed, recovered from redundancy …).
     pub stats: Stats,
@@ -252,11 +283,15 @@ enum Rate {
 pub struct PeerReports {
     /// The peer's estimate of the bandwidth from us, bits per second (positive values only).
     pub estimated_bps: Option<u32>,
+    /// The bandwidth policy's limit the peer reported (bits per second).
     pub policy_bps: Option<u32>,
+    /// The TURN server's bandwidth the peer reported (bits per second).
     pub turn_bps: Option<u32>,
+    /// The peer's receive limit (bits per second).
     pub receiver_limit_bps: Option<u32>,
     /// Concealed and total 10 ms frames at the peer (audio healer, §2.2.11.7).
     pub healer: Option<(u32, u32)>,
+    /// The peer's quality figures, if reported.
     pub quality: Option<rtp::Quality>,
 }
 
@@ -329,7 +364,9 @@ pub struct Audio {
     turn_bps: Option<(u32, u8)>,
     /// The bandwidth policy server's bandwidth, the same way.
     policy_bps: Option<(u32, u8)>,
+    /// What the peer reported.
     pub peer: PeerReports,
+    /// The counters.
     pub stats: Stats,
     /// Quality figures: our reception (jitter, loss), the peer's reports about our stream
     /// (jitter, loss, round trip), and our last sender reports for the round trip (RFC 3550
@@ -698,10 +735,12 @@ impl Audio {
         (self.clock / 8000).max(1)
     }
 
+    /// Mutes (`true`: silence goes out instead of the input) or unmutes.
     pub fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
     }
 
+    /// The negotiated codec.
     pub fn codec(&self) -> sdp::Codec {
         self.codec
     }

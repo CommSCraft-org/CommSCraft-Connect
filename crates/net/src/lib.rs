@@ -14,6 +14,8 @@
 //! - random numbers come from the OS CSPRNG; if it fails, the process aborts instead of continuing
 //!   with predictable values.
 
+#![warn(missing_docs)]
+
 pub mod deadline;
 pub mod dns;
 pub mod download;
@@ -31,6 +33,7 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
 use deadline::Sock;
 
+/// Why a connection failed or ended.
 #[derive(Debug)]
 pub enum NetError {
     /// No usable root certificate (system store empty and no CA file).
@@ -39,12 +42,17 @@ pub enum NetError {
     BadCaFile(String),
     /// The host is not a DNS name acceptable as TLS server name.
     BadHostName,
+    /// The host name could not be resolved.
     Resolve(std::io::Error),
+    /// No connection could be made.
     Connect(std::io::Error),
     /// TLS handshake or record error (certificate validation failures included).
     Tls(std::io::Error),
+    /// Reading or writing failed.
     Io(std::io::Error),
+    /// A SIP message could not be read or written.
     Sip(commscraft_sip_msg::Error),
+    /// The peer closed the connection.
     Closed,
     /// The WebSocket handshake was refused with 401: the `error` of `WWW-Authenticate: DPoP`
     /// (RFC 9449 §7.1), if any – the token or proof was not accepted.
@@ -481,6 +489,7 @@ impl TlsStream {
         }
     }
 
+    /// Sets how long a read waits.
     pub fn set_timeout(&mut self, timeout: Duration) -> Result<(), NetError> {
         self.tls
             .sock
@@ -559,9 +568,13 @@ struct Compression {
 /// Packet counts of a compressed connection (diagnostics).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CompressionStats {
+    /// Packets sent.
     pub sent: u64,
+    /// Of them compressed.
     pub sent_compressed: u64,
+    /// Packets received.
     pub received: u64,
+    /// Of them compressed.
     pub received_compressed: u64,
 }
 
@@ -657,6 +670,7 @@ impl SipConnection {
         self.tls.sock().peer_addr().map_err(NetError::Io)
     }
 
+    /// Sends a SIP message.
     pub fn send(&mut self, msg: &Message) -> Result<(), NetError> {
         let bytes = msg.to_bytes().map_err(NetError::Sip)?;
         self.send_raw(&bytes)
@@ -858,6 +872,7 @@ impl SipConnection {
         }
     }
 
+    /// Sets how long a read waits.
     pub fn set_timeout(&mut self, timeout: Duration) -> Result<(), NetError> {
         self.tls
             .sock()

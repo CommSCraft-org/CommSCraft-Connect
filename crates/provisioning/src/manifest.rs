@@ -17,6 +17,7 @@ use commscraft_xml::Element;
 
 /// Bounds of a manifest (design).
 pub const MAX_CONTAINERS: usize = 64;
+/// See [`MAX_CONTAINERS`].
 pub const MAX_MEMBERS: usize = 64;
 /// The network member types handled ([MS-SIPREGE] p. 45, sourceNetwork values).
 pub const NETWORK_TYPES: [&str; 3] = ["sameEnterprise", "federated", "publicCloud"];
@@ -33,24 +34,31 @@ pub enum Occurrence {
 /// One member rule by network type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberRule {
+    /// The network type (see [`NETWORK_TYPES`]).
     pub kind: String,
     /// The containers the member may be in.
     pub allowed: Vec<u32>,
+    /// The container it goes into by default.
     pub default_container: Option<u32>,
+    /// How often it must occur.
     pub occurrence: Occurrence,
 }
 
+/// The container manifest of the publication grammar.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContainerManifest {
     /// Container IDs with their visible flag.
     pub containers: Vec<(u32, bool)>,
+    /// The member rules.
     pub members: Vec<MemberRule>,
 }
 
 /// A member to add: its network type and the container.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingMember {
+    /// The network type.
     pub kind: String,
+    /// The container.
     pub container: u32,
 }
 

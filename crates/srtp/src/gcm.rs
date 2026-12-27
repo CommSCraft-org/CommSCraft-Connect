@@ -32,11 +32,14 @@ pub const GCM_TAG_LEN: usize = 16;
 /// The AEAD suites of RFC 7714.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AeadSuite {
+    /// AEAD_AES_128_GCM.
     Aes128Gcm,
+    /// AEAD_AES_256_GCM.
     Aes256Gcm,
 }
 
 impl AeadSuite {
+    /// The length of the master key in bytes (16 or 32).
     pub fn key_len(self) -> usize {
         match self {
             AeadSuite::Aes128Gcm => 16,

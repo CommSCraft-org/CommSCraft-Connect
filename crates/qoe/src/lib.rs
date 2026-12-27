@@ -13,36 +13,54 @@
 //! (QE-05; identifiers that must not be cut are refused instead); numbers are written
 //! culture-invariant; the rating is checked (1–5) and the feedback text is bounded (4000).
 
+#![warn(missing_docs)]
+
 use std::net::SocketAddr;
 
 use commscraft_xml::{escape, xs_datetime};
 
+/// The Content-Type of a quality report.
 pub const REPORT_TYPE: &str = "application/vq-rtcpxr+xml";
+/// The Content-Type of a call rating.
 pub const RATING_TYPE: &str = "application/ms-cqf+xml";
+/// The namespace of a quality report.
 pub const NS_REPORT: &str = "ms-rtcp-metrics";
+/// The namespace of a call rating.
 pub const NS_RATING: &str = "ms-cqf";
 
+/// Why a report could not be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
+    /// A value is not usable (which one).
     BadValue(&'static str),
 }
 
 /// The dialog of the call the report belongs to (DialogInfo, §2.2.1.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DialogInfo {
+    /// The Call-ID.
     pub call_id: String,
+    /// The From tag.
     pub from_tag: String,
+    /// The To tag.
     pub to_tag: String,
     /// Unix times of the start and end of the media session.
     pub start: u64,
+    /// See `start`.
     pub end: u64,
+    /// From of the dialog.
     pub from_uri: String,
+    /// To of the dialog.
     pub to_uri: String,
     /// True if we placed the call.
     pub caller: bool,
+    /// Our Contact.
     pub local_contact: String,
+    /// The peer's Contact.
     pub remote_contact: String,
+    /// Our User-Agent.
     pub local_user_agent: String,
+    /// The peer's User-Agent.
     pub remote_user_agent: String,
     /// Our own SIP address: the server compares it with the From header (QE-04).
     pub local_pai: String,
@@ -51,38 +69,55 @@ pub struct DialogInfo {
 /// One direction's network figures (Network, §2.2.1.13).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Stream {
+    /// The stream's SSRC.
     pub ssrc: u32,
+    /// Packets counted.
     pub packets: u64,
+    /// Average jitter (ms).
     pub jitter_avg_ms: Option<u32>,
+    /// Largest jitter (ms).
     pub jitter_max_ms: Option<u32>,
     /// Loss rate in parts per million (written as a fraction with six decimals).
     pub loss_avg_ppm: Option<u32>,
+    /// Largest loss rate (parts per million).
     pub loss_max_ppm: Option<u32>,
+    /// Average round trip (ms).
     pub rtt_avg_ms: Option<u32>,
+    /// Largest round trip (ms).
     pub rtt_max_ms: Option<u32>,
 }
 
 /// The audio media line (MediaLine, §2.2.1.6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioLine {
+    /// Whether the media were encrypted.
     pub encrypted: bool,
+    /// Whether we made the offer.
     pub offerer: bool,
     /// TCP instead of UDP (the TCP relay).
     pub tcp: bool,
+    /// Our media address.
     pub local: SocketAddr,
+    /// The peer's media address.
     pub remote: SocketAddr,
+    /// What we received.
     pub inbound: Option<Stream>,
+    /// What we sent.
     pub outbound: Option<Stream>,
     /// Payload description (codec name) and sample rate.
     pub codec: String,
+    /// See `codec`.
     pub sample_rate: u32,
 }
 
+/// A quality report of one call (VQReportEvent, §2.2.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     /// Endpoint Name (≤ 256, must not be cut).
     pub endpoint: String,
+    /// The call's dialog.
     pub dialog: DialogInfo,
+    /// The audio line.
     pub audio: AudioLine,
 }
 

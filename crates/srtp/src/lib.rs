@@ -6,6 +6,8 @@
 //! supported, the single suite MS-SDPEXT allows (SD-10); keys from DTLS-SRTP may also use
 //! AES-GCM ([`gcm`], RFC 7714).
 
+#![warn(missing_docs)]
+
 use aes::cipher::BlockCipherEncrypt;
 use aes::Aes128;
 use hmac::{Hmac, KeyInit, Mac};
@@ -18,11 +20,17 @@ pub const AUTH_TAG_LEN: usize = 10;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Label {
+    /// The SRTP encryption key.
     RtpEncryption = 0,
+    /// The SRTP authentication key.
     RtpAuthentication = 1,
+    /// The SRTP salt.
     RtpSalt = 2,
+    /// The SRTCP encryption key.
     RtcpEncryption = 3,
+    /// The SRTCP authentication key.
     RtcpAuthentication = 4,
+    /// The SRTCP salt.
     RtcpSalt = 5,
 }
 
@@ -96,8 +104,11 @@ pub fn derive(master_key: &[u8; 16], master_salt: &[u8; 14], label: Label, len: 
 /// Session keys for one direction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionKeys {
+    /// The encryption key (AES-128).
     pub encryption: [u8; 16],
+    /// The authentication key (HMAC-SHA1).
     pub authentication: [u8; 20],
+    /// The salt.
     pub salt: [u8; 14],
 }
 

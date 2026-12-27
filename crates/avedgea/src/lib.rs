@@ -11,21 +11,30 @@
 //! alphabet; host names must be DNS names, addresses must parse; ports must be non-zero; at most
 //! 16 relays; the password is zeroised on drop and never printed.
 
+#![warn(missing_docs)]
+
 use std::net::IpAddr;
 
 use commscraft_xml::{escape, Element, Limits};
 use zeroize::Zeroizing;
 
+/// The Content-Type of a credentials request and its answer.
 pub const CONTENT_TYPE: &str = "application/msrtc-media-relay-auth+xml";
+/// The XML namespace of the documents.
 pub const NAMESPACE: &str = "http://schemas.microsoft.com/2006/09/sip/mrasp";
 /// Requested token lifetime in minutes (AV-03 default).
 pub const DURATION_MINUTES: u32 = 480;
 const MAX_RELAYS: usize = 16;
 
+/// Why a request could not be built or an answer was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// A value of the request or the answer is not usable (which one).
     BadValue(&'static str),
+    /// The answer is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
+    /// Not the expected answer (the part named): another root or namespace, a missing element or
+    /// a request ID that is not ours.
     WrongDocument(&'static str),
     /// The service answered with a failure (reasonPhrase, printable).
     Refused(String),
@@ -52,36 +61,49 @@ pub fn request(request_id: u32, from: &str, mras_uri: &str) -> Result<String, Er
     ))
 }
 
+/// Where a relay serves (the `location` element).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Location {
+    /// Inside the organisation's network.
     Intranet,
+    /// On the internet (the A/V Edge's public side).
     Internet,
 }
 
 /// Where a relay is reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelayHost {
+    /// A DNS name.
     Name(String),
+    /// An IP address.
     Address(IpAddr),
 }
 
+/// One media relay of the answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relay {
+    /// Where it serves, if the answer says.
     pub location: Option<Location>,
+    /// Where it is reached.
     pub host: RelayHost,
     /// The relay's UDP and TCP ports; each is optional and a missing one means the relay does
     /// not listen on that transport ([MS-AVEDGEA] 20250520 §2.2.3.1.3.2, p. 15; §2.2.4.4,
     /// p. 17: "An optional tcpPort element that specifies the port the TURN server is using to
     /// listen for TCP").
     pub udp_port: Option<u16>,
+    /// The relay's TCP port, if it listens on TCP.
     pub tcp_port: Option<u16>,
 }
 
 /// The TURN credentials as received (Base64, AV-04; decoded for TURN, AV-10) and their lifetime.
 pub struct Credentials {
+    /// The TURN user name (Base64 as received).
     pub username: String,
+    /// The TURN password (Base64 as received), wiped when dropped.
     pub password: Zeroizing<String>,
+    /// How long the credentials are valid (minutes).
     pub duration_minutes: u32,
+    /// The relays they are valid for.
     pub relays: Vec<Relay>,
 }
 

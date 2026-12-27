@@ -19,6 +19,8 @@
 //! aspect ratio; the window can be resized by dragging its bottom right corner, maximized, or
 //! resized by the compositor's own means.
 
+#![warn(missing_docs)]
+
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -112,6 +114,7 @@ pub fn draw_bar(width: u32) -> Vec<u8> {
     pixels
 }
 
+/// Why the window could not be opened or a picture shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// No Wayland session or a compositor without what is needed.
@@ -127,19 +130,26 @@ pub enum Error {
 /// One plane of a picture.
 #[derive(Debug, Clone, Copy)]
 pub struct Plane<'a> {
+    /// The dma-buf of the plane.
     pub fd: BorrowedFd<'a>,
+    /// Where the plane starts in it (bytes).
     pub offset: u32,
+    /// Bytes per row.
     pub stride: u32,
 }
 
 /// A picture in GPU memory.
 #[derive(Debug, Clone, Copy)]
 pub struct Frame<'a> {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
     /// DRM format code.
     pub fourcc: u32,
+    /// The DRM format modifier.
     pub modifier: u64,
+    /// The planes.
     pub planes: &'a [Plane<'a>],
     /// Identifies the memory: the same key means the same picture buffer.
     pub key: u64,
@@ -247,6 +257,7 @@ impl Window {
         std::env::var_os("WAYLAND_DISPLAY").is_some()
     }
 
+    /// Connects to the compositor and opens a window titled `title`.
     pub fn open(title: &str) -> Result<Window, Error> {
         Self::open_on(Self::connect()?, title)
     }

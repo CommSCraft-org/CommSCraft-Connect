@@ -29,6 +29,8 @@
 //! reset and the surfaces created (each and together, [`MAX_SURFACES`],
 //! [`MAX_SURFACE_PIXELS`]).
 
+#![warn(missing_docs)]
+
 use ironrdp_core::{decode, encode_vec, impl_as_any};
 use ironrdp_dvc::{DrdynvcClient, DvcClientProcessor, DvcMessage, DvcProcessor};
 use ironrdp_egfx::client::{GraphicsPipelineClient, GraphicsPipelineHandler};
@@ -102,6 +104,7 @@ pub enum Error {
     Protocol(String),
     /// The sharer refused the connection or ended it.
     Refused(String),
+    /// A message beyond a bound.
     TooLarge,
 }
 
@@ -111,12 +114,21 @@ pub enum Event {
     /// Bytes to send to the sharer.
     Send(Vec<u8>),
     /// The session is active; the screen has this size.
-    Active { width: u16, height: u16 },
+    Active {
+        /// Width in pixels.
+        width: u16,
+        /// Height in pixels.
+        height: u16,
+    },
     /// The screen changed (inclusive rectangle); read it with [`Viewer::image`].
     Updated {
+        /// Left column.
         left: u16,
+        /// Top row.
         top: u16,
+        /// Right column.
         right: u16,
+        /// Bottom row.
         bottom: u16,
     },
     /// The sharer ended the session.
@@ -131,39 +143,58 @@ pub enum Event {
 /// A mouse button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
+    /// The left button.
     Left,
+    /// The right button.
     Right,
+    /// The middle button (the wheel).
     Middle,
 }
 
 /// Mouse and keyboard input for the shared screen (screen coordinates of the sharer).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserInput {
+    /// The pointer moved.
     Move {
+        /// Column.
         x: u16,
+        /// Row.
         y: u16,
     },
+    /// A button was pressed or released.
     Button {
+        /// Column.
         x: u16,
+        /// Row.
         y: u16,
+        /// Which button.
         button: Button,
+        /// Pressed (`true`) or released.
         down: bool,
     },
     /// Wheel turned: positive away from the user, in units of 120 per notch.
     Wheel {
+        /// Column.
         x: u16,
+        /// Row.
         y: u16,
+        /// See above.
         delta: i16,
     },
     /// A key by its scan code ([MS-RDPBCGR] §2.2.8.1.2.2.1); `extended` for the E0 keys.
     Key {
+        /// The scan code.
         scancode: u8,
+        /// See above.
         extended: bool,
+        /// Pressed (`true`) or released.
         down: bool,
     },
     /// A character as UTF-16 code unit ([MS-RDPBCGR] §2.2.8.1.2.2.2).
     Unicode {
+        /// The code unit.
         unit: u16,
+        /// Pressed (`true`) or released.
         down: bool,
     },
 }
@@ -176,6 +207,7 @@ const MAX_ENCOMSP_PENDING: usize = 256;
 pub struct Config {
     /// The screen size we ask for (the sharer decides).
     pub width: u16,
+    /// See `width`.
     pub height: u16,
     /// Our SIP URI (the participant's name, MS-RTASPF §3.1).
     pub sip_uri: String,
@@ -232,6 +264,7 @@ pub const MAX_DVC_MESSAGE: u64 = MAX_GFX_MESSAGE as u64 + 64 * 1024;
 /// together twice [`MAX_PIXELS`] (about 126 MiB as RGBA). IronRDP bounds surfaces and caches
 /// together at 256 MiB on top.
 pub const MAX_SURFACES: usize = 64;
+/// The pixels of all surfaces together (see [`MAX_SURFACES`]).
 pub const MAX_SURFACE_PIXELS: u64 = 2 * MAX_PIXELS as u64;
 
 /// CHANNEL_PDU_HEADER flags ([MS-RDPBCGR] 20260309 §2.2.6.1.1, pp. 133–134).

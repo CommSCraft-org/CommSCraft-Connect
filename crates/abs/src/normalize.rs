@@ -23,6 +23,7 @@ use regex::{Regex, RegexBuilder};
 
 /// Longest pattern and replacement compiled, longest number normalized (design).
 pub const MAX_PATTERN: usize = 1024;
+/// See [`MAX_PATTERN`].
 pub const MAX_NUMBER: usize = 64;
 /// Most rules compiled (design).
 pub const MAX_RULES: usize = 256;
@@ -103,6 +104,7 @@ fn e164(number: &str) -> Option<String> {
 }
 
 impl Normalizer {
+    /// Compiles the rules; rules beyond the bounds or not compilable are skipped.
     pub fn new(rules: &[Rule]) -> Normalizer {
         let mut n = Normalizer::default();
         for r in rules.iter().take(MAX_RULES) {

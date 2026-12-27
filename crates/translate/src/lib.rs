@@ -5,6 +5,8 @@
 //! on the GPU (`Compute`, I-22). Greedy decoding with the decoder's key/value cache. Nothing
 //! leaves the device.
 
+#![warn(missing_docs)]
+
 pub mod unigram;
 
 pub use unigram::Unigram;
@@ -22,13 +24,18 @@ const CALIBRATION_MIN_TOKENS: usize = 8;
 /// The model computed elsewhere (the GPU, I-22): a sentence's tokens (end of sentence
 /// included), then the logits after each token fed, starting with the decoder's start token.
 pub trait Compute: Send {
+    /// Starts a sentence with its tokens.
     fn begin(&mut self, tokens: &[u32]) -> Result<(), String>;
+    /// Feeds the next token; the logits for the token after it.
     fn next(&mut self, token: u32) -> Result<Vec<f32>, String>;
 }
 
+/// Why the translator cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// A model file is missing or unreadable.
     Missing(String),
+    /// The model files cannot be used.
     Model(String),
 }
 
@@ -53,6 +60,7 @@ const FILES: [&str; 5] = [
     "decoder_with_past_model.onnx",
 ];
 
+/// Whether all model files are in `dir`.
 pub fn model_present(dir: &Path) -> bool {
     FILES.iter().all(|f| dir.join(f).is_file())
 }
@@ -95,6 +103,7 @@ fn optimise(m: InferenceModel) -> Result<Plan, Error> {
 }
 
 impl Translator {
+    /// Loads the model from `dir`.
     pub fn load(dir: &Path) -> Result<Self, Error> {
         tract_linalg::multithread::set_default_executor(
             tract_linalg::multithread::Executor::RayonGlobal,

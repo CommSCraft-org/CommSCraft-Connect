@@ -17,6 +17,7 @@ use crate::secret_json::{self, Field, Fields};
 use crate::{authorize::printable, b64, Error};
 use zeroize::Zeroizing;
 
+/// The largest answer read.
 pub const MAX_ANSWER: usize = 64 * 1024;
 /// When the provider does not say how long a token lives (`expires_in` is only recommended,
 /// RFC 6749 §5.1), we assume five minutes (inference: short, so we renew early rather than late).
@@ -28,7 +29,9 @@ pub const DEFAULT_INTERVAL: u64 = 5;
 
 /// Tokens of a sign-in.
 pub struct Tokens {
+    /// The access token, wiped when dropped.
     pub access: Zeroizing<String>,
+    /// The refresh token, if one was given.
     pub refresh: Option<Zeroizing<String>>,
     /// Unix seconds.
     pub expires_at: u64,
@@ -46,6 +49,7 @@ impl std::fmt::Debug for Tokens {
 /// What the token endpoint said.
 #[derive(Debug)]
 pub enum Answer {
+    /// The tokens.
     Tokens(Tokens),
     /// Repeat with this nonce (RFC 9449 §8).
     UseNonce(String),
@@ -197,11 +201,17 @@ pub fn parse(status: u16, nonce: Option<&str>, body: &[u8], now: u64) -> Result<
 /// The device authorization answer (RFC 8628 §3.2).
 #[derive(Clone, PartialEq, Eq)]
 pub struct Device {
+    /// The device code, wiped when dropped.
     pub device_code: Zeroizing<String>,
+    /// The code the user enters.
     pub user_code: String,
+    /// Where the user enters it.
     pub verification_uri: String,
+    /// The same with the code filled in, if given.
     pub verification_uri_complete: Option<String>,
+    /// When the codes expire (Unix seconds).
     pub expires_at: u64,
+    /// Seconds to wait between two polls.
     pub interval: u64,
 }
 
@@ -216,6 +226,7 @@ impl std::fmt::Debug for Device {
     }
 }
 
+/// Reads the device authorization answer (RFC 8628 §3.2) with its HTTP status.
 pub fn parse_device(status: u16, body: &[u8], now: u64) -> Result<Device, Error> {
     let mut doc = json(body, DEVICE_FIELDS)?;
     if status != 200 {

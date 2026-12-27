@@ -16,75 +16,126 @@
 //! length checked; MESSAGE-INTEGRITY is compared in constant time and must be the last
 //! attribute (FINGERPRINT may follow in RFC 5389); keys are only passed in, never stored here.
 
+#![warn(missing_docs)]
+
 use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+/// The largest message taken or built.
 pub const MAX_MESSAGE: usize = 1500;
 const MAX_ATTRIBUTES: usize = 32;
+/// The RFC 5389 magic cookie.
 pub const MAGIC_COOKIE: u32 = 0x2112_A442;
 
 // Attribute types used by CommSCraft.
+/// MAPPED-ADDRESS.
 pub const MAPPED_ADDRESS: u16 = 0x0001;
+/// USERNAME.
 pub const USERNAME: u16 = 0x0006;
+/// MESSAGE-INTEGRITY.
 pub const MESSAGE_INTEGRITY: u16 = 0x0008;
+/// ERROR-CODE.
 pub const ERROR_CODE: u16 = 0x0009;
+/// LIFETIME.
 pub const LIFETIME: u16 = 0x000D;
+/// ALTERNATE-SERVER.
 pub const ALTERNATE_SERVER: u16 = 0x000E;
 /// MS-TURN: the magic cookie 0x72C64BC6 as the first attribute (TU-10).
 pub const MS_MAGIC_COOKIE: u16 = 0x000F;
+/// The value of [`MS_MAGIC_COOKIE`].
 pub const MS_MAGIC_COOKIE_VALUE: u32 = 0x72C6_4BC6;
+/// BANDWIDTH (MS-TURN).
 pub const BANDWIDTH: u16 = 0x0010;
+/// DESTINATION-ADDRESS (MS-TURN).
 pub const DESTINATION_ADDRESS: u16 = 0x0011;
+/// REMOTE-ADDRESS (MS-TURN).
 pub const REMOTE_ADDRESS: u16 = 0x0012;
+/// DATA.
 pub const DATA: u16 = 0x0013;
+/// NONCE.
 pub const NONCE: u16 = 0x0014;
+/// REALM.
 pub const REALM: u16 = 0x0015;
+/// REQUESTED-ADDRESS-FAMILY.
 pub const REQUESTED_ADDRESS_FAMILY: u16 = 0x0017;
+/// XOR-MAPPED-ADDRESS.
 pub const XOR_MAPPED_ADDRESS: u16 = 0x0020;
 // RFC 8489 §18.3 and RFC 8656 §18.
+/// CHANNEL-NUMBER.
 pub const CHANNEL_NUMBER: u16 = 0x000C;
 /// RFC 8656 §18.3 (same code as MS-TURN's REMOTE-ADDRESS, different encoding).
 pub const XOR_PEER_ADDRESS: u16 = 0x0012;
+/// XOR-RELAYED-ADDRESS.
 pub const XOR_RELAYED_ADDRESS: u16 = 0x0016;
+/// EVEN-PORT.
 pub const EVEN_PORT: u16 = 0x0018;
+/// REQUESTED-TRANSPORT.
 pub const REQUESTED_TRANSPORT: u16 = 0x0019;
+/// DONT-FRAGMENT.
 pub const DONT_FRAGMENT: u16 = 0x001A;
+/// MESSAGE-INTEGRITY-SHA256.
 pub const MESSAGE_INTEGRITY_SHA256: u16 = 0x001C;
+/// PASSWORD-ALGORITHM.
 pub const PASSWORD_ALGORITHM: u16 = 0x001D;
+/// USERHASH.
 pub const USERHASH: u16 = 0x001E;
+/// RESERVATION-TOKEN.
 pub const RESERVATION_TOKEN: u16 = 0x0022;
+/// ADDITIONAL-ADDRESS-FAMILY.
 pub const ADDITIONAL_ADDRESS_FAMILY: u16 = 0x8000;
+/// ADDRESS-ERROR-CODE.
 pub const ADDRESS_ERROR_CODE: u16 = 0x8001;
+/// PASSWORD-ALGORITHMS.
 pub const PASSWORD_ALGORITHMS: u16 = 0x8002;
+/// ICMP.
 pub const ICMP: u16 = 0x8004;
 /// PASSWORD-ALGORITHM value SHA-256 (RFC 8489 §18.5).
 pub const ALGORITHM_SHA256: u16 = 0x0002;
+/// PRIORITY (ICE).
 pub const PRIORITY: u16 = 0x0024;
+/// USE-CANDIDATE (ICE).
 pub const USE_CANDIDATE: u16 = 0x0025;
+/// MS-VERSION.
 pub const MS_VERSION: u16 = 0x8008;
+/// XOR-MAPPED-ADDRESS of MS-TURN.
 pub const MS_XOR_MAPPED_ADDRESS: u16 = 0x8020;
+/// SOFTWARE.
 pub const SOFTWARE: u16 = 0x8022;
+/// FINGERPRINT.
 pub const FINGERPRINT: u16 = 0x8028;
+/// ICE-CONTROLLED.
 pub const ICE_CONTROLLED: u16 = 0x8029;
+/// ICE-CONTROLLING.
 pub const ICE_CONTROLLING: u16 = 0x802A;
+/// MS-SEQUENCE-NUMBER.
 pub const MS_SEQUENCE_NUMBER: u16 = 0x8050;
+/// CANDIDATE-IDENTIFIER.
 pub const CANDIDATE_IDENTIFIER: u16 = 0x8054;
+/// MS-SERVICE-QUALITY.
 pub const MS_SERVICE_QUALITY: u16 = 0x8055;
+/// IMPLEMENTATION-VERSION.
 pub const IMPLEMENTATION_VERSION: u16 = 0x8070;
+/// MS-ALTERNATE-MAPPED-ADDRESS.
 pub const MS_ALTERNATE_MAPPED_ADDRESS: u16 = 0x8090;
 
+/// Why a message was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
+    /// Larger than [`MAX_MESSAGE`].
     TooLarge,
+    /// Not a well-formed message.
     Malformed,
+    /// More attributes than taken.
     TooManyAttributes,
     /// MESSAGE-INTEGRITY missing, not last, or wrong.
     Integrity,
+    /// FINGERPRINT missing, not last, or wrong.
     Fingerprint,
 }
 
+/// The message format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     /// RFC 5389: magic cookie in octets 4–7, 96-bit transaction ID, padding to 4 octets.
@@ -93,9 +144,12 @@ pub enum Format {
     Legacy,
 }
 
+/// One attribute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attribute {
+    /// Its type.
     pub kind: u16,
+    /// Its value.
     pub value: Vec<u8>,
 }
 
@@ -103,8 +157,11 @@ pub struct Attribute {
 /// cookie followed by the 96-bit transaction ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
+    /// The message type.
     pub kind: u16,
+    /// See above.
     pub transaction: [u8; 16],
+    /// The attributes, in their order.
     pub attributes: Vec<Attribute>,
 }
 
@@ -151,6 +208,7 @@ fn walk(p: &[u8], format: Format) -> Result<Vec<(u16, usize, usize, usize)>, Err
 }
 
 impl Message {
+    /// A message without attributes.
     pub fn new(kind: u16, transaction: [u8; 16]) -> Self {
         Message {
             kind,
@@ -168,6 +226,7 @@ impl Message {
         t
     }
 
+    /// Adds an attribute at the end.
     pub fn push(&mut self, kind: u16, value: impl Into<Vec<u8>>) -> &mut Self {
         self.attributes.push(Attribute {
             kind,
@@ -176,6 +235,7 @@ impl Message {
         self
     }
 
+    /// The value of the first attribute of this type.
     pub fn get(&self, kind: u16) -> Option<&[u8]> {
         self.attributes
             .iter()
@@ -183,6 +243,7 @@ impl Message {
             .map(|a| a.value.as_slice())
     }
 
+    /// The format, from the magic cookie in the transaction field.
     pub fn format(&self) -> Format {
         if self.transaction.get(..4) == Some(&MAGIC_COOKIE.to_be_bytes()[..]) {
             Format::Rfc5389
@@ -485,6 +546,7 @@ pub fn encode_address(a: SocketAddr) -> Vec<u8> {
     v
 }
 
+/// A (MAPPED-)address value.
 pub fn decode_address(v: &[u8]) -> Result<SocketAddr, Error> {
     let port = be16(v, 2)?;
     match (v.get(1), v.len()) {
@@ -523,12 +585,14 @@ fn xor(v: &mut [u8], transaction: &[u8; 16]) {
     }
 }
 
+/// An XOR-coded address value for this transaction.
 pub fn encode_xor_address(a: SocketAddr, transaction: &[u8; 16]) -> Vec<u8> {
     let mut v = encode_address(a);
     xor(&mut v, transaction);
     v
 }
 
+/// Reads an XOR-coded address value of this transaction.
 pub fn decode_xor_address(v: &[u8], transaction: &[u8; 16]) -> Result<SocketAddr, Error> {
     let mut v = v.to_vec();
     xor(&mut v, transaction);
@@ -547,6 +611,7 @@ pub fn decode_error(v: &[u8]) -> Result<(u16, String), Error> {
     Ok((class * 100 + number, reason))
 }
 
+/// An ERROR-CODE value.
 pub fn encode_error(code: u16, reason: &str) -> Vec<u8> {
     let mut v = vec![0, 0, (code / 100) as u8, (code % 100) as u8];
     v.extend_from_slice(reason.as_bytes());

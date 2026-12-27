@@ -53,14 +53,18 @@ pub fn url(domain: &str) -> Option<String> {
 /// [RFC 7118]: https://www.rfc-editor.org/rfc/rfc7118
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSocketTarget {
+    /// The host.
     pub host: String,
+    /// The port.
     pub port: u16,
     /// The handshake path, starting with `/`.
     pub path: String,
 }
 
+/// Why the document was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// Larger than the limit.
     TooLarge,
     /// Not JSON, or not the expected shape.
     Malformed,
@@ -103,7 +107,9 @@ pub fn parse(body: &[u8], domain: &str) -> Result<WebSocketTarget, Error> {
 pub struct IdentityProvider {
     /// An `https` URL (OpenID Connect Discovery 1.0 §2).
     pub issuer: String,
+    /// Our client ID at the provider.
     pub client_id: String,
+    /// The scope to ask for.
     pub scope: String,
 }
 

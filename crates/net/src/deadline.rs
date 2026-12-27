@@ -25,6 +25,7 @@ pub struct Sock {
 }
 
 impl Sock {
+    /// A stream without a deadline.
     pub fn new(tcp: TcpStream) -> Self {
         Self {
             tcp,
@@ -37,6 +38,7 @@ impl Sock {
         self.deadline = deadline;
     }
 
+    /// The deadline set, if any.
     pub fn deadline(&self) -> Option<Instant> {
         self.deadline
     }

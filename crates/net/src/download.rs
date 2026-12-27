@@ -30,9 +30,12 @@ pub fn deadline_for(size: u64) -> Duration {
     SLACK.saturating_add(Duration::from_secs(size / MIN_RATE))
 }
 
+/// Why a download failed.
 #[derive(Debug)]
 pub enum DownloadError {
+    /// The connection failed.
     Net(NetError),
+    /// The file could not be written.
     Io(std::io::Error),
     /// The server answered with something we do not accept (status, header, length).
     Http(String),
@@ -40,6 +43,7 @@ pub enum DownloadError {
     Redirect(String),
     /// Size or SHA-256 differ from what is expected: the file was deleted.
     Check(String),
+    /// The caller cancelled it.
     Cancelled,
     /// The file did not arrive in time (the partial file stays for a later try).
     TooSlow,
@@ -75,6 +79,7 @@ impl From<std::io::Error> for DownloadError {
 
 /// A byte stream to a host (TLS in production, in memory in the tests).
 pub trait Stream {
+    /// Sends all of `bytes`.
     fn send(&mut self, bytes: &[u8]) -> Result<(), NetError>;
     /// What is there: `Ok(0)` when the peer closed.
     fn recv(&mut self, buf: &mut [u8]) -> Result<usize, NetError>;
@@ -82,6 +87,7 @@ pub trait Stream {
 
 /// Opens streams to hosts.
 pub trait Connector {
+    /// Opens a stream to `host` on `port`.
     fn open(&self, host: &str, port: u16) -> Result<Box<dyn Stream>, NetError>;
 }
 
@@ -113,10 +119,13 @@ impl Connector for TlsClient {
 
 /// What is downloaded.
 pub struct Fetch<'a> {
+    /// The `https` URL.
     pub url: &'a str,
+    /// The expected size in bytes.
     pub size: u64,
     /// The expected SHA-256 (32 bytes).
     pub sha256: [u8; 32],
+    /// The `User-Agent` header.
     pub user_agent: &'a str,
     /// Whether a (redirect) host may be contacted.
     pub allow: &'a dyn Fn(&str) -> bool,

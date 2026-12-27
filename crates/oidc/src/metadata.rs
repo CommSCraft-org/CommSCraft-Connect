@@ -21,13 +21,17 @@
 
 use crate::Error;
 
+/// The largest metadata document read.
 pub const MAX_DOCUMENT: usize = 64 * 1024;
 
 /// The endpoints we use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Metadata {
+    /// The issuer, equal to the one asked for.
     pub issuer: String,
+    /// The authorization endpoint (`https`).
     pub authorization_endpoint: String,
+    /// The token endpoint (`https`).
     pub token_endpoint: String,
     /// RFC 8628 §4: only for the device grant (command line).
     pub device_authorization_endpoint: Option<String>,
@@ -57,6 +61,8 @@ pub fn issuer_url(u: &str) -> bool {
     https_url(u) && !u.contains('?')
 }
 
+/// Reads the provider's metadata (RFC 8414) and checks it names `issuer` and only `https`
+/// endpoints.
 pub fn parse(body: &[u8], issuer: &str) -> Result<Metadata, Error> {
     if body.len() > MAX_DOCUMENT {
         return Err(Error::TooLarge);
