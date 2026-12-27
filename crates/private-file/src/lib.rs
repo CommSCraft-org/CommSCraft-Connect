@@ -14,13 +14,11 @@
 //!
 //! Anything unexpected is no file: the caller treats it as a cache miss.
 //!
-//! Windows has no file modes or owner IDs in the standard library: there the files live in the
-//! user's profile (`%APPDATA%`, `%LOCALAPPDATA%`), whose access list admits only the user, the
-//! system and administrators and is inherited by what is created in it (Microsoft Learn,
-//! "Access control lists", inheritance of ACEs); links are never followed
-//! (`FILE_FLAG_OPEN_REPARSE_POINT`, Microsoft Learn, CreateFileW: the reparse point itself is
-//! opened, so a link is no regular file and refused). Owner checks need the Win32 security API
-//! and are left out there (no `unsafe` of our own); what stays is in docs/security.md (SR-88).
+//! Windows: the same rules with the owner and the access list instead of the modes (module
+//! `win`): directories and new files get a protected access list for this user, the system and
+//! the administrators; a read checks the opened file's owner and access list; links are never
+//! followed (`FILE_FLAG_OPEN_REPARSE_POINT`, Microsoft Learn, CreateFileW: the reparse point
+//! itself is opened, so a link is no regular file and refused).
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -28,7 +26,7 @@ use std::path::Path;
 /// The operating system's part: file modes, owners and the no-follow flag.
 #[cfg(unix)]
 pub mod sys {
-    use std::fs::{DirBuilder, Metadata, OpenOptions};
+    use std::fs::{DirBuilder, File, Metadata, OpenOptions};
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::path::Path;
 
@@ -65,49 +63,86 @@ pub mod sys {
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
     }
 
+    /// A new file is private by its mode already.
+    pub fn seal(_: &File) -> std::io::Result<()> {
+        Ok(())
+    }
+
     /// An opened file: owned by this user, writable by nobody else.
-    pub fn private(meta: &Metadata) -> bool {
+    pub fn private(_: &File, meta: &Metadata) -> bool {
         meta.uid() == me() && meta.permissions().mode() & 0o022 == 0
     }
 
     /// A file for secrets: readable by nobody else either.
-    pub fn secret(meta: &Metadata) -> bool {
+    pub fn secret(_: &File, meta: &Metadata) -> bool {
         meta.permissions().mode() & 0o077 == 0
     }
 }
 
+#[cfg(windows)]
+mod win;
+
 /// The operating system's part on Windows (see the module documentation).
 #[cfg(windows)]
 pub mod sys {
-    use std::fs::{DirBuilder, Metadata, OpenOptions};
+    use std::fs::{DirBuilder, File, Metadata, OpenOptions};
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::Path;
 
-    /// CreateFileW: open the reparse point (link, junction) itself, not what it points to.
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    use windows_sys::Win32::Foundation::GENERIC_WRITE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL, WRITE_DAC,
+    };
 
-    /// The profile's inherited access list makes new directories private.
+    use super::win;
+
+    /// A new directory gets its access list in [`own_dir`].
     pub fn private_dirs(_: &mut DirBuilder) {}
 
-    pub fn own_dir(_: &Path, _: &Metadata) -> Result<(), String> {
-        Ok(())
+    /// An existing directory (no link: opened as itself): owned by this user (or the system,
+    /// the administrators), then given the protected access list, inherited by its contents.
+    pub fn own_dir(dir: &Path, _: &Metadata) -> Result<(), String> {
+        let handle = OpenOptions::new()
+            .access_mode(READ_CONTROL | WRITE_DAC)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        let meta = handle.metadata().map_err(|e| e.to_string())?;
+        if !meta.is_dir() {
+            return Err(format!("{} is not a directory", dir.display()));
+        }
+        if !win::is_owned(&handle) {
+            return Err(format!("{} belongs to another user", dir.display()));
+        }
+        win::protect(&handle, true).map_err(|e| format!("{}: {e}", dir.display()))
     }
 
+    /// Reading: never through a link (the read access includes `READ_CONTROL` for the check).
     pub fn no_follow_read(o: &mut OpenOptions) -> &mut OpenOptions {
         o.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
     }
 
+    /// A new file, never through a link, with the right to set its access list ([`seal`]).
     pub fn private_new(o: &mut OpenOptions) -> &mut OpenOptions {
-        o.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        o.access_mode(GENERIC_WRITE | READ_CONTROL | WRITE_DAC)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
     }
 
-    /// A link opened as itself is no regular file (`is_file` refuses it already).
-    pub fn private(meta: &Metadata) -> bool {
-        !meta.file_type().is_symlink()
+    /// A new file (from [`private_new`]): the protected access list, before anything is
+    /// written.
+    pub fn seal(file: &File) -> std::io::Result<()> {
+        win::protect(file, false)
     }
 
-    pub fn secret(meta: &Metadata) -> bool {
-        private(meta)
+    /// An opened file: owned by this user (or the system, the administrators), its access list
+    /// admitting nobody else.
+    pub fn private(file: &File, _: &Metadata) -> bool {
+        win::is_private(file)
+    }
+
+    /// A file for secrets: the same (the access list rules out readers as well as writers).
+    pub fn secret(file: &File, meta: &Metadata) -> bool {
+        private(file, meta)
     }
 }
 
@@ -131,7 +166,7 @@ fn open_checked(path: &Path, max: u64) -> Option<(std::fs::File, std::fs::Metada
         .open(path)
         .ok()?;
     let meta = file.metadata().ok()?;
-    let ok = meta.is_file() && sys::private(&meta) && meta.len() <= max;
+    let ok = meta.is_file() && sys::private(&file, &meta) && meta.len() <= max;
     ok.then_some((file, meta))
 }
 
@@ -163,7 +198,7 @@ pub fn read(path: &Path, max: u64) -> Option<Vec<u8>> {
 /// nobody else can read either (checked before a byte is read).
 pub fn read_secret(path: &Path, max: u64) -> Option<Vec<u8>> {
     let (file, meta) = open_checked(path, max)?;
-    if !sys::secret(&meta) {
+    if !sys::secret(&file, &meta) {
         return None;
     }
     read_open(file, meta, max).map(|(d, _)| d)
@@ -197,6 +232,7 @@ pub fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let written = sys::private_new(std::fs::OpenOptions::new().write(true).create_new(true))
         .open(&tmp)
         .and_then(|mut f| {
+            sys::seal(&f)?;
             f.write_all(data)?;
             f.sync_all()
         })
@@ -311,6 +347,73 @@ mod tests {
         assert!(read(&fifo, 64).is_none());
         assert!(read(&base.join("missing"), 64).is_none());
         assert_eq!(read_text(&f, 64).as_deref(), Some(&"\u{7}".repeat(64)[..]));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+// Windows: the access lists this crate sets and checks (`icacls` changes one from outside).
+#[cfg(test)]
+#[cfg(windows)]
+mod windows_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("cc-private-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn grant_everyone(path: &Path, right: &str) {
+        // S-1-1-0: Everyone.
+        let ok = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/grant", &format!("*S-1-1-0:{right}")])
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "icacls");
+    }
+
+    /// SR-88 on Windows: what this crate writes is private and read back; a file another
+    /// account may read or write is no private file; a directory that admits others is given
+    /// the protected list again.
+    #[test]
+    fn access_lists_admit_only_the_user() {
+        let base = temp("acl");
+        let f = base.join("d").join("f");
+        replace(&f, b"one").unwrap();
+        assert_eq!(read(&f, 64).as_deref(), Some(&b"one"[..]));
+        assert_eq!(read_secret(&f, 64).as_deref(), Some(&b"one"[..]));
+        grant_everyone(&f, "R");
+        assert!(read(&f, 64).is_none(), "readable by everyone");
+        assert!(read_secret(&f, 64).is_none());
+        // A refresh replaces the file with a private one.
+        replace(&f, b"two").unwrap();
+        assert_eq!(read(&f, 64).as_deref(), Some(&b"two"[..]));
+        // A directory opened up from outside is narrowed again, and its new files inherit.
+        let dir = base.join("d");
+        grant_everyone(&dir, "(OI)(CI)F");
+        ensure_dir(&dir).unwrap();
+        let g = dir.join("g");
+        std::fs::write(&g, b"x").unwrap();
+        assert_eq!(read(&g, 64).as_deref(), Some(&b"x"[..]));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Links are never followed on Windows either (where the account may make them).
+    #[test]
+    fn links_are_refused() {
+        let base = temp("link");
+        let f = base.join("f");
+        replace(&f, b"x").unwrap();
+        let link = base.join("l");
+        if std::os::windows::fs::symlink_file(&f, &link).is_err() {
+            return;
+        }
+        assert!(read(&link, 64).is_none());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

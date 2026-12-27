@@ -429,6 +429,7 @@ impl Writer {
         }
         let mut file = sys::private_new(std::fs::OpenOptions::new().create_new(true).write(true))
             .open(&path)?;
+        sys::seal(&file)?;
         let head = format!(
             "Mitschrift (Live-Untertitel, auf diesem Gerät erzeugt) – {title} – {}\n\n",
             stamp(at, offset_s, true)

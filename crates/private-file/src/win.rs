@@ -1,0 +1,286 @@
+//! Windows: the owner and the access list of the private files (SR-88), through the Win32
+//! security API (`windows-sys`). The one module of this crate that may use `unsafe` (owner
+//! decision); every block says why it is sound, no pointer leaves the module.
+//!
+//! - A file or directory is private when its owner is this user, the system or the
+//!   administrators, and its access list (DACL) allows nobody else: allowing entries only for
+//!   these and the owner (`OWNER RIGHTS`), denying entries of any kind, entries that only pass
+//!   inheritance on ignored, anything else (a null DACL, object or callback entries) refused
+//!   (Microsoft Learn, "Access Control Lists", "ACE Inheritance Rules", GetSecurityInfo).
+//! - What this crate creates gets a protected access list of its own – full access for this
+//!   user, the system and the administrators, for a directory inherited by its contents – so
+//!   it never depends on what the folder above allows (SetSecurityInfo with
+//!   `PROTECTED_DACL_SECURITY_INFORMATION`). This is the counterpart of 0700 and 0600 on Unix;
+//!   the system and the administrators keep access, as root does there.
+#![allow(unsafe_code)]
+
+use std::ffi::c_void;
+use std::fs::File;
+use std::os::windows::io::AsRawHandle;
+use std::ptr::{null, null_mut};
+use std::sync::OnceLock;
+
+use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE};
+use windows_sys::Win32::Security::Authorization::{
+    GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT,
+};
+use windows_sys::Win32::Security::{
+    AddAccessAllowedAceEx, CreateWellKnownSid, EqualSid, GetAce, GetLengthSid, GetTokenInformation,
+    InitializeAcl, IsValidSid, TokenUser, WinBuiltinAdministratorsSid, WinCreatorOwnerRightsSid,
+    WinLocalSystemSid, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_REVISION, CONTAINER_INHERIT_ACE,
+    DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_MAX_SID_SIZE,
+    TOKEN_QUERY, TOKEN_USER, WELL_KNOWN_SID_TYPE,
+};
+use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
+use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+/// The words of the largest SID (`SECURITY_MAX_SID_SIZE` octets).
+const SID_WORDS: usize = SECURITY_MAX_SID_SIZE as usize / 4;
+
+/// A SID in our own memory, aligned for its 32-bit fields.
+struct Sid([u32; SID_WORDS]);
+
+impl Sid {
+    /// For calls that only read the SID.
+    fn ptr(&self) -> PSID {
+        self.0.as_ptr().cast_mut().cast()
+    }
+
+    /// For calls that write it.
+    fn ptr_mut(&mut self) -> PSID {
+        self.0.as_mut_ptr().cast()
+    }
+
+    fn well_known(kind: WELL_KNOWN_SID_TYPE) -> Option<Sid> {
+        let mut sid = Sid([0; SID_WORDS]);
+        let mut size = SECURITY_MAX_SID_SIZE;
+        // SAFETY: the buffer holds `size` octets (the largest SID); these kinds take no domain.
+        let ok = unsafe { CreateWellKnownSid(kind, null_mut(), sid.ptr_mut(), &mut size) };
+        (ok != 0).then_some(sid)
+    }
+
+    /// A copy of a SID the system handed out; `None` if it is not a valid one.
+    fn copy_of(p: PSID) -> Option<Sid> {
+        if !valid(p) {
+            return None;
+        }
+        // SAFETY: `p` is a valid SID (checked above).
+        let len = usize::try_from(unsafe { GetLengthSid(p) }).ok()?;
+        if len > SECURITY_MAX_SID_SIZE as usize {
+            return None;
+        }
+        let mut sid = Sid([0; SID_WORDS]);
+        // SAFETY: `p` is valid for `len` octets, our buffer for at least that many, and they do
+        // not overlap.
+        unsafe { std::ptr::copy_nonoverlapping(p.cast::<u8>(), sid.0.as_mut_ptr().cast(), len) };
+        Some(sid)
+    }
+
+    fn is(&self, p: PSID) -> bool {
+        // SAFETY: both are valid SIDs (ours always, `p` checked first).
+        valid(p) && unsafe { EqualSid(self.ptr(), p) } != 0
+    }
+}
+
+fn valid(p: PSID) -> bool {
+    // SAFETY: IsValidSid only reads the SID's header and refuses what is not one; null is
+    // refused before.
+    !p.is_null() && unsafe { IsValidSid(p) } != 0
+}
+
+/// Whom a private file may admit.
+struct Trusted {
+    user: Sid,
+    system: Sid,
+    admins: Sid,
+    owner_rights: Sid,
+}
+
+fn trusted() -> Option<&'static Trusted> {
+    static TRUSTED: OnceLock<Option<Trusted>> = OnceLock::new();
+    TRUSTED
+        .get_or_init(|| {
+            Some(Trusted {
+                user: user()?,
+                system: Sid::well_known(WinLocalSystemSid)?,
+                admins: Sid::well_known(WinBuiltinAdministratorsSid)?,
+                owner_rights: Sid::well_known(WinCreatorOwnerRightsSid)?,
+            })
+        })
+        .as_ref()
+}
+
+/// The user this process runs as (its token's user SID).
+fn user() -> Option<Sid> {
+    let mut token: HANDLE = null_mut();
+    // SAFETY: the pseudo handle of this process needs no closing; `token` receives a handle,
+    // closed below.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return None;
+    }
+    // TOKEN_USER and the SID it points to, 8-byte aligned for its pointer.
+    let mut buf = [0u64; 16];
+    let size = u32::try_from(std::mem::size_of_val(&buf)).ok()?;
+    let mut len = 0u32;
+    // SAFETY: `buf` is writable for `size` octets and aligned for TOKEN_USER.
+    let ok =
+        unsafe { GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), size, &mut len) };
+    // SAFETY: `token` was opened above and is closed once.
+    unsafe { CloseHandle(token) };
+    if ok == 0 {
+        return None;
+    }
+    // SAFETY: on success the buffer starts with a TOKEN_USER; its SID points into the buffer,
+    // which lives until the copy is made.
+    let sid = unsafe { (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    Sid::copy_of(sid)
+}
+
+/// A security descriptor GetSecurityInfo allocated, freed once.
+struct Descriptor(PSECURITY_DESCRIPTOR);
+
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: allocated by GetSecurityInfo with LocalAlloc, freed only here.
+            unsafe { LocalFree(self.0) };
+        }
+    }
+}
+
+fn trusted_owner(t: &Trusted, owner: PSID) -> bool {
+    t.user.is(owner) || t.admins.is(owner) || t.system.is(owner)
+}
+
+/// Whether the opened file or directory (opened with `READ_CONTROL`, as every read is) is
+/// private, see the module documentation; anything that cannot be read counts as not private.
+pub fn is_private(file: &File) -> bool {
+    let Some(t) = trusted() else {
+        return false;
+    };
+    let mut owner: PSID = null_mut();
+    let mut dacl: *mut ACL = null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: the handle is an open file of ours; the out pointers are valid; the descriptor
+    // is freed by `Descriptor`, and `owner` and `dacl` point into it only while it lives.
+    let r = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut sd,
+        )
+    };
+    let _sd = Descriptor(sd);
+    // A null DACL admits everyone.
+    if r != ERROR_SUCCESS || dacl.is_null() || !trusted_owner(t, owner) {
+        return false;
+    }
+    // SAFETY: `dacl` is the valid ACL inside the live descriptor.
+    let count = unsafe { (*dacl).AceCount };
+    (0..u32::from(count)).all(|i| {
+        let mut ace: *mut c_void = null_mut();
+        // SAFETY: `i` is below the ACL's entry count; `ace` receives a pointer into the ACL.
+        if unsafe { GetAce(dacl, i, &mut ace) } == 0 || ace.is_null() {
+            return false;
+        }
+        // SAFETY: every entry starts with an ACE_HEADER.
+        let header = unsafe { *ace.cast::<ACE_HEADER>() };
+        if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
+            // Passed on to what is created inside, not checked for this object.
+            return true;
+        }
+        match u32::from(header.AceType) {
+            ACCESS_DENIED_ACE_TYPE => true,
+            ACCESS_ALLOWED_ACE_TYPE => {
+                // SAFETY: an ACCESS_ALLOWED_ACE: its SID begins at `SidStart`, inside the entry
+                // (IsValidSid checks it before it is compared).
+                let sid =
+                    unsafe { std::ptr::addr_of_mut!((*ace.cast::<ACCESS_ALLOWED_ACE>()).SidStart) }
+                        .cast::<c_void>();
+                t.user.is(sid) || t.system.is(sid) || t.admins.is(sid) || t.owner_rights.is(sid)
+            }
+            // Object and callback entries: not what this crate writes, refused.
+            _ => false,
+        }
+    })
+}
+
+/// Whether the opened file or directory belongs to this user, the system or the
+/// administrators.
+pub fn is_owned(file: &File) -> bool {
+    let Some(t) = trusted() else {
+        return false;
+    };
+    let mut owner: PSID = null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: as in `is_private`, without the DACL.
+    let r = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut sd,
+        )
+    };
+    let _sd = Descriptor(sd);
+    r == ERROR_SUCCESS && trusted_owner(t, owner)
+}
+
+/// Gives the opened file or directory (opened with `WRITE_DAC`) the protected access list of
+/// the module documentation; `dir`: inherited by what is created inside.
+pub fn protect(file: &File, dir: bool) -> std::io::Result<()> {
+    let t = trusted().ok_or_else(|| std::io::Error::other("the user's SID is unknown"))?;
+    // The header and three entries of at most the largest SID each; 4-byte aligned.
+    let mut acl = [0u32; 64];
+    let size = u32::try_from(std::mem::size_of_val(&acl)).map_err(std::io::Error::other)?;
+    let acl_ptr = acl.as_mut_ptr().cast::<ACL>();
+    // SAFETY: `acl` is writable for `size` octets and aligned for an ACL.
+    if unsafe { InitializeAcl(acl_ptr, size, ACL_REVISION) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let flags = if dir {
+        OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
+    } else {
+        0
+    };
+    for sid in [&t.user, &t.system, &t.admins] {
+        // SAFETY: an initialized ACL of `size` octets (the call fails rather than writing past
+        // it) and a valid SID of ours.
+        if unsafe {
+            AddAccessAllowedAceEx(acl_ptr, ACL_REVISION, flags, FILE_ALL_ACCESS, sid.ptr())
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    // SAFETY: the handle is an open file of ours; the ACL lives until the call returns.
+    let r = unsafe {
+        SetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            acl_ptr,
+            null(),
+        )
+    };
+    if r == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(std::io::Error::from_raw_os_error(
+            i32::try_from(r).unwrap_or(i32::MAX),
+        ))
+    }
+}
