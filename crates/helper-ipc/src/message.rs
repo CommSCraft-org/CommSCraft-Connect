@@ -33,8 +33,11 @@ const MAX_SETTING: usize = 64;
 /// One plane of a picture: which of the message's descriptors holds it, where and how wide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plane {
+    /// Index into the message's descriptors.
     pub fd: u8,
+    /// Where the plane starts (bytes).
     pub offset: u32,
+    /// Bytes per row.
     pub stride: u32,
 }
 
@@ -43,15 +46,19 @@ pub struct Plane {
 pub struct FrameInfo {
     /// Names the picture in its release.
     pub id: u32,
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
     /// DRM fourcc of the format (e.g. NV12, YUV420, ARGB8888).
     pub fourcc: u32,
     /// DRM format modifier (0: linear).
     pub modifier: u64,
+    /// The planes.
     pub planes: Vec<Plane>,
 }
 
+/// The messages between the client and its helper processes.
 #[derive(Debug)]
 pub enum Message {
     /// One access unit of compressed video.
@@ -59,19 +66,38 @@ pub enum Message {
     /// A picture and its descriptors (one per distinct buffer the planes name).
     Frame(FrameInfo, Vec<OwnedFd>),
     /// The receiver is done with a picture: its buffer may be used again.
-    FrameRelease { id: u32 },
+    FrameRelease {
+        /// The picture's [`FrameInfo::id`].
+        id: u32,
+    },
     /// Audio samples (mono, 16 bit) at a rate, of a numbered stream.
     Audio {
+        /// The stream's number.
         stream: u8,
+        /// Samples per second.
         rate: u32,
+        /// The samples.
         samples: Vec<i16>,
     },
     /// A stream ends: what is still queued of it is dropped (issue #318).
-    StreamEnd { stream: u8 },
+    StreamEnd {
+        /// The stream's number.
+        stream: u8,
+    },
     /// A setting of the helper (`language`, `translate` …; empty value: none).
-    Config { key: String, value: String },
+    Config {
+        /// The setting's name.
+        key: String,
+        /// Its value.
+        value: String,
+    },
     /// Text a helper produced (a caption, a translation), on a numbered stream.
-    Text { stream: u8, text: String },
+    Text {
+        /// The stream's number.
+        stream: u8,
+        /// The text.
+        text: String,
+    },
     /// Something to tell the user (bounded, cleaned by the receiver).
     Notice(String),
     /// The helper cannot go on (why).

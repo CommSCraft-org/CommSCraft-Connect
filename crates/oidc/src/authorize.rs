@@ -34,8 +34,10 @@ pub const MAX_REQUEST_LINE: usize = 8 * 1024;
 pub struct Pending {
     /// Open this in the system browser.
     pub url: String,
+    /// The redirect URI of the request (the loopback listener).
     pub redirect_uri: String,
     state: String,
+    /// The PKCE pair of the request.
     pub pkce: Pkce,
     /// The issuer this request goes to, and whether its answer must name it.
     issuer: String,

@@ -12,6 +12,8 @@
 //! are close-on-exec; a memfd body must be sealed against shrinking (so reading it cannot fault)
 //! and is read with `pread`, never mapped. No `unsafe` code: `rustix` provides the system calls.
 
+#![warn(missing_docs)]
+
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::net::{
     AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags,
@@ -37,8 +39,10 @@ const VERSION: u8 = 1;
 /// Header flag: the body is in the last descriptor (a memfd), not in the datagram.
 const FLAG_MEMFD_BODY: u8 = 1;
 
+/// Why a message could not be sent or received.
 #[derive(Debug)]
 pub enum Error {
+    /// The socket failed.
     Io(std::io::Error),
     /// The other end sent something that breaks the rules (with a short reason).
     Protocol(&'static str),
@@ -71,8 +75,11 @@ impl From<std::io::Error> for Error {
 /// A message as it travels: its kind, its body and its file descriptors.
 #[derive(Debug)]
 pub struct Raw {
+    /// The message kind.
     pub kind: u8,
+    /// The body.
     pub body: Vec<u8>,
+    /// The file descriptors passed with it.
     pub fds: Vec<OwnedFd>,
 }
 
@@ -99,6 +106,7 @@ impl Channel {
         Channel { socket }
     }
 
+    /// The channel's socket, to hand to the other process.
     pub fn into_fd(self) -> OwnedFd {
         self.socket
     }

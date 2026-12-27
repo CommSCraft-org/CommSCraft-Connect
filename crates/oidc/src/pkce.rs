@@ -9,6 +9,7 @@ use zeroize::Zeroizing;
 /// A code verifier (secret until the token request) and its challenge.
 pub struct Pkce {
     verifier: Zeroizing<String>,
+    /// The code challenge (S256).
     pub challenge: String,
 }
 
@@ -42,6 +43,7 @@ impl Pkce {
         Ok(Self::from_random(crate::random()?))
     }
 
+    /// The code verifier, for the token request.
     pub fn verifier(&self) -> &str {
         &self.verifier
     }

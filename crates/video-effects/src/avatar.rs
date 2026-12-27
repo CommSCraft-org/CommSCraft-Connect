@@ -26,10 +26,15 @@ pub const STYLES: usize = 4;
 /// How the avatar looks: indices into the palettes above.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Look {
+    /// Index into [`SKIN`].
     pub skin: u8,
+    /// Index into [`HAIR`].
     pub hair: u8,
+    /// The hair style, below [`STYLES`].
     pub style: u8,
+    /// Index into [`SHIRT`].
     pub shirt: u8,
+    /// Index into [`BACKDROP`].
     pub backdrop: u8,
 }
 

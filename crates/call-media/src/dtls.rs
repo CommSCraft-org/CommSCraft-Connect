@@ -36,6 +36,7 @@ const RECORD_BUF: usize = 2048;
 /// Our certificate for the calls of one media stream and its fingerprint for the SDP.
 pub struct Identity {
     cert: DtlsCertificate,
+    /// The certificate's fingerprint for `a=fingerprint`.
     pub fingerprint: sdp::Fingerprint,
 }
 
@@ -46,6 +47,7 @@ impl Drop for Identity {
 }
 
 impl Identity {
+    /// A new self-signed certificate for the calls of one media stream.
     pub fn new() -> Result<Self, String> {
         let cert = dimpl::certificate::generate_self_signed_certificate()
             .map_err(|e| format!("DTLS certificate: {e:?}"))?;
@@ -230,6 +232,7 @@ impl Session {
         Some(split(km, *profile, self.active))
     }
 
+    /// Whether the handshake has given the SRTP keys.
     pub fn keyed(&self) -> bool {
         self.material.is_some()
     }

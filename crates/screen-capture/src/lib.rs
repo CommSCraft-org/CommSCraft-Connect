@@ -16,6 +16,8 @@
 //! portal session ends with [`Capture`]; frames go through a bounded channel (a slow encoder
 //! drops frames instead of piling them up); sizes are checked against [`MAX_SIDE`].
 
+#![warn(missing_docs)]
+
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 
@@ -31,10 +33,15 @@ const QUEUE: usize = 2;
 /// (cameras).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pixels {
+    /// B, G, R and an unused byte.
     Bgrx,
+    /// R, G, B and an unused byte.
     Rgbx,
+    /// B, G, R, alpha.
     Bgra,
+    /// R, G, B, alpha.
     Rgba,
+    /// YUYV 4:2:2.
     Yuy2,
 }
 
@@ -52,25 +59,40 @@ impl Pixels {
 /// and rate).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Want {
+    /// A screen or window, as the portal gives it.
     Screen,
-    Camera { width: u32, height: u32, fps: u32 },
+    /// A camera, asked for this size and rate.
+    Camera {
+        /// Width in pixels.
+        width: u32,
+        /// Height in pixels.
+        height: u32,
+        /// Frames per second.
+        fps: u32,
+    },
 }
 
 /// One captured frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
     /// Bytes per row.
     pub stride: u32,
+    /// The pixel layout.
     pub pixels: Pixels,
+    /// The pixels, `stride` bytes per row.
     pub data: Vec<u8>,
 }
 
+/// Why a capture could not be started.
 #[derive(Debug)]
 pub enum Error {
     /// The portal is missing or refused (the user cancelled the dialog).
     Portal(String),
+    /// PipeWire failed (its error text).
     PipeWire(String),
 }
 
@@ -86,7 +108,12 @@ impl std::fmt::Display for Error {
 /// What to capture.
 pub enum Source {
     /// A stream the portal handed over: its PipeWire remote and node.
-    Portal { remote: OwnedFd, node: u32 },
+    Portal {
+        /// The PipeWire remote.
+        remote: OwnedFd,
+        /// The stream's node.
+        node: u32,
+    },
     /// A node of the user's PipeWire session (tests: a video test source).
     Node(u32),
     /// A portal's PipeWire remote; the stream goes to the camera whose V4L2 device is given
@@ -97,6 +124,7 @@ pub enum Source {
 
 /// A running capture; dropping it stops the stream (and ends the portal session it holds).
 pub struct Capture {
+    /// The captured frames (bounded: frames are dropped rather than queued without limit).
     pub frames: Receiver<Frame>,
     /// Stops the PipeWire thread; none for the second half of [`Capture::split`].
     stop: Option<pw::channel::Sender<()>>,

@@ -28,12 +28,14 @@ static SETTING: Mutex<(bool, bool)> = Mutex::new((false, false));
 /// The improvements the preview shows while the options are open (`None`: the calls' ones).
 static PREVIEW: Mutex<Option<(bool, bool)>> = Mutex::new(None);
 
+/// Sets the improvements of calls: framing the person and correcting the light.
 pub fn set_improvements(framing: bool, light: bool) {
     if let Ok(mut g) = SETTING.lock() {
         *g = (framing, light);
     }
 }
 
+/// Sets the improvements of the preview (`None`: the calls' ones).
 pub fn set_preview_improvements(v: Option<(bool, bool)>) {
     if let Ok(mut g) = PREVIEW.lock() {
         *g = v;
@@ -53,6 +55,7 @@ pub fn improvements(preview: bool) -> (bool, bool) {
 /// A crop of the picture in fractions of its width and height: left, top, right, bottom.
 pub type Crop = [f32; 4];
 
+/// The whole picture.
 pub const FULL: Crop = [0.0, 0.0, 1.0, 1.0];
 
 /// The crop that frames the person of a mask: the person's box widened, the head in the upper

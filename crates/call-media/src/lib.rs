@@ -18,6 +18,8 @@
 //! RTP/RTCP only from known peer addresses; keys and ICE passwords come from the OS CSPRNG (fail
 //! closed).
 
+#![warn(missing_docs)]
+
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -40,10 +42,15 @@ const TCP_CONNECT_MS: u64 = 3000;
 /// The quality figures of a call and its media path (see [`CallMedia::quality`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QualitySnapshot {
+    /// The audio figures (jitter, loss, round trip, …).
     pub audio: media::CallQuality,
+    /// The local address of the selected path.
     pub local: SocketAddr,
+    /// The remote address of the selected path.
     pub remote: SocketAddr,
+    /// Whether the path runs over TCP.
     pub tcp: bool,
+    /// Whether the media are encrypted (SRTP).
     pub encrypted: bool,
     /// The SRTP keys came from a DTLS-SRTP handshake with the peer (SR-85), not from SIP.
     pub dtls_srtp: bool,
@@ -102,11 +109,13 @@ fn random_token(len: usize) -> String {
 
 /// A relay to use, with credentials from MS-AVEDGEA (`udpPort` and `tcpPort`, AV-04).
 pub struct Relay {
+    /// The relay's UDP address.
     pub server: SocketAddr,
     /// The relay's TCP address (port 443), for networks that block UDP.
     pub tcp_server: Option<SocketAddr>,
     /// The TURN user name and password, Base64-decoded from MRAS (TU-30).
     pub username: Vec<u8>,
+    /// The TURN password, wiped when dropped.
     pub password: zeroize::Zeroizing<Vec<u8>>,
     /// Ask the relay for IPv4 only: the A/V conferencing server of a meeting refuses an offer
     /// with IPv6 relayed candidates (lab: 488, ms-diagnostics 7014 "Invalid ICE transport
@@ -126,7 +135,9 @@ pub struct Relay {
 /// and the name its certificate must carry.
 #[derive(Clone)]
 pub struct RelayTls {
+    /// The TLS configuration (the trust anchors of the SIP connection).
     pub config: std::sync::Arc<rustls::ClientConfig>,
+    /// The name the relay's certificate must carry.
     pub name: rustls::pki_types::ServerName<'static>,
 }
 
@@ -433,10 +444,12 @@ enum Socket {
     Tcp(Box<TcpRelay>),
 }
 
+/// What the media of a call report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// ICE selected the pairs (controlling side: send the final offer now, IC-07).
     Selected,
+    /// A DTMF digit received (RFC 4733).
     Dtmf(char),
     /// The media path failed (no valid pair, consent lost, …): the call should end.
     Failed(String),
@@ -448,6 +461,7 @@ pub enum Event {
     Data(Vec<u8>),
 }
 
+/// The media of one call stream: its sockets, ICE, the SRTP keys and the audio or data on top.
 pub struct CallMedia {
     sockets: Vec<Socket>,
     /// ICE local candidate index → (socket index, transport).
@@ -1248,6 +1262,7 @@ impl CallMedia {
         }
     }
 
+    /// Our SRTP key for the SDP (`a=crypto`).
     pub fn key(&self) -> &sdp::Key {
         &self.key
     }
@@ -2353,18 +2368,22 @@ impl CallMedia {
         self.audio.as_mut().map(Audio::playout).unwrap_or_default()
     }
 
+    /// Samples per audio frame (320 before the audio is set up).
     pub fn frame_samples(&self) -> usize {
         self.audio.as_ref().map_or(320, Audio::frame_samples)
     }
 
+    /// The audio's sample rate (16000 before the audio is set up).
     pub fn sample_rate(&self) -> u32 {
         self.audio.as_ref().map_or(16000, Audio::sample_rate)
     }
 
+    /// Sends a DTMF digit; `false` without audio or for a character that is no digit.
     pub fn send_dtmf(&mut self, digit: char) -> bool {
         self.audio.as_mut().is_some_and(|a| a.send_dtmf(digit))
     }
 
+    /// Mutes (`true`) or unmutes the microphone for this call.
     pub fn set_muted(&mut self, m: bool) {
         if let Some(a) = self.audio.as_mut() {
             a.set_muted(m);
