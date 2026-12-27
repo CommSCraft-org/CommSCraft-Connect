@@ -24,6 +24,13 @@ updates:
         patterns: ["egui", "egui_*", "eframe", "emath", "epaint", "ecolor", "wgpu", "wgpu-*", "winit"]
       cargo-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # The audio adapter's ALSA binding stays at the version cpal (the Windows and macOS
+      # backend) links on Linux too: two `alsa-sys` versions cannot share one lock file.
+      # Only 0.12 is held back; a later release is proposed (and checked against cpal again),
+      # and advisories reach it through cargo audit either way.
+      - dependency-name: alsa
+        versions: [">=0.12.0, <0.13.0"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
