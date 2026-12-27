@@ -48,6 +48,7 @@ pub struct Data {
     peer_heard: bool,
     /// Received and sent payload octets.
     pub received: u64,
+    /// See `received`.
     pub sent: u64,
 }
 

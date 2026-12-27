@@ -27,6 +27,8 @@
 //! [`commscraft_meeting_content::slides::MAX_ITEMS`] items per slide (the rest is counted
 //! as left out), pictures decoded within [`picture::MAX_PIXELS`].
 
+#![warn(missing_docs)]
+
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -56,6 +58,7 @@ const MAX_DEPTH: usize = 16;
 /// Lines of a slide's notes kept for the presenter.
 pub const MAX_NOTES: usize = 256;
 
+/// Why a presentation could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// Not a presentation, or broken.
@@ -107,14 +110,18 @@ const MIME: [&str; 2] = [
 pub struct Raw {
     /// The item it belongs to in [`Page::slide`].
     pub item: usize,
+    /// The picture file's bytes, from the package.
     pub data: Rc<Vec<u8>>,
 }
 
+/// One slide as read, with its pictures and notes.
 #[derive(Debug, Clone)]
 pub struct Page {
+    /// The slide's name.
     pub name: String,
     /// The slide; its pictures are not encoded yet (see [`Page::pictures`]).
     pub slide: Slide,
+    /// The pictures, not encoded yet.
     pub pictures: Vec<Raw>,
     /// The notes for the presenter, line by line.
     pub notes: Vec<String>,
@@ -122,9 +129,12 @@ pub struct Page {
     pub left_out: usize,
 }
 
+/// A presentation as read.
 #[derive(Debug, Clone)]
 pub struct Presentation {
+    /// The title.
     pub title: String,
+    /// The slides.
     pub pages: Vec<Page>,
     /// Slides beyond [`MAX_SLIDES`], left out.
     pub more: usize,

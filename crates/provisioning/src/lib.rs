@@ -15,13 +15,17 @@
 //! - the caller verifies the MS-SIPAE signature of the 200 OK or NOTIFY before calling
 //!   [`from_message`].
 
+#![warn(missing_docs)]
+
 use commscraft_sip_msg::Message;
 
 pub mod manifest;
 use commscraft_xml::{Element, Limits};
 pub use manifest::{ContainerManifest, MissingMember};
 
+/// The Event of the provisioning SUBSCRIBE.
 pub const EVENT: &str = "vnd-microsoft-provisioning-v2";
+/// The Content-Type of its body and of the answer.
 pub const CONTENT_TYPE: &str = "application/vnd-microsoft-roaming-provisioning-v2+xml";
 const REQUEST_NS: &str = "http://schemas.microsoft.com/2006/09/sip/provisioninggrouplist";
 const RESPONSE_NS: &str =
@@ -43,8 +47,10 @@ pub const GROUPS: &[&str] = &[
     "publicProviders",
 ];
 
+/// Why a provisioning answer was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// The body is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
     /// Root element or namespace is not the provisioning notification.
     WrongDocument,
@@ -52,6 +58,7 @@ pub enum Error {
     NotProvisioning,
     /// A group without a name, or a property without a name.
     MissingName,
+    /// A value longer than the bound.
     InvalidValue,
 }
 
@@ -64,15 +71,23 @@ impl From<commscraft_xml::Error> for Error {
 /// Inputs of the provisioning SUBSCRIBE.
 #[derive(Debug, Clone)]
 pub struct Request<'a> {
+    /// The user's SIP URI.
     pub aor: &'a str,
+    /// Our GRUU (the Contact).
     pub gruu: &'a str,
+    /// Our endpoint ID.
     pub epid: &'a str,
+    /// The From tag.
     pub from_tag: &'a str,
+    /// The Call-ID.
     pub call_id: &'a str,
+    /// The CSeq number.
     pub cseq: u32,
     /// Top Via value incl. branch, chosen by the transaction layer.
     pub via: &'a str,
+    /// The User-Agent header.
     pub user_agent: &'a str,
+    /// The client's subnet, if known.
     pub subnet: Option<&'a str>,
 }
 
@@ -114,8 +129,11 @@ pub fn subscribe(r: &Request<'_>) -> Message {
 /// One provisioning group: named properties and, for policies, instances of properties.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Group {
+    /// The group's name.
     pub name: String,
+    /// Its properties (name, value).
     pub properties: Vec<(String, String)>,
+    /// Its instances, each a list of properties.
     pub instances: Vec<Vec<(String, String)>>,
     /// The container manifest of a publication grammar group (RG-45).
     pub manifest: Option<ContainerManifest>,
@@ -132,12 +150,15 @@ impl Group {
     }
 }
 
+/// A provisioning answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Provisioning {
+    /// The groups.
     pub groups: Vec<Group>,
 }
 
 impl Provisioning {
+    /// A group by name, compared case-insensitively.
     pub fn group(&self, name: &str) -> Option<&Group> {
         self.groups
             .iter()
@@ -237,7 +258,9 @@ pub fn from_message(msg: &Message) -> Result<Option<Provisioning>, Error> {
 /// A web service URL from provisioning, checked (security by design).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceUrl {
+    /// The URL (`https`).
     pub url: String,
+    /// Its host.
     pub host: String,
     /// True if the host is the user's SIP domain or a subdomain of it. Otherwise the caller must
     /// ask the user before sending credentials there (`docs/security.md`, Discovery).
@@ -272,15 +295,20 @@ pub fn sip_uri(value: &str) -> Option<String> {
 /// Encryption policy for computer-to-computer audio/video (MS-SIPREGE §2.2.2.5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AvEncryption {
+    /// `SupportEncryption`.
     Support,
+    /// `RequireEncryption`.
     Require,
+    /// `DoNotSupportEncryption`.
     DoNotSupport,
 }
 
 /// A port range; only accepted with 1024 ≤ min ≤ max ≤ 65535 (inference: no privileged ports).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PortRange {
+    /// The lowest port.
     pub min: u16,
+    /// The highest port.
     pub max: u16,
 }
 
@@ -288,22 +316,39 @@ pub struct PortRange {
 /// out; `rejected` names what was dropped so it can be logged.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerConfiguration {
+    /// `absInternalServerUrl`.
     pub abs_internal: Option<ServiceUrl>,
+    /// `absExternalServerUrl`.
     pub abs_external: Option<ServiceUrl>,
+    /// `dlxInternalUrl`.
     pub dlx_internal: Option<ServiceUrl>,
+    /// `dlxExternalUrl`.
     pub dlx_external: Option<ServiceUrl>,
+    /// `dlxEnabled`.
     pub dlx_enabled: Option<bool>,
+    /// `abwqInternalUrl`.
     pub abwq_internal: Option<ServiceUrl>,
+    /// `abwqExternalUrl`.
     pub abwq_external: Option<ServiceUrl>,
+    /// `mrasUri`: the media relay authentication service.
     pub mras_uri: Option<String>,
+    /// `qosUri`: where quality reports go.
     pub qos_uri: Option<String>,
+    /// `focusFactoryUri`: where meetings are created.
     pub focus_factory_uri: Option<String>,
+    /// `ucPC2PCAVEncryption`.
     pub av_encryption: Option<AvEncryption>,
+    /// `ucPortRangeEnabled`: the port ranges below apply.
     pub port_range_enabled: Option<bool>,
+    /// The media port range.
     pub media_ports: Option<PortRange>,
+    /// The audio port range.
     pub audio_ports: Option<PortRange>,
+    /// The video port range.
     pub video_ports: Option<PortRange>,
+    /// The application sharing port range.
     pub app_sharing_ports: Option<PortRange>,
+    /// `enableBWPolicyCheck`: bandwidth policy checks are on.
     pub enable_bw_policy_check: Option<bool>,
     /// Which contact photos the client shows (endpointConfiguration `PhotoUsage`, RG-52).
     pub photo_usage: Option<PhotoUsage>,
@@ -319,13 +364,16 @@ pub struct ServerConfiguration {
     /// `Some(false)` never, `None` the user decides, p. 52), saving IMs is not allowed
     /// (`DisableSavingIM`, p. 51).
     pub server_conversation_history: Option<bool>,
+    /// See `server_conversation_history`.
     pub im_auto_archiving: Option<bool>,
+    /// See `server_conversation_history`.
     pub disable_saving_im: Option<bool>,
     /// Messages to a signed-out contact go as a missed-conversation mail through Exchange
     /// (`EvaluateOfflineIM` in endpointConfiguration: not in [MS-SIPREGE], observed in the
     /// lab; the feature itself is documented by Microsoft Learn, "Enable or Disable Offline
     /// Instant Messaging (IM) in Skype for Business Server").
     pub evaluate_offline_im: Option<bool>,
+    /// The names of the values left out.
     pub rejected: Vec<String>,
 }
 
@@ -347,8 +395,11 @@ pub struct CalendarPolicy {
 /// `PhotoUsage` of endpointConfiguration ([MS-SIPREGE] 20250819 §2.2.2.5.6, p. 38).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhotoUsage {
+    /// No photos.
     NoPhoto,
+    /// Only the photos from the directory.
     PhotosFromAdOnly,
+    /// All photos.
     AllPhotos,
 }
 
@@ -356,8 +407,11 @@ pub enum PhotoUsage {
 /// user may use the address book web query ([MS-DLX]), the address book file ([MS-ABS]) or both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbsUsage {
+    /// Both.
     WebSearchAndFileDownload,
+    /// Only the web query.
     WebSearchOnly,
+    /// Only the file.
     FileDownloadOnly,
 }
 
@@ -465,6 +519,7 @@ fn boolean(v: &str) -> Option<bool> {
 }
 
 impl ServerConfiguration {
+    /// The validated values of a group; what does not pass is left out and named in `rejected`.
     pub fn from_group(g: &Group, user_domain: &str) -> Self {
         let mut c = ServerConfiguration::default();
         let url = |name: &str, rejected: &mut Vec<String>| {

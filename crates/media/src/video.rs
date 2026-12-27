@@ -44,11 +44,21 @@ pub const VIDEO_MTU: usize = 1200;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VideoEvent {
     /// A complete access unit for the decoder.
-    AccessUnit { data: Vec<u8>, idr: bool },
+    AccessUnit {
+        /// The access unit.
+        data: Vec<u8>,
+        /// Whether it holds an IDR picture.
+        idr: bool,
+    },
     /// The peer asks for a key frame (PLI, or a VSR with the key-frame flag).
     KeyFrameRequested,
     /// The peer asks for video with these parameters (VSR; `SOURCE_NONE`: stop sending).
-    SourceRequested { msi: u32, entries: Vec<VsrEntry> },
+    SourceRequested {
+        /// The source asked for.
+        msi: u32,
+        /// The VSR entries.
+        entries: Vec<VsrEntry>,
+    },
     /// The peer ended its stream (RTCP BYE).
     Bye,
     /// What the path to the peer carries now (RT-30): send at most this bit rate.
@@ -58,15 +68,37 @@ pub enum VideoEvent {
     PictureUpdateNeeded,
     /// A CommSCraft Core forwarding unit: a complete access unit of a further source, in its slot
     /// (1 … [`MAX_SLOTS`]).
-    SlotAccessUnit { slot: u8, data: Vec<u8>, idr: bool },
+    SlotAccessUnit {
+        /// The slot.
+        slot: u8,
+        /// The access unit.
+        data: Vec<u8>,
+        /// Whether it holds an IDR picture.
+        idr: bool,
+    },
     /// The unit's side: the receiver asks for source `msi` in its slot (`SOURCE_NONE` frees it).
-    SlotRequested { slot: u8, msi: u32 },
+    SlotRequested {
+        /// The slot.
+        slot: u8,
+        /// The source asked for.
+        msi: u32,
+    },
     /// The unit's side: the receiver lost a picture of the slot's source.
-    SlotKeyFrameRequested { slot: u8 },
+    SlotKeyFrameRequested {
+        /// The slot.
+        slot: u8,
+    },
     /// The unit's side: a complete access unit of a further simulcast stream of the sender
     /// (priority ID 1 … [`MAX_LAYERS_IN`], SSRC `range start + PRID`); priority ID 0 comes as
     /// [`VideoEvent::AccessUnit`].
-    LayerAccessUnit { prid: u8, data: Vec<u8>, idr: bool },
+    LayerAccessUnit {
+        /// The priority ID.
+        prid: u8,
+        /// The access unit.
+        data: Vec<u8>,
+        /// Whether it holds an IDR picture.
+        idr: bool,
+    },
 }
 
 /// Further video sources a receiver of a CommSCraft Core forwarding unit takes besides its main
@@ -173,8 +205,11 @@ pub struct Video {
     /// When we last asked for a picture through signalling (no PLI negotiated).
     last_picture_update: Option<u64>,
     expected_seq: Option<u16>,
+    /// Access units sent.
     pub sent_units: u64,
+    /// Access units received.
     pub received_units: u64,
+    /// Access units lost.
     pub lost_units: u64,
     /// Receiving further sources (a client on a forwarding unit's terms): one per slot.
     slots: Option<Vec<Slot>>,

@@ -24,10 +24,15 @@ const MAX_PROTECTION: usize = 2048;
 /// A media packet as far as FEC is concerned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Media {
+    /// The RTP sequence number.
     pub seq: u16,
+    /// The RTP timestamp.
     pub timestamp: u32,
+    /// The RTP marker bit.
     pub marker: bool,
+    /// The RTP payload type.
     pub payload_type: u8,
+    /// The payload.
     pub payload: Vec<u8>,
 }
 

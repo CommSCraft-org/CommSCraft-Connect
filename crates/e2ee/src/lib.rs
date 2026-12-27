@@ -10,6 +10,8 @@
 //! The MLS suite and the member credentials are in `commscraft-mls-suite`, SFrame in
 //! `commscraft-sframe`. Evidence: `docs/protocol/evidence/41-e2ee-mls-sframe.md`.
 
+#![warn(missing_docs)]
+
 pub mod ds;
 pub mod engine;
 pub mod media;

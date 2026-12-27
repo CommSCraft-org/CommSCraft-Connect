@@ -45,6 +45,7 @@ pub fn length(s: &str) -> Option<i32> {
     clamp(v)
 }
 
+/// Rounds a length to whole units, bounded to ±`MAX_LENGTH`; `None` if not finite.
 pub fn clamp(v: f64) -> Option<i32> {
     let max = f64::from(MAX_LENGTH);
     v.is_finite().then(|| v.clamp(-max, max).round() as i32)
@@ -63,6 +64,7 @@ pub fn percent(s: &str) -> Option<f64> {
     (rest.trim() == "%" && v.is_finite()).then_some(v / 100.0)
 }
 
+/// A colour `#rrggbb` as `0xRRGGBB`.
 pub fn colour(s: &str) -> Option<u32> {
     let h = s.trim().strip_prefix('#')?;
     if h.len() != 6 {
@@ -74,15 +76,22 @@ pub fn colour(s: &str) -> Option<u32> {
 /// An affine transformation: x' = a x + c y + e, y' = b x + d y + f.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Affine {
+    /// See the formula above.
     pub a: f64,
+    /// See the formula above.
     pub b: f64,
+    /// See the formula above.
     pub c: f64,
+    /// See the formula above.
     pub d: f64,
+    /// See the formula above.
     pub e: f64,
+    /// See the formula above.
     pub f: f64,
 }
 
 impl Affine {
+    /// The identity.
     pub const ID: Self = Self {
         a: 1.0,
         b: 0.0,
@@ -104,6 +113,7 @@ impl Affine {
         }
     }
 
+    /// A shift by `x`, `y`.
     pub fn translate(x: f64, y: f64) -> Self {
         Self {
             e: x,
@@ -112,6 +122,7 @@ impl Affine {
         }
     }
 
+    /// The transformed point.
     pub fn apply(&self, (x, y): (f64, f64)) -> (f64, f64) {
         (
             self.a * x + self.c * y + self.e,
@@ -119,6 +130,7 @@ impl Affine {
         )
     }
 
+    /// The transformed point, rounded and bounded (see [`clamp`]).
     pub fn point(&self, p: (f64, f64)) -> Option<(i32, i32)> {
         let (x, y) = self.apply(p);
         Some((clamp(x)?, clamp(y)?))

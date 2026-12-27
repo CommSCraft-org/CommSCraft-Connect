@@ -30,13 +30,16 @@ pub const FULL_FILE: [u8; 16] = [
 pub const DELTA_FILE: [u8; 16] = [
     0x16, 0xc1, 0x4b, 0xb5, 0x08, 0x90, 0xc7, 0x47, 0xb9, 0xbd, 0xf3, 0xbb, 0x1a, 0x0a, 0xb6, 0xeb,
 ];
+/// See [`DELTA_FILE`].
 pub const COMPACT_DELTA_FILE: [u8; 16] = [
     0x34, 0x17, 0x7d, 0xf7, 0x87, 0xae, 0x2b, 0x4d, 0x09, 0xa0, 0x8e, 0xe9, 0xba, 0x89, 0x4a, 0x04,
 ];
 
 /// Bounds (design).
 pub const MAX_ATTRIBUTES: usize = 1024;
+/// The most contacts of a file (with a delta: changed and deleted together).
 pub const MAX_CONTACTS: usize = 500_000;
+/// The most values of a contact.
 pub const MAX_VALUES: usize = 256;
 /// Largest decompressed file accepted (design: far above the files of large organizations).
 pub const MAX_FILE: usize = 256 * 1024 * 1024;
@@ -45,23 +48,38 @@ pub const MAX_FILE: usize = 256 * 1024 * 1024;
 pub const TYPE_BINARY: u32 = 0x01;
 /// Client field values (high byte of the flags, §2.1.4, p. 16).
 pub mod field {
+    /// Given name.
     pub const GIVEN_NAME: u8 = 0x01;
+    /// Surname.
     pub const SURNAME: u8 = 0x02;
+    /// Display name.
     pub const DISPLAY_NAME: u8 = 0x03;
+    /// Job title.
     pub const TITLE: u8 = 0x04;
+    /// Company.
     pub const COMPANY: u8 = 0x06;
+    /// Office.
     pub const OFFICE: u8 = 0x07;
+    /// SIP address.
     pub const SIP_ADDRESS: u8 = 0x08;
+    /// Business phone.
     pub const TELEPHONE: u8 = 0x09;
+    /// Home phone.
     pub const HOME: u8 = 0x0A;
+    /// Mobile phone.
     pub const MOBILE: u8 = 0x0B;
+    /// Other phone.
     pub const OTHER_TELEPHONE: u8 = 0x0C;
+    /// IP phone.
     pub const IP_PHONE: u8 = 0x0D;
+    /// Mail address.
     pub const MAIL: u8 = 0x0E;
 }
 
+/// Why an address book file was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// A compressed block is broken.
     Block(BlockError),
     /// The data ends inside a structure.
     Truncated,
@@ -86,12 +104,16 @@ impl From<BlockError> for Error {
 /// One attribute of the table (ABF_ATTRIBUTE, §2.2.7, p. 21).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attribute {
+    /// The attribute's ID (contacts name their values by it).
     pub id: u16,
+    /// Its flags: value type and client field.
     pub flags: u32,
+    /// Its name.
     pub name: String,
 }
 
 impl Attribute {
+    /// Whether its values are binary (else text).
     pub fn is_binary(&self) -> bool {
         self.flags & 0xff == TYPE_BINARY
     }
@@ -105,14 +127,18 @@ impl Attribute {
 /// and its replacement, or the built-in `E164` rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
+    /// The pattern (or `E164`).
     pub pattern: String,
+    /// The replacement.
     pub replacement: String,
 }
 
 /// One value of a contact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
+    /// A text value.
     Text(String),
+    /// A binary value.
     Binary(Vec<u8>),
 }
 
@@ -121,7 +147,9 @@ pub enum Value {
 /// (`tel:+…`, example §3.1.4.4, p. 47).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contact {
+    /// The objectGUID.
     pub guid: [u8; 16],
+    /// The values, by attribute ID.
     pub values: Vec<(u16, Value)>,
 }
 
@@ -132,8 +160,11 @@ pub struct AddressBook {
     pub created: u16,
     /// The server normalized the phone numbers with the rules.
     pub normalized: bool,
+    /// The phone number rules.
     pub rules: Vec<Rule>,
+    /// The attribute table.
     pub attributes: Vec<Attribute>,
+    /// The contacts.
     pub contacts: Vec<Contact>,
     /// The Hash of the trailer, which a delta names as its BaseFileHash.
     pub hash: Option<u16>,
@@ -148,25 +179,36 @@ pub struct Delta {
     pub created: u16,
     /// A compact delta: contacts carry only their changed attributes.
     pub compact: bool,
+    /// The server normalized the phone numbers with the rules.
     pub normalized: bool,
+    /// The phone number rules.
     pub rules: Vec<Rule>,
+    /// The attribute table.
     pub attributes: Vec<Attribute>,
     /// New and changed contacts.
     pub changed: Vec<Contact>,
     /// The objectGUIDs of deleted contacts.
     pub deleted: Vec<[u8; 16]>,
+    /// The Hash of the trailer.
     pub hash: Option<u16>,
+    /// The BaseFileHash: the full file's hash it was made from.
     pub base_hash: Option<u16>,
 }
 
 /// One search result: the fields a client shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entry {
+    /// Display name.
     pub display_name: Option<String>,
+    /// SIP address.
     pub sip: Option<String>,
+    /// Mail address.
     pub mail: Option<String>,
+    /// Job title.
     pub title: Option<String>,
+    /// Company.
     pub company: Option<String>,
+    /// Office.
     pub office: Option<String>,
     /// Phone numbers as stored and normalized.
     pub phones: Vec<String>,

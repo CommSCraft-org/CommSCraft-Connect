@@ -20,9 +20,12 @@ use crate::ns;
 
 const MAX_CHAIN: usize = 16;
 
+/// A style: its family, parent and properties.
 #[derive(Debug, Default, Clone)]
 pub struct Style {
+    /// The parent style's name.
     pub parent: Option<String>,
+    /// The properties (attribute name → value).
     pub props: BTreeMap<String, String>,
     /// `draw:fill-image` etc. referenced by name are kept by [`Styles`]; the list style of
     /// a presentation style is not read.
@@ -33,10 +36,13 @@ pub struct Style {
 /// common ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
+    /// The automatic styles of `content.xml`.
     Content,
+    /// The automatic styles of `styles.xml`.
     Styles,
 }
 
+/// The styles of a presentation.
 #[derive(Debug, Default)]
 pub struct Styles {
     common: BTreeMap<(String, String), Style>,
@@ -164,6 +170,7 @@ impl Styles {
         }
     }
 
+    /// A style by family and name: the automatic one of `scope`, else the common one.
     pub fn get(&self, scope: Scope, family: &str, name: &str) -> Option<&Style> {
         let key = (family.to_string(), name.to_string());
         let auto = match scope {
@@ -193,6 +200,7 @@ impl Styles {
         out
     }
 
+    /// The default style of a family.
     pub fn default_of(&self, family: &str) -> Option<&Style> {
         self.defaults.get(family)
     }
@@ -201,6 +209,7 @@ impl Styles {
 /// A lookup of properties: the styles in order of precedence.
 #[derive(Debug, Default, Clone)]
 pub struct Props<'a> {
+    /// The styles, the first one wins.
     pub styles: Vec<&'a Style>,
 }
 

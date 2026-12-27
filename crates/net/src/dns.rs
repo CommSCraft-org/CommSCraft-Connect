@@ -20,9 +20,13 @@ const MAX_ANSWERS: usize = 64;
 /// One SRV answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Srv {
+    /// The priority (lower first, RFC 2782).
     pub priority: u16,
+    /// The weight among records of the same priority.
     pub weight: u16,
+    /// The port.
     pub port: u16,
+    /// The target host.
     pub target: String,
 }
 

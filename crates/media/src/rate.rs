@@ -42,8 +42,11 @@ const MAX_JUMP: i64 = 3000;
 
 /// Congestion bits of the network congestion notification (§2.2.11.11, p. 25).
 pub const UNCONGESTED_DELAY: u8 = 1 << 0;
+/// The delay shows congestion.
 pub const CONGESTED_DELAY: u8 = 1 << 1;
+/// The loss shows no congestion.
 pub const UNCONGESTED_LOSS: u8 = 1 << 2;
+/// The loss shows congestion.
 pub const CONGESTED_LOSS: u8 = 1 << 3;
 
 /// The receiver's view of one incoming stream.
@@ -83,8 +86,11 @@ pub struct Estimator {
 /// What [`Estimator::update`] found for one interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Interval {
+    /// The bit rate received.
     pub received_bps: u32,
+    /// The queueing delay over the base delay (ms).
     pub queueing_ms: i64,
+    /// The fraction lost (RFC 3550 §6.4.1: of 256).
     pub fraction_lost: u8,
 }
 
@@ -285,14 +291,17 @@ impl Estimator {
         })
     }
 
+    /// The bandwidth estimate (bit/s).
     pub fn estimate(&self) -> u32 {
         self.estimate
     }
 
+    /// How reliable the estimate is (0 = least reliable).
     pub fn confidence(&self) -> u8 {
         self.confidence
     }
 
+    /// The most we can receive (bit/s).
     pub fn capacity(&self) -> u32 {
         self.capacity
     }
@@ -407,7 +416,9 @@ impl SendRate {
 /// One resolution step: size and the payload bit rates it needs and uses (BW-17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Step {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
     /// Below this bit rate a client switches to the next lower resolution.
     pub min_bps: u32,

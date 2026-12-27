@@ -9,7 +9,9 @@
 
 /// The frame types.
 pub const DATA: u8 = 0;
+/// Starts a transfer (payload: its request ID as text).
 pub const START: u8 = 1;
+/// Ends a transfer (payload: its request ID as text).
 pub const END: u8 = 2;
 /// Largest data payload we put in one frame: the data stream's RTP payload (1400 octets,
 /// `media::data::DATA_MTU`) less the header.
@@ -42,13 +44,18 @@ pub fn data(bytes: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
     bytes.chunks(MAX_PAYLOAD).map(|c| frame(DATA, c))
 }
 
+/// What a frame says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    /// A transfer starts (its request ID).
     Start(u32),
+    /// A piece of the file.
     Data(Vec<u8>),
+    /// A transfer ends (its request ID).
     End(u32),
 }
 
+/// Why the data stream was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// A frame of an unknown type, or a start/end mark that is not a request ID.
@@ -63,6 +70,7 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// A reader with nothing received yet.
     pub fn new() -> Self {
         Self::default()
     }

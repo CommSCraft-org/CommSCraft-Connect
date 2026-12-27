@@ -16,35 +16,56 @@
 //! with the bounded XML reader (no DTD); the roster is bounded (participants, endpoints); display
 //! text is stripped of control characters.
 
+#![warn(missing_docs)]
+
 use commscraft_presence::{checked_sip_uri, printable};
 use commscraft_xml::{escape, Element, Limits};
 
+/// The Content-Type of a C3P request and response.
 pub const CONTENT_TYPE: &str = "application/cccp+xml";
+/// The Content-Type of the roster (RFC 4575).
 pub const ROSTER_TYPE: &str = "application/conference-info+xml";
+/// The Content-Type of a delivery notification of the IM MCU.
 pub const IMDN_TYPE: &str = "application/ms-imdn+xml";
+/// The Content-Type of a conference invitation.
 pub const INVITATION_TYPE: &str = "application/ms-conf-invite+xml";
+/// Namespace of C3P.
 pub const NS_CCCP: &str = "urn:ietf:params:xml:ns:cccp";
+/// Namespace of the conference information (RFC 4575).
 pub const NS_CI: &str = "urn:ietf:params:xml:ns:conference-info";
+/// Namespace of the conference information extensions.
 pub const NS_MSCI: &str = "http://schemas.microsoft.com/rtc/2005/08/confinfoextensions";
+/// Namespace of the C3P extensions.
 pub const NS_MSCP: &str = "http://schemas.microsoft.com/rtc/2005/08/cccpextensions";
+/// Namespace of the delivery notification.
 pub const NS_IMDN: &str = "http://schemas.microsoft.com/rtc/2005/08/imdn";
+/// Namespace of the 2008 conference information extensions.
 pub const NS_MSCI_2008: &str = "http://schemas.microsoft.com/rtc/2008/12/confinfoextensions";
+/// Namespace of the separator element.
 pub const NS_SEPARATOR: &str = "urn:ietf:params:xml:ns:conference-info-separator";
+/// Namespace of the A/V conference information extensions.
 pub const NS_MSAV: &str = "http://schemas.microsoft.com/rtc/2005/08/avconfinfoextensions";
+/// Namespace of the join manager's meeting document.
 pub const NS_OCSMEET: &str = "http://schemas.microsoft.com/rtc/2009/05/simplejoinconfdoc";
 /// The join manager's meeting document for clients (CB-41).
 pub const MEETING_ACCEPT: &str = "Application/vnd.microsoft.lync.meeting+xml;ver=15.0";
 /// Bounds of the roster (design).
 pub const MAX_PARTICIPANTS: usize = 250;
+/// See [`MAX_PARTICIPANTS`]: endpoints of one participant.
 pub const MAX_ENDPOINTS: usize = 16;
 /// sendMessageTimer of the IM MCU flow (CI-05, §3.3.1.5.1, p. 22).
 pub const IMDN_TIMEOUT: u64 = 10;
 
+/// Why a document was refused or a request not built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// The document is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
+    /// A URI is not an acceptable SIP URI.
     UnsafeUri,
+    /// Not the expected document (which one).
     WrongDocument(&'static str),
+    /// A value is not usable (which one).
     BadValue(&'static str),
 }
 
@@ -129,6 +150,7 @@ pub enum McuType {
 }
 
 impl McuType {
+    /// The MCU type as written in the protocol.
     pub fn as_str(self) -> &'static str {
         match self {
             McuType::Chat => "chat",
@@ -186,7 +208,9 @@ pub fn add_conference(
 /// The role asked for when joining (CB-11). The focus decides and answers the granted role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
+    /// A presenter.
     Presenter,
+    /// An attendee.
     Attendee,
 }
 
@@ -409,6 +433,7 @@ pub const AUTOPROMOTE_EVERYONE: u32 = 0x8000_0000;
 /// The meeting options a presenter can change in a running meeting (CB-42).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeetingOptions {
+    /// The admission policy.
     pub admission: schedule::Admission,
     /// Combination of [`AUTOPROMOTE_COMPANY`] and [`AUTOPROMOTE_EVERYONE`]; 0 = nobody.
     pub autopromote: u32,
@@ -450,22 +475,31 @@ pub fn modify_conference_options(
 /// focus entity-view, §2.2.4.4.1, p. 49). `None` = not (yet) reported.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
+    /// Whether the meeting is locked.
     pub locked: Option<bool>,
+    /// The admission policy.
     pub admission: Option<schedule::Admission>,
     /// The admission policy can be changed in the running meeting.
     pub lobby_capable: Option<bool>,
+    /// Whether anonymous users may join.
     pub anonymous_allowed: Option<bool>,
+    /// Who becomes presenter on admission (see [`MeetingOptions::autopromote`]).
     pub autopromote: Option<u32>,
+    /// Which `autopromote` values may be set.
     pub autopromote_allowed: Option<u32>,
+    /// Callers over the phone network skip the lobby.
     pub pstn_lobby_bypass: Option<bool>,
+    /// Whether `pstn_lobby_bypass` may be set.
     pub pstn_lobby_bypass_allowed: Option<bool>,
     /// Entry and exit announcements of the A/V MCU and whether they can be changed (CA-21;
     /// [MS-CONFAV] §2.2.1.1.4, p. 16).
     pub announcements: Option<bool>,
+    /// See `announcements`.
     pub announcements_modifiable: Option<bool>,
     /// Internal and external participants may record ([MS-CONFBAS] §2.2.2.3, p. 30: set by the
     /// administrator; the external flag only applies when recording is allowed).
     pub recording_allowed: Option<bool>,
+    /// See `recording_allowed`.
     pub external_recording_allowed: Option<bool>,
 }
 
@@ -630,8 +664,11 @@ fn safe_token(s: &str) -> bool {
 /// The keys of one user's audio in the A/V MCU (modifyEndpointMedia mediaKeys).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioKeys {
+    /// The user's URI.
     pub user: String,
+    /// The endpoint's entity.
     pub endpoint: String,
+    /// The media's ID.
     pub media_id: String,
 }
 
@@ -653,17 +690,23 @@ pub fn parse_meeting(xml: &str) -> Result<String, Error> {
     }
 }
 
+/// The result of a C3P request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
+    /// Done.
     Success,
+    /// Accepted; the result follows.
     Pending,
+    /// Refused or failed (see `reason`).
     Failure,
 }
 
 /// A C3P response (CB-30, PV-07).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
+    /// The ID of the request answered.
     pub request_id: u32,
+    /// The result.
     pub code: Code,
     /// Name of the command element (addConference, addUser …).
     pub command: String,
@@ -673,6 +716,7 @@ pub struct Response {
     pub conference: Option<String>,
     /// addUser: the user and the granted role.
     pub user: Option<String>,
+    /// See `user`.
     pub role: Option<String>,
     /// addUser dial-in: the connection-info key/value pairs (CB-36; [MS-CONFBAS] 20250520
     /// §2.2.3.18, pp. 47–49), at most 64, keys and values printable.
@@ -686,6 +730,7 @@ fn attr_local<'a>(e: &'a Element, local: &str) -> Option<&'a str> {
         .map(|a| a.value.as_str())
 }
 
+/// Parses a C3P response.
 pub fn parse_response(xml: &str) -> Result<Response, Error> {
     let root = commscraft_xml::parse(xml, &limits()).map_err(Error::Xml)?;
     if root.name != "response" || root.namespace.as_deref() != Some(NS_CCCP) {
@@ -745,13 +790,18 @@ pub fn parse_response(xml: &str) -> Result<Response, Error> {
 /// `pwrpc.pwsURI` names `fqdn:port` and `alternativeName` the certificate name to verify.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataConnection {
+    /// The `sAuthId` to authenticate with.
     pub auth_id: String,
+    /// The host.
     pub host: String,
+    /// The port.
     pub port: u16,
+    /// The name the certificate must carry.
     pub certificate_name: String,
 }
 
 impl DataConnection {
+    /// Reads the connection-info pairs; [`Error::BadValue`] names what is missing or not usable.
     pub fn from_info(info: &[(String, String)]) -> Result<Self, Error> {
         // The web conferencing keys are case-sensitive (p. 48).
         let get = |k: &str| {
@@ -840,6 +890,7 @@ pub fn add_user_dial_in(
 /// One endpoint of a participant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
+    /// The endpoint's entity.
     pub entity: String,
     /// Session type: focus, chat, audio-video …
     pub kind: String,
@@ -874,9 +925,13 @@ pub struct Endpoint {
 /// One participant of the conference roster.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Participant {
+    /// The participant's URI.
     pub uri: String,
+    /// The display name.
     pub name: Option<String>,
+    /// The roles.
     pub roles: Vec<String>,
+    /// The endpoints.
     pub endpoints: Vec<Endpoint>,
 }
 
@@ -917,6 +972,7 @@ impl Participant {
 /// The conference state as far as group IM needs it (CB-22, CB-24).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Roster {
+    /// The roster's version.
     pub version: u32,
     /// MCU conference URI with purpose `chat` (from `conf-uris`).
     pub chat_uri: Option<String>,
@@ -926,6 +982,7 @@ pub struct Roster {
     pub as_uri: Option<String>,
     /// MCU conference URI with purpose `data-conf`, the web conferencing MCU (CB-22).
     pub data_uri: Option<String>,
+    /// The participants.
     pub participants: Vec<Participant>,
     /// Lock state and meeting options (CB-43).
     pub settings: Settings,
@@ -1335,10 +1392,13 @@ impl Roster {
 /// the message ID and the recipients it could not be delivered to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Imdn {
+    /// The message ID.
     pub message_id: u32,
+    /// The recipients not reached, with their status codes.
     pub failures: Vec<(String, u16)>,
 }
 
+/// Parses a delivery notification of the IM MCU.
 pub fn parse_imdn(xml: &str) -> Result<Imdn, Error> {
     let root = commscraft_xml::parse(xml, &limits()).map_err(Error::Xml)?;
     if root.name != "imdn" || root.namespace.as_deref() != Some(NS_IMDN) {
@@ -1386,7 +1446,9 @@ pub fn ms_sender(value: &str) -> Option<(Option<String>, String)> {
 /// An invitation to a conference (INVITE with `application/ms-conf-invite+xml`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invitation {
+    /// The conference URI (focus).
     pub focus: String,
+    /// The subject.
     pub subject: Option<String>,
     /// The invitation offers IM (`<im available="true">`).
     pub im: bool,

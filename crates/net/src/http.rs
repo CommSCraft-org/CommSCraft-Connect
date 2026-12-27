@@ -27,11 +27,14 @@ const MAX_HEAD: usize = 256 * 1024;
 const MAX_HEADERS: usize = 100;
 const MAX_LINE: usize = 8 * 1024;
 
+/// An HTTP response, read within bounds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpResponse {
+    /// The status code.
     pub status: u16,
     /// Header names in lower case, values trimmed.
     pub headers: Vec<(String, String)>,
+    /// The body.
     pub body: Vec<u8>,
 }
 

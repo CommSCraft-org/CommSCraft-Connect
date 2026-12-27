@@ -31,15 +31,40 @@ use crate::{Button, RemoteInput};
 pub enum DesktopInput {
     /// The pointer to a point of the shared screen, as fractions of its width and height
     /// (0.0 ..= 1.0); the portal's stream size turns them into stream coordinates.
-    PointerTo { x: f64, y: f64 },
+    PointerTo {
+        /// Fraction of the width.
+        x: f64,
+        /// Fraction of the height.
+        y: f64,
+    },
     /// A button by its evdev code.
-    Button { code: i32, down: bool },
+    Button {
+        /// The evdev code.
+        code: i32,
+        /// Pressed (`true`) or released.
+        down: bool,
+    },
     /// Wheel notches: positive down (vertical) or right (horizontal).
-    Axis { vertical: bool, steps: i32 },
+    Axis {
+        /// Vertical (`true`) or horizontal.
+        vertical: bool,
+        /// The notches.
+        steps: i32,
+    },
     /// A key by its evdev code.
-    Key { code: i32, down: bool },
+    Key {
+        /// The evdev code.
+        code: i32,
+        /// Pressed (`true`) or released.
+        down: bool,
+    },
     /// A character by its keysym.
-    Keysym { sym: i32, down: bool },
+    Keysym {
+        /// The keysym.
+        sym: i32,
+        /// Pressed (`true`) or released.
+        down: bool,
+    },
 }
 
 /// The E0 keys of scan code set 1 and their evdev codes (Keyboard Scan Code Specification

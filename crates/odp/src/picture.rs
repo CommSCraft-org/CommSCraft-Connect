@@ -154,7 +154,9 @@ impl Decoded {
 /// The slides and the pictures they share, ready to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deck {
+    /// The slides.
     pub slides: Vec<Slide>,
+    /// The pictures the slides share.
     pub pictures: Vec<Picture>,
 }
 

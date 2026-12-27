@@ -8,30 +8,48 @@
 //! IDs ≤ 256 octets); a response missing a required attribute is invalid and changes nothing
 //! (§3.2.5.1/§3.2.5.2); an all-zero reservation ID means "not managed" and ends the exchange.
 
+#![warn(missing_docs)]
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// Attribute types (BW-11; §2.2.1–2.2.14).
 pub mod attr {
+    /// BAC message type ([`Action`]).
     pub const BAC_MESSAGE: u16 = 0x8056;
+    /// Reservation ID.
     pub const RESERVATION_ID: u16 = 0x8057;
+    /// Reservation amount ([`Amount`]).
     pub const RESERVATION_AMOUNT: u16 = 0x8058;
+    /// Remote site address.
     pub const REMOTE_SITE_ADDRESS: u16 = 0x8059;
+    /// Remote relay site address.
     pub const REMOTE_RELAY_SITE_ADDRESS: u16 = 0x805a;
+    /// Local site address.
     pub const LOCAL_SITE_ADDRESS: u16 = 0x805b;
+    /// Local relay site address.
     pub const LOCAL_RELAY_SITE_ADDRESS: u16 = 0x805c;
+    /// Remote site address response.
     pub const REMOTE_SITE_ADDRESS_RESPONSE: u16 = 0x805d;
+    /// Remote relay site address response.
     pub const REMOTE_RELAY_SITE_ADDRESS_RESPONSE: u16 = 0x805e;
+    /// Local site address response.
     pub const LOCAL_SITE_ADDRESS_RESPONSE: u16 = 0x805f;
+    /// Local relay site address response.
     pub const LOCAL_RELAY_SITE_ADDRESS_RESPONSE: u16 = 0x8060;
+    /// SIP dialog ID.
     pub const SIP_DIALOG_ID: u16 = 0x8061;
+    /// SIP call ID.
     pub const SIP_CALL_ID: u16 = 0x8062;
+    /// Location profile ([`LocationProfile`]).
     pub const LOCATION_PROFILE: u16 = 0x8068;
 }
 
 /// Address family values (§2.2.4, p. 16).
 pub const FAMILY_IPV4: u8 = 0x01;
+/// IPv6.
 pub const FAMILY_IPV6: u8 = 0x02;
 
+/// Why an attribute was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// Attribute length other than 8 (IPv4) or 20 (IPv6), or inconsistent with the family.
@@ -90,17 +108,24 @@ pub fn decode_site_address(
 /// Bandwidth admission control message types (§2.2.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
+    /// Checks the policy for the paths.
     Check = 0,
+    /// Reserves bandwidth.
     Commit = 1,
+    /// Changes a reservation.
     Update = 2,
 }
 
 /// Bandwidth Reservation Amount in kbit/s (§2.2.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Amount {
+    /// Least sending rate.
     pub min_send: u32,
+    /// Most sending rate.
     pub max_send: u32,
+    /// Least receiving rate.
     pub min_receive: u32,
+    /// Most receiving rate.
     pub max_receive: u32,
 }
 
@@ -134,24 +159,33 @@ impl Amount {
 /// Location of the peer and of ourselves (§2.2.14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Location {
+    /// Not known.
     Unknown = 0,
+    /// On the internet.
     Internet = 1,
+    /// Inside the organisation's network.
     Intranet = 2,
 }
 
 /// Federation status of the peer (§2.2.14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Federation {
+    /// Not federated.
     None = 0,
+    /// Another organisation (enterprise federation).
     Enterprise = 1,
+    /// A public cloud service.
     PublicCloud = 2,
 }
 
 /// Location Profile (§2.2.14), MUST in Check and Commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocationProfile {
+    /// Where the peer is.
     pub peer: Location,
+    /// Where we are.
     pub own: Location,
+    /// The peer's federation status.
     pub federation: Federation,
 }
 
@@ -161,9 +195,13 @@ pub const MAX_SIP_ID: usize = 256;
 /// The site addresses of a Check or Commit (§3.2.4.1, §3.2.4.2; ICE2BWM §3.1.4.8.1.1/§3.1.4.8.2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sites {
+    /// Our site address.
     pub local: SocketAddr,
+    /// Our relay site address, if any.
     pub local_relay: Option<SocketAddr>,
+    /// The peer's site address.
     pub remote: SocketAddr,
+    /// The peer's relay site address, if any.
     pub remote_relay: Option<SocketAddr>,
 }
 
@@ -281,10 +319,13 @@ fn location_profile(p: LocationProfile) -> Vec<u8> {
 /// One site address response (§2.2.8–2.2.11): V and F flags, maximum send/receive (kbit/s).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SiteResponse {
+    /// The V flag: the path may be used.
     pub valid: bool,
     /// PSTN failover allowed (remote and local site responses only).
     pub pstn: bool,
+    /// Most sending rate (kbit/s).
     pub max_send: u32,
+    /// Most receiving rate (kbit/s).
     pub max_receive: u32,
 }
 
@@ -307,9 +348,13 @@ impl SiteResponse {
 /// The policy from a Check response (§3.2.5.1; ICE2BWM §3.1.5.1.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
+    /// For our host and server-reflexive candidates.
     pub local: SiteResponse,
+    /// For our relayed candidates, if answered.
     pub local_relay: Option<SiteResponse>,
+    /// For the peer's candidates.
     pub remote: SiteResponse,
+    /// For the peer's relayed candidates, if answered.
     pub remote_relay: Option<SiteResponse>,
 }
 
@@ -322,9 +367,11 @@ impl Policy {
     pub fn local_relay_ok(&self) -> bool {
         self.local_relay.is_some_and(|r| r.valid)
     }
+    /// The peer's host and server-reflexive candidates may be used.
     pub fn remote_site_ok(&self) -> bool {
         self.remote.valid
     }
+    /// The peer's relayed candidates may be used (absent response = not available).
     pub fn remote_relay_ok(&self) -> bool {
         self.remote_relay.is_some_and(|r| r.valid)
     }
@@ -376,11 +423,14 @@ pub fn check_response(
 /// A Commit or Update response: the reservation ID (all zero = not managed) and the amount.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reservation {
+    /// The reservation ID (all zero: not managed).
     pub id: [u8; 16],
+    /// The amount reserved, if given.
     pub amount: Option<Amount>,
 }
 
 impl Reservation {
+    /// Whether the bandwidth is managed (the ID is not all zero).
     pub fn managed(&self) -> bool {
         self.id != [0; 16]
     }

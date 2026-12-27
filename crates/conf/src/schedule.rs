@@ -22,6 +22,7 @@ pub enum Admission {
 }
 
 impl Admission {
+    /// The policy as written in the protocol.
     pub fn as_str(self) -> &'static str {
         match self {
             Admission::ClosedAuthenticated => "closedAuthenticated",
@@ -30,6 +31,7 @@ impl Admission {
         }
     }
 
+    /// Reads the policy as written in the protocol.
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim() {
             "closedAuthenticated" => Some(Admission::ClosedAuthenticated),
@@ -45,9 +47,11 @@ impl Admission {
 pub struct MeetingSpec {
     /// 8–32 ASCII alphanumerics, unique per organizer (§2.2.1.2, p. 14).
     pub conference_id: String,
+    /// The subject.
     pub subject: String,
     /// Unix time after which the focus factory may delete the meeting (expiry-time).
     pub expiry: u64,
+    /// The admission policy.
     pub admission: Admission,
     /// Further options (PV-15); the default leaves everything to the server.
     pub extras: Extras,
@@ -75,10 +79,13 @@ pub const MAX_INVITEES: usize = 100;
 pub struct Meeting {
     /// The conference URI (focus), when the answer names it.
     pub focus: Option<String>,
+    /// The conference ID.
     pub conference_id: String,
+    /// The subject.
     pub subject: Option<String>,
     /// expiry-time as sent by the server (printable).
     pub expiry: Option<String>,
+    /// The admission policy.
     pub admission: Option<Admission>,
     /// The HTTP join URL (join-url, §2.2.1.2, p. 15), only if it is an `https` URL.
     pub join_url: Option<String>,
@@ -394,11 +401,17 @@ pub fn parse_meetings(xml: &str) -> Result<(Response, Vec<Meeting>), Error> {
 /// 28–31): the defaults for scheduling. The PSTN dial-in part is not read (no telephony).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Capabilities {
+    /// `anonymous-scheduling`.
     pub anonymous_scheduling: Option<bool>,
+    /// The default admission policy.
     pub default_admission: Option<Admission>,
+    /// `schedule-locked`.
     pub schedule_locked: Option<bool>,
+    /// `recording-allowed`.
     pub recording_allowed: Option<bool>,
+    /// The default autopromote value.
     pub default_autopromote: Option<u32>,
+    /// `default-entry-exit-announcements`.
     pub default_entry_exit_announcements: Option<bool>,
 }
 

@@ -8,6 +8,8 @@
 //! (pp. 73–76). Skype for Business Server 2019 no longer offers persistent chat, so this is
 //! covered by offline tests only.
 
+#![warn(missing_docs)]
+
 use commscraft_xml::{escape, parse, Element, Limits};
 use std::collections::BTreeMap;
 
@@ -24,12 +26,16 @@ pub const DEFAULT_MESSAGE_LIMIT: usize = 8000;
 /// Most pending commands (design).
 pub const MAX_PENDING: usize = 64;
 
+/// Why a document was refused or a command not sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// The document is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
     /// Not an xccos envelope.
     WrongDocument,
+    /// A value is not usable (which one).
     BadValue(&'static str),
+    /// More than [`MAX_PENDING`] commands wait for their answer.
     TooManyPending,
 }
 
@@ -50,14 +56,28 @@ pub enum Command {
     /// cmd:getserverinfo (§3.1.4, p. 46).
     ServerInfo,
     /// cmd:getassociations – rooms the user is a member (or manager) of (§3.1.11, p. 53).
-    Associations { manager: bool, max: u32 },
+    Associations {
+        /// Rooms the user manages (`true`) or is a member of.
+        manager: bool,
+        /// The most rooms asked for.
+        max: u32,
+    },
     /// cmd:bjoin – join several rooms by GUID (§3.1.6; example §4.2, p. 73).
-    BatchJoin { rooms: Vec<String> },
+    BatchJoin {
+        /// The rooms' GUIDs (1 to 100).
+        rooms: Vec<String>,
+    },
     /// cmd:bccontext – the last messages of a room (§3.1.7; example §4.3, p. 74).
-    History { room: String, last: u32 },
+    History {
+        /// The room's URI.
+        room: String,
+        /// How many of the last messages.
+        last: u32,
+    },
 }
 
 impl Command {
+    /// The command's name in the protocol (`cmd:…`).
     pub fn id(&self) -> &'static str {
         match self {
             Command::RequestUri => "requri",
@@ -72,23 +92,36 @@ impl Command {
 /// A room as the server describes it (ChannelInformationDataBlock, §2.2.2.1.7, p. 18).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Room {
+    /// The room's URI.
     pub uri: String,
+    /// Its name.
     pub name: String,
+    /// Its description.
     pub description: String,
+    /// Its topic.
     pub topic: String,
+    /// The participants' URIs, as far as the answer lists them.
     pub participants: Vec<String>,
+    /// The messages the answer carried.
     pub messages: Vec<ChatMessage>,
 }
 
 /// A message in a room (GroupChatDataBlock, §2.2.2.2.9, p. 42).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChatMessage {
+    /// The room's URI.
     pub room: String,
+    /// The author's SIP URI.
     pub author: String,
+    /// The author's display name.
     pub author_name: String,
+    /// The server's message number.
     pub chat_id: u64,
+    /// The time stamp as received.
     pub time: String,
+    /// The text.
     pub text: String,
+    /// Whether the author flagged it as important.
     pub alert: bool,
     /// Our message coming back: its originatingMessageId names a chat this client sent and
     /// has not seen back yet (SentGroupChatReceived, §3.1.14.5, p. 56). The server puts the
@@ -97,6 +130,7 @@ pub struct ChatMessage {
     pub ours: bool,
 }
 
+/// What the channel server reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// The pool named the channel server to talk to; end this dialog and open one there
@@ -104,17 +138,26 @@ pub enum Event {
     ChannelServer(String),
     /// The server's display name, room management URL and message size limit.
     ServerInfo {
+        /// The display name.
         name: String,
+        /// The URL of the room management page.
         management_url: String,
+        /// The largest message the server takes.
         message_limit: usize,
     },
+    /// The rooms the user is associated with.
     Rooms(Vec<Room>),
+    /// The rooms joined.
     Joined(Vec<Room>),
+    /// The rooms with their last messages.
     History(Vec<Room>),
+    /// A new message in a room.
     Message(ChatMessage),
     /// A command failed (its name and the response code), or timed out (code 408).
     Failed {
+        /// The command's name.
         command: String,
+        /// The response code (408: timed out).
         code: u16,
     },
 }
@@ -293,6 +336,7 @@ impl Client {
             .collect()
     }
 
+    /// How many commands wait for their answer.
     pub fn pending(&self) -> usize {
         self.pending.len()
     }

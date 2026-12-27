@@ -36,6 +36,7 @@ pub struct OpusEncoder {
 }
 
 impl OpusEncoder {
+    /// An Opus encoder (libopus; `NoEncoder` without it).
     pub fn new() -> Result<OpusEncoder, Error> {
         let codec = ff::encoder::find_by_name("libopus").ok_or(Error::NoEncoder)?;
         let mut enc = ff::codec::context::Context::new_with_codec(codec)
@@ -98,6 +99,7 @@ pub struct OpusDecoder {
 }
 
 impl OpusDecoder {
+    /// An Opus decoder (libopus; `NoDecoder` without it).
     pub fn new() -> Result<OpusDecoder, Error> {
         let codec = ff::decoder::find_by_name("libopus")
             .or_else(|| ff::decoder::find_by_name("opus"))

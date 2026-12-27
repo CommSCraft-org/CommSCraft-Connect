@@ -123,7 +123,9 @@ impl<'a> Reader<'a> {
 /// signature with that key over the SIP URI and the key, context [`PROOF_CONTEXT`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialRequest {
+    /// The composite public key.
     pub member_key: Vec<u8>,
+    /// The proof of possession.
     pub proof: Vec<u8>,
 }
 
@@ -157,6 +159,7 @@ impl CredentialRequest {
         .map_err(|_| Error::Proof)
     }
 
+    /// The wire form.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new(1);
         w.bytes(&self.member_key);
@@ -164,6 +167,7 @@ impl CredentialRequest {
         w.0
     }
 
+    /// Reads the wire form.
     pub fn decode(data: &[u8]) -> Result<Self, Error> {
         let mut r = Reader(data);
         if r.take(1)? != [1] {
@@ -184,11 +188,14 @@ pub const MAX_CORE_KEYS: usize = 4;
 /// announced in `/.well-known/commscraft`, fetched over verified HTTPS from the SIP domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CredentialResponse {
+    /// The member's credential.
     pub credential: Vec<u8>,
+    /// The Core keys, the signing key first.
     pub core_keys: Vec<Vec<u8>>,
 }
 
 impl CredentialResponse {
+    /// The wire form.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new(1);
         w.bytes(&self.credential);
@@ -199,6 +206,7 @@ impl CredentialResponse {
         w.0
     }
 
+    /// Reads the wire form.
     pub fn decode(data: &[u8]) -> Result<Self, Error> {
         let mut r = Reader(data);
         if r.take(1)? != [1] {
@@ -255,7 +263,10 @@ impl CredentialResponse {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DsMessage {
     /// Client → Core: join the conference's group with this KeyPackage.
-    Join { key_package: Vec<u8> },
+    Join {
+        /// The KeyPackage.
+        key_package: Vec<u8>,
+    },
     /// Core → client (reply to `Join`): no group yet, create it and be its committer.
     Create,
     /// Core → client (reply to `Join`): wait for a welcome.
@@ -264,46 +275,77 @@ pub enum DsMessage {
     Full,
     /// Core → committer: add these members with their KeyPackages.
     Add {
+        /// Their SIP URIs.
         members: Vec<String>,
+        /// Their KeyPackages, in the same order.
         key_packages: Vec<Vec<u8>>,
     },
     /// Core → committer: remove these members.
-    Remove { members: Vec<String> },
+    Remove {
+        /// Their SIP URIs.
+        members: Vec<String>,
+    },
     /// Core → client: you are the committer now (the previous one left).
     Committer,
     /// Client → Core: a commit on `epoch`, adding and removing the named members, with the
     /// welcome for the added ones. Core → members: the commit to apply (no welcome).
     Commit {
+        /// The epoch the commit is on.
         epoch: u64,
+        /// The MLS commit.
         commit: Vec<u8>,
+        /// The members added.
         added: Vec<String>,
+        /// The members removed.
         removed: Vec<String>,
+        /// The welcome for the added members (empty towards the members).
         welcome: Vec<u8>,
     },
     /// Core → committer (reply to `Commit`): accepted, the group is now at `epoch`.
-    Accepted { epoch: u64 },
+    Accepted {
+        /// See above.
+        epoch: u64,
+    },
     /// Core → client (reply to `Commit`): refused, another commit made the group's epoch
     /// `epoch`; wait for it.
-    Stale { epoch: u64 },
+    Stale {
+        /// See above.
+        epoch: u64,
+    },
     /// Core → added member: the welcome.
-    Welcome { welcome: Vec<u8> },
+    Welcome {
+        /// The MLS Welcome.
+        welcome: Vec<u8>,
+    },
     /// Client → Core (after `Create`): the group exists at `epoch`.
-    Created { epoch: u64 },
+    Created {
+        /// See above.
+        epoch: u64,
+    },
     /// Client → Core: an MLS application message (RFC 9420 §6.3.1, a PrivateMessage) of
     /// `epoch` for the members named in `to` (all others when empty) – the meeting's content.
     /// Core → member: the message as it came. The service never reads it; who sent it the
     /// receiver learns from MLS (§6.3.2), not from the service.
     Application {
+        /// See above.
         epoch: u64,
+        /// See above.
         to: Vec<String>,
+        /// The MLS PrivateMessage.
         message: Vec<u8>,
     },
     /// Core → member (reply to `Application`): `message` was not sent, the group is at
     /// `epoch`; send it again once there.
-    Later { epoch: u64, message: Vec<u8> },
+    Later {
+        /// See above.
+        epoch: u64,
+        /// See above.
+        message: Vec<u8>,
+    },
 }
 
 impl DsMessage {
+    /// The wire form.
     pub fn encode(&self) -> Vec<u8> {
         match self {
             Self::Join { key_package } => {

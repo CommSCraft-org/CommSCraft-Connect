@@ -86,6 +86,7 @@ impl<'a> Zip<'a> {
         data.starts_with(&LOCAL.to_le_bytes())
     }
 
+    /// Reads the package's directory (the end record and the central directory).
     pub fn read(data: &'a [u8]) -> Result<Self, Error> {
         // The end record: 22 octets and a comment of at most 65535, searched from the end.
         let low = data.len().saturating_sub(22 + 0xFFFF);
@@ -186,6 +187,7 @@ impl<'a> Zip<'a> {
             .map(|(n, _)| n.as_str())
     }
 
+    /// Whether the package has an entry of that name.
     pub fn has(&self, name: &str) -> bool {
         self.entries.contains_key(name)
     }

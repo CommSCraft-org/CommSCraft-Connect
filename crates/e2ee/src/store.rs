@@ -27,11 +27,15 @@ pub const MAX_FILE: usize = 1
 
 /// A member's state.
 pub struct Member {
+    /// The composite secret key, wiped when dropped.
     pub secret: Zeroizing<Vec<u8>>,
+    /// The composite public key.
     pub public: Vec<u8>,
     /// The credential, if the Core issued one (empty: none yet).
     pub credential: Vec<u8>,
+    /// The Core keys it trusts.
     pub core_keys: Vec<Vec<u8>>,
+    /// The pinned contacts.
     pub pins: PinStore,
 }
 
@@ -84,6 +88,7 @@ impl Member {
         })
     }
 
+    /// The file's content (wiped when dropped).
     pub fn encode(&self) -> Zeroizing<Vec<u8>> {
         let mut out = Zeroizing::new(vec![VERSION]);
         put(&mut out, &self.secret);

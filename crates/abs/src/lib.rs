@@ -6,6 +6,8 @@
 //! the compressed example of [MS-ABS] §3.2: only this order consumes exactly its
 //! CompressedSize bytes and yields its DecompressedSize bytes.
 
+#![warn(missing_docs)]
+
 /// Size of the COMPRESSED_BLOCK_HEADER (CRC, CompressedSize, DecompressedSize; little endian).
 pub const BLOCK_HEADER_LEN: usize = 12;
 /// Upper bound of CompressedSize (§2.2.2, p. 18) and the buffer size of the pseudo code (§5.5.1).
@@ -15,6 +17,7 @@ const MAX_OFFSET: usize = 1 << 13;
 const MIN_RUN: usize = 3;
 const MAX_RUN: usize = 0xffff + MIN_RUN;
 
+/// Why a compressed block was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The input ends inside a block header, a token-type word or a token.
@@ -26,7 +29,12 @@ pub enum Error {
     /// CompressedSize > 0x10000, DecompressedSize < CompressedSize, or DecompressedSize too large.
     BadBlockSize,
     /// The CRC field does not match the decompressed data.
-    CrcMismatch { stored: u32, computed: u32 },
+    CrcMismatch {
+        /// The CRC in the block.
+        stored: u32,
+        /// The CRC of the decompressed data.
+        computed: u32,
+    },
 }
 
 const CRC_TABLE: [u32; 256] = crc32_table();
@@ -305,8 +313,11 @@ pub fn compress_file(data: &[u8]) -> Vec<u8> {
 /// A calendar date (proleptic Gregorian, UTC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Date {
+    /// The year.
     pub year: i32,
+    /// The month (1–12).
     pub month: u8,
+    /// The day of the month (1–31).
     pub day: u8,
 }
 

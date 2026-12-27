@@ -23,8 +23,11 @@ use crate::Error;
 /// A member of the group as the client shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
+    /// The member's leaf index.
     pub index: u32,
+    /// Its SIP URI.
     pub sip_uri: String,
+    /// Its signature key.
     pub key: Vec<u8>,
 }
 
@@ -569,19 +572,31 @@ impl<C: MlsConfig> Engine<C> {
 
 /// One member's conference, without the `mls-rs` configuration type (for the session).
 pub trait Conference: std::fmt::Debug + Send {
+    /// See [`Engine::join`].
     fn join(&mut self) -> Result<DsMessage, Error>;
     /// One SIP message's body from the service: the message, once all its parts are in.
     fn assemble(&mut self, body: &[u8]) -> Result<Option<DsMessage>, Error>;
+    /// See [`Engine::handle`].
     fn handle(&mut self, message: DsMessage) -> Result<Vec<DsMessage>, Error>;
+    /// See [`Engine::epoch`].
     fn epoch(&self) -> Option<u64>;
+    /// See [`Engine::is_committer`].
     fn is_committer(&self) -> bool;
+    /// See [`Engine::members`].
     fn members(&self) -> Vec<Member>;
+    /// See [`Engine::take_keys`].
     fn take_keys(&mut self) -> Vec<EpochKey>;
+    /// See [`Engine::send`].
     fn send(&mut self, data: &[u8], to: Vec<String>) -> Result<DsMessage, Error>;
+    /// See [`Engine::take_content`].
     fn take_content(&mut self) -> Vec<(String, Vec<u8>)>;
+    /// See [`Engine::take_joined`].
     fn take_joined(&mut self) -> Vec<String>;
+    /// See [`Engine::take_lost`].
     fn take_lost(&mut self) -> u64;
+    /// See [`Engine::take_unpadded`].
     fn take_unpadded(&mut self) -> u64;
+    /// See [`Engine::welcomer`].
     fn welcomer(&self) -> Option<&str>;
 }
 

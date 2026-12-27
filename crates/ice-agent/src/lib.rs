@@ -33,6 +33,8 @@
 //! Disable Candidate Pair (ours is); 274/275 from the peer fail the candidate's pairs or the
 //! pair.
 
+#![warn(missing_docs)]
+
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -42,7 +44,9 @@ use commscraft_stun::{self as stun, Integrity, Message};
 /// Source of randomness (a CSPRNG in production): tie breaker and transaction IDs.
 pub type Random = Box<dyn FnMut(&mut [u8]) + Send>;
 
+/// The most local and the most remote candidates.
 pub const MAX_CANDIDATES: usize = 40;
+/// The most candidate pairs.
 pub const MAX_PAIRS: usize = 80;
 /// Pacing of checks (ice-19 §16: Ta ≥ 20 ms).
 pub const TA_MS: u64 = 20;
@@ -56,10 +60,15 @@ const RTO_RFC8445_MIN_MS: u64 = 500;
 pub const CHECK_PHASE_RFC8445_MS: u64 = 20_000;
 /// IC-06 timers (milliseconds).
 pub const CHECK_PHASE_MS: u64 = 10_000;
+/// What remains of the check phase once the peer's first check arrived.
 pub const CHECK_PHASE_AFTER_PEER_MS: u64 = 5_000;
+/// Time for the nomination.
 pub const NOMINATION_MS: u64 = 10_000;
+/// Keep-alive when no media went out for this long.
 pub const KEEPALIVE_MS: u64 = 15_000;
+/// Interval of the consent checks.
 pub const CONSENT_INTERVAL_MS: u64 = 5_000;
+/// Consent is lost without an answer for this long.
 pub const CONSENT_TIMEOUT_MS: u64 = 30_000;
 /// IMPLEMENTATION-VERSION we announce: we understand RFC 5389 (§3.1.5.2).
 pub const OUR_IMPLEMENTATION_VERSION: u32 = 3;
@@ -67,11 +76,16 @@ const BINDING_REQUEST: u16 = 0x0001;
 const BINDING_RESPONSE: u16 = 0x0101;
 const BINDING_ERROR: u16 = 0x0111;
 
+/// A candidate's type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// A local interface address.
     Host,
+    /// Our address as a STUN or TURN server sees it.
     ServerReflexive,
+    /// An address learnt from a check.
     PeerReflexive,
+    /// An address on a TURN server.
     Relayed,
 }
 
@@ -91,31 +105,47 @@ impl Kind {
 /// adapter maps `Transmit::local` back to that socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Local {
+    /// The foundation.
     pub foundation: String,
+    /// The component (1 RTP, 2 RTCP).
     pub component: u8,
+    /// The transport.
     pub transport: Transport,
+    /// The type.
     pub kind: Kind,
+    /// The address.
     pub address: SocketAddr,
+    /// See above.
     pub base: SocketAddr,
+    /// The priority.
     pub priority: u32,
 }
 
+/// A remote candidate, from the peer's SDP or learnt from a check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Remote {
+    /// The foundation.
     pub foundation: String,
+    /// The component (1 RTP, 2 RTCP).
     pub component: u8,
     /// Candidate type (for the bandwidth policy: relayed or not).
     pub kind: Kind,
+    /// The transport.
     pub transport: Transport,
+    /// The address.
     pub address: SocketAddr,
+    /// The priority.
     pub priority: u32,
 }
 
 /// Transport of a candidate (IC-10; ice-tcp-07 §3: active/passive, no simultaneous-open).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
+    /// UDP.
     Udp,
+    /// TCP, opening the connection.
     TcpActive,
+    /// TCP, accepting the connection.
     TcpPassive,
 }
 
@@ -135,18 +165,28 @@ impl Transport {
 /// host, server-reflexive and peer-derived candidates, the relay site the relayed ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Restrictions {
+    /// Our site is refused.
     pub local_site: bool,
+    /// Our relay site is refused.
     pub local_relay: bool,
+    /// The peer's site is refused.
     pub remote_site: bool,
+    /// The peer's relay site is refused.
     pub remote_relay: bool,
 }
 
+/// The state of a candidate pair (RFC 8445 §6.1.2.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
+    /// Not checked yet, waiting for its foundation.
     Frozen,
+    /// To be checked.
     Waiting,
+    /// A check is under way.
     InProgress,
+    /// A check succeeded.
     Succeeded,
+    /// The checks failed.
     Failed,
 }
 
@@ -180,19 +220,30 @@ struct Transaction {
 /// Something the adapter sends: from local candidate `local` (its base socket) to `to`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transmit {
+    /// The index of the local candidate.
     pub local: usize,
+    /// The destination.
     pub to: SocketAddr,
+    /// The packet.
     pub data: Vec<u8>,
 }
 
+/// What the agent reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// Media may use this pair now (first succeeded RTP pair, §3.1.4.8.3).
-    Usable { local: usize, remote: SocketAddr },
+    Usable {
+        /// The local candidate's index.
+        local: usize,
+        /// The remote address.
+        remote: SocketAddr,
+    },
     /// The nominated pairs per component (1 = RTP, 2 = RTCP): the controlling agent puts them
     /// into the final offer (IC-07).
     Selected {
+        /// The RTP pair (local candidate index, remote address).
         rtp: (usize, SocketAddr),
+        /// The RTCP pair, if any.
         rtcp: Option<(usize, SocketAddr)>,
     },
     /// No usable path, nomination failed or consent lost: the call fails (IC-17, §3.1.6.5).
@@ -207,6 +258,7 @@ enum PeerFormat {
     Rfc5389,
 }
 
+/// The ICE agent of one media stream (sans I/O).
 pub struct Agent {
     controlling: bool,
     tie_breaker: [u8; 8],
@@ -363,6 +415,7 @@ impl Agent {
         }
     }
 
+    /// Adds a local candidate; its index, or `None` beyond [`MAX_CANDIDATES`] or for a component other than 1 or 2.
     pub fn add_local(&mut self, c: Local) -> Option<usize> {
         if self.locals.len() >= MAX_CANDIDATES || !(1..=2).contains(&c.component) {
             return None;
@@ -446,6 +499,7 @@ impl Agent {
         s
     }
 
+    /// The local candidates, by index.
     pub fn locals(&self) -> &[Local] {
         &self.locals
     }
@@ -724,6 +778,7 @@ impl Agent {
         self.last_sent = now;
     }
 
+    /// Timers: checks, retransmissions, nomination, keep-alive and consent. `now` in milliseconds.
     pub fn on_tick(&mut self, now: u64) -> (Vec<Transmit>, Vec<Event>) {
         let mut out = Vec::new();
         let mut events = Vec::new();

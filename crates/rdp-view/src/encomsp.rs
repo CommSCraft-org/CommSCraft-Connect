@@ -53,18 +53,38 @@ const MAX_CHARS: usize = 1024;
 pub enum Pdu {
     /// A participant receives the shared desktop, or its control level changed (§2.2.4.1).
     ParticipantCreated {
+        /// The participant's ID.
         id: u32,
+        /// Its group ID.
         group: u32,
+        /// Its flags (control level).
         flags: u16,
+        /// Its friendly name.
         name: String,
     },
     /// A participant left (§2.2.4.2).
-    ParticipantRemoved { id: u32, kind: u32, code: u32 },
+    ParticipantRemoved {
+        /// The participant's ID.
+        id: u32,
+        /// The disconnection type.
+        kind: u32,
+        /// The disconnection code.
+        code: u32,
+    },
     /// The answer to a control level request (§2.2.4.4).
-    ControlResponse { flags: u16, id: u32, reason: u32 },
+    ControlResponse {
+        /// The control level granted (0: refused).
+        flags: u16,
+        /// The participant's ID.
+        id: u32,
+        /// The reason code.
+        reason: u32,
+    },
     /// A participant asks for a control level (§2.2.4.3; received by the sharing manager).
     ControlChange {
+        /// The control level asked for.
         flags: u16,
+        /// The participant's ID.
         id: u32,
         /// Four octets after the fields, 0 when absent: a meeting's MCU sends them (observed in
         /// the lab; not in §2.2.4.3) and they go back in the response's last four octets.
