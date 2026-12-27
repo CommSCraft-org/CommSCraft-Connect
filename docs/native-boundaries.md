@@ -1,9 +1,9 @@
 # Native interfaces and `unsafe` boundaries
 
-> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-23 · **Change:** minor (DTLS-SRTP on AWS-LC with post-quantum key exchange in vendor/dimpl; TLS on AWS-LC with post-quantum key exchange)
+> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-27 · **Change:** minor (Windows owners and access lists of the private files in `private-file`; DTLS-SRTP on AWS-LC with post-quantum key exchange in vendor/dimpl; TLS on AWS-LC with post-quantum key exchange)
 
 The workspace forbids `unsafe` code (`unsafe_code = "forbid"` in `Cargo.toml`). This page lists
-every place where CommSCraft still reaches native code: the two reviewed exceptions with
+every place where CommSCraft still reaches native code: the three reviewed exceptions with
 `unsafe` code of our own, and the native libraries linked through third-party bindings. The
 security rules for each are in [`security.md`](security.md); the review owner of every row is
 the maintainer.
@@ -19,6 +19,7 @@ when a binding, the linked library or its isolation changes.
 |---|---|---|---|---|---|
 | `crates/video-ffmpeg/src/hw.rs` (crate denies, module allows) | FFmpeg (`libavcodec`, `libavutil`) through `ffmpeg-sys-next`, VA-API driver | VA-API device and surface pool for H.264 encoding and decoding, DMA-BUF export of decoded surfaces | Pointers only from FFmpeg's own allocators, checked for null; reference-counted buffers released exactly once in `Drop`; return codes checked before use; no pointer leaves the module | Received video is decoded in the sandboxed helper process (Landlock, seccomp allow list, no network) | `crates/video-ffmpeg/src/tests.rs`, `crates/video-ffmpeg/tests/oversized.rs` |
 | `crates/wayland-activation/src/lib.rs` (crate denies, two items allow) | `libwayland-client` (loaded at run time, `dlopen`) through `wayland-backend` | Brings the main window to the front with an xdg-activation token | `wl_display` and `wl_surface` come from the live eframe window and are forgotten before it goes; a lock keeps them from being forgotten during the call; the token is checked before use | Runs in the desktop client (not sandboxed); input is only the token from the notification server | `crates/wayland-activation/src/lib.rs` (token checks) |
+| `crates/private-file/src/win.rs` (crate denies, module allows; Windows only) | `advapi32`, `kernel32` through `windows-sys` (Microsoft's bindings) | Reads the owner and the access list of an opened private file or directory and sets a protected access list (this user, the system, the administrators) on what the crate creates (SR-88) | Handles only from open `std::fs::File`s, borrowed for the call; the security descriptor GetSecurityInfo allocates is freed once in `Drop`, the owner and access list pointers are used only while it lives; SIDs are copied into fixed buffers of the largest SID size after `IsValidSid`; the ACL is built in a fixed buffer the calls bound; return codes checked before use; no pointer leaves the module | Runs in the client (not sandboxed); input is only the metadata of files in the user's own folders | `crates/private-file/src/lib.rs` (`windows_tests`, on `windows-latest`) |
 
 ## Native libraries through third-party bindings (no `unsafe` of our own)
 
