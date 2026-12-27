@@ -36,6 +36,7 @@ impl<R: Random> Engine<R> {
         self.qos_uri.is_some()
     }
 
+    /// Whether the contact list is kept in Exchange.
     pub fn contacts_in_exchange(&self) -> bool {
         self.contacts_in_exchange
     }

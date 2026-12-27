@@ -37,6 +37,7 @@
 use super::*;
 use commscraft_sdp as sdp;
 
+/// A call's number in the engine.
 pub type CallId = u32;
 
 /// An incoming call answered early in a reliable 183 (SD-51).
@@ -148,7 +149,9 @@ pub(crate) struct Call {
 pub struct Caller {
     /// The asserted SIP identity, otherwise the From URI.
     pub uri: String,
+    /// The phone number (`tel:` or `;user=phone`), if any.
     pub number: Option<String>,
+    /// The caller hides the identity.
     pub anonymous: bool,
     /// The call comes from a PSTN gateway (`isGateway`).
     pub gateway: bool,
@@ -2491,6 +2494,7 @@ impl<R: Random> Engine<R> {
         &self.cfg.aor
     }
 
+    /// The peer of call `id`.
     pub fn call_peer(&self, id: CallId) -> Option<&str> {
         self.calls.get(&id).map(|c| c.peer.as_str())
     }

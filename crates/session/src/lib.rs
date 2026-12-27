@@ -26,6 +26,8 @@
 //! the other modules one feature each (`call`, `transfer`, `file`, `group`, `rooms`,
 //! `schedule`, `contacts`, `privacy`, `qoe`, `e2ee`, `media_control`).
 
+#![warn(missing_docs)]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use commscraft_avedgea as avedgea;
@@ -77,12 +79,17 @@ pub const RESUBSCRIBE_DELAY: u64 = 60;
 /// Local parameters of the endpoint (filled by the adapter after the connection is up).
 #[derive(Debug, Clone)]
 pub struct Config {
+    /// Our address of record.
     pub aor: String,
+    /// The endpoint ID.
     pub epid: String,
     /// `host:port` of the local end of the SIP connection (Via sent-by).
     pub via_host: String,
+    /// The local IP address.
     pub local_ip: std::net::IpAddr,
+    /// The User-Agent header.
     pub user_agent: String,
+    /// The computer's name (registration and quality reports).
     pub machine_name: String,
 }
 
@@ -366,6 +373,7 @@ impl<R: Random> Engine<R> {
         &self.cfg.epid
     }
 
+    /// An engine for this endpoint and registrar.
     pub fn new(cfg: Config, reg: Registrar<R>) -> Self {
         let gruu = cfg.aor.clone();
         Self {
@@ -494,6 +502,7 @@ impl<R: Random> Engine<R> {
             .and_then(|g| g.roster.as_uri.clone())
     }
 
+    /// Whether we are registered.
     pub fn is_registered(&self) -> bool {
         self.registered
     }

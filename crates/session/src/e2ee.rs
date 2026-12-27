@@ -54,13 +54,18 @@ impl std::fmt::Debug for Secret {
 /// The SFrame base key of one epoch, for the media path of a conference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct E2eeKey {
+    /// The epoch.
     pub epoch: u64,
+    /// The base key.
     pub base_key: Secret,
+    /// Members in the group.
     pub group_size: u32,
+    /// Our index in the group.
     pub own_index: u32,
 }
 
 impl E2eeKey {
+    /// The key for the media path.
     pub fn to_epoch_key(&self) -> commscraft_e2ee::media::EpochKey {
         commscraft_e2ee::media::EpochKey {
             epoch: self.epoch,
@@ -74,6 +79,7 @@ impl E2eeKey {
 /// A member of an end-to-end encrypted conference, as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct E2eeMember {
+    /// The member's SIP URI.
     pub sip_uri: String,
     /// The 60-digit safety number of this member and us (empty for us).
     pub safety_number: String,
@@ -88,7 +94,9 @@ pub enum E2eeState {
     Joining,
     /// Every frame is encrypted for these members.
     Encrypted {
+        /// The epoch.
         epoch: u64,
+        /// The members.
         members: Vec<E2eeMember>,
         /// The member whose commit added this one (none for the group's creator): only its
         /// snapshot of the meeting's content counts. Known before any content comes.
