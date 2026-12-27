@@ -44,6 +44,7 @@ pub struct Capture {
 }
 
 impl Capture {
+    /// Opens the capture device of `cfg` and starts it.
     pub fn open(cfg: &Config) -> Result<Self, Error> {
         let pcm = open(cfg, Direction::Capture)?;
         pcm.start().map_err(dev)?;
@@ -53,6 +54,7 @@ impl Capture {
         })
     }
 
+    /// Samples per frame read.
     pub fn frame_samples(&self) -> usize {
         self.frame
     }
@@ -89,6 +91,7 @@ pub struct Playback {
 }
 
 impl Playback {
+    /// Opens the playback device of `cfg`.
     pub fn open(cfg: &Config) -> Result<Self, Error> {
         Ok(Playback {
             pcm: open(cfg, Direction::Playback)?,
@@ -96,6 +99,7 @@ impl Playback {
         })
     }
 
+    /// Samples per frame written.
     pub fn frame_samples(&self) -> usize {
         self.frame
     }

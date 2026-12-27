@@ -15,14 +15,20 @@
 //! (4 frames); under-/overruns are recovered instead of failing the call. The adapter only
 //! moves samples; it never interprets data from the network.
 
+#![warn(missing_docs)]
+
+/// Why a device could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// The configuration is refused before a device is opened (what is wrong).
     BadConfig(&'static str),
     /// The device could not be opened or configured (the audio system's error text).
     Device(String),
     /// The device runs at another rate than requested.
     Rate {
+        /// The rate asked for.
         wanted: u32,
+        /// The rate the device runs at.
         got: u32,
     },
 }
@@ -65,6 +71,8 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Checks the device names, the rate (8000, 16000, 44100 or 48000 Hz) and the frame length
+    /// (10, 20, 30, 40 or 60 ms).
     pub fn validate(&self) -> Result<(), Error> {
         // ALSA names are plain (`hw:1,0`, `plughw:CARD=USB`); Windows and macOS name devices
         // as shown to the user ("Microphone (USB Audio)").

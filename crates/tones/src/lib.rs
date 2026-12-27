@@ -9,6 +9,8 @@
 //! chunks with checked lengths, accepts only PCM with 1–2 channels, 8–48 kHz and 16 or 24 bits,
 //! limits the size and the duration, and never allocates more than the data it was given.
 
+#![warn(missing_docs)]
+
 use std::f64::consts::PI;
 
 /// Largest sound file accepted (bytes).
@@ -25,19 +27,28 @@ const LOOP_FADE_MS: usize = 10;
 /// Mono 16-bit samples at a sample rate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pcm {
+    /// Samples per second.
     pub rate: u32,
+    /// The samples.
     pub samples: Vec<i16>,
 }
 
+/// Why a sound file was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
+    /// Larger than the file limit.
     TooLarge,
+    /// Longer than the length limit.
     TooLong,
+    /// Not a RIFF/WAVE file.
     NotWav,
     /// Only PCM (format 1, or extensible with the PCM sub-format) is read.
     NotPcm,
+    /// A channel count, rate or sample size that is not read.
     Unsupported(&'static str),
+    /// The file ends inside a chunk.
     Truncated,
+    /// No audio data.
     NoData,
 }
 

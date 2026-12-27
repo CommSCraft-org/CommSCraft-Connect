@@ -9,6 +9,7 @@ use std::collections::HashMap;
 /// The most tokens read (Whisper has 51 865 or 51 866; design).
 const MAX_TOKENS: usize = 200_000;
 
+/// Whisper's vocabulary: token IDs to text (see the module header).
 pub struct Vocabulary {
     tokens: Vec<Option<String>>,
     ids: HashMap<String, u32>,
@@ -37,6 +38,7 @@ fn byte_of_char() -> HashMap<char, u8> {
 }
 
 impl Vocabulary {
+    /// Reads the vocabulary of a `tokenizer.json`, within bounds.
     pub fn from_json(json: &[u8]) -> Result<Self, Error> {
         let v: serde_json::Value =
             serde_json::from_slice(json).map_err(|e| Error::Model(format!("tokenizer: {e}")))?;
@@ -89,14 +91,17 @@ impl Vocabulary {
         self.tokens.len()
     }
 
+    /// Whether no token was read.
     pub fn is_empty(&self) -> bool {
         self.tokens.is_empty()
     }
 
+    /// The ID of a token, if the vocabulary has it.
     pub fn id(&self, token: &str) -> Option<u32> {
         self.ids.get(token).copied()
     }
 
+    /// The IDs of the added (special) tokens.
     pub fn special_ids(&self) -> impl Iterator<Item = u32> + '_ {
         self.special.iter().copied()
     }

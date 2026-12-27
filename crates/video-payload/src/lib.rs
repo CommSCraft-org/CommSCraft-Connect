@@ -17,6 +17,8 @@
 //! frame is handed on until one arrives, so the decoder never sees a frame whose references are
 //! missing; the depacketizer reports [`Output::Lost`] once per loss for a key frame request.
 
+#![warn(missing_docs)]
+
 /// RTP clock of both formats (RFC 9628 §4.1, p. 5; AV1 RTP §7.1).
 pub const CLOCK_RATE: u32 = 90_000;
 /// Largest frame or temporal unit (as H.264 UC access units).
@@ -31,23 +33,32 @@ const OBU_SEQUENCE_HEADER: u8 = 1;
 const OBU_TEMPORAL_DELIMITER: u8 = 2;
 const OBU_TILE_LIST: u8 = 8;
 
+/// A video codec this crate packetizes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Codec {
+    /// VP9 (RFC 9628).
     Vp9,
+    /// AV1 (the AOM RTP payload format).
     Av1,
 }
 
+/// Why a frame could not be packetized or a payload was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// The frame is larger than [`MAX_FRAME`].
     TooLarge,
+    /// The MTU is below [`MIN_MTU`].
     Mtu,
+    /// The payload or bitstream is malformed (what).
     Malformed(&'static str),
 }
 
 /// One RTP payload and the marker bit of its packet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {
+    /// The payload.
     pub payload: Vec<u8>,
+    /// The RTP marker bit (the last packet of a frame).
     pub marker: bool,
 }
 
@@ -190,6 +201,7 @@ impl Packetizer {
         })
     }
 
+    /// The codec.
     pub fn codec(&self) -> Codec {
         self.codec
     }
@@ -322,7 +334,12 @@ impl Packetizer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Output {
     /// A complete frame for the decoder.
-    Frame { data: Vec<u8>, key: bool },
+    Frame {
+        /// The frame's bitstream.
+        data: Vec<u8>,
+        /// Whether it is a key frame.
+        key: bool,
+    },
     /// Something was lost: ask the sender for a key frame (reported once per loss).
     Lost,
 }
@@ -347,6 +364,7 @@ pub struct Depacketizer {
 }
 
 impl Depacketizer {
+    /// A depacketizer for `codec`.
     pub fn new(codec: Codec) -> Depacketizer {
         Depacketizer {
             codec,
@@ -364,6 +382,7 @@ impl Depacketizer {
         }
     }
 
+    /// The codec.
     pub fn codec(&self) -> Codec {
         self.codec
     }

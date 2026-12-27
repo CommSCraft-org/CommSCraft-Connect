@@ -268,6 +268,8 @@ pub struct Capture {
 }
 
 impl Capture {
+    /// Opens the capture device of `cfg` and starts it (resampled to the asked rate when the
+    /// device runs at another).
     pub fn open(cfg: &Config) -> Result<Self, Error> {
         cfg.validate()?;
         // Windows and macOS name a device's microphone and speaker differently: no microphone
@@ -317,6 +319,7 @@ impl Capture {
         })
     }
 
+    /// Samples per frame read.
     pub fn frame_samples(&self) -> usize {
         self.frame
     }
@@ -343,6 +346,8 @@ pub struct Playback {
 }
 
 impl Playback {
+    /// Opens the playback device of `cfg` (resampled from the asked rate when the device runs at
+    /// another).
     pub fn open(cfg: &Config) -> Result<Self, Error> {
         cfg.validate()?;
         let (d, f) = open_device(&cfg.device, false)?;
@@ -378,6 +383,7 @@ impl Playback {
         })
     }
 
+    /// Samples per frame written.
     pub fn frame_samples(&self) -> usize {
         self.frame
     }

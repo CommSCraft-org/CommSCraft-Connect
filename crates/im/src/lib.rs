@@ -18,6 +18,8 @@
 //! - the SDP of the peer is parsed with limits and must describe a message session;
 //! - the typing indicator is recognised only in its exact, small XML form.
 
+#![warn(missing_docs)]
+
 pub mod html;
 
 use commscraft_sip_msg::dialog::{response_to, Dialog};
@@ -27,9 +29,12 @@ use commscraft_sip_msg::Message;
 pub const MAX_TEXT: usize = 16 * 1024;
 const MAX_SDP: usize = 4096;
 
+/// Why a message could not be built or an offer not taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// The message has no text.
     EmptyText,
+    /// The message is longer than the limit.
     TextTooLong,
     /// The SDP does not describe a message session we can join.
     BadSdp,
@@ -258,10 +263,13 @@ pub fn mark_urgent(m: &mut Message) {
 /// What a request of the peer in the IM dialog means.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Incoming {
+    /// A plain text message.
     Text(String),
     /// A formatted message: its text runs (`html`).
     Formatted(Vec<html::Span>),
+    /// The peer started (`true`) or stopped typing.
     Typing(bool),
+    /// The peer ended the conversation.
     Bye,
     /// Not supported; answered with the given status (415 for other content types, 488/501 …).
     Refused(u16),

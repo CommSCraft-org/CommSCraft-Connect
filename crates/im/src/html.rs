@@ -13,24 +13,35 @@
 /// One run of text with its look.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Span {
+    /// The text.
     pub text: String,
+    /// Bold.
     pub bold: bool,
+    /// Italic.
     pub italic: bool,
+    /// Underlined.
     pub underline: bool,
+    /// Struck through.
     pub strike: bool,
+    /// The text colour (RGB), if one is given.
     pub color: Option<[u8; 3]>,
 }
 
 /// The look of our own messages (the font settings of the options).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Style {
+    /// Bold.
     pub bold: bool,
+    /// Italic.
     pub italic: bool,
+    /// Underlined.
     pub underline: bool,
+    /// The text colour (RGB), if one is chosen.
     pub color: Option<[u8; 3]>,
 }
 
 impl Style {
+    /// Whether nothing is set, so the message goes as plain text.
     pub fn is_plain(&self) -> bool {
         *self == Style::default()
     }

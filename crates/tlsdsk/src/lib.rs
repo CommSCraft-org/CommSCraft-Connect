@@ -25,6 +25,8 @@
 //! in a directory with mode 0700; a stored certificate is used only while it is valid and only if
 //! it carries the stored key; keys and tokens are never printed.
 
+#![warn(missing_docs)]
+
 mod der;
 
 use std::path::{Path, PathBuf};
@@ -46,17 +48,24 @@ const KEY_LABEL: &[u8] = b"client EAP encryption";
 /// Largest token accepted from the server and size of the TLS output per step (design).
 const MAX_TOKEN: usize = 64 * 1024;
 
+/// Why a key, a request or a certificate could not be made, stored or used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// The key pair could not be made.
     KeyGeneration,
+    /// The certificate request could not be encoded.
     Encoding,
+    /// The certificate request could not be signed.
     Signing,
+    /// The identity could not be stored (the reason).
     Storage(String),
+    /// The certificate is refused: unreadable, for another key, or not valid now.
     Certificate(&'static str),
 }
 
 /// The user key and certificate of TLS-DSK.
 pub struct Identity {
+    /// The certificate (DER).
     pub certificate: Vec<u8>,
     key_pkcs8: Zeroizing<Vec<u8>>,
 }
@@ -70,6 +79,7 @@ impl std::fmt::Debug for Identity {
 /// A new key pair and its certificate request (DER) for `entity`. The key stays with the caller
 /// until the certificate arrives ([`Identity::new`]).
 pub struct Request {
+    /// The certificate request (PKCS #10, DER).
     pub csr: Vec<u8>,
     key_pkcs8: Zeroizing<Vec<u8>>,
     public_key_info: Vec<u8>,
@@ -237,6 +247,7 @@ pub struct TlsDsk {
 }
 
 impl TlsDsk {
+    /// A provider with the identities in `dir` and the SIP connection's trust anchors.
     pub fn new(dir: PathBuf, roots: Arc<RootCertStore>) -> TlsDsk {
         TlsDsk { dir, roots }
     }
@@ -265,6 +276,8 @@ pub struct Handshake {
 }
 
 impl Handshake {
+    /// A handshake with the server named `target`, authenticated with `identity`; the server is
+    /// verified against `roots`.
     pub fn new(
         target: &str,
         identity: Identity,

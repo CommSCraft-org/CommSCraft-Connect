@@ -12,12 +12,16 @@
 //! the disposition "Issued", the entity the one asked for and the certificate well-formed DER;
 //! the caller still checks that the certificate carries the requested public key.
 
+#![warn(missing_docs)]
+
 pub mod webticket;
 
 use commscraft_sipae::base64;
 use commscraft_xml::{escape, Element, Limits};
 
+/// The request's Content-Type.
 pub const CONTENT_TYPE: &str = "text/xml; charset=utf-8";
+/// The SOAPAction of GetAndPublishCert.
 pub const SOAP_ACTION: &str =
     "\"http://schemas.microsoft.com/OCS/AuthWebServices/GetAndPublishCert\"";
 const NS_SOAP: &str = "http://schemas.xmlsoap.org/soap/envelope/";
@@ -33,11 +37,16 @@ const PKCS10: &str = "http://schemas.microsoft.com/OCS/AuthWebServices.xsd#PKCS1
 /// Largest certificate taken over (design).
 pub const MAX_CERTIFICATE: usize = 16 * 1024;
 
+/// Why a request could not be built or an answer was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// The SIP address is not a plain `user@domain` of at most 256 characters.
     BadEntity,
+    /// The endpoint ID is not a GUID.
     BadDeviceId,
+    /// The answer is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
+    /// The answer lacks the named element.
     WrongDocument(&'static str),
     /// SOAP fault (fault string, printable).
     Fault(String),

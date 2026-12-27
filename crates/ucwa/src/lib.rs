@@ -18,6 +18,8 @@
 //! - only the `urn:microsoft.rtc:windows` grant is used: the caller authenticates the token
 //!   request with NTLM over HTTP, so the password never travels in a form field.
 
+#![warn(missing_docs)]
+
 use commscraft_url::{parse_https, HttpsUrl};
 use commscraft_xml::{Element, Limits};
 
@@ -46,10 +48,12 @@ pub const MAX_CONTACTS: usize = 5000;
 /// The longest search query (UW-08: 256 characters).
 pub const MAX_QUERY: usize = 256;
 
+/// Why an answer was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The answer is not what the reference describes (the step).
     BadAnswer(&'static str),
+    /// The answer is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
 }
 
@@ -57,11 +61,14 @@ pub enum Error {
 /// service takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Challenge {
+    /// Where to ask for a token.
     pub token_url: HttpsUrl,
+    /// The grant types the service takes.
     pub grants: Vec<String>,
 }
 
 impl Challenge {
+    /// Whether the service takes Windows (integrated) authentication.
     pub fn offers_windows(&self) -> bool {
         self.grants.iter().any(|g| g == WINDOWS_GRANT)
     }
@@ -165,7 +172,9 @@ pub fn windows_token_request() -> String {
 /// A credential: wiped from memory when dropped, not `Clone` (issue #258).
 #[derive(PartialEq, Eq)]
 pub struct Token {
+    /// The access token.
     pub access_token: zeroize::Zeroizing<String>,
+    /// Seconds the token is valid.
     pub expires_in: u64,
 }
 
@@ -457,14 +466,20 @@ pub fn application_request(culture: &str, endpoint_id: &str, user_agent: &str) -
 /// resources.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Resource {
+    /// The relation name of the resource.
     pub rel: String,
+    /// Its address.
     pub href: String,
+    /// Its links: (relation, address).
     pub links: Vec<(String, String)>,
+    /// Its properties: (name, value).
     pub properties: Vec<(String, String)>,
+    /// The resources embedded in it.
     pub resources: Vec<Resource>,
 }
 
 impl Resource {
+    /// The address of a link, by relation.
     pub fn link(&self, rel: &str) -> Option<&str> {
         self.links
             .iter()
@@ -472,6 +487,7 @@ impl Resource {
             .map(|(_, h)| h.as_str())
     }
 
+    /// The value of a property, by name.
     pub fn property(&self, name: &str) -> Option<&str> {
         self.properties
             .iter()
@@ -540,7 +556,9 @@ fn read_resource(e: &Element) -> Resource {
 /// A contact with a photo link (UW-07): its SIP URI (lower case) and the photo's address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhotoLink {
+    /// The contact's SIP URI (lower case).
     pub uri: String,
+    /// The photo's address.
     pub href: String,
 }
 

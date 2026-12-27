@@ -8,9 +8,12 @@
 //! quoted strings unescaped without control characters; the client never sends these headers
 //! (§2.2.1.1); the report document is built with escaped values and the length limits of §2.2.2.
 
+#![warn(missing_docs)]
+
 use commscraft_sip_msg::Message;
 use commscraft_xml::escape;
 
+/// The Content-Type of an error report.
 pub const REPORT_ERROR_TYPE: &str = "application/msrtc-reporterror+xml";
 const NS: &str = "http://schemas.microsoft.com/2006/09/sip/error-reporting";
 /// Longest header value read (design).
@@ -18,6 +21,7 @@ pub const MAX_HEADER: usize = 4096;
 /// Most generic parameters kept (design).
 pub const MAX_PARAMS: usize = 32;
 
+/// Why a diagnostics header or a report was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// No ErrorId, or the value is too long.
@@ -221,15 +225,25 @@ pub fn explain(id: u32) -> Option<&'static str> {
 /// diagnostics and those of its progress responses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
+    /// From of the failed request.
     pub from_uri: Option<String>,
+    /// To of the failed request.
     pub to_uri: Option<String>,
+    /// Its Call-ID.
     pub call_id: String,
+    /// The From tag.
     pub from_tag: Option<String>,
+    /// The To tag, if the dialog had one.
     pub to_tag: Option<String>,
+    /// The request's method.
     pub request_type: String,
+    /// The request's Content-Type, if it had a body.
     pub content_type: Option<String>,
+    /// The final response's status code.
     pub response_code: u16,
+    /// The final response's diagnostics header, as received.
     pub diag_header: Option<String>,
+    /// The diagnostics headers of the progress responses.
     pub progress: Vec<String>,
 }
 

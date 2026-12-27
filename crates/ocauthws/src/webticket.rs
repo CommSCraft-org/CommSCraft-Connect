@@ -31,7 +31,9 @@ pub const MAX_ASSERTION: usize = 64 * 1024;
 /// A web service endpoint from the metadata, and who issues its tickets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
+    /// The endpoint's address.
     pub address: String,
+    /// The ticket issuer's address, if the metadata names one.
     pub issuer: Option<String>,
 }
 
@@ -134,7 +136,9 @@ pub fn issue_token_request(
 /// authorizes requests like a password: `Debug` shows only its length (security by design).
 #[derive(Clone, PartialEq, Eq)]
 pub struct WebTicket {
+    /// The SAML assertion as sent by the issuer.
     pub assertion: String,
+    /// When the ticket expires (Unix seconds), if the issuer says.
     pub expires: Option<u64>,
 }
 
