@@ -33,7 +33,8 @@ pub enum Error {
     BadValue(&'static str),
     /// The answer is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
-    /// The answer lacks the named element.
+    /// Not the expected answer (the part named): another root or namespace, a missing element or
+    /// a request ID that is not ours.
     WrongDocument(&'static str),
     /// The service answered with a failure (reasonPhrase, printable).
     Refused(String),

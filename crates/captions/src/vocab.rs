@@ -91,7 +91,8 @@ impl Vocabulary {
         self.tokens.len()
     }
 
-    /// Whether no token was read.
+    /// Whether there are no token IDs (never so after [`Vocabulary::from_json`], which keeps at
+    /// least one slot).
     pub fn is_empty(&self) -> bool {
         self.tokens.is_empty()
     }

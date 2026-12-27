@@ -46,7 +46,9 @@ pub enum Error {
     BadDeviceId,
     /// The answer is not well-formed XML within the bounds.
     Xml(commscraft_xml::Error),
-    /// The answer lacks the named element.
+    /// Not the expected document, or a part of it is unusable (the part named): a missing or
+    /// unexpected element, another Entity, a certificate too large or not Base64 DER; also a
+    /// request address that is not `https` (web ticket requests).
     WrongDocument(&'static str),
     /// SOAP fault (fault string, printable).
     Fault(String),
