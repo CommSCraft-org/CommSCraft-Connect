@@ -335,7 +335,7 @@ mod tests {
     // know are read, not refused; code 0 is still refused.
     mod unknown_header_parts {
         use crate::message::{Flags, Message, Type};
-        use zvariant::{serialized::Context, Endian, ObjectPath, Value};
+        use zvariant::{Endian, ObjectPath, Value, serialized::Context};
 
         /// A whole method call message, header only: (endian, type, flags, version, body length,
         /// serial, fields), padded to 8 octets as the body would start there.

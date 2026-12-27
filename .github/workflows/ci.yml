@@ -39,8 +39,11 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests (specification test vectors)
         run: cargo test --locked
+      # Some of zbus's own unit tests talk to a session bus: a private one is started for the run.
       - name: Tests of the carried zbus 5 (RUSTSEC-2026-0724 fix, vendor/zbus/PATCH.md)
-        run: cargo test --locked --manifest-path vendor/zbus/Cargo.toml --lib
+        run: |
+          command -v dbus-run-session >/dev/null || sudo apt-get install -y --no-install-recommends dbus-daemon dbus-bin
+          dbus-run-session -- cargo test --locked --manifest-path vendor/zbus/Cargo.toml --lib
 
   # The crates without an operating-system adapter on Windows and macOS (the platforms besides
   # Linux the client is being ported to): built, linted and tested there too, so they stay

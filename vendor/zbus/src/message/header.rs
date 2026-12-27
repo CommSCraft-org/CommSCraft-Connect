@@ -149,6 +149,9 @@ impl PrimaryHeader {
         }
     }
 
+    // CommSCraft patch (RUSTSEC-2026-0724): no longer used by the socket reader, which frames a
+    // message from the fixed fields itself.
+    #[allow(dead_code)]
     pub(crate) fn read(buf: &[u8]) -> Result<(PrimaryHeader, u32), Error> {
         let endian = Endian::from(EndianSig::try_from(buf[0])?);
         let ctx = Context::new_dbus(endian, 0);

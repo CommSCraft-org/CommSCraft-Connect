@@ -25,10 +25,7 @@ use crate::{
     Message,
     conn::AuthMechanism,
     fdo::ConnectionCredentials,
-    message::{
-        PrimaryHeader,
-        header::{MAX_MESSAGE_SIZE, MIN_MESSAGE_SIZE},
-    },
+    message::header::{MAX_MESSAGE_SIZE, MIN_MESSAGE_SIZE},
     padding_for_8_bytes,
 };
 #[cfg(unix)]
@@ -96,12 +93,13 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
         already_received_bytes: &mut Vec<u8>,
         #[cfg(unix)] already_received_fds: &mut Vec<OwnedFd>,
     ) -> crate::Result<Message> {
-        // CommSCraft patch (RUSTSEC-2026-0724): once a message is framed – its length known from
-        // the primary header and all its bytes read – a header the parser refuses ends only that
-        // message, not the connection: it is dropped and the next one is read. One message from a
-        // peer can thus no longer cut the program off from the bus. Errors of the stream itself
-        // (I/O, the primary header, the length) still end the connection, as the framing is then
-        // lost.
+        // CommSCraft patch (RUSTSEC-2026-0724): a message is framed from the fixed fields of its
+        // first 16 bytes alone (endianness, body length, header fields length). Once framed, a
+        // message the parser refuses – an unknown message type, a header it cannot read, too
+        // large – ends only that message, not the connection: it is dropped and the next one is
+        // read. One message from a peer can thus no longer cut the program off from the bus.
+        // Errors of the stream itself (I/O, an unknown endianness byte) still end the
+        // connection, as the framing is then lost.
         loop {
             #[cfg(unix)]
             let mut fds = vec![];
@@ -146,13 +144,12 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
                 already_received_bytes.drain(..MIN_MESSAGE_SIZE).collect()
             };
 
-            let (primary_header, fields_len) = PrimaryHeader::read(&bytes)?;
-            let header_len = MIN_MESSAGE_SIZE + fields_len as usize;
-            let body_padding = padding_for_8_bytes(header_len);
-            let body_len = primary_header.body_len() as usize;
-            let total_len = header_len + body_padding + body_len;
+            let (endian, header_len, total_len) = frame(&bytes)?;
             if total_len > MAX_MESSAGE_SIZE {
-                return Err(crate::Error::ExcessData);
+                trace!("Dropping a message of {} bytes, above the limit", total_len);
+                self.discard(total_len - bytes.len(), already_received_bytes)
+                    .await?;
+                continue;
             }
 
             // By this point we have a full primary header, so we know the exact length of the complete
@@ -193,7 +190,6 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
             }
 
             // If we reach here, the message is complete; return it
-            let endian = Endian::from(primary_header.endian_sig());
 
             #[cfg(unix)]
             if !already_received_fds.is_empty() {
@@ -202,20 +198,26 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
                 let ctxt = Context::new_dbus(endian, PRIMARY_HEADER_SIZE);
                 let encoded_fields =
                     serialized::Data::new(&bytes[PRIMARY_HEADER_SIZE..header_len], ctxt);
-                let fields: crate::message::Fields<'_> = encoded_fields.deserialize()?.0;
-                let num_required_fds = match fields.unix_fds {
-                    Some(num_fds) => num_fds as usize,
-                    _ => 0,
+                // CommSCraft patch: a header that cannot be read, or a descriptor count that does
+                // not fit, drops this message like any other unreadable one. Which of the
+                // descriptors received with the handshake belong to it is then unknown, so they
+                // are all closed: a later message missing them is refused on its own.
+                let num_pending = match encoded_fields
+                    .deserialize::<crate::message::Fields<'_>>()
+                    .map(|(fields, _)| fields.unix_fds.unwrap_or(0) as usize)
+                {
+                    Ok(required) => required.checked_sub(fds.len()).filter(|n| *n > 0),
+                    Err(_) => None,
                 };
-                let num_pending = num_required_fds
-                    .checked_sub(fds.len())
-                    .ok_or_else(|| crate::Error::ExcessData)?;
-                // If we had previously received FDs, `num_pending` has to be > 0
-                if num_pending == 0 {
-                    return Err(crate::Error::MissingParameter("Missing file descriptors"));
-                }
+                let Some(num_pending) = num_pending.filter(|n| *n <= already_received_fds.len())
+                else {
+                    trace!("Dropping a message whose header could not be read");
+                    already_received_fds.clear();
+                    continue;
+                };
                 // All previously received FDs must go first in the list.
-                let mut already_received: Vec<_> = already_received_fds.drain(..num_pending).collect();
+                let mut already_received: Vec<_> =
+                    already_received_fds.drain(..num_pending).collect();
                 mem::swap(&mut already_received, &mut fds);
                 fds.extend(already_received);
             }
@@ -230,6 +232,40 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
                 Err(e) => trace!("Dropping a message whose header could not be read: {:?}", e),
             }
         }
+    }
+
+    /// CommSCraft patch: read `len` bytes of a message that is dropped and throw them away,
+    /// taking first what was buffered; at most 64 KiB are held at a time.
+    #[doc(hidden)]
+    async fn discard(&mut self, mut len: usize, buffered: &mut Vec<u8>) -> crate::Result<()> {
+        let from_buffer = len.min(buffered.len());
+        buffered.drain(..from_buffer);
+        len -= from_buffer;
+        let mut chunk = vec![0; len.min(64 * 1024)];
+        while len > 0 {
+            let want = len.min(chunk.len());
+            let read = {
+                #[cfg(unix)]
+                {
+                    self.recvmsg(&mut chunk[..want]).await?.0
+                }
+                #[cfg(not(unix))]
+                {
+                    self.recvmsg(&mut chunk[..want]).await?
+                }
+            };
+            if read == 0 {
+                return Err(crate::Error::InputOutput(
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "failed to receive message",
+                    )
+                    .into(),
+                ));
+            }
+            len -= read;
+        }
+        Ok(())
     }
 
     /// Attempt to receive bytes from the socket.
@@ -441,24 +477,77 @@ where
     }
 }
 
+/// CommSCraft patch (RUSTSEC-2026-0724): the endianness, the header length (with the header
+/// fields, unpadded) and the total length of a message, read from the fixed fields of its first
+/// 16 bytes only. Only an endianness byte other than `l` or `B` is an error: the stream cannot be
+/// framed then. Everything else in the primary header is checked when the message is parsed.
+fn frame(bytes: &[u8]) -> crate::Result<(Endian, usize, usize)> {
+    let first = bytes.first().copied().unwrap_or_default();
+    let endian = Endian::from(crate::message::EndianSig::try_from(first)?);
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|w| endian.read_u32(w) as usize)
+            .ok_or(crate::Error::ExcessData)
+    };
+    let (body_len, fields_len) = (word(4)?, word(12)?);
+    let header_len = MIN_MESSAGE_SIZE + fields_len;
+    let total_len = header_len + padding_for_8_bytes(header_len) + body_len;
+    Ok((endian, header_len, total_len))
+}
+
 // CommSCraft patch (RUSTSEC-2026-0724): a framed message whose header cannot be read is dropped
 // and the next one is read; a broken stream still ends the connection.
 #[cfg(test)]
 mod unreadable_message_tests {
     use super::{ReadHalf, RecvmsgResult};
     use crate::message::Message;
-    use zvariant::{serialized::Context, Endian, ObjectPath, Value};
+    use zvariant::{Endian, ObjectPath, Value, serialized::Context};
 
-    /// Bytes handed out in pieces as a socket would.
+    /// Bytes handed out in pieces as a socket would; `gap` zero bytes are made up after the
+    /// first `gap_at` bytes, so a stream can be large without being held.
     #[derive(Debug)]
-    struct Bytes(Vec<u8>, usize);
+    struct Bytes {
+        data: Vec<u8>,
+        pos: usize,
+        gap_at: usize,
+        gap: usize,
+    }
+
+    impl Bytes {
+        fn new(data: Vec<u8>) -> Self {
+            Bytes {
+                data,
+                pos: 0,
+                gap_at: usize::MAX,
+                gap: 0,
+            }
+        }
+    }
 
     #[async_trait::async_trait]
     impl ReadHalf for Bytes {
         async fn recvmsg(&mut self, buf: &mut [u8]) -> RecvmsgResult {
-            let n = buf.len().min(self.0.len() - self.1).min(5);
-            buf[..n].copy_from_slice(&self.0[self.1..self.1 + n]);
-            self.1 += n;
+            let n = if self.pos == self.gap_at && self.gap > 0 {
+                let n = buf.len().min(self.gap);
+                buf[..n].fill(0);
+                self.gap -= n;
+                n
+            } else {
+                let end = if self.pos < self.gap_at {
+                    self.gap_at
+                } else {
+                    usize::MAX
+                };
+                let n = buf
+                    .len()
+                    .min(self.data.len() - self.pos)
+                    .min(end - self.pos)
+                    .min(5);
+                buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+                self.pos += n;
+                n
+            };
             #[cfg(unix)]
             return Ok((n, vec![]));
             #[cfg(not(unix))]
@@ -495,6 +584,53 @@ mod unreadable_message_tests {
             .await
     }
 
+    fn member(m: &Message) -> Option<String> {
+        m.header().member().map(|n| n.to_string())
+    }
+
+    #[test]
+    fn a_message_of_an_unknown_type_is_dropped() {
+        let mut stream = framed(signal("Future"));
+        stream[1] = 5;
+        stream.extend(framed(signal("Good")));
+        let m = crate::utils::block_on(next(&mut Bytes::new(stream))).unwrap();
+        assert_eq!(member(&m).as_deref(), Some("Good"));
+    }
+
+    #[test]
+    fn a_message_above_the_limit_is_dropped() {
+        // A signal whose body is claimed to be 129 MiB: the body is made up, never held.
+        let mut big = framed(signal("Big"));
+        let body = 129 * 1024 * 1024;
+        big[4..8].copy_from_slice(&(body as u32).to_le_bytes());
+        let gap_at = big.len();
+        big.extend(framed(signal("Good")));
+        let mut socket = Bytes {
+            data: big,
+            pos: 0,
+            gap_at,
+            gap: body,
+        };
+        let m = crate::utils::block_on(next(&mut socket)).unwrap();
+        assert_eq!(member(&m).as_deref(), Some("Good"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn with_descriptors_from_the_handshake_an_unreadable_message_is_dropped() {
+        use std::os::fd::AsFd;
+        let mut bad = signal("Bad");
+        bad[0] = (1, Value::from("/a"));
+        let mut stream = framed(bad);
+        stream.extend(framed(signal("Good")));
+        let fd = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
+        let mut fds = vec![fd];
+        let mut socket = Bytes::new(stream);
+        let m = crate::utils::block_on(socket.receive_message(1, &mut vec![], &mut fds)).unwrap();
+        assert_eq!(member(&m).as_deref(), Some("Good"));
+        assert!(fds.is_empty());
+    }
+
     #[test]
     fn an_unreadable_message_is_dropped_and_the_next_one_read() {
         // A path field of the wrong type, then a fd field without a descriptor: both framed.
@@ -510,7 +646,7 @@ mod unreadable_message_tests {
             stream.extend(framed(no_fd));
         }
         stream.extend(framed(signal("Good")));
-        let mut socket = Bytes(stream, 0);
+        let mut socket = Bytes::new(stream);
         let m = crate::utils::block_on(next(&mut socket)).unwrap();
         assert_eq!(m.header().member().map(|n| n.as_str()), Some("Good"));
     }
@@ -520,10 +656,10 @@ mod unreadable_message_tests {
         // Not a valid endianness byte: the framing is lost.
         let mut stream = framed(signal("Good"));
         stream[0] = b'x';
-        let mut socket = Bytes(stream, 0);
+        let mut socket = Bytes::new(stream);
         assert!(crate::utils::block_on(next(&mut socket)).is_err());
         // A stream that ends inside a message.
-        let mut socket = Bytes(framed(signal("Good"))[..20].to_vec(), 0);
+        let mut socket = Bytes::new(framed(signal("Good"))[..20].to_vec());
         assert!(crate::utils::block_on(next(&mut socket)).is_err());
     }
 }

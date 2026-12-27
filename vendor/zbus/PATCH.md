@@ -30,7 +30,8 @@ same behaviour is carried back in its own terms.
 |---|---|
 | `src/message/fields.rs` | Each header field is read as `FieldEntry`: the code as a byte; code 0, which is not valid, is an error. A field with an unknown code is passed over with `IgnoredAny`, so nothing is built for it, however large. A known field is read only with the signature the specification gives it (`o`, `s`, `u`, `g`) and straight into its type instead of a generic `Value`, so a wrong type is refused before its contents are read |
 | `src/message/header.rs` | The flags byte of the primary header drops the flags zbus does not know (`BitFlags::from_bits_truncate`) instead of refusing the message |
-| `src/connection/socket/mod.rs` | `ReadHalf::receive_message`: once a message is framed (its length known from the primary header and all its bytes read), a header the parser refuses drops only that message and the next one is read. Errors of the stream itself (I/O, the primary header, the length) still end the connection, as the framing is then lost. This also covers a skipped field that zvariant cannot pass over (a file descriptor index without a descriptor, a malformed signature) |
+| `src/connection/socket/mod.rs` | `ReadHalf::receive_message` frames a message from the fixed fields of its first 16 bytes alone (endianness, body length, header fields length), not by parsing the primary header. Once framed, a message the parser refuses drops only that message and the next one is read: an unknown message type, a header it cannot read (this also covers a skipped field that zvariant cannot pass over, such as a file descriptor index without a descriptor), a message above the 128 MiB limit (its bytes are read and thrown away 64 KiB at a time, never held). With descriptors left from the handshake, such a message closes them all, as which of them were its own is unknown. Errors of the stream itself (I/O, an endianness byte other than `l` or `B`) still end the connection, as the framing is then lost |
+| `src/message/header.rs` (`PrimaryHeader::read`) | No longer used by the socket reader; kept, marked `allow(dead_code)` |
 | `src/message/mod.rs`, `src/connection/socket/mod.rs` | Regression tests `unknown_header_parts` and `unreadable_message_tests` (below) |
 | `Cargo.toml` | The example, test and benchmark targets removed (their files are not carried) |
 | `Cargo.lock` | Locks the unit tests' dependencies, so CI runs them with `--locked` |
@@ -40,12 +41,15 @@ Tests, and which of them fail without the change (checked on a copy with the cha
 | Test | Without the change |
 |---|---|
 | `an_unknown_field_is_skipped`, `an_unknown_field_with_a_nested_value_is_skipped`, `unknown_flags_are_dropped` | fail (the published 5.19.0) |
-| `an_unreadable_message_is_dropped_and_the_next_one_read` | fails (the connection ends at the first unreadable message) |
+| `an_unreadable_message_is_dropped_and_the_next_one_read`, `a_message_of_an_unknown_type_is_dropped`, `a_message_above_the_limit_is_dropped`, `with_descriptors_from_the_handshake_an_unreadable_message_is_dropped` | fail (the connection ends at the first unreadable message) |
 | `field_code_zero_is_refused`, `a_known_field_of_the_wrong_type_is_refused`, `a_broken_stream_still_ends_the_connection`, `known_messages_read_as_before` | pass: they pin what must stay refused or unchanged |
 | `a_large_unknown_field_is_passed_over`, `an_unknown_field_of_a_dictionary_is_skipped` | pass: that nothing is built for a skipped field follows from `IgnoredAny` and is not measured by a test |
 
 ## Checking it
 
 ```sh
-cargo test --locked --manifest-path vendor/zbus/Cargo.toml --lib
+dbus-run-session -- cargo test --locked --manifest-path vendor/zbus/Cargo.toml --lib
 ```
+
+Some of zbus's own unit tests connect to a session bus, so CI starts a private one with
+`dbus-run-session`.
