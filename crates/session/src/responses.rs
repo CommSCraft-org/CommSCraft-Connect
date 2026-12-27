@@ -135,7 +135,7 @@ impl<R: Random> Engine<R> {
     /// INVITE that the server explains is reported to it with its progress reports (ER-04),
     /// unless the peer simply did not take the call or the server takes no reports any more
     /// (ER-05).
-    pub(super) fn on_diagnostics(
+    fn on_diagnostics(
         &mut self,
         request: &Message,
         resp: &Message,
@@ -204,7 +204,7 @@ impl<R: Random> Engine<R> {
     }
 
     /// PR-05: a 409 with `curVersion` – remember the versions and retry once.
-    pub(super) fn on_conflict(&mut self, p: &Pending, resp: &Message) -> Option<Purpose> {
+    fn on_conflict(&mut self, p: &Pending, resp: &Message) -> Option<Purpose> {
         // Issue #67: a server that keeps reporting new versions gets at most this many retries
         // until a publication succeeds.
         let slot = conflict_slot(&p.purpose)?;
@@ -268,13 +268,7 @@ impl<R: Random> Engine<R> {
         changed.then(|| p.purpose.clone())
     }
 
-    pub(super) fn on_success(
-        &mut self,
-        p: Pending,
-        resp: &Message,
-        now: u64,
-        out: &mut Vec<Output>,
-    ) {
+    fn on_success(&mut self, p: Pending, resp: &Message, now: u64, out: &mut Vec<Output>) {
         if let Some(used) = conflict_slot(&p.purpose).and_then(|i| self.conflict_retries.get_mut(i))
         {
             *used = 0;
@@ -784,7 +778,7 @@ impl<R: Random> Engine<R> {
         }
     }
 
-    pub(super) fn roster_of(&self, req: &Message) -> Option<ConversationId> {
+    fn roster_of(&self, req: &Message) -> Option<ConversationId> {
         self.convs
             .iter()
             .find(|(_, c)| {
@@ -796,7 +790,7 @@ impl<R: Random> Engine<R> {
             .map(|(id, _)| *id)
     }
 
-    pub(super) fn focus_of(&self, req: &Message) -> Option<ConversationId> {
+    fn focus_of(&self, req: &Message) -> Option<ConversationId> {
         self.convs
             .iter()
             .find(|(_, c)| {
@@ -810,7 +804,7 @@ impl<R: Random> Engine<R> {
 
     /// The group conversation whose IM MCU dialog `req` belongs to; an IMDN BENOTIFY may come
     /// outside the dialog, then the sender (the MCU conference URI) decides (inference, CI-05).
-    pub(super) fn chat_of(&self, req: &Message) -> Option<ConversationId> {
+    fn chat_of(&self, req: &Message) -> Option<ConversationId> {
         let from = req
             .from()
             .ok()
@@ -830,3 +824,48 @@ impl<R: Random> Engine<R> {
             .map(|(id, _)| *id)
     }
 }
+
+/// RFC 3261 §17.1.3 (and the From tag, as the registrar checks it): `resp` answers `req`.
+fn same_transaction(req: &Message, resp: &Message, cseq_method: &str) -> bool {
+    let method = req
+        .method()
+        .is_some_and(|m| m.eq_ignore_ascii_case(cseq_method));
+    let branch = top_branch(req).is_some() && top_branch(req) == top_branch(resp);
+    let tag = |m: &Message| {
+        m.from()
+            .ok()
+            .flatten()
+            .and_then(|f| f.param("tag").map(str::to_string))
+    };
+    method && branch && tag(req) == tag(resp)
+}
+
+/// The top Via branch of a message.
+fn top_branch(m: &Message) -> Option<&str> {
+    m.header_values("Via")
+        .next()
+        .and_then(|v| v.split(',').next())
+        .and_then(|v| v.split(';').find_map(|p| p.trim().strip_prefix("branch=")))
+}
+
+/// The retry counter of an operation that 409 conflicts can hit (issue #70).
+fn conflict_slot(p: &Purpose) -> Option<usize> {
+    match p {
+        Purpose::PublishEndpoint => Some(0),
+        Purpose::PublishStatus(_) => Some(1),
+        Purpose::PublishRouting(_) => Some(2),
+        Purpose::SetDelegate { .. } => Some(3),
+        Purpose::PublishBlock => Some(4),
+        Purpose::PublishCalendar(_) => Some(5),
+        Purpose::PublishNote(_) => Some(6),
+        Purpose::PublishPhoneState(_) => Some(7),
+        Purpose::ResetStatus => Some(1),
+        _ => None,
+    }
+}
+
+/// Most 409 retries in a row before a publication is given up (issue #67, design).
+const MAX_CONFLICT_RETRIES: u8 = 3;
+
+/// Open INVITEs whose progress diagnostics are kept for an error report (ER-04; design).
+const MAX_PROGRESS_CALLS: usize = 16;

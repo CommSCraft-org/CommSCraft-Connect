@@ -11,7 +11,8 @@
 //! Where things are: `args` (the command line), `connect` (signing in), `certificate`
 //! (TLS-DSK), `directory`, `exchange`, `actions` (one-shot IM, presence and contact actions),
 //! `meeting_options`, `tools` (commands without a sign-in), `e2ee_board` and `term`; this file
-//! holds `main`, `run` (the sign-in sequence) and `interactive` (the session loop).
+//! holds `main`, `run` (the sign-in sequence), `interactive` (the session loop) and the small
+//! helpers they share.
 
 // Issue #42: these shadow the standard macros for the whole crate (textual scope comes before the
 // prelude), so nothing reaches the terminal without `term::clean`.
@@ -42,16 +43,6 @@ mod meeting_options;
 mod term;
 mod tools;
 
-use actions::*;
-use args::*;
-use certificate::*;
-use commscraft_client::{file_call, meeting_content, rdp_call, rdp_share_call, video_call};
-use connect::*;
-use directory::*;
-use exchange::*;
-use meeting_options::*;
-use tools::*;
-
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -59,9 +50,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use commscraft_client::address_book::{address_book_file_allowed, ADDRESS_BOOK_MAX};
 use commscraft_client::exchange::{ucs_ops, UcsIds};
 use commscraft_client::setup::{load_or_create_epid, Trust};
-#[cfg(test)]
-use commscraft_client::{address_book::abs_cache_names, photos::cache_name};
-use commscraft_client::{calls, cues};
+use commscraft_client::{
+    calls, cues, file_call, meeting_content, rdp_call, rdp_share_call, video_call,
+};
 use commscraft_net::{OsRandom, SipConnection, TlsClient};
 use commscraft_presence::{ContactEdit, ContactList};
 use commscraft_provisioning as prov;
@@ -70,6 +61,16 @@ use commscraft_register::{Config, Event, Password, Random, Registrar};
 use commscraft_sip_msg::dialog::Dialog;
 use commscraft_sip_msg::Message;
 use commscraft_sipae::Policy;
+
+// This crate's modules (see the header).
+use actions::*;
+use args::*;
+use certificate::*;
+use connect::*;
+use directory::*;
+use exchange::*;
+use meeting_options::*;
+use tools::*;
 
 /// SR-104: the keys of an end-to-end meeting known so far, to one of its video streams.
 fn send_known_keys(h: &video_call::VideoHandle, keys: Option<&Vec<commscraft_session::E2eeKey>>) {
@@ -705,7 +706,7 @@ fn interactive(
     let mut e2ee_set_up = false;
     let mut e2ee_keys: BTreeMap<u32, Vec<commscraft_session::E2eeKey>> = BTreeMap::new();
     loop {
-        // ----- 1. what the engine returned ------------------------------------------------
+        // ----- 1. what the engine returned -------------------------------------------------------
         for o in outputs.drain(..) {
             match o {
                 Output::Send(m) => {
@@ -1993,7 +1994,7 @@ fn interactive(
             outputs.extend(engine.command(c, now()));
         }
         let t = now();
-        // ----- 2. the connection's renewal --------------------------------------------------
+        // ----- 2. the connection's renewal -------------------------------------------------------
         // SR-84: before the token ends, a new connection takes over (calls go on).
         if let Some(r) = renewal.as_mut() {
             if r.due(t) && engine.is_quiet() {
@@ -2011,7 +2012,7 @@ fn interactive(
                 }
             }
         }
-        // ----- 3. the server ---------------------------------------------------------------
+        // ----- 3. the server ---------------------------------------------------------------------
         match conn.recv() {
             Ok(Some(m)) => {
                 if verbose {
@@ -2068,7 +2069,7 @@ fn interactive(
             }
         }
         // Function 44: what the meeting content reports.
-        // ----- 4. the call threads ---------------------------------------------------------
+        // ----- 4. the call threads ---------------------------------------------------------------
         while let Ok(c) = content_rx.try_recv() {
             meeting_content::taken(&c);
             match c {
@@ -2602,7 +2603,7 @@ fn interactive(
                 }
             }
         }
-        // ----- 5. the user's command lines ------------------------------------------------
+        // ----- 5. the user's command lines -------------------------------------------------------
         while let Ok(line) = rx.try_recv() {
             let line = line.trim().to_string();
             let mut words = line.splitn(2, ' ');
@@ -4439,53 +4440,6 @@ fn interactive(
 /// Video sources of a meeting kept to choose from (a roster can be large).
 const MAX_VIDEO_CANDIDATES: usize = 64;
 
-/// Function 49: a participant of a conversation for its history entry – a SIP address without
-/// parameters (not a conference focus) becomes a recipient once.
-fn transcript_participant(
-    t: &mut commscraft_ews::history::Conversation,
-    uri: &str,
-    name: Option<&str>,
-) {
-    let Some(address) = uri.strip_prefix("sip:").filter(|a| !a.contains(';')) else {
-        return;
-    };
-    t.add_participant(commscraft_ews::history::Participant {
-        name: name
-            .filter(|n| !n.is_empty())
-            .unwrap_or(address)
-            .to_string(),
-        address: address.to_string(),
-    });
-}
-
-/// Function 49: saves a finished conversation (shared `client::exchange::save_conversation`).
-fn save_conversation(
-    engine: &mut commscraft_session::Engine<OsRandom>,
-    tls: &TlsClient,
-    trust: &Trust,
-    settings: &commscraft_ews::UserSettings,
-    t: &commscraft_ews::history::Conversation,
-    verbose: bool,
-) -> Result<(), String> {
-    let aor = engine.aor().to_string();
-    let mut ntlm = |n: &[u8], c: &[u8], cert: Option<&[u8]>| engine.http_ntlm(n, c, now(), cert);
-    let mut log = |l: &str| {
-        if verbose {
-            println!("{l}");
-        }
-    };
-    commscraft_client::exchange::save_conversation(
-        tls,
-        trust,
-        &aor,
-        settings,
-        t,
-        &user_agent(),
-        &mut ntlm,
-        &mut log,
-    )
-}
-
 fn main() {
     // The sandboxed helper processes (Linux): the video window, the local models (captions,
     // translation).
@@ -4572,173 +4526,6 @@ fn frame_taken(v: &video_call::FromVideo) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Function 15: only JPEG and PNG photos are kept (security by design).
-    #[test]
-    fn photo_types() {}
-
-    /// Function 13: the first fetch after sign-in lies within the initial delay (0 = at once);
-    /// RG-53: only WebSearchOnly forbids the file, no policy allows it.
-    #[test]
-    fn address_book_schedule_and_policy() {
-        use commscraft_provisioning::{AbsUsage, ServerConfiguration};
-        assert_eq!(first_address_book_fetch(1_000, 0), 1_000);
-        for _ in 0..200 {
-            let t = first_address_book_fetch(1_000, 60);
-            assert!((1_000..=1_000 + 3_600).contains(&t));
-        }
-        let mut c = ServerConfiguration::default();
-        assert!(address_book_file_allowed(&c));
-        for (u, allowed) in [
-            (AbsUsage::WebSearchAndFileDownload, true),
-            (AbsUsage::FileDownloadOnly, true),
-            (AbsUsage::WebSearchOnly, false),
-        ] {
-            c.abs_usage = Some(u);
-            assert_eq!(address_book_file_allowed(&c), allowed);
-        }
-        assert!(abs_today().is_some_and(|d| d > 0x24E0));
-    }
-
-    /// Issue #145: the photo cache is kept per account and photo server; the names are
-    /// one-to-one, so two contacts never share a photo or its ETag.
-    /// Issues #124, #129: the address book cache is kept per account and per service URL; the
-    /// names are one-to-one, so different accounts or URLs never share a file.
-    #[test]
-    fn address_book_cache_names() {
-        let base = |url: &str| commscraft_provisioning::ServiceUrl {
-            url: url.into(),
-            host: "fe.contoso.com".into(),
-            in_user_domain: true,
-        };
-        let abs = base("https://fe.contoso.com:443/abs/handler");
-        let a = abs_cache_names("sip:alice@contoso.com", &abs).unwrap();
-        assert_eq!(a.0, "alice@contoso%2Ecom");
-        assert_eq!(a.1, "fe%2Econtoso%2Ecom%2Fabs%2Fhandler.lsabs");
-        // #129: these two collided before.
-        let plus = abs_cache_names("sip:alice+team@contoso.com", &abs).unwrap();
-        let under = abs_cache_names("sip:alice_team@contoso.com", &abs).unwrap();
-        assert_ne!(plus.0, under.0);
-        assert_ne!(
-            abs_cache_names("sip:Alice@contoso.com", &abs).unwrap().0,
-            a.0
-        );
-        let other = abs_cache_names(
-            "sip:alice@contoso.com",
-            &base("https://fe.contoso.com/abs_handler"),
-        );
-        assert_ne!(other.unwrap().1, a.1);
-        // No path separators, no dot names, no shortened names.
-        let odd = abs_cache_names("sip:../x@contoso.com", &abs).unwrap();
-        assert!(!odd.0.contains('/') && !odd.0.starts_with('.'));
-        let long = format!("sip:{}@contoso.com", "a".repeat(250));
-        assert!(abs_cache_names(&long, &abs).is_none());
-        assert!(abs_cache_names("sip:..", &abs).is_none());
-        // One-to-one over many similar inputs.
-        let names: std::collections::HashSet<String> =
-            ["a.b", "a_b", "a%2Eb", "a%b", "a b", "a+b", "a/b", "a-b"]
-                .iter()
-                .map(|n| cache_name(n).unwrap())
-                .collect();
-        assert_eq!(names.len(), 8);
-    }
-
-    /// Function 11: the changes of the list as Exchange operations, with the identifiers behind
-    /// the group numbers and addresses.
-    #[test]
-    fn ucs_operations() {
-        use commscraft_ews::ucs::{ItemId, UcsOp};
-        let id = |s: &str| ItemId {
-            id: s.into(),
-            change_key: None,
-        };
-        let list = ContactList {
-            groups: vec![
-                commscraft_presence::Group {
-                    id: 1,
-                    name: "Other Contacts".into(),
-                    external: String::new(),
-                },
-                commscraft_presence::Group {
-                    id: 2,
-                    name: "Team".into(),
-                    external: String::new(),
-                },
-            ],
-            contacts: vec![commscraft_presence::Contact {
-                uri: "sip:bob@contoso.com".into(),
-                name: "Bob".into(),
-                groups: vec![1],
-                subscribed: true,
-                extension: false,
-            }],
-            ..Default::default()
-        };
-        let ids = UcsIds {
-            groups: vec![(1, id("G1")), (2, id("G2"))],
-            contacts: vec![("sip:bob@contoso.com".into(), id("P1"))],
-        };
-        let ops = |arg: &str| ucs_ops(&contact_command(arg, Some(&list)).unwrap(), &list, &ids);
-        assert_eq!(
-            ops("move sip:bob@contoso.com 2").unwrap(),
-            [
-                UcsOp::AddContactToGroup {
-                    contact: id("P1"),
-                    group: id("G2")
-                },
-                UcsOp::RemoveContactFromGroup {
-                    contact: id("P1"),
-                    group: id("G1")
-                }
-            ]
-        );
-        assert_eq!(
-            ops("add sip:carol@contoso.com Carol").unwrap(),
-            [UcsOp::AddNewContact {
-                im_address: "sip:carol@contoso.com".into(),
-                name: Some("Carol".into()),
-                group: None
-            }]
-        );
-        assert_eq!(
-            ops("remove sip:bob@contoso.com").unwrap(),
-            [UcsOp::RemoveContact { contact: id("P1") }]
-        );
-        assert!(ops("remove sip:carol@contoso.com").is_err());
-        assert!(ops("move sip:bob@contoso.com 9").is_err());
-        let group = |arg: &str| ucs_ops(&contact_group_command(arg).unwrap(), &list, &ids);
-        assert_eq!(
-            group("rename 2 Core").unwrap(),
-            [UcsOp::RenameGroup {
-                group: id("G2"),
-                name: "Core".into()
-            }]
-        );
-        assert_eq!(
-            group("remove 1").unwrap(),
-            [UcsOp::RemoveGroup { group: id("G1") }]
-        );
-    }
-
-    /// PV-15: options before the subject; the first other word starts the subject.
-    #[test]
-    fn meeting_option_words() {
-        use commscraft_conf::schedule::Admission;
-        let w: Vec<&str> = "closed promote company locked presenter sip:bob@contoso.com attendee sip:carol@contoso.com Plan for open questions".split(' ').collect();
-        let (a, x, subject) = meeting_words(&w).unwrap();
-        assert_eq!(a, Admission::ClosedAuthenticated);
-        assert_eq!(x.autopromote, Some(commscraft_conf::AUTOPROMOTE_COMPANY));
-        assert_eq!(x.locked, Some(true));
-        assert_eq!(x.users.len(), 2);
-        assert_eq!(subject, "Plan for open questions");
-        assert!(meeting_words(&["promote", "boss", "Plan"]).is_none());
-        assert!(meeting_words(&["presenter", "bob", "Plan"]).is_none());
-        assert!(meeting_words(&["open"]).is_none());
-        assert_eq!(
-            meeting_words(&["Plan"]).unwrap().0,
-            Admission::OpenAuthenticated
-        );
-    }
 
     /// CA-24: POSIX locale names become language tags.
     #[test]

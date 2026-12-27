@@ -41,6 +41,7 @@ mod rooms;
 mod trust;
 
 pub use convert::*;
+use offline::OfflineIm;
 
 /// A running screen capture handed to the worker (the portal's dialog ran in the interface).
 pub struct ScreenCapture(pub commscraft_screen_capture::Capture);
@@ -706,86 +707,6 @@ fn trace(dir: &str, m: &commscraft_sip_msg::Message) {
         .map(|c| format!("{} {}", c.number, c.method))
         .unwrap_or_default();
     eprintln!("{dir} {what} ({cseq})");
-}
-
-/// Offline IM: the messages waiting per contact (lower-case SIP URI), each list with the time of
-/// its first message. Bounded: at most [`OFFLINE_PEERS`] contacts and
-/// [`commscraft_ews::offline_im::MAX_MESSAGES`] messages each.
-#[derive(Debug, Default)]
-struct OfflineQueue(BTreeMap<String, (u64, Vec<commscraft_ews::offline_im::Message>)>);
-
-/// Offline IM state that outlives one connection: a connection lost and built anew keeps the
-/// waiting messages, so they still go once signed in again.
-#[derive(Debug, Default)]
-struct OfflineIm {
-    /// The messages waiting per contact.
-    queue: OfflineQueue,
-    /// Interface conversations whose contact is signed out.
-    keys: BTreeMap<ConvKey, String>,
-    /// Mails handed to the Exchange thread whose result has not come yet.
-    pending: BTreeSet<String>,
-}
-
-impl OfflineIm {
-    /// Everything that waits or is unconfirmed, for an end without a new connection: these
-    /// contacts' messages are shown as not delivered.
-    fn give_up(&mut self) -> Vec<String> {
-        let mut peers: Vec<String> = std::mem::take(&mut self.pending).into_iter().collect();
-        peers.extend(self.queue.due(u64::MAX).into_iter().map(|(p, _)| p));
-        self.keys.clear();
-        peers.sort();
-        peers.dedup();
-        peers
-    }
-}
-
-/// How long the end of a session waits for mails already handed to the Exchange thread
-/// (design: as long as signing out may take).
-const OFFLINE_WAIT: Duration = Duration::from_secs(10);
-
-/// At most this many signed-out contacts wait at once (design).
-const OFFLINE_PEERS: usize = 32;
-
-impl OfflineQueue {
-    /// Adds a message; false when it was dropped (too many contacts or messages).
-    fn push(&mut self, peer: &str, t: u64, text: String) -> bool {
-        use commscraft_ews::offline_im::{Message, MAX_MESSAGES};
-        let peer = peer.to_ascii_lowercase();
-        if !self.0.contains_key(&peer) && self.0.len() >= OFFLINE_PEERS {
-            return false;
-        }
-        let waiting = self.0.entry(peer).or_insert_with(|| (t, Vec::new()));
-        if waiting.1.len() >= MAX_MESSAGES {
-            return false;
-        }
-        waiting.1.push(Message { time: t, text });
-        true
-    }
-
-    /// The mails that are due: two minutes after the first message (documented), at once when
-    /// a mail is full.
-    fn due(&mut self, now: u64) -> Vec<(String, Vec<commscraft_ews::offline_im::Message>)> {
-        use commscraft_ews::offline_im::{DELAY_SECS, MAX_MESSAGES};
-        let ready: Vec<String> = self
-            .0
-            .iter()
-            .filter(|(_, (first, m))| {
-                now >= first.saturating_add(DELAY_SECS) || m.len() >= MAX_MESSAGES
-            })
-            .map(|(p, _)| p.clone())
-            .collect();
-        ready
-            .into_iter()
-            .filter_map(|p| self.0.remove(&p).map(|(_, m)| (p, m)))
-            .collect()
-    }
-
-    /// Everything is due now (signing out).
-    fn hurry(&mut self) {
-        for w in self.0.values_mut() {
-            w.0 = 0;
-        }
-    }
 }
 
 struct Session {
@@ -1946,7 +1867,7 @@ impl Session {
         o.publish(&r.account);
         Ok(())
     }
-    /// A contact's name from the contact list, if it has one.
+
     /// Outside the own SIP domain and not in the contact list.
     fn is_stranger(&self, uri: &str) -> bool {
         let own = self
@@ -1963,6 +1884,7 @@ impl Session {
         !same_organisation(uri, &own) && !known
     }
 
+    /// A contact's name from the contact list, if it has one.
     fn contact_name(&self, uri: &str) -> Option<String> {
         self.contact_list
             .as_ref()?
@@ -2072,6 +1994,10 @@ impl Session {
             .cloned()
             .unwrap_or_else(|| "Gruppe".into())
     }
+
+    fn session_of(&self, key: ConvKey, session: Option<u32>) -> Option<u32> {
+        session.or_else(|| self.keys.get(&key).copied())
+    }
 }
 
 /// A decoded picture taken from the queue gives its place back (issue #253).
@@ -2083,119 +2009,6 @@ fn frame_taken(v: &video_call::FromVideo) {
             | video_call::FromVideo::SlotFrame(..)
     ) {
         commscraft_client::backlog::FRAMES.leave();
-    }
-}
-
-/// A whiteboard annotation as the interface draws it.
-fn ui_shape(a: &commscraft_psom::client::Annotation) -> Option<commscraft_ui::content::Shape> {
-    use commscraft_psom::annotation::{Shape, ShapeKind as K};
-    use commscraft_ui::content::ShapeKind as U;
-    let s = Shape::of(a)?;
-    Some(commscraft_ui::content::Shape {
-        id: s.id,
-        z: s.z,
-        kind: match s.kind {
-            K::Pen => U::Pen,
-            K::Highlighter => U::Highlighter,
-            K::Line => U::Line,
-            K::Text => U::Text,
-            K::OtherDrawing(_) | K::Image => U::Other,
-        },
-        at: (s.x, s.y),
-        points: s.points,
-        color: s.color,
-        width: s.thickness,
-        text: s.text,
-        size: s.font_size,
-    })
-}
-
-/// What the interface drew, as a request to the meeting content: the annotation's properties
-/// with a new LOCALID (a GUID, as the Windows client sends).
-fn draw_request(
-    content: i64,
-    draw: commscraft_ui::content::Draw,
-) -> Option<meeting_content::ToContent> {
-    use commscraft_psom::annotation::{drawing_properties, text_properties, ShapeKind as K};
-    use commscraft_ui::content::{Draw, ShapeKind as U};
-    let local_id = || {
-        let mut r = [0u8; 16];
-        getrandom_fill(&mut r).then(|| commscraft_conf::guid(&r))
-    };
-    Some(match draw {
-        Draw::Stroke {
-            kind,
-            points,
-            color,
-            width,
-        } => {
-            let k = match kind {
-                U::Highlighter => K::Highlighter,
-                U::Line => K::Line,
-                _ => K::Pen,
-            };
-            let points = if k == K::Line {
-                match (points.first(), points.last()) {
-                    (Some(a), Some(b)) => vec![*a, *b],
-                    _ => return None,
-                }
-            } else {
-                points
-            };
-            meeting_content::ToContent::AddAnnotation {
-                content,
-                kind: 0,
-                properties: drawing_properties(k, &points, color, width, &local_id()?)?,
-            }
-        }
-        Draw::Text { at, text, color } => meeting_content::ToContent::AddAnnotation {
-            content,
-            kind: 1,
-            properties: text_properties(at.0, at.1, &text, color, &local_id()?),
-        },
-        Draw::Erase(ids) => meeting_content::ToContent::RemoveAnnotations { content, ids },
-        Draw::Clear => meeting_content::ToContent::ClearAnnotations { content },
-    })
-}
-
-/// A new random ID for end-to-end meeting content (`None` if the OS gives no randomness).
-fn random_id() -> Option<[u8; 16]> {
-    // The ID of what is presented is all zeros: never taken for new content.
-    commscraft_oidc::random::<16>()
-        .ok()
-        .filter(|id| *id != commscraft_meeting_content::PRESENTED)
-}
-
-/// Random bytes from the OS (false if it fails: then nothing is sent).
-fn getrandom_fill(buf: &mut [u8]) -> bool {
-    use commscraft_register::Random;
-    match commscraft_net::OsRandom::new() {
-        Ok(mut r) => {
-            r.fill(buf);
-            true
-        }
-        Err(_) => false,
-    }
-}
-
-/// The interface's view of a meeting's end-to-end encryption.
-fn e2ee_view(state: commscraft_session::E2eeState) -> commscraft_ui::model::MeetingE2ee {
-    use commscraft_session::E2eeState as S;
-    use commscraft_ui::model::{E2eeMemberView, MeetingE2ee as V};
-    match state {
-        S::Joining => V::Joining,
-        S::Encrypted { members, .. } => V::Encrypted {
-            members: members
-                .into_iter()
-                .map(|m| E2eeMemberView {
-                    uri: m.sip_uri,
-                    safety_number: m.safety_number,
-                    key_changed: m.key_changed,
-                })
-                .collect(),
-        },
-        S::Full => V::Full,
-        S::Failed => V::Failed,
     }
 }
 
@@ -2569,75 +2382,6 @@ mod tests {
         history_participant(&mut t, "tel:+49", None);
         assert_eq!(t.participants.len(), 1);
         assert_eq!(t.participants[0].name, "Bob");
-    }
-
-    #[test]
-    fn messages_to_a_signed_out_colleague_wait_two_minutes_for_one_mail() {
-        let me = "alice@beispiel.invalid";
-        assert!(offline_im_peer(me, "sip:bob@Beispiel.invalid", 480));
-        assert!(!offline_im_peer(me, "sip:bob@beispiel.invalid", 486));
-        assert!(!offline_im_peer(me, "sip:bob@anders.invalid", 480));
-        assert!(!offline_im_peer(me, "bob@beispiel.invalid", 480));
-        assert!(!offline_im_peer(
-            "ohne-domain",
-            "sip:bob@beispiel.invalid",
-            480
-        ));
-        assert!(!offline_im_peer(
-            me,
-            "sip:alice@beispiel.invalid;gruu;opaque=app:conf:focus:id:X",
-            480
-        ));
-        let mut q = OfflineQueue::default();
-        assert!(q.push("sip:Bob@beispiel.invalid", 1000, "eins".into()));
-        assert!(q.push("sip:bob@beispiel.invalid", 1030, "zwei".into()));
-        assert!(q.due(1119).is_empty());
-        let due = q.due(1120);
-        assert_eq!(due.len(), 1);
-        assert_eq!(due[0].0, "sip:bob@beispiel.invalid");
-        assert_eq!(due[0].1.len(), 2);
-        assert!(q.due(5000).is_empty());
-        // Bounded: messages per contact (then due at once) and contacts.
-        for i in 0..commscraft_ews::offline_im::MAX_MESSAGES {
-            assert!(q.push("sip:bob@beispiel.invalid", 2000, i.to_string()));
-        }
-        assert!(!q.push("sip:bob@beispiel.invalid", 2000, "zu viel".into()));
-        assert_eq!(q.due(2000).len(), 1);
-        for i in 0..OFFLINE_PEERS {
-            assert!(q.push(&format!("sip:p{i}@beispiel.invalid"), 3000, "x".into()));
-        }
-        assert!(!q.push("sip:noch@beispiel.invalid", 3000, "x".into()));
-        // Signing out: everything goes now.
-        q.hurry();
-        assert_eq!(q.due(3000).len(), OFFLINE_PEERS);
-    }
-
-    #[test]
-    fn messages_for_a_signed_out_contact_are_never_dropped_without_a_word() {
-        let mut o = OfflineIm::default();
-        assert!(o
-            .queue
-            .push("sip:bob@beispiel.invalid", 10, "wartet".into()));
-        o.pending.insert("sip:carl@beispiel.invalid".into());
-        o.pending.insert("sip:bob@beispiel.invalid".into());
-        o.keys.insert(ConvKey(1), "sip:bob@beispiel.invalid".into());
-        // A lost connection keeps it all (the state is carried to the next session).
-        let carried = std::mem::take(&mut o);
-        assert_eq!(carried.queue.0.len(), 1);
-        assert_eq!(carried.pending.len(), 2);
-        // No new connection: every contact once, as not delivered; nothing stays behind.
-        let mut carried = carried;
-        assert_eq!(
-            carried.give_up(),
-            vec![
-                "sip:bob@beispiel.invalid".to_string(),
-                "sip:carl@beispiel.invalid".to_string()
-            ]
-        );
-        assert!(
-            carried.queue.0.is_empty() && carried.pending.is_empty() && carried.keys.is_empty()
-        );
-        assert!(carried.give_up().is_empty());
     }
 
     #[test]

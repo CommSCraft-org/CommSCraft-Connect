@@ -157,7 +157,7 @@ pub(crate) fn print_address_book_matches(b: &commscraft_abs::book::AddressBook, 
 
 /// A GET of an address book file with the sign-in's Kerberos (HTTP Negotiate) or else NTLM
 /// (MS-NTHT).
-pub(crate) fn auth_get(
+fn auth_get(
     engine: &mut commscraft_session::Engine<OsRandom>,
     tls: &TlsClient,
     url: &commscraft_url::HttpsUrl,
@@ -224,4 +224,76 @@ pub(crate) fn fetch_photo(
             &mut log,
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commscraft_client::{address_book::abs_cache_names, photos::cache_name};
+
+    /// Function 13: the first fetch after sign-in lies within the initial delay (0 = at once);
+    /// RG-53: only WebSearchOnly forbids the file, no policy allows it.
+    #[test]
+    fn address_book_schedule_and_policy() {
+        use commscraft_provisioning::{AbsUsage, ServerConfiguration};
+        assert_eq!(first_address_book_fetch(1_000, 0), 1_000);
+        for _ in 0..200 {
+            let t = first_address_book_fetch(1_000, 60);
+            assert!((1_000..=1_000 + 3_600).contains(&t));
+        }
+        let mut c = ServerConfiguration::default();
+        assert!(address_book_file_allowed(&c));
+        for (u, allowed) in [
+            (AbsUsage::WebSearchAndFileDownload, true),
+            (AbsUsage::FileDownloadOnly, true),
+            (AbsUsage::WebSearchOnly, false),
+        ] {
+            c.abs_usage = Some(u);
+            assert_eq!(address_book_file_allowed(&c), allowed);
+        }
+        assert!(abs_today().is_some_and(|d| d > 0x24E0));
+    }
+
+    /// Issue #145: the photo cache is kept per account and photo server; the names are
+    /// one-to-one, so two contacts never share a photo or its ETag.
+    /// Issues #124, #129: the address book cache is kept per account and per service URL; the
+    /// names are one-to-one, so different accounts or URLs never share a file.
+    #[test]
+    fn address_book_cache_names() {
+        let base = |url: &str| commscraft_provisioning::ServiceUrl {
+            url: url.into(),
+            host: "fe.contoso.com".into(),
+            in_user_domain: true,
+        };
+        let abs = base("https://fe.contoso.com:443/abs/handler");
+        let a = abs_cache_names("sip:alice@contoso.com", &abs).unwrap();
+        assert_eq!(a.0, "alice@contoso%2Ecom");
+        assert_eq!(a.1, "fe%2Econtoso%2Ecom%2Fabs%2Fhandler.lsabs");
+        // #129: these two collided before.
+        let plus = abs_cache_names("sip:alice+team@contoso.com", &abs).unwrap();
+        let under = abs_cache_names("sip:alice_team@contoso.com", &abs).unwrap();
+        assert_ne!(plus.0, under.0);
+        assert_ne!(
+            abs_cache_names("sip:Alice@contoso.com", &abs).unwrap().0,
+            a.0
+        );
+        let other = abs_cache_names(
+            "sip:alice@contoso.com",
+            &base("https://fe.contoso.com/abs_handler"),
+        );
+        assert_ne!(other.unwrap().1, a.1);
+        // No path separators, no dot names, no shortened names.
+        let odd = abs_cache_names("sip:../x@contoso.com", &abs).unwrap();
+        assert!(!odd.0.contains('/') && !odd.0.starts_with('.'));
+        let long = format!("sip:{}@contoso.com", "a".repeat(250));
+        assert!(abs_cache_names(&long, &abs).is_none());
+        assert!(abs_cache_names("sip:..", &abs).is_none());
+        // One-to-one over many similar inputs.
+        let names: std::collections::HashSet<String> =
+            ["a.b", "a_b", "a%2Eb", "a%b", "a b", "a+b", "a/b", "a-b"]
+                .iter()
+                .map(|n| cache_name(n).unwrap())
+                .collect();
+        assert_eq!(names.len(), 8);
+    }
 }

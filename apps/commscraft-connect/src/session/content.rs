@@ -181,3 +181,27 @@ impl Session {
         out.event(AppEvent::Content { session, change });
     }
 }
+
+/// A whiteboard annotation as the interface draws it.
+fn ui_shape(a: &commscraft_psom::client::Annotation) -> Option<commscraft_ui::content::Shape> {
+    use commscraft_psom::annotation::{Shape, ShapeKind as K};
+    use commscraft_ui::content::ShapeKind as U;
+    let s = Shape::of(a)?;
+    Some(commscraft_ui::content::Shape {
+        id: s.id,
+        z: s.z,
+        kind: match s.kind {
+            K::Pen => U::Pen,
+            K::Highlighter => U::Highlighter,
+            K::Line => U::Line,
+            K::Text => U::Text,
+            K::OtherDrawing(_) | K::Image => U::Other,
+        },
+        at: (s.x, s.y),
+        points: s.points,
+        color: s.color,
+        width: s.thickness,
+        text: s.text,
+        size: s.font_size,
+    })
+}

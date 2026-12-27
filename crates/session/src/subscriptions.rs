@@ -330,7 +330,7 @@ impl<R: Random> Engine<R> {
 
     /// RLMI states: follow `resubscribe` to the pool or with single subscriptions
     /// (§3.4.5.1.3.1); report everything else.
-    pub(super) fn on_resource_states(
+    fn on_resource_states(
         &mut self,
         states: Vec<pres::ResourceState>,
         now: u64,
@@ -366,7 +366,7 @@ impl<R: Random> Engine<R> {
         }
     }
 
-    pub(super) fn add_presence_sub(
+    fn add_presence_sub(
         &mut self,
         target: String,
         uris: Vec<String>,
@@ -451,5 +451,64 @@ impl<R: Random> Engine<R> {
             self.on_contacts_moved(index, out);
         }
         moved
+    }
+
+    /// Ends a subscription and takes it out; transactions of later subscriptions follow their
+    /// shifted index, those of this one are dropped.
+    pub(super) fn remove_subscription(&mut self, index: usize, now: u64, out: &mut Vec<Output>) {
+        if index >= self.subs.len() {
+            return;
+        }
+        self.unsubscribe(index, now, out);
+        self.subs.remove(index);
+        self.pending.retain(
+            |_, p| !matches!(p.purpose, Purpose::Subscribe(i) | Purpose::Refresh(i) if i == index),
+        );
+        for p in self.pending.values_mut() {
+            match &mut p.purpose {
+                Purpose::Subscribe(i) | Purpose::Refresh(i) if *i > index => *i -= 1,
+                _ => {}
+            }
+        }
+    }
+
+    /// Subscribes to these addresses now, with the context: one already in a subscription is
+    /// subscribed again in its dialog (the context goes with every SUBSCRIBE), any other joins
+    /// the watched addresses.
+    pub(super) fn subscribe_with_context(
+        &mut self,
+        uris: Vec<String>,
+        now: u64,
+        out: &mut Vec<Output>,
+    ) {
+        let mut new = Vec::new();
+        let mut again = Vec::new();
+        for u in uris {
+            let Ok(u) = pres::checked_sip_uri(&u) else {
+                continue;
+            };
+            let found = self.subs.iter().position(|s| {
+                matches!(&s.kind, SubKind::Presence { uris, .. } if uris.iter().any(|x| x.eq_ignore_ascii_case(&u)))
+            });
+            match found {
+                Some(i) if !again.contains(&i) => again.push(i),
+                Some(_) => {}
+                None if self.watched.len() < MAX_WATCHED
+                    && !self.watched.iter().any(|w| w.eq_ignore_ascii_case(&u)) =>
+                {
+                    self.watched.push(u.clone());
+                    new.push(u);
+                }
+                None => {}
+            }
+        }
+        for i in again {
+            let has_dialog = self.subs.get(i).is_some_and(|s| s.dialog.is_some());
+            if has_dialog {
+                self.refresh(i, now, out);
+            }
+            // Without a dialog the subscription is being set up or retried, with the context.
+        }
+        self.add_presence_subscriptions(new, now, out);
     }
 }

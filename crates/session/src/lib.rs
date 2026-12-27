@@ -41,12 +41,32 @@ use commscraft_sdp as sdp;
 use commscraft_sip_msg::dialog::{response_to, Dialog};
 use commscraft_sip_msg::{Header, Message, StartLine};
 
+mod api;
+mod call;
+mod contacts;
+mod conversations;
+mod e2ee;
+mod file;
+mod group;
+pub mod media_control;
+mod privacy;
+mod qoe;
+mod registration;
+mod responses;
+mod rooms;
+mod schedule;
+mod subscriptions;
+mod transfer;
+
+pub use api::*;
+pub use call::{CallId, Caller};
+pub use e2ee::{E2eeKey, E2eeMember, E2eeState, Secret};
+pub use transfer::TransferTarget;
+
 /// RFC 3261 timer F (64 × T1).
 pub const TRANSACTION_TIMEOUT: u64 = 32;
 /// Upper bound of simultaneous conversations (design).
 pub const MAX_CONVERSATIONS: usize = 64;
-/// Open INVITEs whose progress diagnostics are kept for an error report (ER-04; design).
-const MAX_PROGRESS_CALLS: usize = 16;
 /// Addresses watched besides the contact list (design: ten full batches).
 pub const MAX_WATCHED: usize = 1000;
 /// Upper bound of presence subscriptions (batches and single ones; design).
@@ -65,48 +85,6 @@ pub struct Config {
     pub user_agent: String,
     pub machine_name: String,
 }
-
-/// The top Via branch of a message.
-fn top_branch(m: &Message) -> Option<&str> {
-    m.header_values("Via")
-        .next()
-        .and_then(|v| v.split(',').next())
-        .and_then(|v| v.split(';').find_map(|p| p.trim().strip_prefix("branch=")))
-}
-
-/// RFC 3261 §17.1.3 (and the From tag, as the registrar checks it): `resp` answers `req`.
-fn same_transaction(req: &Message, resp: &Message, cseq_method: &str) -> bool {
-    let method = req
-        .method()
-        .is_some_and(|m| m.eq_ignore_ascii_case(cseq_method));
-    let branch = top_branch(req).is_some() && top_branch(req) == top_branch(resp);
-    let tag = |m: &Message| {
-        m.from()
-            .ok()
-            .flatten()
-            .and_then(|f| f.param("tag").map(str::to_string))
-    };
-    method && branch && tag(req) == tag(resp)
-}
-
-/// The retry counter of an operation that 409 conflicts can hit (issue #70).
-fn conflict_slot(p: &Purpose) -> Option<usize> {
-    match p {
-        Purpose::PublishEndpoint => Some(0),
-        Purpose::PublishStatus(_) => Some(1),
-        Purpose::PublishRouting(_) => Some(2),
-        Purpose::SetDelegate { .. } => Some(3),
-        Purpose::PublishBlock => Some(4),
-        Purpose::PublishCalendar(_) => Some(5),
-        Purpose::PublishNote(_) => Some(6),
-        Purpose::PublishPhoneState(_) => Some(7),
-        Purpose::ResetStatus => Some(1),
-        _ => None,
-    }
-}
-
-/// Most 409 retries in a row before a publication is given up (issue #67, design).
-const MAX_CONFLICT_RETRIES: u8 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SubKind {
@@ -213,10 +191,10 @@ struct Conversation {
     urgent: bool,
 }
 
-/// The engine of one account.
 /// Seconds between two [`Event::ConferenceMediaLost`] of one meeting at least.
 pub const MEDIA_LOST_GAP: u64 = 60;
 
+/// The engine of one account.
 pub struct Engine<R: Random> {
     cfg: Config,
     /// The look of our messages (`SetMessageStyle`).
@@ -1117,29 +1095,55 @@ impl<R: Random> Engine<R> {
             StartLine::Response { .. } => None,
         }
     }
+
+    /// The current media relay credentials (for the TURN client of a call).
+    pub fn media_relay(&self) -> Option<&avedgea::Credentials> {
+        self.media_relay.as_ref()
+    }
+
+    /// The user's SIP domain (host part of the AOR).
+    pub fn user_domain(&self) -> String {
+        self.cfg
+            .aor
+            .rsplit_once('@')
+            .map(|(_, d)| d.to_ascii_lowercase())
+            .unwrap_or_default()
+    }
+
+    /// The sign-in's user name and password handed to `f` (a form for a web service, the UCWA
+    /// password grant); `None` without a password.
+    pub fn with_credentials<T>(&self, f: impl FnOnce(&str, &str) -> T) -> Option<T> {
+        self.reg.with_credentials(f)
+    }
+
+    /// A Kerberos token for HTTP Negotiate to `host` (`None` without Kerberos).
+    pub fn http_kerberos(
+        &mut self,
+        host: &str,
+        server_certificate: Option<&[u8]>,
+    ) -> Option<Result<Vec<u8>, String>> {
+        self.reg.http_kerberos(host, server_certificate)
+    }
+
+    /// Whether the web services are tried with Kerberos first.
+    pub fn uses_http_kerberos(&self) -> bool {
+        self.reg.uses_http_kerberos()
+    }
+
+    /// The AUTHENTICATE_MESSAGE for NTLM over HTTP (web services); the password stays in the
+    /// registrar.
+    pub fn http_ntlm(
+        &mut self,
+        negotiate: &[u8],
+        challenge: &[u8],
+        now: u64,
+        server_certificate: Option<&[u8]>,
+    ) -> Result<Vec<u8>, String> {
+        self.reg
+            .http_ntlm(negotiate, challenge, now, server_certificate)
+            .map_err(|e| format!("{e:?}"))
+    }
 }
-
-mod api;
-mod call;
-mod contacts;
-mod conversations;
-mod e2ee;
-mod file;
-mod group;
-pub mod media_control;
-mod privacy;
-mod qoe;
-mod registration;
-mod responses;
-mod rooms;
-mod schedule;
-mod subscriptions;
-mod transfer;
-
-pub use api::*;
-pub use call::{CallId, Caller};
-pub use e2ee::{E2eeKey, E2eeMember, E2eeState, Secret};
-pub use transfer::TransferTarget;
 
 #[cfg(test)]
 mod tests;

@@ -546,3 +546,24 @@ pub fn address_book_contacts(found: &[commscraft_abs::book::Entry]) -> Vec<Conta
         })
         .collect()
 }
+
+/// The interface's view of a meeting's end-to-end encryption.
+pub(super) fn e2ee_view(state: commscraft_session::E2eeState) -> commscraft_ui::model::MeetingE2ee {
+    use commscraft_session::E2eeState as S;
+    use commscraft_ui::model::{E2eeMemberView, MeetingE2ee as V};
+    match state {
+        S::Joining => V::Joining,
+        S::Encrypted { members, .. } => V::Encrypted {
+            members: members
+                .into_iter()
+                .map(|m| E2eeMemberView {
+                    uri: m.sip_uri,
+                    safety_number: m.safety_number,
+                    key_changed: m.key_changed,
+                })
+                .collect(),
+        },
+        S::Full => V::Full,
+        S::Failed => V::Failed,
+    }
+}

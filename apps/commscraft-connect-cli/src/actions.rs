@@ -96,7 +96,7 @@ pub(crate) fn im_actions(
 
 /// One one-time presence query (PR-17). `target` is the Request-URI: the own AOR or a pool
 /// GRUU for a batch, the contact itself for a single SUBSCRIBE (`single`, To = contact).
-pub(crate) fn query_presence(
+fn query_presence(
     s: &mut Session,
     reg: &mut Registrar<OsRandom>,
     a: &Args,
@@ -424,5 +424,87 @@ pub(crate) fn contact_group_command(arg: &str) -> Option<ContactEdit> {
             id: rest.parse().ok()?,
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Function 11: the changes of the list as Exchange operations, with the identifiers behind
+    /// the group numbers and addresses.
+    #[test]
+    fn ucs_operations() {
+        use commscraft_ews::ucs::{ItemId, UcsOp};
+        let id = |s: &str| ItemId {
+            id: s.into(),
+            change_key: None,
+        };
+        let list = ContactList {
+            groups: vec![
+                commscraft_presence::Group {
+                    id: 1,
+                    name: "Other Contacts".into(),
+                    external: String::new(),
+                },
+                commscraft_presence::Group {
+                    id: 2,
+                    name: "Team".into(),
+                    external: String::new(),
+                },
+            ],
+            contacts: vec![commscraft_presence::Contact {
+                uri: "sip:bob@contoso.com".into(),
+                name: "Bob".into(),
+                groups: vec![1],
+                subscribed: true,
+                extension: false,
+            }],
+            ..Default::default()
+        };
+        let ids = UcsIds {
+            groups: vec![(1, id("G1")), (2, id("G2"))],
+            contacts: vec![("sip:bob@contoso.com".into(), id("P1"))],
+        };
+        let ops = |arg: &str| ucs_ops(&contact_command(arg, Some(&list)).unwrap(), &list, &ids);
+        assert_eq!(
+            ops("move sip:bob@contoso.com 2").unwrap(),
+            [
+                UcsOp::AddContactToGroup {
+                    contact: id("P1"),
+                    group: id("G2")
+                },
+                UcsOp::RemoveContactFromGroup {
+                    contact: id("P1"),
+                    group: id("G1")
+                }
+            ]
+        );
+        assert_eq!(
+            ops("add sip:carol@contoso.com Carol").unwrap(),
+            [UcsOp::AddNewContact {
+                im_address: "sip:carol@contoso.com".into(),
+                name: Some("Carol".into()),
+                group: None
+            }]
+        );
+        assert_eq!(
+            ops("remove sip:bob@contoso.com").unwrap(),
+            [UcsOp::RemoveContact { contact: id("P1") }]
+        );
+        assert!(ops("remove sip:carol@contoso.com").is_err());
+        assert!(ops("move sip:bob@contoso.com 9").is_err());
+        let group = |arg: &str| ucs_ops(&contact_group_command(arg).unwrap(), &list, &ids);
+        assert_eq!(
+            group("rename 2 Core").unwrap(),
+            [UcsOp::RenameGroup {
+                group: id("G2"),
+                name: "Core".into()
+            }]
+        );
+        assert_eq!(
+            group("remove 1").unwrap(),
+            [UcsOp::RemoveGroup { group: id("G1") }]
+        );
     }
 }

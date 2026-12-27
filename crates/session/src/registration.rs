@@ -124,7 +124,7 @@ impl<R: Random> Engine<R> {
     }
 
     /// In-band provisioning (RG-40 … RG-43), piggybacked answer (Expires: 0).
-    pub(super) fn fetch_provisioning(&mut self, now: u64, out: &mut Vec<Output>) {
+    fn fetch_provisioning(&mut self, now: u64, out: &mut Vec<Output>) {
         let via = self.via();
         let tag = self.hex(5);
         let call_id = self.hex(16);
@@ -157,54 +157,6 @@ impl<R: Random> Engine<R> {
         m.push_header("Content-Type", avedgea::CONTENT_TYPE);
         m.body = body.into_bytes();
         self.send_request(m, Purpose::MediaRelay(request_id), now, out);
-    }
-
-    /// The current media relay credentials (for the TURN client of a call).
-    pub fn media_relay(&self) -> Option<&avedgea::Credentials> {
-        self.media_relay.as_ref()
-    }
-
-    /// The user's SIP domain (host part of the AOR).
-    pub fn user_domain(&self) -> String {
-        self.cfg
-            .aor
-            .rsplit_once('@')
-            .map(|(_, d)| d.to_ascii_lowercase())
-            .unwrap_or_default()
-    }
-
-    /// The sign-in's user name and password handed to `f` (a form for a web service, the UCWA
-    /// password grant); `None` without a password.
-    pub fn with_credentials<T>(&self, f: impl FnOnce(&str, &str) -> T) -> Option<T> {
-        self.reg.with_credentials(f)
-    }
-
-    /// A Kerberos token for HTTP Negotiate to `host` (`None` without Kerberos).
-    pub fn http_kerberos(
-        &mut self,
-        host: &str,
-        server_certificate: Option<&[u8]>,
-    ) -> Option<Result<Vec<u8>, String>> {
-        self.reg.http_kerberos(host, server_certificate)
-    }
-
-    /// Whether the web services are tried with Kerberos first.
-    pub fn uses_http_kerberos(&self) -> bool {
-        self.reg.uses_http_kerberos()
-    }
-
-    /// The AUTHENTICATE_MESSAGE for NTLM over HTTP (web services); the password stays in the
-    /// registrar.
-    pub fn http_ntlm(
-        &mut self,
-        negotiate: &[u8],
-        challenge: &[u8],
-        now: u64,
-        server_certificate: Option<&[u8]>,
-    ) -> Result<Vec<u8>, String> {
-        self.reg
-            .http_ntlm(negotiate, challenge, now, server_certificate)
-            .map_err(|e| format!("{e:?}"))
     }
 
     /// I-17: the own phone state for calls and meetings ([MS-PRES] §2.2.2.7.1).
@@ -323,71 +275,12 @@ impl<R: Random> Engine<R> {
         }
     }
 
-    /// Ends a subscription and takes it out; transactions of later subscriptions follow their
-    /// shifted index, those of this one are dropped.
-    pub(super) fn remove_subscription(&mut self, index: usize, now: u64, out: &mut Vec<Output>) {
-        if index >= self.subs.len() {
-            return;
-        }
-        self.unsubscribe(index, now, out);
-        self.subs.remove(index);
-        self.pending.retain(
-            |_, p| !matches!(p.purpose, Purpose::Subscribe(i) | Purpose::Refresh(i) if i == index),
-        );
-        for p in self.pending.values_mut() {
-            match &mut p.purpose {
-                Purpose::Subscribe(i) | Purpose::Refresh(i) if *i > index => *i -= 1,
-                _ => {}
-            }
-        }
-    }
-
     /// The addresses our delegations name (PR-53), for the subscription bodies.
     pub(super) fn delegate_uris(&self) -> Vec<String> {
         self.delegates
             .as_ref()
             .map(|d| d.uris.clone())
             .unwrap_or_default()
-    }
-
-    /// Subscribes to these addresses now, with the context: one already in a subscription is
-    /// subscribed again in its dialog (the context goes with every SUBSCRIBE), any other joins
-    /// the watched addresses.
-    pub(super) fn subscribe_with_context(
-        &mut self,
-        uris: Vec<String>,
-        now: u64,
-        out: &mut Vec<Output>,
-    ) {
-        let mut new = Vec::new();
-        let mut again = Vec::new();
-        for u in uris {
-            let Ok(u) = pres::checked_sip_uri(&u) else {
-                continue;
-            };
-            let found = self.subs.iter().position(|s| {
-                matches!(&s.kind, SubKind::Presence { uris, .. } if uris.iter().any(|x| x.eq_ignore_ascii_case(&u)))
-            });
-            match found {
-                Some(i) if !again.contains(&i) => again.push(i),
-                Some(_) => {}
-                None if self.watched.len() < MAX_WATCHED
-                    && !self.watched.iter().any(|w| w.eq_ignore_ascii_case(&u)) =>
-                {
-                    self.watched.push(u.clone());
-                    new.push(u);
-                }
-                None => {}
-            }
-        }
-        for i in again {
-            let has_dialog = self.subs.get(i).is_some_and(|s| s.dialog.is_some());
-            if has_dialog {
-                self.refresh(i, now, out);
-            }
-            // Without a dialog the subscription is being set up or retried, with the context.
-        }
-        self.add_presence_subscriptions(new, now, out);
     }
 
     /// PR-53: the subscribers that made the user their delegate; reported when the list changes,

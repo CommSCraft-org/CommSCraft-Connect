@@ -70,3 +70,28 @@ pub(crate) fn promote_name(v: u32) -> &'static str {
         "nobody"
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// PV-15: options before the subject; the first other word starts the subject.
+    #[test]
+    fn meeting_option_words() {
+        use commscraft_conf::schedule::Admission;
+        let w: Vec<&str> = "closed promote company locked presenter sip:bob@contoso.com attendee sip:carol@contoso.com Plan for open questions".split(' ').collect();
+        let (a, x, subject) = meeting_words(&w).unwrap();
+        assert_eq!(a, Admission::ClosedAuthenticated);
+        assert_eq!(x.autopromote, Some(commscraft_conf::AUTOPROMOTE_COMPANY));
+        assert_eq!(x.locked, Some(true));
+        assert_eq!(x.users.len(), 2);
+        assert_eq!(subject, "Plan for open questions");
+        assert!(meeting_words(&["promote", "boss", "Plan"]).is_none());
+        assert!(meeting_words(&["presenter", "bob", "Plan"]).is_none());
+        assert!(meeting_words(&["open"]).is_none());
+        assert_eq!(
+            meeting_words(&["Plan"]).unwrap().0,
+            Admission::OpenAuthenticated
+        );
+    }
+}

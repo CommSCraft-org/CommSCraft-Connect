@@ -1157,3 +1157,71 @@ impl Session {
         }
     }
 }
+
+/// What the interface drew, as a request to the meeting content: the annotation's properties
+/// with a new LOCALID (a GUID, as the Windows client sends).
+fn draw_request(
+    content: i64,
+    draw: commscraft_ui::content::Draw,
+) -> Option<meeting_content::ToContent> {
+    use commscraft_psom::annotation::{drawing_properties, text_properties, ShapeKind as K};
+    use commscraft_ui::content::{Draw, ShapeKind as U};
+    let local_id = || {
+        let mut r = [0u8; 16];
+        getrandom_fill(&mut r).then(|| commscraft_conf::guid(&r))
+    };
+    Some(match draw {
+        Draw::Stroke {
+            kind,
+            points,
+            color,
+            width,
+        } => {
+            let k = match kind {
+                U::Highlighter => K::Highlighter,
+                U::Line => K::Line,
+                _ => K::Pen,
+            };
+            let points = if k == K::Line {
+                match (points.first(), points.last()) {
+                    (Some(a), Some(b)) => vec![*a, *b],
+                    _ => return None,
+                }
+            } else {
+                points
+            };
+            meeting_content::ToContent::AddAnnotation {
+                content,
+                kind: 0,
+                properties: drawing_properties(k, &points, color, width, &local_id()?)?,
+            }
+        }
+        Draw::Text { at, text, color } => meeting_content::ToContent::AddAnnotation {
+            content,
+            kind: 1,
+            properties: text_properties(at.0, at.1, &text, color, &local_id()?),
+        },
+        Draw::Erase(ids) => meeting_content::ToContent::RemoveAnnotations { content, ids },
+        Draw::Clear => meeting_content::ToContent::ClearAnnotations { content },
+    })
+}
+
+/// A new random ID for end-to-end meeting content (`None` if the OS gives no randomness).
+fn random_id() -> Option<[u8; 16]> {
+    // The ID of what is presented is all zeros: never taken for new content.
+    commscraft_oidc::random::<16>()
+        .ok()
+        .filter(|id| *id != commscraft_meeting_content::PRESENTED)
+}
+
+/// Random bytes from the OS (false if it fails: then nothing is sent).
+fn getrandom_fill(buf: &mut [u8]) -> bool {
+    use commscraft_register::Random;
+    match commscraft_net::OsRandom::new() {
+        Ok(mut r) => {
+            r.fill(buf);
+            true
+        }
+        Err(_) => false,
+    }
+}

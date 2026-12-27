@@ -123,7 +123,7 @@ pub(crate) fn redact_auth(value: &str) -> String {
     }
 }
 
-pub(crate) fn print_ntlm_info(i: &commscraft_register::NtlmInfo) {
+fn print_ntlm_info(i: &commscraft_register::NtlmInfo) {
     use commscraft_register::NtlmInfo;
     eprintln!("ntlm: MS-SIPAE version {:?}", i.sipae_version);
     eprintln!(
@@ -192,7 +192,7 @@ pub(crate) fn print_provisioning(p: &prov::Provisioning, user_domain: &str) {
 /// host names. Targets outside the user's SIP domain are not used automatically.
 /// Asks on the terminal whether to trust a server outside the SIP domain (never when stdin is
 /// not a terminal) and remembers a yes.
-pub(crate) fn ask_trust(trust: &mut Trust, host: &str, user_domain: &str, named_by: &str) -> bool {
+fn ask_trust(trust: &mut Trust, host: &str, user_domain: &str, named_by: &str) -> bool {
     let domain = host.to_string();
     if !std::io::stdin().is_terminal() {
         eprintln!("  {host} is outside your SIP domain {user_domain}; to trust it, add --trust-domain {domain}");
