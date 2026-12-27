@@ -408,7 +408,10 @@ fn get_unix_peer_creds_blocking(fd: RawFd) -> std::io::Result<crate::fdo::Connec
         }
 
         if !result.is_null() {
-            let username = unsafe { std::ffi::CStr::from_ptr((*result).pw_name) };
+            // CommSCraft patch: on success `getpwuid_r` points `result` at `passwd`, so the name
+            // is read from `passwd` itself instead of through the pointer (the same value; code
+            // scanning cannot tell that `result` is no longer the null it started as).
+            let username = unsafe { std::ffi::CStr::from_ptr(passwd.pw_name) };
 
             // Get supplementary groups.
             let mut ngroups = 64i32;
