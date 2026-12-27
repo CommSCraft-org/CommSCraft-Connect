@@ -39,6 +39,8 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests (specification test vectors)
         run: cargo test --locked
+      - name: Tests of the carried zbus 5 (RUSTSEC-2026-0724 fix, vendor/zbus/PATCH.md)
+        run: cargo test --locked --manifest-path vendor/zbus/Cargo.toml --lib
 
   # The crates without an operating-system adapter on Windows and macOS (the platforms besides
   # Linux the client is being ported to): built, linted and tested there too, so they stay

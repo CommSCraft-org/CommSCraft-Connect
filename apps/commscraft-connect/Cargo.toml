@@ -51,7 +51,8 @@ zeroize.workspace = true
 # still uses zbus 5, whose `zvariant`, `zvariant_derive` and `zbus_names` RustSec lists as
 # unmaintained (RUSTSEC-2026-0370 … 0372) because their author merged them into zbus 6; those
 # three are ignored in .cargo/audit.toml until the adapter moves to zbus 6 (everything else in
-# CommSCraft uses zbus 6). Wayland only (owner decision of 2026-12-03): no X11 backend.
+# CommSCraft uses zbus 6). That zbus 5 is carried in vendor/zbus with the fix of
+# RUSTSEC-2026-0724 (unknown header fields and flags skipped). Wayland only (owner decision of 2026-12-03): no X11 backend.
 eframe = { version = "=0.38.0", default-features = false, features = ["accesskit", "clipboard", "glow", "wayland"] }
 # The title bar on Wayland desktops without server-side decorations (GNOME): winit's Adwaita-style
 # client-side decorations instead of its plain fallback frame (eframe without default features
@@ -71,8 +72,9 @@ zune-jpeg = "0.5.15"
 # async-std runtime of zbus, block_on from futures-lite; cryptography in Rust.
 zspell = { version = "=0.5.5", default-features = false, features = ["unstable-suggestions"] }
 oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
-# The session's idle time over D-Bus (status automation): the zbus 6 that oo7 already brings.
-zbus = { version = "=6.8.0", default-features = false }
+# The session's idle time over D-Bus (status automation): the zbus 6 that oo7 already brings;
+# 6.9.0 or later (RUSTSEC-2026-0724: earlier versions stop reading at an unknown header field).
+zbus = { version = "=6.9.0", default-features = false }
 futures-lite = "2"
 # The desktop's global shortcuts (portal) for mute and push-to-talk: the ashpd the screen
 # capture already uses.
