@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 ironrdp-core = "0.3"
 ironrdp-pdu = "0.11"
-ironrdp-graphics = "0.11"
+ironrdp-graphics = "0.12"
 ironrdp-svc = "0.10"
 ironrdp-dvc = "0.10"
 ironrdp-egfx = "0.5"
