@@ -18,33 +18,57 @@ use zeroize::Zeroize;
 
 /// NegotiateFlags (§2.2.2.5).
 pub mod flags {
+    /// Strings in UTF-16LE.
     pub const UNICODE: u32 = 0x0000_0001;
+    /// Strings in the OEM character set.
     pub const OEM: u32 = 0x0000_0002;
+    /// The server is asked for its target name.
     pub const REQUEST_TARGET: u32 = 0x0000_0004;
+    /// Message integrity: messages are signed.
     pub const SIGN: u32 = 0x0000_0010;
+    /// Message confidentiality: messages are sealed.
     pub const SEAL: u32 = 0x0000_0020;
+    /// Connectionless (datagram) mode.
     pub const DATAGRAM: u32 = 0x0000_0040;
+    /// The LAN Manager session key.
     pub const LM_KEY: u32 = 0x0000_0080;
+    /// NTLM v1 session security.
     pub const NTLM: u32 = 0x0000_0200;
+    /// An anonymous connection.
     pub const ANONYMOUS: u32 = 0x0000_0800;
+    /// A signature block on every message, also without `SIGN`.
     pub const ALWAYS_SIGN: u32 = 0x0000_8000;
+    /// The target name is a domain name.
     pub const TARGET_TYPE_DOMAIN: u32 = 0x0001_0000;
+    /// The target name is a server name.
     pub const TARGET_TYPE_SERVER: u32 = 0x0002_0000;
+    /// Extended session security (NTLM v2 session security).
     pub const EXTENDED_SESSIONSECURITY: u32 = 0x0008_0000;
+    /// An identify-level token.
     pub const IDENTIFY: u32 = 0x0010_0000;
+    /// The CHALLENGE carries a TargetInfo list.
     pub const TARGET_INFO: u32 = 0x0080_0000;
+    /// The Version field is present.
     pub const VERSION: u32 = 0x0200_0000;
+    /// 128-bit session keys.
     pub const N128: u32 = 0x2000_0000;
+    /// An explicit key exchange (EncryptedRandomSessionKey).
     pub const KEY_EXCH: u32 = 0x4000_0000;
+    /// 56-bit encryption.
     pub const N56: u32 = 0x8000_0000;
 }
 
 /// AV_PAIR identifiers (§2.2.2.1).
 pub mod av {
+    /// MsvAvEOL: the end of the list.
     pub const EOL: u16 = 0;
+    /// MsvAvFlags.
     pub const FLAGS: u16 = 6;
+    /// MsvAvTimestamp: the server's FILETIME.
     pub const TIMESTAMP: u16 = 7;
+    /// MsvAvTargetName.
     pub const TARGET_NAME: u16 = 9;
+    /// MsvAvChannelBindings.
     pub const CHANNEL_BINDINGS: u16 = 10;
 }
 
@@ -52,10 +76,14 @@ const SIGNATURE: &[u8; 8] = b"NTLMSSP\0";
 /// Upper bound for a CHALLENGE (inference: real ones are a few hundred bytes).
 pub const MAX_CHALLENGE_LEN: usize = 8 * 1024;
 
+/// Why a message was refused or could not be built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
+    /// Longer than [`MAX_CHALLENGE_LEN`].
     TooLong,
+    /// Does not start with `NTLMSSP\0`.
     BadSignature,
+    /// Not the expected message type (2 for a CHALLENGE).
     WrongMessageType,
     /// A field offset or length points outside the message.
     BadField,
@@ -70,11 +98,15 @@ pub enum Error {
 /// A parsed CHALLENGE_MESSAGE (§2.2.1.2). `raw` is kept for the MIC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Challenge {
+    /// NegotiateFlags chosen by the server ([`flags`]).
     pub flags: u32,
+    /// The server's 8-byte challenge.
     pub server_challenge: [u8; 8],
+    /// TargetName as received (encoding per the flags).
     pub target_name: Vec<u8>,
     /// AV_PAIR list without the terminating MsvAvEOL: (id, value).
     pub target_info: Vec<(u16, Vec<u8>)>,
+    /// The whole message as received.
     pub raw: Vec<u8>,
 }
 
@@ -141,6 +173,8 @@ fn encode_av_pairs(pairs: &[(u16, Vec<u8>)]) -> Result<Vec<u8>, Error> {
 }
 
 impl Challenge {
+    /// Parses a CHALLENGE_MESSAGE within [`MAX_CHALLENGE_LEN`], every field checked against the
+    /// message's bounds.
     pub fn parse(raw: &[u8]) -> Result<Self, Error> {
         if raw.len() > MAX_CHALLENGE_LEN {
             return Err(Error::TooLong);
@@ -169,6 +203,7 @@ impl Challenge {
         })
     }
 
+    /// The value of an AV_PAIR ([`av`]), if the CHALLENGE carries it.
     pub fn av(&self, id: u16) -> Option<&[u8]> {
         self.target_info
             .iter()
@@ -210,6 +245,7 @@ pub fn choose_flags(offered: u32) -> Result<u32, Error> {
 pub struct SessionKey([u8; 16]);
 
 impl SessionKey {
+    /// The key's 16 bytes.
     pub fn as_bytes(&self) -> &[u8; 16] {
         &self.0
     }
@@ -229,14 +265,21 @@ impl std::fmt::Debug for SessionKey {
 
 /// Inputs of the AUTHENTICATE_MESSAGE. Random values come from the caller (CSPRNG in the adapter).
 pub struct AuthenticateInput<'a> {
+    /// The user name.
     pub user: &'a str,
+    /// The user's domain.
     pub domain: &'a str,
+    /// The password; only NTOWFv2 is derived from it.
     pub password: &'a str,
+    /// The workstation name sent.
     pub workstation: &'a str,
+    /// NegotiateFlags of the AUTHENTICATE ([`flags`]).
     pub flags: u32,
     /// Version field (only with the VERSION flag; otherwise all zero).
     pub version: [u8; 8],
+    /// The client's 8-byte challenge for NTLMv2 (random).
     pub client_challenge: [u8; 8],
+    /// The random session key sent encrypted with `KEY_EXCH`.
     pub random_session_key: [u8; 16],
     /// Current time as FILETIME, used when the CHALLENGE carries no MsvAvTimestamp.
     pub now_filetime: u64,

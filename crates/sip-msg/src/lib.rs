@@ -11,6 +11,8 @@
 //! Header values are kept exactly as received (after unfolding of continuation lines), because the
 //! MS-SIPAE signature buffer uses them "with the same syntax and case" (AE-29, AE-32).
 
+#![warn(missing_docs)]
+
 pub mod dialog;
 
 /// Size limits. The defaults are a design choice (inference): they are far above the SIP messages
@@ -35,6 +37,7 @@ impl Default for Limits {
     }
 }
 
+/// Why a message was refused or could not be built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The message is larger than [`Limits::max_message_len`].
@@ -45,8 +48,11 @@ pub enum Error {
     LineTooLong,
     /// Not UTF-8, a bare CR or LF, NUL or another control character.
     BadCharacter,
+    /// The start line is neither a request line nor a status line.
     BadStartLine,
+    /// The version is not `SIP/2.0`.
     BadVersion,
+    /// The status code is not three digits from 100 to 699.
     BadStatusCode,
     /// A header line without a valid name and colon, or a continuation line without a header.
     BadHeader,
@@ -60,7 +66,9 @@ pub enum Error {
     TrailingData,
     /// A header that must occur at most once occurs several times.
     DuplicateHeader(&'static str),
+    /// CSeq is not a number below 2^31 followed by a method.
     BadCSeq,
+    /// A name-addr or addr-spec that does not parse (RFC 3261 §25.1).
     BadNameAddr,
     /// A value that cannot be serialized safely.
     InvalidValue,
@@ -68,30 +76,53 @@ pub enum Error {
     Poisoned,
 }
 
+/// The first line of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartLine {
-    Request { method: String, uri: String },
-    Response { code: u16, reason: String },
+    /// A request line.
+    Request {
+        /// The method (`INVITE`, `REGISTER`, …).
+        method: String,
+        /// The Request-URI.
+        uri: String,
+    },
+    /// A status line.
+    Response {
+        /// The status code, 100 to 699.
+        code: u16,
+        /// The reason phrase.
+        reason: String,
+    },
 }
 
+/// One header field. Compact forms are matched by [`Message::header_values`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Header {
+    /// The name as received.
     pub name: String,
+    /// The value, without surrounding whitespace and with folded lines joined.
     pub value: String,
 }
 
+/// A SIP message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
+    /// The request or status line.
     pub start: StartLine,
+    /// The header fields in their order.
     pub headers: Vec<Header>,
+    /// The body (Content-Length bytes).
     pub body: Vec<u8>,
 }
 
 /// CSeq value (RFC 3261 §20.16): the number text is kept as received for the signature buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CSeq<'a> {
+    /// The number as received (for the signature buffer).
     pub number_text: &'a str,
+    /// The number.
     pub number: u32,
+    /// The method.
     pub method: &'a str,
 }
 
@@ -99,8 +130,11 @@ pub struct CSeq<'a> {
 /// P-Asserted-Identity, …).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameAddr {
+    /// The display name, if any (quotes removed).
     pub display: Option<String>,
+    /// The URI (without the angle brackets).
     pub uri: String,
+    /// The header parameters (`;tag=…`), in their order.
     pub params: Vec<(String, Option<String>)>,
 }
 
@@ -311,6 +345,7 @@ pub struct StreamDecoder {
 }
 
 impl StreamDecoder {
+    /// A decoder with the given limits.
     pub fn new(limits: Limits) -> Self {
         Self {
             buf: Vec::new(),
@@ -544,6 +579,7 @@ pub fn parse_name_addr(value: &str) -> Result<NameAddr, Error> {
 }
 
 impl Message {
+    /// A request without headers or body.
     pub fn request(method: &str, uri: &str) -> Self {
         Self {
             start: StartLine::Request {
@@ -555,6 +591,7 @@ impl Message {
         }
     }
 
+    /// A response without headers or body.
     pub fn response(code: u16, reason: &str) -> Self {
         Self {
             start: StartLine::Response {
@@ -566,6 +603,7 @@ impl Message {
         }
     }
 
+    /// Appends a header field.
     pub fn push_header(&mut self, name: &str, value: &str) {
         self.headers.push(Header {
             name: name.to_string(),
@@ -573,10 +611,12 @@ impl Message {
         });
     }
 
+    /// Whether the message is a response.
     pub fn is_response(&self) -> bool {
         matches!(self.start, StartLine::Response { .. })
     }
 
+    /// The status code of a response.
     pub fn status_code(&self) -> Option<u16> {
         match self.start {
             StartLine::Response { code, .. } => Some(code),
@@ -584,6 +624,7 @@ impl Message {
         }
     }
 
+    /// The method of a request.
     pub fn method(&self) -> Option<&str> {
         match &self.start {
             StartLine::Request { method, .. } => Some(method),
@@ -609,10 +650,12 @@ impl Message {
         Ok(first)
     }
 
+    /// The Call-ID (at most once).
     pub fn call_id(&self) -> Result<Option<&str>, Error> {
         self.single("Call-ID")
     }
 
+    /// The Expires value (at most once).
     pub fn expires(&self) -> Result<Option<&str>, Error> {
         self.single("Expires")
     }
@@ -652,10 +695,12 @@ impl Message {
         parse_name_addr(v).map(Some)
     }
 
+    /// From as a name-addr (at most once).
     pub fn from(&self) -> Result<Option<NameAddr>, Error> {
         self.single_name_addr("From")
     }
 
+    /// To as a name-addr (at most once).
     pub fn to(&self) -> Result<Option<NameAddr>, Error> {
         self.single_name_addr("To")
     }

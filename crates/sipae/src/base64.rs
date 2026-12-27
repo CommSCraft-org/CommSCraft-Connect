@@ -8,9 +8,11 @@ const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 /// Upper bound for decoded tokens (inference: NTLM and Kerberos tokens in SIP stay far below).
 pub const MAX_DECODED_LEN: usize = 48 * 1024;
 
+/// The input is not canonical Base64 within the bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Base64Error;
 
+/// Standard Base64 with padding (RFC 4648 §4).
 pub fn encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
@@ -39,6 +41,7 @@ fn value(c: u8) -> Option<u32> {
         .and_then(|p| u32::try_from(p).ok())
 }
 
+/// Decodes padded standard Base64 (RFC 4648 §4) into at most [`MAX_DECODED_LEN`] bytes.
 pub fn decode(s: &str) -> Result<Vec<u8>, Base64Error> {
     let bytes = s.as_bytes();
     if !bytes.len().is_multiple_of(4) || bytes.len() / 4 * 3 > MAX_DECODED_LEN + 2 {

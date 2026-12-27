@@ -6,6 +6,8 @@
 //! Only the cryptographic primitives live here; message parsing and the SIP security
 //! association are separate layers.
 
+#![warn(missing_docs)]
+
 use hmac::{Hmac, KeyInit, Mac};
 use md4::Md4;
 use md5::{Digest, Md5};
@@ -21,7 +23,9 @@ const SERVER_SEAL_MAGIC: &[u8] = b"session key to server-to-client sealing key m
 /// Direction of a key or signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
+    /// From the client to the server (the "client-to-server" magic constants of SIGNKEY and SEALKEY).
     ClientToServer,
+    /// From the server to the client.
     ServerToClient,
 }
 

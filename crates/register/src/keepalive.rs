@@ -15,6 +15,7 @@ pub const REQUEST_VALUE: &str = "UAC;hop-hop=yes";
 pub const MESSAGE: &[u8] = b"\r\n\r\n";
 /// Accepted timeout range in seconds (inference/design; the recommended value is 300, <4> p. 23).
 pub const MIN_TIMEOUT: u64 = 30;
+/// Upper end of the accepted timeout range.
 pub const MAX_TIMEOUT: u64 = 3600;
 
 /// Evaluates the `ms-keep-alive` header of the response to the negotiating request (§3.4.5.3).
@@ -68,6 +69,8 @@ pub struct KeepAlive {
 }
 
 impl KeepAlive {
+    /// A timer for a negotiated timeout of `timeout` seconds, started at `now`: every two
+    /// thirds of the timeout.
     pub fn new(timeout: u64, now: u64) -> Self {
         let interval = (timeout * 2 / 3).max(1);
         Self {
@@ -76,6 +79,7 @@ impl KeepAlive {
         }
     }
 
+    /// Seconds between two keep-alives.
     pub fn interval(&self) -> u64 {
         self.interval
     }
