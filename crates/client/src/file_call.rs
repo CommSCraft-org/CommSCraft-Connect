@@ -369,7 +369,7 @@ fn run(
                     {
                         if part.is_none() {
                             let name = safe_name(&machine.file().name);
-                            let opened = std::fs::create_dir_all(&*dir)
+                            let opened = crate::private_file::make_dirs(dir)
                                 .map_err(|e| format!("cannot write the file: {e}"))
                                 .and_then(|()| fits(dir, machine.file().size))
                                 .and_then(|()| {

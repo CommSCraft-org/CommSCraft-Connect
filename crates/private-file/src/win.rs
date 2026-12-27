@@ -25,12 +25,13 @@ use windows_sys::Win32::Security::Authorization::{
     GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    AddAccessAllowedAceEx, CreateWellKnownSid, EqualSid, GetAce, GetLengthSid, GetTokenInformation,
-    InitializeAcl, IsValidSid, TokenUser, WinBuiltinAdministratorsSid, WinCreatorOwnerRightsSid,
-    WinLocalSystemSid, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_REVISION, CONTAINER_INHERIT_ACE,
-    DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION,
+    AddAccessAllowedAceEx, CreateWellKnownSid, EqualSid, GetAce, GetLengthSid,
+    GetSecurityDescriptorControl, GetTokenInformation, InitializeAcl, IsValidSid, TokenUser,
+    WinBuiltinAdministratorsSid, WinCreatorOwnerRightsSid, WinLocalSystemSid, ACCESS_ALLOWED_ACE,
+    ACE_HEADER, ACL, ACL_REVISION, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION,
+    INHERIT_ONLY_ACE, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION,
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_MAX_SID_SIZE,
-    TOKEN_QUERY, TOKEN_USER, WELL_KNOWN_SID_TYPE,
+    SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER, WELL_KNOWN_SID_TYPE,
 };
 use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
 use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
@@ -199,9 +200,20 @@ fn query(file: &File, info: u32) -> Option<Security> {
     })
 }
 
-/// Whether the opened file or directory is private, see the module documentation; anything
-/// that cannot be read counts as not private.
+/// Whether the opened file is private, see the module documentation; anything that cannot be
+/// read counts as not private.
 pub fn is_private(file: &File) -> bool {
+    check(file, false)
+}
+
+/// Whether the opened directory is private and stays so for what is made inside: its list is
+/// protected (not inherited from the folder above) and no entry, also none passed on to its
+/// contents, admits anyone else.
+pub fn is_private_dir(file: &File) -> bool {
+    check(file, true)
+}
+
+fn check(file: &File, dir: bool) -> bool {
     let Some(t) = trusted() else {
         return false;
     };
@@ -209,7 +221,7 @@ pub fn is_private(file: &File) -> bool {
         return false;
     };
     // A null DACL admits everyone.
-    if sec.dacl.is_null() || !t.owner(sec.owner) {
+    if sec.dacl.is_null() || !t.owner(sec.owner) || (dir && !protected(&sec)) {
         return false;
     }
     let dacl = sec.dacl;
@@ -223,8 +235,8 @@ pub fn is_private(file: &File) -> bool {
         }
         // SAFETY: every entry starts with an ACE_HEADER.
         let header = unsafe { *ace.cast::<ACE_HEADER>() };
-        if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
-            // Passed on to what is created inside, not checked for this object.
+        if !dir && u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
+            // Passed on to what is created inside: of no account for a file.
             return true;
         }
         match u32::from(header.AceType) {
@@ -241,6 +253,16 @@ pub fn is_private(file: &File) -> bool {
             _ => false,
         }
     })
+}
+
+/// Whether the descriptor's DACL is protected from inheritance (`SE_DACL_PROTECTED`).
+fn protected(sec: &Security) -> bool {
+    let mut control: u16 = 0;
+    let mut revision = 0u32;
+    // SAFETY: the descriptor is the live one of `sec`; the out pointers are valid.
+    let ok =
+        unsafe { GetSecurityDescriptorControl(sec._descriptor.0, &mut control, &mut revision) };
+    ok != 0 && control & SE_DACL_PROTECTED != 0
 }
 
 /// Whether the opened file or directory belongs to this user (only then may its access list

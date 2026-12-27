@@ -416,13 +416,7 @@ impl Writer {
     /// Windows the protected access list), new and never followed through a symbolic link
     /// (issue #379).
     pub fn create(dir: &Path, title: &str, at: u64, offset_s: i64) -> std::io::Result<Self> {
-        use crate::private_file::sys;
-        let mut b = std::fs::DirBuilder::new();
-        b.recursive(true);
-        // A folder the user picked keeps its own access list; only what is made here is
-        // private (0700 on Unix).
-        sys::private_dirs(&mut b);
-        b.create(dir)?;
+        crate::private_file::make_dirs(dir)?;
         let when = stamp(at, offset_s, true).replace([' ', ':'], "-");
         let base = format!("Mitschrift-{when}-{}", safe(title));
         let mut path = dir.join(format!("{base}.txt"));

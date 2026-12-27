@@ -69,12 +69,12 @@ pub mod sys {
     }
 
     /// An opened file: owned by this user, writable by nobody else.
-    pub fn private(_: &File, meta: &Metadata) -> bool {
+    pub(crate) fn private(_: &File, meta: &Metadata) -> bool {
         meta.uid() == me() && meta.permissions().mode() & 0o022 == 0
     }
 
     /// A file for secrets: readable by nobody else either.
-    pub fn secret(_: &File, meta: &Metadata) -> bool {
+    pub(crate) fn secret(_: &File, meta: &Metadata) -> bool {
         meta.permissions().mode() & 0o077 == 0
     }
 }
@@ -114,7 +114,7 @@ pub mod sys {
         }
         // Already private: left as it is (setting the list again would pass it on to every
         // file inside).
-        if win::is_private(&handle) {
+        if win::is_private_dir(&handle) {
             return Ok(());
         }
         if !win::is_mine(&handle) {
@@ -129,8 +129,11 @@ pub mod sys {
     }
 
     /// A new file, never through a link, with the right to set its access list ([`seal`]).
+    /// Not shared: nobody else may open it before [`seal`] (rights granted to an open handle
+    /// are not taken back).
     pub(crate) fn private_new(o: &mut OpenOptions) -> &mut OpenOptions {
         o.access_mode(GENERIC_WRITE | READ_CONTROL | WRITE_DAC)
+            .share_mode(0)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
     }
 
@@ -142,13 +145,13 @@ pub mod sys {
 
     /// An opened file: owned by this user (or the system, the administrators), its access list
     /// admitting nobody else.
-    pub fn private(file: &File, _: &Metadata) -> bool {
+    pub(crate) fn private(file: &File, _: &Metadata) -> bool {
         win::is_private(file)
     }
 
     /// A file for secrets: checked by [`private`] already, whose access list rules out
     /// readers as well as writers.
-    pub fn secret(_: &File, _: &Metadata) -> bool {
+    pub(crate) fn secret(_: &File, _: &Metadata) -> bool {
         true
     }
 }
@@ -219,6 +222,15 @@ pub fn read_text(path: &Path, max: u64) -> Option<String> {
 /// Whether `path` is a private file this module would read (no content is read).
 pub fn exists(path: &Path, max: u64) -> bool {
     open_checked(path, max).is_some()
+}
+
+/// Creates `dir` and its parents where missing, new ones private (0700; on Windows they
+/// inherit), without narrowing an existing folder the user may have picked.
+pub fn make_dirs(dir: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    sys::private_dirs(&mut b);
+    b.create(dir)
 }
 
 /// Creates the new private file `path` (0600, or the protected access list on Windows,
@@ -408,6 +420,12 @@ mod windows_tests {
         let g = dir.join("g");
         std::fs::write(&g, b"x").unwrap();
         assert_eq!(read(&g, 64).as_deref(), Some(&b"x"[..]));
+        // A grant only passed on to new contents is cleared too.
+        grant_everyone(&dir, "(OI)(CI)(IO)F");
+        ensure_dir(&dir).unwrap();
+        let h = dir.join("h");
+        std::fs::write(&h, b"y").unwrap();
+        assert_eq!(read(&h, 64).as_deref(), Some(&b"y"[..]));
         let _ = std::fs::remove_dir_all(&base);
     }
 
