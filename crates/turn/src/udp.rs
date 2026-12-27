@@ -44,7 +44,8 @@ impl UdpClient {
         }
     }
 
-    /// Asks for one address family only (1 IPv4, 2 IPv6); by default both are asked for.
+    /// Asks for one address family only (1 IPv4, 2 IPv6). Without it MS-TURN asks for both, RFC
+    /// 8656 for none (the server's default, IPv4).
     pub fn set_family(&mut self, family: Option<u8>) {
         match self {
             UdpClient::Ms(c) => c.set_family(family),

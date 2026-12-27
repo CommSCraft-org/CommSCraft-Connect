@@ -111,7 +111,7 @@ pub enum Event {
     AlternateServer(SocketAddr),
     /// Data from a peer, TURN-encapsulated (Data Indication) or raw after Set Active Destination.
     Data {
-        /// The peer, if encapsulated.
+        /// The peer: the sender of an encapsulated packet, or the active destination for raw data.
         from: Option<SocketAddr>,
         /// The data.
         data: Vec<u8>,

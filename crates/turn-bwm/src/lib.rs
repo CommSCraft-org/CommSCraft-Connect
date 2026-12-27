@@ -14,11 +14,11 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// Attribute types (BW-11; §2.2.1–2.2.14).
 pub mod attr {
-    /// BAC message type ([`Action`]).
+    /// BAC message type ([`Action`](crate::Action)).
     pub const BAC_MESSAGE: u16 = 0x8056;
     /// Reservation ID.
     pub const RESERVATION_ID: u16 = 0x8057;
-    /// Reservation amount ([`Amount`]).
+    /// Reservation amount ([`Amount`](crate::Amount)).
     pub const RESERVATION_AMOUNT: u16 = 0x8058;
     /// Remote site address.
     pub const REMOTE_SITE_ADDRESS: u16 = 0x8059;
@@ -40,7 +40,7 @@ pub mod attr {
     pub const SIP_DIALOG_ID: u16 = 0x8061;
     /// SIP call ID.
     pub const SIP_CALL_ID: u16 = 0x8062;
-    /// Location profile ([`LocationProfile`]).
+    /// Location profile ([`LocationProfile`](crate::LocationProfile)).
     pub const LOCATION_PROFILE: u16 = 0x8068;
 }
 

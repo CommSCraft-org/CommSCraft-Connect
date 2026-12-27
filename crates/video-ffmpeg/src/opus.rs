@@ -99,7 +99,7 @@ pub struct OpusDecoder {
 }
 
 impl OpusDecoder {
-    /// An Opus decoder (libopus; `NoDecoder` without it).
+    /// An Opus decoder: libopus, else FFmpeg's own; `NoDecoder` without both.
     pub fn new() -> Result<OpusDecoder, Error> {
         let codec = ff::decoder::find_by_name("libopus")
             .or_else(|| ff::decoder::find_by_name("opus"))
