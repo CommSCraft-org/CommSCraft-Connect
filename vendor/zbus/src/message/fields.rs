@@ -1,6 +1,6 @@
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
-    de::{Error, SeqAccess, Visitor},
+    de::{DeserializeSeed, Error, IgnoredAny, SeqAccess, Visitor},
     ser::{SerializeSeq, SerializeStruct},
 };
 use std::{borrow::Cow, num::NonZeroU32};
@@ -118,62 +118,165 @@ impl<'de> Visitor<'de> for FieldsVisitor {
         V: SeqAccess<'de>,
     {
         let mut fields = Fields::new();
-        // CommSCraft patch (RUSTSEC-2026-0724): the code is read as a byte, so a field whose
-        // code we do not know is skipped, as the D-Bus specification requires ("unknown header
-        // fields must be ignored"), instead of failing the message and with it the connection.
-        // Its value is still read in full as a variant, so it must be well-formed; code 0 is no
-        // valid code and stays an error.
-        while let Some((code, value)) = visitor.next_element::<(u8, Value<'de>)>()? {
-            let code = match code {
-                0 => return Err(V::Error::custom("invalid header field code 0")),
-                1 => FieldCode::Path,
-                2 => FieldCode::Interface,
-                3 => FieldCode::Member,
-                4 => FieldCode::ErrorName,
-                5 => FieldCode::ReplySerial,
-                6 => FieldCode::Destination,
-                7 => FieldCode::Sender,
-                8 => FieldCode::Signature,
-                9 => FieldCode::UnixFDs,
-                _ => continue,
-            };
-            match code {
-                FieldCode::Path => {
-                    fields.path = Some(ObjectPath::try_from(value).map_err(V::Error::custom)?)
-                }
-                FieldCode::Interface => {
-                    fields.interface =
-                        Some(InterfaceName::try_from(value).map_err(V::Error::custom)?)
-                }
-                FieldCode::Member => {
-                    fields.member = Some(MemberName::try_from(value).map_err(V::Error::custom)?)
-                }
-                FieldCode::ErrorName => {
-                    fields.error_name = Some(ErrorName::try_from(value).map_err(V::Error::custom)?)
-                }
-                FieldCode::ReplySerial => {
-                    let value = u32::try_from(value)
-                        .map_err(V::Error::custom)
-                        .and_then(|v| v.try_into().map_err(V::Error::custom))?;
-                    fields.reply_serial = Some(value)
-                }
-                FieldCode::Destination => {
-                    fields.destination = Some(BusName::try_from(value).map_err(V::Error::custom)?)
-                }
-                FieldCode::Sender => {
-                    fields.sender = Some(UniqueName::try_from(value).map_err(V::Error::custom)?)
-                }
-                FieldCode::Signature => {
-                    fields.signature =
-                        Cow::Owned(Signature::try_from(value).map_err(V::Error::custom)?)
-                }
-                FieldCode::UnixFDs => {
-                    fields.unix_fds = Some(u32::try_from(value).map_err(V::Error::custom)?)
-                }
+        // CommSCraft patch (RUSTSEC-2026-0724): see `FieldEntry`.
+        while let Some(entry) = visitor.next_element::<FieldEntry<'de>>()? {
+            match entry {
+                FieldEntry::Path(v) => fields.path = Some(v),
+                FieldEntry::Interface(v) => fields.interface = Some(v),
+                FieldEntry::Member(v) => fields.member = Some(v),
+                FieldEntry::ErrorName(v) => fields.error_name = Some(v),
+                FieldEntry::ReplySerial(v) => fields.reply_serial = Some(v),
+                FieldEntry::Destination(v) => fields.destination = Some(v),
+                FieldEntry::Sender(v) => fields.sender = Some(v),
+                FieldEntry::Signature(v) => fields.signature = Cow::Owned(v),
+                FieldEntry::UnixFDs(v) => fields.unix_fds = Some(v),
+                FieldEntry::Unknown => {}
             }
         }
 
         Ok(fields)
+    }
+}
+
+/// CommSCraft patch (RUSTSEC-2026-0724): one header field, a `(yv)` structure.
+///
+/// The code is read as a byte. A field whose code zbus does not know is skipped, as the D-Bus
+/// specification requires ("unknown header fields must be ignored"), instead of failing the
+/// message and with it the connection; its value is passed over with `IgnoredAny`, so nothing is
+/// allocated for it. A known field is read only with the variant signature the specification
+/// gives it (`o`, `s`, `u` or `g`) and straight into its type, never as a generic `Value`, so a
+/// wrong type is refused before its contents are read. Code 0 is not valid and stays an error.
+enum FieldEntry<'f> {
+    Path(ObjectPath<'f>),
+    Interface(InterfaceName<'f>),
+    Member(MemberName<'f>),
+    ErrorName(ErrorName<'f>),
+    ReplySerial(NonZeroU32),
+    Destination(BusName<'f>),
+    Sender(UniqueName<'f>),
+    Signature(Signature),
+    UnixFDs(u32),
+    Unknown,
+}
+
+impl<'de: 'f, 'f> Deserialize<'de> for FieldEntry<'f> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_struct("Field", &["code", "value"], FieldEntryVisitor)
+    }
+}
+
+struct FieldEntryVisitor;
+
+impl<'de> Visitor<'de> for FieldEntryVisitor {
+    type Value = FieldEntry<'de>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a D-Bus message header field")
+    }
+
+    fn visit_seq<V>(self, mut visitor: V) -> Result<FieldEntry<'de>, V::Error>
+    where
+        V: SeqAccess<'de>,
+    {
+        let code: u8 = visitor
+            .next_element()?
+            .ok_or_else(|| V::Error::custom("header field without a code"))?;
+        let entry = match code {
+            0 => return Err(V::Error::custom("invalid header field code 0")),
+            1 => FieldEntry::Path(typed(&mut visitor, &Signature::ObjectPath)?),
+            2 => {
+                let v: &str = typed(&mut visitor, &Signature::Str)?;
+                FieldEntry::Interface(InterfaceName::try_from(v).map_err(V::Error::custom)?)
+            }
+            3 => {
+                let v: &str = typed(&mut visitor, &Signature::Str)?;
+                FieldEntry::Member(MemberName::try_from(v).map_err(V::Error::custom)?)
+            }
+            4 => {
+                let v: &str = typed(&mut visitor, &Signature::Str)?;
+                FieldEntry::ErrorName(ErrorName::try_from(v).map_err(V::Error::custom)?)
+            }
+            5 => {
+                let v: u32 = typed(&mut visitor, &Signature::U32)?;
+                FieldEntry::ReplySerial(v.try_into().map_err(V::Error::custom)?)
+            }
+            6 => {
+                let v: &str = typed(&mut visitor, &Signature::Str)?;
+                FieldEntry::Destination(BusName::try_from(v).map_err(V::Error::custom)?)
+            }
+            7 => {
+                let v: &str = typed(&mut visitor, &Signature::Str)?;
+                FieldEntry::Sender(UniqueName::try_from(v).map_err(V::Error::custom)?)
+            }
+            8 => FieldEntry::Signature(typed(&mut visitor, &Signature::Signature)?),
+            9 => FieldEntry::UnixFDs(typed(&mut visitor, &Signature::U32)?),
+            _ => {
+                visitor
+                    .next_element::<IgnoredAny>()?
+                    .ok_or_else(|| V::Error::custom("header field without a value"))?;
+                FieldEntry::Unknown
+            }
+        };
+        Ok(entry)
+    }
+}
+
+/// CommSCraft patch: the field's variant, read only if its signature is `expected`.
+fn typed<'de, V, T>(visitor: &mut V, expected: &Signature) -> Result<T, V::Error>
+where
+    V: SeqAccess<'de>,
+    T: Deserialize<'de>,
+{
+    visitor
+        .next_element_seed(TypedVariant::<T> {
+            expected,
+            phantom: std::marker::PhantomData,
+        })?
+        .ok_or_else(|| V::Error::custom("header field without a value"))
+}
+
+struct TypedVariant<'s, T> {
+    expected: &'s Signature,
+    phantom: std::marker::PhantomData<T>,
+}
+
+impl<'de, T: Deserialize<'de>> DeserializeSeed<'de> for TypedVariant<'_, T> {
+    type Value = T;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<T, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for TypedVariant<'_, T> {
+    type Value = T;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "a variant of signature `{}`", self.expected)
+    }
+
+    fn visit_seq<V>(self, mut visitor: V) -> Result<T, V::Error>
+    where
+        V: SeqAccess<'de>,
+    {
+        let signature: Signature = visitor
+            .next_element()?
+            .ok_or_else(|| V::Error::custom("variant without a signature"))?;
+        if &signature != self.expected {
+            return Err(V::Error::custom(format!(
+                "header field of signature `{signature}`, expected `{}`",
+                self.expected
+            )));
+        }
+        visitor
+            .next_element()?
+            .ok_or_else(|| V::Error::custom("variant without a value"))
     }
 }
 

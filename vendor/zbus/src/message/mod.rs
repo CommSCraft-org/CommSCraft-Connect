@@ -385,6 +385,29 @@ mod tests {
         }
 
         #[test]
+        fn a_large_unknown_field_is_passed_over() {
+            let big = Value::from(vec![7u8; 1 << 20]);
+            let m = message(0, path_and_member(Some((99, big)))).unwrap();
+            assert_eq!(m.header().member().map(|n| n.as_str()), Some("Ping"));
+        }
+
+        #[test]
+        fn an_unknown_field_of_a_dictionary_is_skipped() {
+            let mut dict = std::collections::HashMap::new();
+            dict.insert("k".to_string(), Value::from((1u8, "s", 2u64)));
+            let m = message(0, path_and_member(Some((10, Value::from(dict))))).unwrap();
+            assert_eq!(m.header().member().map(|n| n.as_str()), Some("Ping"));
+        }
+
+        #[test]
+        fn a_known_field_of_the_wrong_type_is_refused() {
+            let fields = vec![(1, Value::from("/a")), (3, Value::from("Ping"))];
+            assert!(message(0, fields).is_err());
+            let fields = vec![(1, Value::from(vec![1u8; 64])), (3, Value::from("Ping"))];
+            assert!(message(0, fields).is_err());
+        }
+
+        #[test]
         fn known_messages_read_as_before() {
             let m = message(0x04, path_and_member(None)).unwrap();
             assert_eq!(m.primary_header().flags(), Flags::AllowInteractiveAuth);

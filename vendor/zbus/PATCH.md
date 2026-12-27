@@ -28,11 +28,21 @@ same behaviour is carried back in its own terms.
 
 | Where | Change |
 |---|---|
-| `src/message/fields.rs` | The field code is read as a byte. Codes 1–9 are read as before; a field with an unknown code is skipped after its value was read in full as a variant (so it must still be well-formed); code 0, which is not valid, stays an error |
+| `src/message/fields.rs` | Each header field is read as `FieldEntry`: the code as a byte; code 0, which is not valid, is an error. A field with an unknown code is passed over with `IgnoredAny`, so nothing is built for it, however large. A known field is read only with the signature the specification gives it (`o`, `s`, `u`, `g`) and straight into its type instead of a generic `Value`, so a wrong type is refused before its contents are read |
 | `src/message/header.rs` | The flags byte of the primary header drops the flags zbus does not know (`BitFlags::from_bits_truncate`) instead of refusing the message |
-| `src/message/mod.rs` | Regression tests `unknown_header_parts`: a field with an unknown code (plain and nested value) is skipped, code 0 is refused, unknown flags are dropped, known messages read as before. Without the two changes above the first three fail |
+| `src/connection/socket/mod.rs` | `ReadHalf::receive_message`: once a message is framed (its length known from the primary header and all its bytes read), a header the parser refuses drops only that message and the next one is read. Errors of the stream itself (I/O, the primary header, the length) still end the connection, as the framing is then lost. This also covers a skipped field that zvariant cannot pass over (a file descriptor index without a descriptor, a malformed signature) |
+| `src/message/mod.rs`, `src/connection/socket/mod.rs` | Regression tests `unknown_header_parts` and `unreadable_message_tests` (below) |
 | `Cargo.toml` | The example, test and benchmark targets removed (their files are not carried) |
 | `Cargo.lock` | Locks the unit tests' dependencies, so CI runs them with `--locked` |
+
+Tests, and which of them fail without the change (checked on a copy with the change taken out):
+
+| Test | Without the change |
+|---|---|
+| `an_unknown_field_is_skipped`, `an_unknown_field_with_a_nested_value_is_skipped`, `unknown_flags_are_dropped` | fail (the published 5.19.0) |
+| `an_unreadable_message_is_dropped_and_the_next_one_read` | fails (the connection ends at the first unreadable message) |
+| `field_code_zero_is_refused`, `a_known_field_of_the_wrong_type_is_refused`, `a_broken_stream_still_ends_the_connection`, `known_messages_read_as_before` | pass: they pin what must stay refused or unchanged |
+| `a_large_unknown_field_is_passed_over`, `an_unknown_field_of_a_dictionary_is_skipped` | pass: that nothing is built for a skipped field follows from `IgnoredAny` and is not measured by a test |
 
 ## Checking it
 
