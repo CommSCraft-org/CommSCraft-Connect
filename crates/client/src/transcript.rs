@@ -345,7 +345,7 @@ pub fn folder() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("COMMSCRAFT_TRANSCRIPT_DIR") {
         return Some(PathBuf::from(d));
     }
-    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let home = crate::xdg::home()?;
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config"));
@@ -414,11 +414,11 @@ impl Writer {
     /// here is private (0700); the file is always private (0600), new and never followed through
     /// a symbolic link (issue #379).
     pub fn create(dir: &Path, title: &str, at: u64, offset_s: i64) -> std::io::Result<Self> {
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)?;
+        use crate::private_file::sys;
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true);
+        sys::private_dirs(&mut b);
+        b.create(dir)?;
         let when = stamp(at, offset_s, true).replace([' ', ':'], "-");
         let base = format!("Mitschrift-{when}-{}", safe(title));
         let mut path = dir.join(format!("{base}.txt"));
@@ -427,11 +427,7 @@ impl Writer {
             path = dir.join(format!("{base}-{n}.txt"));
             n += 1;
         }
-        let mut file = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
+        let mut file = sys::private_new(std::fs::OpenOptions::new().create_new(true).write(true))
             .open(&path)?;
         let head = format!(
             "Mitschrift (Live-Untertitel, auf diesem Gerät erzeugt) – {title} – {}\n\n",
@@ -696,6 +692,7 @@ mod tests {
         assert_eq!(c.end(), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn writer() {
         let dir = std::env::temp_dir().join(format!("cc-transcript-{}", std::process::id()));

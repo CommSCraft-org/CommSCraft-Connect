@@ -1,21 +1,13 @@
-//! Viewing a window shared over RDP (function 43): the data stream of application sharing
-//! (`CallMedia::prepare_data`, MS-RTASPF over ICE-TCP), the RDP viewer (`commscraft-rdp-view`)
-//! and the window (the video window's helper process in its raw mode).
-//!
-//! The RDP bytes are decoded here, in memory-safe Rust with panics of the decoder caught by the
-//! adapter; the pictures go to the sandboxed window process, scaled down to what it shows.
+//! Viewing a shared window on Linux (the messages are in the parent module).
 
+use super::*;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::Duration;
 
 use commscraft_call_media::{self as cm, CallMedia};
-use commscraft_rdp_view as rv;
-/// The mouse buttons of the shared screen.
-pub use commscraft_rdp_view::Button;
-use commscraft_sdp as sdp;
 
 use crate::video_call::FromVideo;
 
@@ -23,49 +15,6 @@ use crate::video_call::FromVideo;
 const START_TIMEOUT_MS: u64 = 20_000;
 /// Most pictures per second sent to the window (design: window contents change slowly).
 const MAX_FPS: u64 = 15;
-
-pub enum ToRdp {
-    /// The answered RDP stream: start ICE and the viewer.
-    Start {
-        rdp: Box<sdp::screen::NegotiatedRdp>,
-        controlling: bool,
-    },
-    /// Ask the sharer for control (`true`) or give it back ([MS-RDPEMC] §2.2.4.3).
-    Control(bool),
-    /// Mouse and keyboard for the shared screen; sent only while we have control.
-    Input(Vec<RemoteInput>),
-    Stop,
-}
-
-/// Input for the shared screen; positions as fractions of the picture (0 … 1), mapped here to
-/// the sharer's screen.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RemoteInput {
-    Move {
-        x: f32,
-        y: f32,
-    },
-    Button {
-        x: f32,
-        y: f32,
-        button: rv::Button,
-        down: bool,
-    },
-    Wheel {
-        x: f32,
-        y: f32,
-        delta: i16,
-    },
-    Key {
-        scancode: u8,
-        extended: bool,
-        down: bool,
-    },
-    Unicode {
-        unit: u16,
-        down: bool,
-    },
-}
 
 /// Most input events taken at once (design).
 const MAX_INPUT: usize = 256;
@@ -110,24 +59,6 @@ fn to_viewer(e: RemoteInput, w: u16, h: u16) -> rv::UserInput {
         },
         RemoteInput::Unicode { unit, down } => rv::UserInput::Unicode { unit, down },
     }
-}
-
-pub enum FromRdp {
-    /// Our data stream for the 200 OK (or, in a meeting, the offer).
-    Ready(u32, Box<sdp::Local>),
-    /// ICE chose the path and we offered (a meeting): the final offer (IC-07).
-    Selected(u32, Box<sdp::Local>),
-    Notice(u32, String),
-    /// We may (or may no longer) use mouse and keyboard on the shared screen.
-    Control(u32, bool),
-    /// The sharer answered a control request without granting it (its reason code).
-    ControlRefused(u32, u32),
-    /// The viewing ended (the reason).
-    Ended(u32, String),
-}
-
-pub struct RdpHandle {
-    pub tx: Sender<ToRdp>,
 }
 
 fn now_ms() -> u64 {

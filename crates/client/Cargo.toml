@@ -40,32 +40,41 @@ commscraft-conf = { path = "../conf" }
 commscraft-h264uc = { path = "../h264uc" }
 commscraft-psom = { path = "../psom" }
 commscraft-rdp-view = { path = "../rdp-view" }
-commscraft-rdp-share = { path = "../rdp-share" }
 commscraft-rtp = { path = "../rtp" }
 commscraft-session = { path = "../session" }
 commscraft-ft = { path = "../ft" }
-commscraft-video-ffmpeg = { path = "../video-ffmpeg" }
 sonora = "0.3.0"
 commscraft-video-effects = { path = "../video-effects" }
-commscraft-captions = { path = "../captions" }
-commscraft-translate = { path = "../translate" }
 serde_json = "1.0.157"
 sha2.workspace = true
 bzip2.workspace = true
+commscraft-private-file = { path = "../private-file" }
+zeroize.workspace = true
+
+# The free space of a folder on every platform (MIT or Apache-2.0, a safe API).
+fs4 = { version = "=1.1.1", default-features = false }
+
+[lints]
+workspace = true
+
+# The error codes the video window's system call filter returns (its tests).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"
+
+# Video, screen sharing, Opus (FFmpeg), live captions and the sandboxed helper processes: Linux
+# only for now (Windows and macOS are being ported).
+[target.'cfg(target_os = "linux")'.dependencies]
+commscraft-rdp-share = { path = "../rdp-share" }
+commscraft-gpu-select = { path = "../gpu-select" }
+commscraft-video-ffmpeg = { path = "../video-ffmpeg" }
+commscraft-captions = { path = "../captions" }
+commscraft-translate = { path = "../translate" }
 commscraft-screen-capture = { path = "../screen-capture" }
 commscraft-video-wayland = { path = "../video-wayland" }
 commscraft-helper-ipc = { path = "../helper-ipc" }
-commscraft-gpu-select = { path = "../gpu-select" }
 commscraft-seccomp = { path = "../seccomp" }
 commscraft-gpu-infer = { path = "../gpu-infer" }
 # The kernel's sandbox (Landlock) for the video window process.
 landlock = "=0.4.8"
 # Its system call filter (seccomp-BPF, pure Rust, no libseccomp) and the system call numbers.
 seccompiler = "=0.5.0"
-libc = "0.2"
-# Free space of the download folder (statvfs); the effective user for private files.
-rustix = { version = "=1.1.6", default-features = false, features = ["fs", "process", "std"] }
-zeroize.workspace = true
-
-[lints]
-workspace = true

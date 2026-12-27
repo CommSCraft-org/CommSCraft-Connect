@@ -29,6 +29,7 @@ pub const SYSTEM_FILE: &str = "/etc/xdg/CommSCraft-Connect/auth-policy.conf";
 /// does not exist, so a policy is never lost with the new name (SR-90).
 pub const LEGACY_SYSTEM_FILE: &str = "/etc/xdg/CommSCraft/auth-policy.conf";
 /// The largest policy read, and the most lines (design: a few lines per domain).
+#[cfg(unix)]
 const MAX_FILE: u64 = 64 * 1024;
 const MAX_LINES: usize = 1000;
 
@@ -177,9 +178,10 @@ impl Rules {
 
 /// Reads the policy at `path`, which must belong to `owner` (root, 0) and be writable by
 /// nobody else, as must its directory. `Ok(None)` when there is no file.
+#[cfg(unix)]
 pub fn load_from(path: &Path, owner: u32) -> Result<Option<Rules>, String> {
     use std::io::Read;
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::fs::MetadataExt;
     let unsafe_file = |what: &str| format!("the authentication policy {}: {what}", path.display());
     let dir = path.parent().ok_or_else(|| unsafe_file("no directory"))?;
     match std::fs::metadata(dir) {
@@ -193,15 +195,14 @@ pub fn load_from(path: &Path, owner: u32) -> Result<Option<Rules>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(unsafe_file(&e.to_string())),
     }
-    let file = match std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(path)
-    {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(unsafe_file(&e.to_string())),
-    };
+    let file =
+        match crate::private_file::sys::no_follow_read(std::fs::OpenOptions::new().read(true))
+            .open(path)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(unsafe_file(&e.to_string())),
+        };
     let meta = file.metadata().map_err(|e| unsafe_file(&e.to_string()))?;
     if !meta.is_file() {
         return Err(unsafe_file("not a regular file"));
@@ -229,6 +230,20 @@ pub fn for_account(aor: &str) -> Result<AuthPolicy, String> {
             .map(|r| r.for_account(aor))
             .unwrap_or_default(),
     )
+}
+
+/// Windows: the administrator's policy file cannot be checked yet (its owner and access list
+/// need the Win32 security API), so one that is there ends the sign-in (fail closed); without
+/// it every mechanism is allowed, as on Linux without the file.
+#[cfg(not(unix))]
+pub fn load_from(path: &Path, _: u32) -> Result<Option<Rules>, String> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => Err(format!(
+            "the authentication policy {}: cannot be checked on this platform yet",
+            path.display()
+        )),
+    }
 }
 
 /// The first of `files` that exists, read under the rules of [`load_from`]; a file that exists
@@ -311,10 +326,11 @@ web   *@Contoso.test       kerberos   # comment
     /// SR-90 with the new name: the policy under `CommSCraft-Connect` comes first; without it
     /// the one of earlier versions under `CommSCraft` applies; a new file that is refused stops
     /// there and never falls back to the old one.
+    #[cfg(unix)]
     #[test]
     fn the_new_policy_comes_first_and_the_old_one_still_applies() {
         use std::os::unix::fs::PermissionsExt;
-        let me = rustix::process::geteuid().as_raw();
+        let me = crate::private_file::sys::me();
         let base = std::env::temp_dir().join(format!("cc-auth-first-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let (new_dir, old_dir) = (base.join("CommSCraft-Connect"), base.join("CommSCraft"));
@@ -351,10 +367,11 @@ web   *@Contoso.test       kerberos   # comment
 
     /// SR-90: the file must belong to the owner and be writable by nobody else, as must its
     /// directory; a link, a directory or an oversized file is refused; no file is no policy.
+    #[cfg(unix)]
     #[test]
     fn only_a_protected_file_is_read() {
         use std::os::unix::fs::PermissionsExt;
-        let me = rustix::process::geteuid().as_raw();
+        let me = crate::private_file::sys::me();
         let base = std::env::temp_dir().join(format!("cc-auth-policy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let dir = base.join("CommSCraft");
@@ -395,5 +412,18 @@ web   *@Contoso.test       kerberos   # comment
         std::fs::write(&file, "#".repeat(MAX_FILE as usize + 1)).unwrap();
         assert!(load_from(&file, me).is_err(), "too large");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// SR-90 on Windows: a policy file that is there ends the sign-in, none allows everything.
+    #[cfg(not(unix))]
+    #[test]
+    fn a_policy_that_cannot_be_checked_fails_closed() {
+        let dir = std::env::temp_dir().join(format!("cs-policy-win-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("auth-policy.conf");
+        assert_eq!(load_from(&file, 0), Ok(None));
+        std::fs::write(&file, "* sip kerberos\n").unwrap();
+        assert!(load_from(&file, 0).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

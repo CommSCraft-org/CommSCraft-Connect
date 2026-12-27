@@ -24,7 +24,7 @@ pub struct Recorder {
 
 /// The folder for recordings: `$XDG_VIDEOS_DIR` (from `user-dirs.dirs`) or `~/Videos`.
 pub fn folder() -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let home = crate::xdg::home()?;
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config"));

@@ -161,7 +161,6 @@ impl Identity {
     /// two-file layout are removed afterwards.
     pub fn store(&self, dir: &Path) -> Result<(), Error> {
         let storage = |e: std::io::Error| Error::Storage(e.to_string());
-        private_dir(dir).map_err(storage)?;
         let length = u32::try_from(self.certificate.len())
             .map_err(|_| Error::Storage("certificate too large".into()))?;
         let mut pair = Zeroizing::new(Vec::with_capacity(
@@ -170,17 +169,21 @@ impl Identity {
         pair.extend_from_slice(&length.to_be_bytes());
         pair.extend_from_slice(&self.certificate);
         pair.extend_from_slice(&self.key_pkcs8);
-        replace_private(dir, IDENTITY_FILE, &pair).map_err(storage)?;
+        // The directory is checked (a real one, 0700) or made by the replace.
+        commscraft_private_file::replace(&dir.join(IDENTITY_FILE), &pair).map_err(storage)?;
         for old in LEGACY_FILES {
             match std::fs::remove_file(dir.join(old)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(storage(e)),
                 _ => {}
             }
         }
-        // The renames themselves are durable once the directory is synced.
+        // The renames themselves are durable once the directory is synced (Unix; Windows
+        // opens no directory as a file, and its rename is durable by itself).
+        #[cfg(unix)]
         std::fs::File::open(dir)
             .and_then(|d| d.sync_all())
-            .map_err(storage)
+            .map_err(storage)?;
+        Ok(())
     }
 
     /// The stored identity, if it is still valid (at least `margin` seconds) and the key fits.
@@ -213,67 +216,6 @@ impl Identity {
     }
 }
 
-/// Creates `dir` (0700) or checks the existing one: a directory, not a symbolic link, owned by
-/// this user; its mode is set to 0700.
-fn private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    // symlink_metadata does not follow a link: a link is no directory here.
-    let meta = std::fs::symlink_metadata(dir)?;
-    if !meta.is_dir() || meta.uid() != effective_uid(dir)? {
-        return Err(std::io::Error::other("not a private directory"));
-    }
-    if meta.permissions().mode() & 0o777 != 0o700 {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
-}
-
-/// The owner a new file of ours gets: probed with a file created in `dir` (no libc needed).
-fn effective_uid(dir: &Path) -> std::io::Result<u32> {
-    use std::os::unix::fs::MetadataExt;
-    let probe = temporary(dir, ".owner");
-    let made = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe)
-        .and_then(|f| f.metadata());
-    let _ = std::fs::remove_file(&probe);
-    made.map(|m| m.uid())
-}
-
-/// A temporary name next to `name` in `dir`, unique for this process and moment.
-fn temporary(dir: &Path, name: &str) -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    dir.join(format!(".{name}.{}.{nanos}.tmp", std::process::id()))
-}
-
-/// Writes `data` to a new 0600 file and renames it over `dir/name`.
-fn replace_private(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let tmp = temporary(dir, name);
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .and_then(|mut f| {
-            f.write_all(data)?;
-            f.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&tmp, dir.join(name)));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
-}
-
 /// The file holding the certificate and the key together.
 const IDENTITY_FILE: &str = "identity.bin";
 /// The two files of earlier versions (certificate, key), read when the pair file is missing.
@@ -282,25 +224,9 @@ const LEGACY_FILES: [&str; 2] = ["certificate.der", "key.pk8"];
 const MAX_IDENTITY_FILE: u64 = 64 * 1024;
 
 /// A regular file that only its owner can read (0600 or stricter), not through a symbolic link
-/// and at most `MAX_IDENTITY_FILE` octets (issue #355): opened with `O_NOFOLLOW` and checked on
-/// the opened file, so the checked object is the one read.
+/// and at most `MAX_IDENTITY_FILE` octets (issue #355), checked on the opened file.
 fn read_private(path: &Path) -> Option<Vec<u8>> {
-    use std::io::Read;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.permissions().mode() & 0o077 != 0 || meta.len() > MAX_IDENTITY_FILE {
-        return None;
-    }
-    let mut data = Vec::new();
-    file.take(MAX_IDENTITY_FILE + 1)
-        .read_to_end(&mut data)
-        .ok()?;
-    (data.len() as u64 <= MAX_IDENTITY_FILE).then_some(data)
+    commscraft_private_file::read_secret(path, MAX_IDENTITY_FILE)
 }
 
 /// The registrar's TLS-DSK provider: the stored identity of the account, the trust anchors of

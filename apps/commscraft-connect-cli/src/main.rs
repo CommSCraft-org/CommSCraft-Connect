@@ -28,9 +28,7 @@ macro_rules! eprint {
 
 mod e2ee_board;
 mod term;
-use commscraft_client::{
-    file_call, meeting_content, rdp_call, rdp_share_call, video_call, video_window,
-};
+use commscraft_client::{file_call, meeting_content, rdp_call, rdp_share_call, video_call};
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
@@ -1058,6 +1056,7 @@ fn run(a: Args) -> Result<(), String> {
     // SIP domain; see `user_principal`); the ticket cache is used when it holds a ticket for it,
     // else the password.
     // A policy without NTLM needs Kerberos: it is used then even without --kerberos.
+    #[cfg(target_os = "linux")]
     let kerberos = (a.kerberos || (!auth.sip.ntlm && auth.sip.kerberos)).then(|| {
         Box::new(commscraft_gssapi::Kerberos::new(
             commscraft_gssapi::Credentials::Password {
@@ -1066,6 +1065,10 @@ fn run(a: Args) -> Result<(), String> {
             },
         ))
     });
+    // Windows and macOS: Kerberos (SSPI, GSS.framework) is being ported; NTLM, TLS-DSK and
+    // OAuth sign in there.
+    #[cfg(not(target_os = "linux"))]
+    let kerberos: Option<Box<dyn commscraft_register::KerberosProvider>> = None;
     let reg_template = cfg.clone();
     let mut reg =
         Registrar::new(cfg, password, rng).map_err(|e| format!("configuration: {e:?}"))?;
@@ -3359,7 +3362,11 @@ fn interactive(
                     println!("* [window {id}] control declined (reason {reason:#010x})")
                 }
                 rdp_call::FromRdp::Ended(id, why) => {
-                    pending_rdp.remove(&id);
+                    // A shared window not answered yet is declined.
+                    if let Some(call) = pending_rdp.remove(&id) {
+                        rdp_handles.remove(&call);
+                        outputs.extend(engine.command(C::Hangup { call }, now()));
+                    }
                     pending_conf_rdp.remove(&id);
                     rdp_call_of.remove(&id);
                     println!("* [window {id}] {why}");
@@ -3552,6 +3559,18 @@ fn interactive(
                 video_call::FromVideo::Failed(vid, why) => {
                     println!("* [video {vid}] video ended: {why}");
                     video_handles.remove(&vid);
+                    ready_video.remove(&vid);
+                    // A call that waited for this stream goes on with audio only.
+                    if let Some((&aid, _)) = video_for_audio.iter().find(|(_, &v)| v == vid) {
+                        video_for_audio.remove(&aid);
+                        if let Some(local) = ready_audio.remove(&aid) {
+                            let _ = media_tx.send(calls::FromMedia::Ready(aid, local));
+                        }
+                    }
+                    // A shared screen not answered yet is declined.
+                    if let Some(call) = pending_screen.remove(&vid) {
+                        outputs.extend(engine.command(C::Hangup { call }, now()));
+                    }
                 }
             }
         }
@@ -3968,15 +3987,7 @@ fn interactive(
                         println!("* this meeting has no application sharing");
                         continue;
                     }
-                    let capture = match std::env::var("COMMSCRAFT_SCREEN_NODE")
-                        .ok()
-                        .and_then(|n| n.trim().parse::<u32>().ok())
-                    {
-                        Some(node) => commscraft_screen_capture::start(
-                            commscraft_screen_capture::Source::Node(node),
-                        ),
-                        None => commscraft_screen_capture::start_portal(true),
-                    };
+                    let capture = commscraft_client::screen::start(false);
                     match capture {
                         Ok(c) => {
                             let vid = next_media;
@@ -4019,6 +4030,7 @@ fn interactive(
                         }
                         Err(e) => println!("* screen not shared: {e}"),
                     }
+
                     None
                 }
                 "/call" | "/callback" | "/callfor" | "/videocall" => {
@@ -4425,15 +4437,7 @@ fn interactive(
                     }
                     // A PipeWire node in COMMSCRAFT_SCREEN_NODE skips the dialog (tests with a
                     // video test source; no input then, the viewer only watches).
-                    let capture = match std::env::var("COMMSCRAFT_SCREEN_NODE")
-                        .ok()
-                        .and_then(|n| n.trim().parse::<u32>().ok())
-                    {
-                        Some(node) => commscraft_screen_capture::start(
-                            commscraft_screen_capture::Source::Node(node),
-                        ),
-                        None => commscraft_screen_capture::start_remote_portal(true),
-                    };
+                    let capture = commscraft_client::screen::start(true);
                     match capture {
                         Ok(c) => {
                             let id = next_media;
@@ -4468,6 +4472,7 @@ fn interactive(
                         }
                         Err(e) => println!("* screen not shared: {e}"),
                     }
+
                     None
                 }
                 "/grant" | "/givecontrol" => {
@@ -6232,12 +6237,17 @@ fn contact_group_command(arg: &str) -> Option<ContactEdit> {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some(video_window::COMMAND) {
-        std::process::exit(video_window::helper_main(std::env::args().skip(2)));
-    }
-    // The sandboxed process of the local models (captions, translation).
-    if std::env::args().nth(1).as_deref() == Some(commscraft_client::infer::COMMAND) {
-        std::process::exit(commscraft_client::infer::helper_main());
+    // The sandboxed helper processes (Linux): the video window, the local models (captions,
+    // translation).
+    #[cfg(target_os = "linux")]
+    {
+        use commscraft_client::{infer, video_window};
+        if std::env::args().nth(1).as_deref() == Some(video_window::COMMAND) {
+            std::process::exit(video_window::helper_main(std::env::args().skip(2)));
+        }
+        if std::env::args().nth(1).as_deref() == Some(infer::COMMAND) {
+            std::process::exit(infer::helper_main());
+        }
     }
     if std::env::args().nth(1).as_deref() == Some("models") {
         let args: Vec<String> = std::env::args().skip(2).collect();

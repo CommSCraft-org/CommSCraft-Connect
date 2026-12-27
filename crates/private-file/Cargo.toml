@@ -1,0 +1,16 @@
+[package]
+name = "commscraft-private-file"
+description = "The user's private files and directories, read and replaced one safe way on every platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# File modes, owners and the no-follow flag (no unsafe code of our own).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "=1.1.6", default-features = false, features = ["fs", "process", "std"] }
