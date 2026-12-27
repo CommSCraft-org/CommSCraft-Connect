@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
-      - name: Check the client and the terminal client
-        run: |
-          cargo check --locked --keep-going -p commscraft-client -p commscraft-connect-cli 2>&1 \
-            | grep -E -A3 '^error|could not compile|failed to run custom build' | head -1500
+      - name: Clippy of the client and the terminal client
+        run: cargo clippy --locked --keep-going --all-targets -p commscraft-client -p commscraft-private-file -p commscraft-tlsdsk -p commscraft-connect-cli -- -D warnings 2>&1 | grep -E -A6 '^(error|warning)' | head -1500 || true
+      - name: Tests
+        run: cargo test --locked --no-fail-fast -p commscraft-client -p commscraft-private-file -p commscraft-tlsdsk -p commscraft-connect-cli 2>&1 | grep -E -A12 'panicked|FAILED|^failures:|test result|error' | head -1500 || true
