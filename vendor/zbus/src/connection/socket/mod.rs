@@ -95,11 +95,15 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
     ) -> crate::Result<Message> {
         // CommSCraft patch (RUSTSEC-2026-0724): a message is framed from the fixed fields of its
         // first 16 bytes alone (endianness, body length, header fields length). Once framed, a
-        // message the parser refuses – an unknown message type, a header it cannot read, too
-        // large – ends only that message, not the connection: it is dropped and the next one is
-        // read. One message from a peer can thus no longer cut the program off from the bus.
-        // Errors of the stream itself (I/O, an unknown endianness byte) still end the
-        // connection, as the framing is then lost.
+        // signal, method call or message of an unknown type that the parser refuses – a header
+        // it cannot read, too large – ends only that message, not the connection: it is dropped
+        // and the next one is read. Any peer on the bus can send those, so one of them can no
+        // longer cut the program off from the bus. As before the patch, the connection still
+        // ends on errors of the stream itself (I/O, an unknown endianness byte), where the
+        // framing is lost; on a refused reply (method return or error), so the call waiting for
+        // it fails instead of waiting for ever (a reply is delivered only from the peer called);
+        // and while descriptors received with the handshake are pending, which only the other
+        // end of the connection can send.
         loop {
             #[cfg(unix)]
             let mut fds = vec![];
@@ -145,7 +149,16 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
             };
 
             let (endian, header_len, total_len) = frame(&bytes)?;
+            // The message type is the second byte: 2 a method return, 3 an error.
+            let is_reply = matches!(bytes.get(1), Some(2 | 3));
+            #[cfg(unix)]
+            let droppable = !is_reply && already_received_fds.is_empty();
+            #[cfg(not(unix))]
+            let droppable = !is_reply;
             if total_len > MAX_MESSAGE_SIZE {
+                if !droppable {
+                    return Err(crate::Error::ExcessData);
+                }
                 trace!("Dropping a message of {} bytes, above the limit", total_len);
                 self.discard(total_len - bytes.len(), already_received_bytes)
                     .await?;
@@ -195,45 +208,30 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
             if !already_received_fds.is_empty() {
                 use crate::message::header::PRIMARY_HEADER_SIZE;
 
-                // CommSCraft patch: the header fields are read with every descriptor at hand (those
-                // from the handshake, then those received with this message), as the parser of the
-                // whole message will, so a field it skips is read the same here. Only the number
-                // of descriptors the message needs is taken from them. A message whose header
-                // cannot be read, or that needs more descriptors than there are, is dropped like
-                // any other unreadable one; which of the handshake's descriptors were its own is
-                // then unknown, so they are all closed, and a later message missing them is
-                // refused on its own. A message that needs none of them leaves them as they are.
-                // The descriptors are duplicated for this read and closed again right after it.
-                let at_hand = already_received_fds
-                    .iter()
-                    .chain(fds.iter())
-                    .map(|fd| fd.as_fd().try_clone_to_owned())
-                    .collect::<io::Result<Vec<OwnedFd>>>()?;
-                let required = {
-                    let ctxt = Context::new_dbus(endian, PRIMARY_HEADER_SIZE);
-                    let fields = bytes
-                        .get(PRIMARY_HEADER_SIZE..header_len)
-                        .unwrap_or_default();
-                    serialized::Data::new_fds(fields, ctxt, at_hand)
-                        .deserialize::<crate::message::Fields<'_>>()
-                        .map(|(fields, _)| fields.unix_fds.unwrap_or(0) as usize)
+                let ctxt = Context::new_dbus(endian, PRIMARY_HEADER_SIZE);
+                let encoded_fields =
+                    serialized::Data::new(&bytes[PRIMARY_HEADER_SIZE..header_len], ctxt);
+                let fields: crate::message::Fields<'_> = encoded_fields.deserialize()?.0;
+                let num_required_fds = match fields.unix_fds {
+                    Some(num_fds) => num_fds as usize,
+                    _ => 0,
                 };
-                let num_pending = required.map(|n| n.saturating_sub(fds.len()));
-                let Some(num_pending) = num_pending
-                    .ok()
-                    .filter(|n| *n <= already_received_fds.len())
-                else {
-                    trace!("Dropping a message whose header could not be read");
-                    already_received_fds.clear();
-                    continue;
-                };
-                if num_pending > 0 {
-                    // All previously received FDs must go first in the list.
-                    let mut already_received: Vec<_> =
-                        already_received_fds.drain(..num_pending).collect();
-                    mem::swap(&mut already_received, &mut fds);
-                    fds.extend(already_received);
+                let num_pending = num_required_fds
+                    .checked_sub(fds.len())
+                    .ok_or_else(|| crate::Error::ExcessData)?;
+                // If we had previously received FDs, `num_pending` has to be > 0
+                if num_pending == 0 {
+                    return Err(crate::Error::MissingParameter("Missing file descriptors"));
                 }
+                // CommSCraft patch: more than were received is refused instead of a panic.
+                if num_pending > already_received_fds.len() {
+                    return Err(crate::Error::ExcessData);
+                }
+                // All previously received FDs must go first in the list.
+                let mut already_received: Vec<_> =
+                    already_received_fds.drain(..num_pending).collect();
+                mem::swap(&mut already_received, &mut fds);
+                fds.extend(already_received);
             }
 
             let ctxt = Context::new_dbus(endian, 0);
@@ -243,6 +241,7 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
             let bytes = serialized::Data::new(bytes, ctxt);
             match Message::from_raw_parts(bytes, seq) {
                 Ok(msg) => return Ok(msg),
+                Err(e) if !droppable => return Err(e),
                 Err(e) => trace!("Dropping a message whose header could not be read: {:?}", e),
             }
         }
@@ -629,38 +628,23 @@ mod unreadable_message_tests {
         assert_eq!(member(&m).as_deref(), Some("Good"));
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_descriptor_from_the_handshake_goes_to_a_message_with_an_unknown_fd_field() {
-        use std::os::fd::AsFd;
-        let stdin = std::io::stdin();
-        let mut fields: Vec<(u8, Value<'_>)> = signal("WithFd");
-        fields.push((42, Value::from(zvariant::Fd::from(&stdin))));
-        fields.push((9, Value::from(1u32)));
-        let fd = stdin.as_fd().try_clone_to_owned().unwrap();
-        let mut fds = vec![fd];
-        let mut socket = Bytes::new(framed(fields));
-        let m = crate::utils::block_on(socket.receive_message(1, &mut vec![], &mut fds)).unwrap();
-        assert_eq!(member(&m).as_deref(), Some("WithFd"));
-        assert_eq!(m.data().fds().len(), 1);
-        assert!(fds.is_empty());
+    fn an_unreadable_reply_ends_the_connection() {
+        // A method return whose reply serial is of the wrong type: the call waiting for it must
+        // fail, so the connection ends as before the patch; the same for one above the limit.
+        let mut reply = framed(vec![(5, Value::from("1")), (7, Value::from(":1.1"))]);
+        reply[1] = 2;
+        reply.extend(framed(signal("Good")));
+        assert!(crate::utils::block_on(next(&mut Bytes::new(reply))).is_err());
+        let mut big = framed(signal("Big"));
+        big[1] = 3;
+        big[4..8].copy_from_slice(&(129u32 * 1024 * 1024).to_le_bytes());
+        assert!(crate::utils::block_on(next(&mut Bytes::new(big))).is_err());
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_message_needing_no_descriptor_leaves_those_of_the_handshake() {
-        use std::os::fd::AsFd;
-        let fd = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
-        let mut fds = vec![fd];
-        let mut socket = Bytes::new(framed(signal("Good")));
-        let m = crate::utils::block_on(socket.receive_message(1, &mut vec![], &mut fds)).unwrap();
-        assert_eq!(member(&m).as_deref(), Some("Good"));
-        assert_eq!(fds.len(), 1);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn with_descriptors_from_the_handshake_an_unreadable_message_is_dropped() {
+    fn with_descriptors_from_the_handshake_an_unreadable_message_ends_the_connection() {
         use std::os::fd::AsFd;
         let mut bad = signal("Bad");
         bad[0] = (1, Value::from("/a"));
@@ -669,9 +653,9 @@ mod unreadable_message_tests {
         let fd = std::io::stdin().as_fd().try_clone_to_owned().unwrap();
         let mut fds = vec![fd];
         let mut socket = Bytes::new(stream);
-        let m = crate::utils::block_on(socket.receive_message(1, &mut vec![], &mut fds)).unwrap();
-        assert_eq!(member(&m).as_deref(), Some("Good"));
-        assert!(fds.is_empty());
+        // Only the other end of the connection sends descriptors with the handshake: as before
+        // the patch, a message it sends that cannot be read ends the connection.
+        assert!(crate::utils::block_on(socket.receive_message(1, &mut vec![], &mut fds)).is_err());
     }
 
     #[test]
