@@ -49,6 +49,7 @@ pub(crate) fn avatar_colours(name: &str) -> (Color32, Color32) {
     (rgb(bg), rgb(fg))
 }
 
+/// The dot colour of a presence state.
 pub fn presence_colour(p: Presence, pal: &Palette) -> Color32 {
     match p {
         Presence::Available => pal.success,

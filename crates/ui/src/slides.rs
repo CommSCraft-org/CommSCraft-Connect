@@ -10,94 +10,138 @@ pub const MAX_SLIDES: usize = 256;
 /// Lines of the presenter's notes per slide.
 pub const MAX_NOTE_LINES: usize = 256;
 
+/// A box on the slide (1/100 mm).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Area {
+    /// Left (1/100 mm).
     pub x: i32,
+    /// Top (1/100 mm).
     pub y: i32,
+    /// Width (1/100 mm).
     pub w: u32,
+    /// Height (1/100 mm).
     pub h: u32,
 }
 
+/// Horizontal alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
+    /// Left.
     Start,
+    /// Centred.
     Centre,
+    /// Right.
     End,
+    /// Justified.
     Justify,
 }
 
+/// Vertical alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VAlign {
+    /// Top.
     Top,
+    /// Middle.
     Middle,
+    /// Bottom.
     Bottom,
 }
 
+/// A run of text in one format.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextRun {
+    /// The text.
     pub text: String,
     /// 1/10 pt.
     pub size: u16,
+    /// RGB.
     pub colour: [u8; 3],
+    /// Bold.
     pub bold: bool,
+    /// Italic.
     pub italic: bool,
+    /// Underlined.
     pub underline: bool,
 }
 
+/// A line (paragraph) of a text box.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextLine {
+    /// The alignment.
     pub align: Align,
     /// 0: no list; from 1 a list item at that level.
     pub level: u8,
+    /// Its runs.
     pub runs: Vec<TextRun>,
 }
 
 /// A decoded picture: RGBA, row by row.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Rgba {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
+    /// RGBA, row by row.
     pub pixels: Vec<u8>,
 }
 
 /// A picture as it came: PNG or JPEG.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Encoded {
+    /// PNG (`true`) or JPEG.
     pub png: bool,
+    /// The bytes.
     pub data: Vec<u8>,
 }
 
 /// Decodes a picture within the application's bounds.
 pub type Decoder = fn(&Encoded) -> Option<Rgba>;
 
+/// An item of a slide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlideItem {
+    /// A shape.
     Shape {
+        /// Its outline.
         points: Vec<(i32, i32)>,
+        /// A closed outline.
         closed: bool,
         /// The fill's triangles ([`triangulate`]); empty: drawn without its fill.
         triangles: Vec<u32>,
+        /// The fill colour, if any.
         fill: Option<[u8; 3]>,
         /// Colour and width (0: the thinnest).
         line: Option<([u8; 3], u32)>,
     },
+    /// A text box.
     Text {
+        /// Where it is.
         area: Area,
+        /// Vertical alignment.
         valign: VAlign,
+        /// Its lines.
         lines: Vec<TextLine>,
     },
     /// `None`: a picture that could not be shown.
     Picture {
+        /// Where it is.
         area: Area,
+        /// The picture (`None`: could not be shown).
         picture: Option<Arc<Encoded>>,
     },
 }
 
+/// A slide as the view draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlideView {
+    /// Width (1/100 mm).
     pub width: u32,
+    /// Height (1/100 mm).
     pub height: u32,
+    /// The background colour, if any.
     pub background: Option<[u8; 3]>,
+    /// Its items, back to front.
     pub items: Vec<SlideItem>,
 }
 
@@ -105,8 +149,11 @@ pub struct SlideView {
 /// everybody, and – only at the presenter's own client – the notes per slide.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DeckView {
+    /// The slide shown to everybody.
     pub at: usize,
+    /// The slides (`None` until one came).
     pub slides: Vec<Option<Arc<SlideView>>>,
+    /// The presenter's notes per slide (empty elsewhere).
     pub notes: Vec<Vec<String>>,
 }
 

@@ -2,9 +2,12 @@
 
 use crate::model::{Connection, Presence, Reason};
 
+/// The interface language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
+    /// German.
     De,
+    /// English.
     En,
 }
 
@@ -18,6 +21,7 @@ impl Lang {
         }
     }
 
+    /// The texts in this language.
     pub fn texts(self) -> &'static Texts {
         match self {
             Lang::De => &DE,
@@ -28,9 +32,18 @@ impl Lang {
 
 macro_rules! texts {
     ($($name:ident: $de:expr, $en:expr;)*) => {
-        /// All fixed texts of the interface.
-        pub struct Texts { $(pub $name: &'static str,)* pub shortcut_lines: &'static [&'static str], lang: Lang }
+        /// All fixed texts of the interface; each field's doc is its English text.
+        // The docs are the interface texts verbatim, so a web address in one stays as it is shown.
+        #[allow(rustdoc::bare_urls)]
+        pub struct Texts {
+            $(#[doc = $en] pub $name: &'static str,)*
+            /// The keyboard shortcuts, one per line.
+            pub shortcut_lines: &'static [&'static str],
+            lang: Lang,
+        }
+        /// The German texts.
         pub static DE: Texts = Texts { $($name: $de,)* shortcut_lines: SHORTCUTS_DE, lang: Lang::De };
+        /// The English texts.
         pub static EN: Texts = Texts { $($name: $en,)* shortcut_lines: SHORTCUTS_EN, lang: Lang::En };
     };
 }
@@ -1004,6 +1017,7 @@ texts! {
 }
 
 impl Texts {
+    /// The texts' language.
     pub fn lang(&self) -> Lang {
         self.lang
     }
@@ -1076,6 +1090,7 @@ impl Texts {
         format!("{name} {n} {unit}")
     }
 
+    /// A presence state's name.
     pub fn presence(&self, p: Presence) -> &'static str {
         let de = self.lang == Lang::De;
         match p {
@@ -1146,6 +1161,7 @@ impl Texts {
         }
     }
 
+    /// Why a function is unavailable, as text.
     pub fn reason(&self, r: Reason) -> &'static str {
         let de = self.lang == Lang::De;
         match r {
@@ -1201,6 +1217,7 @@ impl Texts {
         }
     }
 
+    /// The connection state in a word or two (`demo`: the offline demo).
     pub fn connection_short(&self, c: &Connection, demo: bool) -> &'static str {
         let de = self.lang == Lang::De;
         if demo {
@@ -1259,6 +1276,7 @@ impl Texts {
         }
     }
 
+    /// A call direction's name.
     pub fn call_direction(&self, d: crate::model::CallDirection) -> &'static str {
         use crate::model::CallDirection as D;
         match (self.lang(), d) {
@@ -1271,6 +1289,7 @@ impl Texts {
         }
     }
 
+    /// "1 member", "`n` members".
     pub fn members_count(&self, n: usize) -> String {
         match (self.lang, n) {
             (Lang::De, 1) => "1 Mitglied".into(),
@@ -1298,6 +1317,7 @@ impl Texts {
         }
     }
 
+    /// "and `n` more".
     pub fn more_members(&self, n: usize) -> String {
         match self.lang {
             Lang::De => format!("und {n} weitere"),
@@ -1339,6 +1359,7 @@ impl Texts {
         }
     }
 
+    /// "`n` unread".
     pub fn unread_count(&self, n: usize) -> String {
         match self.lang {
             Lang::De => format!("{n} ungelesen"),
@@ -1364,6 +1385,7 @@ impl Texts {
         }
     }
 
+    /// "`who` is typing …".
     pub fn is_typing(&self, who: &str) -> String {
         match self.lang {
             Lang::De => format!("{who} schreibt …"),
@@ -1371,6 +1393,7 @@ impl Texts {
         }
     }
 
+    /// The trust question for a server `host` outside the user's domain, named by `named_by`.
     pub fn trust_body(
         &self,
         host: &str,
@@ -1407,6 +1430,7 @@ impl Texts {
         }
     }
 
+    /// The trust question for an Exchange server named in contacts' presence.
     pub fn trust_body_presence(&self, host: &str, user_domain: &str, domain: &str) -> String {
         match self.lang {
             Lang::De => format!("Ihre Kontakte nennen in ihrer Präsenz den Exchange-Server {host} für Fotos. Er gehört nicht zu Ihrer SIP-Domäne {user_domain}. Wenn Sie {domain} vertrauen, geht Ihre Windows-Anmeldung an genau diesen Server, um Fotos, Kalender und Verlauf zu holen; die Entscheidung wird gespeichert."),
@@ -1422,6 +1446,7 @@ impl Texts {
         }
     }
 
+    /// "Trust `domain`".
     pub fn trust_yes(&self, domain: &str) -> String {
         match self.lang {
             Lang::De => format!("{domain} vertrauen"),
@@ -1429,6 +1454,7 @@ impl Texts {
         }
     }
 
+    /// "Write to `who` …".
     pub fn write_to(&self, who: &str) -> String {
         match self.lang {
             Lang::De => format!("Nachricht an {who} schreiben …"),

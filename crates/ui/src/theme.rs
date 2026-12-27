@@ -12,28 +12,45 @@ const fn hex(rgb: u32) -> Color32 {
 /// Colour tokens. High contrast replaces the quiet greys with darker ones.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
+    /// The accent colour.
     pub primary: Color32,
+    /// The accent under the pointer.
     pub primary_hover: Color32,
+    /// A light tint of the accent.
     pub primary_soft: Color32,
+    /// Our messages' background.
     pub message_outgoing: Color32,
+    /// Others' messages' background.
     pub message_incoming: Color32,
+    /// Text.
     pub ink: Color32,
+    /// Secondary text.
     pub muted: Color32,
+    /// Hints and placeholders.
     pub quiet: Color32,
+    /// Panels.
     pub surface: Color32,
+    /// Subtle panels (lists, fields).
     pub surface_subtle: Color32,
+    /// The navigation rail.
     pub navigation_bg: Color32,
+    /// Borders.
     pub border: Color32,
+    /// Success (dots, marks).
     pub success: Color32,
     /// Success as text (the dot colour is too light for 4.5:1 on tinted surfaces).
     pub success_text: Color32,
+    /// Warnings.
     pub warning: Color32,
+    /// Errors.
     pub error: Color32,
+    /// Text on the accent.
     pub on_primary: Color32,
     /// Out of office (a contact's out-of-office note; I-26).
     pub oof: Color32,
 }
 
+/// The light palette.
 pub const LIGHT: Palette = Palette {
     primary: hex(0x3267CC),
     primary_hover: hex(0x2456B6),
@@ -101,9 +118,12 @@ pub const DARK_HIGH_CONTRAST: Palette = Palette {
 /// desktop reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Choice {
+    /// Light.
     #[default]
     Light,
+    /// Dark.
     Dark,
+    /// As the desktop reports.
     System,
 }
 
@@ -117,6 +137,7 @@ impl Choice {
         }
     }
 
+    /// The choice of a preferences name.
     pub fn from_key(v: &str) -> Option<Self> {
         [Self::Light, Self::Dark, Self::System]
             .into_iter()
@@ -150,25 +171,37 @@ pub fn is_dark(p: &Palette) -> bool {
 
 /// Layout measures in points (egui scales them with the display).
 pub mod size {
+    /// Top bar height.
     pub const TOPBAR: f32 = 66.0;
+    /// Navigation rail width.
     pub const RAIL: f32 = 92.0;
     /// The rail with icons only.
     pub const RAIL_ICONS: f32 = 68.0;
+    /// List pane width.
     pub const LIST: f32 = 300.0;
+    /// Context pane width.
     pub const CONTEXT: f32 = 290.0;
+    /// Status bar height.
     pub const STATUSBAR: f32 = 28.0;
     /// Below this window width the context pane closes by itself.
     pub const CONTEXT_MIN_WINDOW: f32 = 1100.0;
+    /// Corner radius.
     pub const RADIUS: u8 = 8;
+    /// Gap between elements.
     pub const GAP: f32 = 8.0;
 }
 
 /// Text sizes (points): heading, panel title, names, messages, secondary.
 pub mod text {
+    /// Headings.
     pub const HEADING: f32 = 22.0;
+    /// Panel titles.
     pub const PANEL_TITLE: f32 = 19.0;
+    /// Names.
     pub const NAME: f32 = 14.5;
+    /// Messages.
     pub const BODY: f32 = 13.5;
+    /// Secondary text.
     pub const SMALL: f32 = 11.5;
 }
 
@@ -176,6 +209,7 @@ pub mod text {
 /// or the regular one when there is none); egui does not embolden by itself.
 pub const BOLD: &str = "bold";
 
+/// The bold font family ([`BOLD`]).
 pub fn bold() -> FontFamily {
     FontFamily::Name(BOLD.into())
 }
@@ -337,12 +371,18 @@ mod tests {
 /// client's test compares them): skin tones, hair colours, shirts, backgrounds; and the number of
 /// hair styles.
 pub mod avatar {
+    /// Skin tones.
     pub const SKIN: [u32; 6] = [0xF6D7C3, 0xEAC09F, 0xD19F7A, 0xA9744F, 0x7C4F31, 0x4E3121];
+    /// Hair colours.
     pub const HAIR: [u32; 6] = [0x2B2420, 0x5A3A22, 0x9A6332, 0xD8B26A, 0xB24A2A, 0x9EA0A3];
+    /// Shirts.
     pub const SHIRT: [u32; 6] = [0x2456B6, 0x2E7D5B, 0x8E3B7A, 0x3C3F44, 0xC0632B, 0xE7E2D9];
+    /// Backgrounds.
     pub const BACKDROP: [u32; 5] = [0xDCE7F7, 0xE4F1E8, 0xF4E6EF, 0xE9E6DF, 0x3A4252];
+    /// Hair styles.
     pub const STYLES: usize = 4;
 
+    /// A palette value as a colour.
     pub fn colour(c: u32) -> egui::Color32 {
         super::hex(c)
     }
