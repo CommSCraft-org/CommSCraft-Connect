@@ -291,6 +291,7 @@ impl Translator {
         })
     }
 
+    /// The GPU the model's weights are on.
     pub fn gpu(&self) -> &Arc<Gpu> {
         &self.gpu
     }

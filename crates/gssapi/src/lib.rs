@@ -17,6 +17,8 @@
 //! authentication token is expected, §4.2); the password is wiped after use; tokens and keys are
 //! never printed; every GSSAPI failure is an error the registrar turns into NTLM.
 
+#![warn(missing_docs)]
+
 use commscraft_register::{KerberosContext, KerberosProvider};
 use commscraft_sipae::{Error as SipaeError, Mic};
 use libgssapi::context::{ClientCtx, CtxFlags, SecurityContext};
@@ -32,7 +34,9 @@ pub enum Credentials {
     /// The ticket cache if it holds a usable ticket for `principal`, otherwise `principal` and
     /// its password.
     Password {
+        /// The Kerberos principal, `user@REALM`.
         principal: String,
+        /// Its password, wiped when dropped.
         password: Zeroizing<String>,
     },
 }
@@ -81,6 +85,7 @@ pub struct Kerberos {
 }
 
 impl Kerberos {
+    /// A provider that acquires its credential on first use, not here.
     pub fn new(credentials: Credentials) -> Self {
         Kerberos {
             credentials,

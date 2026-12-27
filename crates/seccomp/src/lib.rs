@@ -5,6 +5,8 @@
 //! finding what a GPU driver needs, and still refuses sockets and starting programs. It exists
 //! only in debug builds (issue #361): a release build ignores the variable.
 
+#![warn(missing_docs)]
+
 pub use seccompiler::BpfProgram;
 
 /// System calls every helper may make (an allow list, issue #315): memory, threads and their

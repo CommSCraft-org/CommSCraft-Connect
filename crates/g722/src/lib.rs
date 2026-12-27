@@ -15,6 +15,8 @@
 //!
 //! No allocation per sample, bounded table lookups, no panics.
 
+#![warn(missing_docs)]
+
 /// 16-bit saturation of an intermediate result.
 fn sat(x: i32) -> i32 {
     x.clamp(-32768, 32767)
@@ -354,6 +356,7 @@ impl Default for Encoder {
 }
 
 impl Encoder {
+    /// An encoder in its reset state (all predictors and delay lines zero).
     pub fn new() -> Self {
         Encoder {
             x: [0; 24],
@@ -404,6 +407,7 @@ impl Default for Decoder {
 }
 
 impl Decoder {
+    /// A decoder in its reset state (all predictors and delay lines zero).
     pub fn new() -> Self {
         Decoder {
             xd: [0; 12],
@@ -413,6 +417,8 @@ impl Decoder {
         }
     }
 
+    /// Appends two 16 kHz samples per octet to `out` (the lower and the higher sub-band
+    /// recombined by the receive QMF).
     pub fn decode(&mut self, octets: &[u8], out: &mut Vec<i16>) {
         for &o in octets {
             let rl = self.low.decode(i32::from(o & 63), 1);
@@ -437,6 +443,7 @@ impl Decoder {
 
 /// RTP payload type and clock rate (RFC 3551 §4.5.2, [MS-RTP] §2.2.1).
 pub const PAYLOAD_TYPE: u8 = 9;
+/// The RTP clock rate of G.722 is 8000 although it samples at 16 kHz (RFC 3551 §4.5.2).
 pub const RTP_CLOCK_RATE: u32 = 8000;
 
 #[cfg(test)]

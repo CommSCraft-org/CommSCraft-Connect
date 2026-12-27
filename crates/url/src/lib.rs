@@ -6,12 +6,16 @@
 //! characters that could break an HTTP request line or a header; and a test whether a host lies in
 //! the user's SIP domain, which decides whether credentials may go there without asking the user.
 
+#![warn(missing_docs)]
+
+/// An `https` URL taken apart, checked by [`parse_https`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpsUrl {
     /// The URL as received.
     pub url: String,
     /// Lower-case DNS host name.
     pub host: String,
+    /// The port (443 when none is given).
     pub port: u16,
     /// Path and query, starting with `/` (empty input path becomes `/`).
     pub path: String,
@@ -46,6 +50,10 @@ pub fn in_domain(host: &str, domain: &str) -> bool {
     !d.is_empty() && (h == d || h.ends_with(&format!(".{d}")))
 }
 
+/// Takes an `https` URL apart. `None` for any other scheme, user information, IP literals in
+/// brackets, a bad port, more than 2048 characters, or characters that could break an HTTP
+/// request line or header (controls, spaces, `"`, `<`, `>`, `\`, `^`, `{`, `|`, `}` and the
+/// backtick).
 pub fn parse_https(value: &str) -> Option<HttpsUrl> {
     if value.len() > 2048
         || value

@@ -18,6 +18,8 @@
 //!
 //! Evidence: `docs/protocol/evidence/41-e2ee-mls-sframe.md`.
 
+#![warn(missing_docs)]
+
 pub mod credential;
 pub mod hpke;
 pub mod hybrid_kem;

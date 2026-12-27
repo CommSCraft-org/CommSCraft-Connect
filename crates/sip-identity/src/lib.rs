@@ -2,6 +2,8 @@
 //!
 //! Evidence: `docs/protocol/evidence/06-sipre-routing.md` (RE-02, RE-06, RE-07, K-RE-1).
 
+#![warn(missing_docs)]
+
 use sha1::{Digest, Sha1};
 
 /// Namespace UUID for deriving `+sip.instance` from the EPID (RE-07, [MS-SIPRE] §3.3.3.1, p. 41).
