@@ -49,18 +49,26 @@ cmake --build "$w/opus-build" > "$w/opus-make.log" 2>&1 || { tail -40 "$w/opus-m
 cmake --install "$w/opus-build" > /dev/null
 install -Dm644 "$opussrc/COPYING" "$prefix/share/doc/opus/COPYING"
 
-# noopenh264 (LGPL-2.1-or-later, headers BSD-2-Clause) with Meson and MSVC: openh264-8.dll, the
-# name Cisco's DLL is saved under, and its import library. noopenh264 marks no export for
-# Windows: the module definition file beside this script names OpenH264's functions.
+# noopenh264 (LGPL-2.1-or-later, headers BSD-2-Clause) with Meson and MSVC. noopenh264 marks no
+# export for Windows, so Meson's own DLL exports nothing: the DLL is linked here from its static
+# library with the module definition file beside this script, which names exactly the functions
+# of Cisco's DLL – openh264-8.dll (the name Cisco's DLL is saved under) and its import library.
+# CC and CXX are named, so Meson takes MSVC without a compiler cache the runner may have.
 def=$(cygpath -m "$(dirname "$(realpath "$0")")/openh264.def")
 noopsrc=$w/noopenh264
 mkdir -p "$noopsrc"
 tar -xzf "$noop" -C "$noopsrc" --strip-components=1
-meson setup "$w/noop-build" "$noopsrc" --prefix="$wprefix" --libdir=lib --buildtype=release \
-    --default-library=shared --backend=ninja -Dcpp_link_args="/DEF:$def" > "$w/noop-meson.log" ||
+CC=cl CXX=cl meson setup "$w/noop-build" "$noopsrc" --prefix="$wprefix" --libdir=lib \
+    --buildtype=release --default-library=static --backend=ninja > "$w/noop-meson.log" ||
     { tail -20 "$w/noop-meson.log" >&2; exit 1; }
-meson install -C "$w/noop-build" > "$w/noop-install.log" 2>&1 ||
-    { tail -40 "$w/noop-install.log" >&2; exit 1; }
+meson compile -C "$w/noop-build" > "$w/noop-build.log" 2>&1 ||
+    { tail -40 "$w/noop-build.log" >&2; exit 1; }
+mkdir -p "$prefix/bin" "$prefix/lib/pkgconfig" "$prefix/include/wels"
+link -nologo -dll -def:"$def" -out:"$wprefix/bin/openh264-8.dll" \
+    -implib:"$wprefix/lib/openh264.lib" "$(cygpath -m "$w/noop-build/libopenh264.a")" \
+    > "$w/noop-link.log" 2>&1 || { tail -20 "$w/noop-link.log" >&2; exit 1; }
+cp "$noopsrc"/codec/api/wels/*.h "$prefix/include/wels/"
+cp "$w/noop-build/openh264.pc" "$prefix/lib/pkgconfig/"
 install -Dm644 "$noopsrc/COPYING.LGPL-2.1+" "$prefix/share/doc/noopenh264/COPYING.LGPL-2.1+"
 install -Dm644 "$noopsrc/COPYING.LICENSE" "$prefix/share/doc/noopenh264/COPYING.LICENSE"
 
