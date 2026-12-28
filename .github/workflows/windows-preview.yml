@@ -1,7 +1,8 @@
 # The Windows preview of a release: the terminal client for x86_64 Windows as one ZIP (the
-# program, its licences, a note on what the preview can do, and the SBOM of its Rust
-# dependencies), built on the free GitHub-hosted runner windows-latest with the Rust toolchain
-# the CI tests with. The C runtime is linked statically, so the program needs no Visual C++
+# program, FFmpeg's DLLs under the LGPL with the corresponding source, the licences, a note on
+# what the preview can do, and the SBOM of its Rust dependencies), built on the free
+# GitHub-hosted runner windows-latest with the Rust toolchain the CI tests with. The C runtime is
+# linked statically into the program and into every DLL, so nothing needs the Visual C++
 # redistributable. The program is not yet code-signed (Authenticode); its build provenance is
 # attested on tags (job `attest`), and the release's SHA256SUMS.txt and its OpenPGP signature
 # cover the ZIP. Read-only: the ZIP is a workflow artifact the maintainer attaches to the
@@ -11,7 +12,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: ["packaging/windows/**", ".github/workflows/windows-preview.yml"]
+    paths: ["packaging/windows/**", ".github/workflows/windows-preview.yml", ".github/actions/windows-ffmpeg/**"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,6 +46,11 @@ jobs:
           "$RUNNER_TEMP/rustup-init.exe" -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}"
           { echo "RUSTUP_HOME=$RUSTUP_HOME"; echo "CARGO_HOME=$CARGO_HOME"; } >> "$GITHUB_ENV"
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+      # Opus (and later video) through FFmpeg, the same build as the CI's; on tags built here
+      # (not from the cache), since the ZIP ships its DLLs.
+      - uses: ./.github/actions/windows-ffmpeg
+        with:
+          cache: ${{ github.ref_type != 'tag' }}
       - name: Toolchain in use
         run: |
           command -v cargo
@@ -55,14 +61,6 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --release --locked -p commscraft-connect-cli --target x86_64-pc-windows-msvc
-      # The program starts on a fresh system and knows its Windows switches (the usage text is
-      # its answer to --help, with a non-zero exit code).
-      - name: Smoke test
-        run: |
-          exe=target/x86_64-pc-windows-msvc/release/commscraft-connect-cli.exe
-          out=$("$exe" --help 2>&1 || true)
-          head -5 <<< "$out"
-          grep -q -- "--signed-in-user" <<< "$out"
       # The SBOM of the Rust dependencies (CycloneDX), for the Windows target.
       - name: SBOM
         run: |
@@ -79,6 +77,21 @@ jobs:
           cp target/x86_64-pc-windows-msvc/release/commscraft-connect-cli.exe LICENSE-MIT LICENSE-APACHE "out/$d/"
           cp packaging/windows/README-preview.txt "out/$d/README.txt"
           cp apps/commscraft-connect-cli/sbom.json "out/$d/commscraft-connect-cli.cdx.json"
+          # FFmpeg, libopus and the OpenH264 stand-in: the DLLs beside the program, their
+          # licences, and the tarballs they were built from with the configuration (LGPL: the
+          # corresponding source).
+          ff=$(cygpath -u "$FFMPEG_DIR")
+          cp "$ff"/bin/*.dll "out/$d/"
+          mkdir -p "out/$d/licenses" "out/$d/sources"
+          cp -R "$ff/share/doc/." "out/$d/licenses/"
+          cp "$(cygpath -u "$FFMPEG_SOURCES")"/* "out/$d/sources/"
+          # The program starts from the ZIP's folder with only Windows' own directories on PATH
+          # (so every DLL it needs is in the ZIP) and knows its Windows switches (the usage text
+          # is its answer to --help, with a non-zero exit code).
+          help=$(cd "out/$d" && PATH="/c/Windows/System32:/c/Windows" ./commscraft-connect-cli.exe --help 2>&1 || true)
+          head -5 <<< "$help"
+          grep -q -- "--signed-in-user" <<< "$help"
+          ls -lR "out/$d"
           (cd out && 7z a -tzip -mx=9 "$d.zip" "$d" >/dev/null && rm -r "$d")
           ls -l out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

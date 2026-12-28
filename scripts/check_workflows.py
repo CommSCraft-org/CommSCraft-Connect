@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fails if a GitHub Actions workflow could change the repository (issue #92) or runs an action
-that is not pinned to a commit (issue #213).
+that is not pinned to a commit (issue #213). The repository's composite actions
+(.github/actions/*/action.yml) are checked the same way.
 
 Workflows run with read-only tokens and never push: everything reaches main through a pull
 request. Checked line by line, comments ignored: write permissions, `permissions:
@@ -171,5 +172,8 @@ def main(paths):
 
 
 if __name__ == "__main__":
-    args = sys.argv[1:] or sorted(str(p) for p in pathlib.Path(".github/workflows").glob("*.y*ml"))
+    # The workflows and the repository's own composite actions (their steps run in the workflows).
+    github = pathlib.Path(".github")
+    found = [*github.glob("workflows/*.y*ml"), *github.glob("actions/*/action.y*ml")]
+    args = sys.argv[1:] or sorted(str(p) for p in found)
     sys.exit(main(args))

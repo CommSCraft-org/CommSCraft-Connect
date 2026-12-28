@@ -31,8 +31,9 @@ updates:
       # and advisories reach it through cargo audit either way.
       - dependency-name: alsa
         versions: [">=0.12.0, <0.13.0"]
+  # The workflows and the repository's composite actions (.github/actions/*).
   - package-ecosystem: github-actions
-    directory: /
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
       day: monday

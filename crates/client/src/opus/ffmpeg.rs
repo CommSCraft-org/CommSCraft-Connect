@@ -1,4 +1,5 @@
-//! Opus on Linux; the shared types and the documentation are in the parent module.
+//! Opus through FFmpeg (Linux and Windows); the shared types and the documentation are in the
+//! parent module.
 
 use std::sync::Once;
 
@@ -65,4 +66,34 @@ pub fn enable() {
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where FFmpeg has libopus (required in the CI with `COMMSCRAFT_REQUIRE_OPUS`, on Linux and
+    /// Windows), `enable` registers Opus, and a call's coder carries 20 ms of speech there and
+    /// back.
+    #[test]
+    fn opus_is_registered_where_ffmpeg_has_it() {
+        let required = std::env::var_os("COMMSCRAFT_REQUIRE_OPUS").is_some();
+        if std::env::var_os("COMMSCRAFT_NO_OPUS").is_some() {
+            return;
+        }
+        enable();
+        if !media::opus_available() {
+            assert!(!required, "Opus is required here but not registered");
+            return;
+        }
+        let mut coder = new_coder(vf::opus::RATE).unwrap();
+        let samples = usize::try_from(vf::opus::RATE / 50).unwrap();
+        let pcm: Vec<i16> = (0..samples).map(|i| ((i % 64) as i16 - 32) * 200).collect();
+        let mut payload = Vec::new();
+        assert!(coder.encode(&pcm, &mut payload) && !payload.is_empty());
+        let mut out = Vec::new();
+        assert!(coder.decode(&payload, &mut out));
+        assert_eq!(out.len(), samples);
+        assert!(new_coder(8_000).is_err());
+    }
 }

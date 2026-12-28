@@ -1,6 +1,6 @@
 # Releases
 
-> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-28 · **Change:** minor (Windows preview ZIP of the terminal client; OpenPGP signature of SHA256SUMS.txt; MIT Kerberos 1.22.5 in the Flatpak)
+> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-28 · **Change:** minor (Windows: Opus in the terminal client through the FFmpeg it ships, the DLLs with their licences and sources in the preview ZIP; Windows preview ZIP of the terminal client; OpenPGP signature of SHA256SUMS.txt; MIT Kerberos 1.22.5 in the Flatpak)
 
 ## Version scheme
 The version says how much of the Windows client's function set CommSCraft covers, measured from
@@ -36,7 +36,8 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
    `commscraft-connect-cli-‹version›-sbom.cdx.json` (command-line tool) – CycloneDX 1.6, every Rust
    crate with version, package URL, licence and source SHA-256 (issue #407) – the Windows
    preview `commscraft-connect-cli-‹version›-windows-x86_64.zip` (the terminal client with its
-   licences, a note on the preview and its SBOM for Windows; built by the `windows-preview`
+   licences, a note on the preview and its SBOM for Windows, and FFmpeg's, libopus's and the
+   OpenH264 stand-in's DLLs with their licences and source tarballs; built by the `windows-preview`
    workflow, not yet code-signed) and `SHA256SUMS.txt`.
 6. **Provenance check:** every package, `components.txt` and both SBOMs are downloaded again
    from the release and verified with
