@@ -378,9 +378,15 @@ pub fn admin_control(file: &File, dir: bool) -> AdminControl {
     }
 }
 
-/// The Program Files known folder (`C:\Program Files` as installed), from the shell, not
-/// from an environment variable; `None` if it is unknown or not an absolute path.
+/// The Program Files known folder of the system (`C:\Program Files` as installed), from the
+/// shell, not from an environment variable; `None` if it is unknown or not an absolute path,
+/// and always in a 32-bit build, which would get the folder of 32-bit programs instead
+/// (`Program Files (x86)`) and miss the administrators' file. Assumed: the folder keeps the
+/// access list Windows gives it (only administrators and TrustedInstaller may create in it).
 pub fn program_files() -> Option<PathBuf> {
+    if cfg!(not(target_pointer_width = "64")) {
+        return None;
+    }
     let mut path: *mut u16 = null_mut();
     // SAFETY: the folder ID is a static GUID of the bindings; no token (this user); `path`
     // receives a string the shell allocates, freed below.
