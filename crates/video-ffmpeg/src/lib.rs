@@ -239,7 +239,9 @@ impl VideoCodec {
     /// The CPU encoders in our order (the fastest real-time one first).
     fn software_encoders(self) -> &'static [&'static str] {
         match self {
-            // OpenH264 (BSD) where FFmpeg is built without GPL parts, as in the AppImage.
+            // OpenH264 (BSD) where FFmpeg is built without GPL parts, as in the AppImage; on
+            // Windows the system's own encoder through Media Foundation first.
+            VideoCodec::H264 if cfg!(windows) => &["h264_mf", "libx264", "libopenh264"],
             VideoCodec::H264 => &["libx264", "libopenh264"],
             VideoCodec::Vp9 => &["libvpx-vp9"],
             VideoCodec::Av1 => &["libsvtav1", "libaom-av1", "librav1e"],
@@ -419,6 +421,13 @@ impl Encoder {
                 opts.set("rc_mode", "bitrate");
                 opts.set("allow_skip_frames", "1");
                 opts.set("coder", "cavlc");
+            }
+            "h264_mf" => {
+                // Windows' H.264 encoder: baseline (FFmpeg asks for it unless another profile
+                // is set), constant rate, the video conference scenario; a requested I picture
+                // becomes a key frame.
+                opts.set("rate_control", "cbr");
+                opts.set("scenario", "video_conference");
             }
             "libvpx-vp9" => {
                 opts.set("deadline", "realtime");

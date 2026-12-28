@@ -146,14 +146,11 @@ jobs:
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
         run: cargo clippy --all-targets --locked -p commscraft-video-ffmpeg -- -D warnings
-      - name: Tests without an H.264 encoder
+      - name: Tests
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
           COMMSCRAFT_REQUIRE_OPUS: "1"
-        run: |
-          cargo test --locked -p commscraft-video-ffmpeg -- picture_frame_round_trip \
-            decoder_hostile_input nv12_to_i420 screen_frame_to_i420 camera_yuyv_frame_to_i420 \
-            cameras_from_sysfs opus_round_trip
+        run: cargo test --locked -p commscraft-video-ffmpeg
 
   # Issue #147: known advisories (RustSec) for every crate in Cargo.lock, warnings such as
   # unmaintained or unsound crates included. The native libraries are covered elsewhere: the
