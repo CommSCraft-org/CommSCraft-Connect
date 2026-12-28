@@ -1093,14 +1093,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-abs"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "commscraft-audio-alsa"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "alsa",
  "cpal",
@@ -1108,14 +1108,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-audio-devices"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "pipewire",
 ]
 
 [[package]]
 name = "commscraft-avedgea"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-xml",
  "zeroize",
@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-call-media"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "aws-lc-rs",
  "commscraft-dimpl",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-captions"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-gpu-infer",
  "serde_json",
@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-client"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "bzip2",
  "commscraft-abs",
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-conf"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-presence",
  "commscraft-sip-msg",
@@ -1228,7 +1228,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-connect"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "ashpd",
  "commscraft-abs",
@@ -1280,7 +1280,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-connect-cli"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-abs",
  "commscraft-audio-alsa",
@@ -1342,7 +1342,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-discovery"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1351,14 +1351,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-dlx"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-e2ee"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-mls-suite",
  "commscraft-sframe",
@@ -1368,29 +1368,29 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ews"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-ft"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-g711"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-g722"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-gpu-infer"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-seccomp",
  "pollster",
@@ -1400,11 +1400,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-gpu-select"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-gssapi"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1414,22 +1414,22 @@ dependencies = [
 
 [[package]]
 name = "commscraft-h264uc"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-helper-ipc"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "rustix 1.1.6",
 ]
 
 [[package]]
 name = "commscraft-ice"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-ice-agent"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-ice",
  "commscraft-stun",
@@ -1437,7 +1437,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-im"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-sipae",
@@ -1446,7 +1446,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-kerberos-sspi"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-register",
  "commscraft-sipae",
@@ -1456,7 +1456,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-media"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-g711",
  "commscraft-g722",
@@ -1471,11 +1471,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-meeting-content"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-mls-suite"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "aws-lc-rs",
  "libcrux-ml-kem",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-net"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-register",
  "commscraft-sip-msg",
@@ -1506,7 +1506,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ntlm"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "hmac 0.13.0",
  "md-5 0.11.0",
@@ -1517,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocauthws"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-sipae",
  "commscraft-xml",
@@ -1525,7 +1525,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ocer"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-odp"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-meeting-content",
  "commscraft-xml",
@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-oidc"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "aws-lc-rs",
  "commscraft-url",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-presence"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-xml",
@@ -1563,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-private-file"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "libc",
  "rustix 1.1.6",
@@ -1572,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-provisioning"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-sip-msg",
  "commscraft-url",
@@ -1581,18 +1581,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-psom"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-qoe"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-rdp-share"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-rdp-view",
  "ironrdp-core",
@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rdp-view"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "ironrdp-core",
  "ironrdp-dvc",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-register"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-identity",
@@ -1631,11 +1631,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-rtp"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-screen-capture"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "ashpd",
  "futures-lite",
@@ -1644,7 +1644,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sdp"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-sipae",
  "zeroize",
@@ -1652,7 +1652,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-seccomp"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "libc",
  "seccompiler",
@@ -1660,7 +1660,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-session"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-avedgea",
  "commscraft-conf",
@@ -1682,7 +1682,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sframe"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "aws-lc-rs",
  "commscraft-mls-suite",
@@ -1692,18 +1692,18 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sip-identity"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "sha1",
 ]
 
 [[package]]
 name = "commscraft-sip-msg"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-sipae"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-ntlm",
  "commscraft-sip-msg",
@@ -1713,11 +1713,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-sipcomp"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-srtp"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -1728,7 +1728,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-stun"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-ice",
  "hmac 0.13.0",
@@ -1740,7 +1740,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tlsdsk"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-private-file",
  "commscraft-register",
@@ -1758,11 +1758,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-tones"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-translate"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "serde_json",
  "tract-linalg",
@@ -1771,7 +1771,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-stun",
  "zeroize",
@@ -1779,11 +1779,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-turn-bwm"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-ucwa"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-url",
  "commscraft-xml",
@@ -1792,7 +1792,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-ui"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "egui",
  "egui_kittest",
@@ -1800,11 +1800,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-url"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-video-effects"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "image",
  "tract-onnx",
@@ -1812,7 +1812,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-ffmpeg"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-h264uc",
  "commscraft-video-payload",
@@ -1821,11 +1821,11 @@ dependencies = [
 
 [[package]]
 name = "commscraft-video-payload"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "commscraft-video-wayland"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-video-ffmpeg",
  "rustix 1.1.6",
@@ -1835,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "commscraft-wayland-activation"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "raw-window-handle",
  "wayland-backend",
@@ -1845,14 +1845,14 @@ dependencies = [
 
 [[package]]
 name = "commscraft-xccos"
-version = "2.2.3"
+version = "2.2.4"
 dependencies = [
  "commscraft-xml",
 ]
 
 [[package]]
 name = "commscraft-xml"
-version = "2.2.3"
+version = "2.2.4"
 
 [[package]]
 name = "concurrent-queue"
