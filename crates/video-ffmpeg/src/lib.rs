@@ -182,6 +182,7 @@ fn from_frame(f: &ff::frame::Video) -> Result<Picture, Error> {
 }
 
 /// Copies an NV12 frame (what a VA-API surface downloads to) into a packed I420 picture.
+#[cfg(any(target_os = "linux", test))]
 fn from_nv12(f: &ff::frame::Video) -> Result<Picture, Error> {
     if f.format() != ff::format::Pixel::NV12 || f.planes() < 2 {
         return Err(Error::Ffmpeg("unexpected frame format".into()));
@@ -618,6 +619,17 @@ pub enum Decoded {
     Surface(DmaBuf),
 }
 
+impl Decoded {
+    /// The picture in memory, if it is one.
+    fn picture(self) -> Option<Picture> {
+        match self {
+            Decoded::Picture(p) => Some(p),
+            #[cfg(target_os = "linux")]
+            Decoded::Surface(_) => None,
+        }
+    }
+}
+
 /// Failed access units before a GPU decoder moves to the CPU (design: a stream that starts between
 /// two IDR pictures or loses packets fails a few times without any hardware problem).
 const MAX_GPU_ERRORS: u32 = 16;
@@ -705,14 +717,7 @@ impl Decoder {
     /// Pictures in another pixel format than YUV 4:2:0 or above the size limit are refused.
     pub fn decode(&mut self, access_unit: &[u8]) -> Result<Vec<Picture>, Error> {
         let decoded = self.decode_as(access_unit, false)?;
-        Ok(decoded
-            .into_iter()
-            .filter_map(|d| match d {
-                Decoded::Picture(p) => Some(p),
-                #[cfg(target_os = "linux")]
-                Decoded::Surface(_) => None,
-            })
-            .collect())
+        Ok(decoded.into_iter().filter_map(Decoded::picture).collect())
     }
 
     /// Like [`Decoder::decode`], but pictures on the GPU stay there where that works.
