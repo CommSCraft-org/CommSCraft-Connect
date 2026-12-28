@@ -12,17 +12,28 @@
 //!   it never depends on what the folder above allows (SetSecurityInfo with
 //!   `PROTECTED_DACL_SECURITY_INFORMATION`). This is the counterpart of 0700 and 0600 on Unix;
 //!   the system and the administrators keep access, as root does there.
+//! - A file of the administrators (the authentication policy, SR-90) and its directory are
+//!   owned by the system, the administrators or TrustedInstaller, and their access lists let
+//!   nobody else change them: other entries may allow reading, never writing, adding,
+//!   deleting or changing the owner or the list; entries that only pass inheritance on do not
+//!   count for the object itself ([`admin_control`]). Its fixed place is under the Program
+//!   Files known folder ([`program_files`], SHGetKnownFolderPath – not an environment
+//!   variable, which the user sets), where only administrators may create anything.
 #![allow(unsafe_code)]
 
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
 use std::fs::File;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::AsRawHandle;
+use std::path::PathBuf;
 use std::ptr::{null, null_mut, NonNull};
 use std::sync::OnceLock;
 
-use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, LocalFree, ERROR_SUCCESS, GENERIC_ALL, GENERIC_WRITE, HANDLE, S_OK,
+};
 use windows_sys::Win32::Security::Authorization::{
-    GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT,
+    ConvertStringSidToSidW, GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
     AddAccessAllowedAceEx, CreateWellKnownSid, EqualSid, GetAce, GetLengthSid,
@@ -33,9 +44,14 @@ use windows_sys::Win32::Security::{
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_MAX_SID_SIZE,
     SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER, WELL_KNOWN_SID_TYPE,
 };
-use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
+use windows_sys::Win32::Storage::FileSystem::{
+    DELETE, FILE_ALL_ACCESS, FILE_APPEND_DATA, FILE_DELETE_CHILD, FILE_WRITE_DATA, FILE_WRITE_EA,
+    WRITE_DAC, WRITE_OWNER,
+};
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
 /// The words of the largest SID (`SECURITY_MAX_SID_SIZE` octets).
 const SID_WORDS: usize = SECURITY_MAX_SID_SIZE as usize / 4;
@@ -79,6 +95,21 @@ impl Sid {
         Some(sid)
     }
 
+    /// A SID given as text (`S-1-…`); `None` if it is not one.
+    fn from_text(text: &str) -> Option<Sid> {
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut p: PSID = null_mut();
+        // SAFETY: `wide` is NUL-terminated UTF-16; `p` receives a SID the call allocates with
+        // LocalAlloc, copied and freed below.
+        if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut p) } == 0 {
+            return None;
+        }
+        let sid = Sid::copy_of(p);
+        // SAFETY: allocated by ConvertStringSidToSidW for this call, freed once.
+        unsafe { LocalFree(p) };
+        sid
+    }
+
     fn is(&self, p: PSID) -> bool {
         // SAFETY: both are valid SIDs (ours always, `p` checked first).
         valid(p) && unsafe { EqualSid(self.ptr(), p) } != 0
@@ -97,7 +128,12 @@ struct Trusted {
     system: Sid,
     admins: Sid,
     owner_rights: Sid,
+    /// `NT SERVICE\TrustedInstaller`, which owns what Windows installs (Program Files).
+    installer: Sid,
 }
+
+/// The SID of the TrustedInstaller service (fixed: derived from its service name).
+const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 
 fn trusted() -> Option<&'static Trusted> {
     static TRUSTED: OnceLock<Option<Trusted>> = OnceLock::new();
@@ -108,6 +144,7 @@ fn trusted() -> Option<&'static Trusted> {
                 system: Sid::well_known(WinLocalSystemSid)?,
                 admins: Sid::well_known(WinBuiltinAdministratorsSid)?,
                 owner_rights: Sid::well_known(WinCreatorOwnerRightsSid)?,
+                installer: Sid::from_text(TRUSTED_INSTALLER)?,
             })
         })
         .as_ref()
@@ -155,6 +192,11 @@ impl Trusted {
     /// Who may own a private file.
     fn owner(&self, sid: PSID) -> bool {
         self.user.is(sid) || self.admins.is(sid) || self.system.is(sid)
+    }
+
+    /// Who may own and change a file of the administrators.
+    fn admin(&self, sid: PSID) -> bool {
+        self.admins.is(sid) || self.system.is(sid) || self.installer.is(sid)
     }
 
     /// Whom its access list may allow: the owners and `OWNER RIGHTS`.
@@ -220,11 +262,37 @@ fn check(file: &File, dir: bool) -> bool {
     let Some(sec) = query(file, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION) else {
         return false;
     };
-    // A null DACL admits everyone.
-    if sec.dacl.is_null() || !t.owner(sec.owner) || (dir && !protected(&sec)) {
+    // A null DACL admits everyone (`entries` refuses it).
+    if !t.owner(sec.owner) || (dir && !protected(&sec)) {
         return false;
     }
+    // A private directory: also no entry passed on to its contents admits anyone else.
+    entries(&sec, !dir, |entry| match entry {
+        Entry::Denied => true,
+        Entry::Allowed { sid, .. } => t.admits(sid),
+        // Object and callback entries: not what this crate writes, refused.
+        Entry::Other => false,
+    })
+}
+
+/// One entry of an access list, as the checks see it.
+enum Entry {
+    /// An allowing entry: whom, and which rights.
+    Allowed { sid: PSID, mask: u32 },
+    /// A denying entry (takes rights away, so never a reason to refuse).
+    Denied,
+    /// An object or callback entry.
+    Other,
+}
+
+/// Whether `ok` holds for every entry of the live access list of `sec` (not null), leaving
+/// out with `skip_inherit_only` the entries that only pass inheritance on (they do not apply
+/// to the object itself); `false` when an entry cannot be read.
+fn entries(sec: &Security, skip_inherit_only: bool, mut ok: impl FnMut(Entry) -> bool) -> bool {
     let dacl = sec.dacl;
+    if dacl.is_null() {
+        return false;
+    }
     // SAFETY: `dacl` is the valid ACL inside the live descriptor of `sec`.
     let count = unsafe { (*dacl).AceCount };
     (0..u32::from(count)).all(|i| {
@@ -238,25 +306,116 @@ fn check(file: &File, dir: bool) -> bool {
         };
         // SAFETY: a non-null entry of the live ACL; every entry starts with an ACE_HEADER.
         let header = unsafe { ace.cast::<ACE_HEADER>().read() };
-        if !dir && u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
-            // Passed on to what is created inside: of no account for a file.
+        if skip_inherit_only && u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
             return true;
         }
-        match u32::from(header.AceType) {
-            ACCESS_DENIED_ACE_TYPE => true,
+        ok(match u32::from(header.AceType) {
+            ACCESS_DENIED_ACE_TYPE => Entry::Denied,
             ACCESS_ALLOWED_ACE_TYPE => {
-                // SAFETY: an ACCESS_ALLOWED_ACE: its SID begins at `SidStart`, inside the entry
-                // (IsValidSid checks it before it is compared).
-                let sid = unsafe {
-                    std::ptr::addr_of_mut!((*ace.cast::<ACCESS_ALLOWED_ACE>().as_ptr()).SidStart)
-                }
-                .cast::<c_void>();
-                t.admits(sid)
+                let allowed = ace.cast::<ACCESS_ALLOWED_ACE>().as_ptr();
+                // SAFETY: an ACCESS_ALLOWED_ACE: its mask is its first field after the header,
+                // its SID begins at `SidStart`, inside the entry (IsValidSid checks it before
+                // it is compared).
+                let (mask, sid) = unsafe {
+                    (
+                        (*allowed).Mask,
+                        std::ptr::addr_of_mut!((*allowed).SidStart).cast::<c_void>(),
+                    )
+                };
+                Entry::Allowed { sid, mask }
             }
-            // Object and callback entries: not what this crate writes, refused.
-            _ => false,
-        }
+            _ => Entry::Other,
+        })
     })
+}
+
+/// How far the administrators alone control an opened file or directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminControl {
+    /// Owned by the system, the administrators or TrustedInstaller, and nobody else may
+    /// change it.
+    Only,
+    /// Owned by someone else.
+    NotTheirs,
+    /// Theirs, but others may change it, or it cannot be read.
+    Shared,
+}
+
+/// Whether the administrators alone control the opened file or directory (opened with
+/// `READ_CONTROL`). Others may read; a right to write or add, to delete, to change the owner
+/// or the access list – for a directory to delete what is inside – makes it shared. Entries
+/// that only pass inheritance on (`CREATOR OWNER` of a folder) do not apply to it.
+pub fn admin_control(file: &File, dir: bool) -> AdminControl {
+    let Some(t) = trusted() else {
+        return AdminControl::Shared;
+    };
+    let Some(sec) = query(file, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION) else {
+        return AdminControl::Shared;
+    };
+    if !t.admin(sec.owner) {
+        return AdminControl::NotTheirs;
+    }
+    // For a directory FILE_WRITE_DATA and FILE_APPEND_DATA are adding a file and a folder.
+    let changes = DELETE
+        | WRITE_DAC
+        | WRITE_OWNER
+        | GENERIC_ALL
+        | GENERIC_WRITE
+        | FILE_WRITE_DATA
+        | FILE_APPEND_DATA
+        | FILE_WRITE_EA
+        | if dir { FILE_DELETE_CHILD } else { 0 };
+    // A null DACL lets everyone change it (`entries` refuses it).
+    let only = entries(&sec, true, |entry| match entry {
+        Entry::Denied => true,
+        Entry::Allowed { sid, mask } => t.admin(sid) || mask & changes == 0,
+        Entry::Other => false,
+    });
+    if only {
+        AdminControl::Only
+    } else {
+        AdminControl::Shared
+    }
+}
+
+/// The Program Files known folder of the system (`C:\Program Files` as installed), from the
+/// shell, not from an environment variable; `None` if it is unknown or not an absolute path,
+/// and always in a 32-bit build, which would get the folder of 32-bit programs instead
+/// (`Program Files (x86)`) and miss the administrators' file. Assumed: the folder keeps the
+/// access list Windows gives it (only administrators and TrustedInstaller may create in it).
+pub fn program_files() -> Option<PathBuf> {
+    if cfg!(not(target_pointer_width = "64")) {
+        return None;
+    }
+    let mut path: *mut u16 = null_mut();
+    // SAFETY: the folder ID is a static GUID of the bindings; no token (this user); `path`
+    // receives a string the shell allocates, freed below.
+    let hr = unsafe {
+        SHGetKnownFolderPath(
+            &FOLDERID_ProgramFiles,
+            KF_FLAG_DEFAULT.cast_unsigned(),
+            null_mut(),
+            &mut path,
+        )
+    };
+    let mut found = None;
+    if hr == S_OK && !path.is_null() {
+        // The longest path Windows knows, in UTF-16 units; a longer string is refused.
+        const MAX: usize = 32_768;
+        // SAFETY: on success `path` is a NUL-terminated UTF-16 string; it is read up to its
+        // NUL, at most MAX units, while it lives.
+        let len = (0..MAX)
+            .take_while(|&i| unsafe { *path.add(i) } != 0)
+            .count();
+        if len < MAX {
+            // SAFETY: the `len` units before the NUL, read above.
+            let wide = unsafe { std::slice::from_raw_parts(path, len) };
+            found = Some(PathBuf::from(OsString::from_wide(wide)));
+        }
+    }
+    // SAFETY: the string the shell allocated for this call (null is allowed), freed once.
+    unsafe { CoTaskMemFree(path.cast_const().cast()) };
+    found.filter(|p| p.is_absolute())
 }
 
 /// Whether the descriptor's DACL is protected from inheritance (`SE_DACL_PROTECTED`).
