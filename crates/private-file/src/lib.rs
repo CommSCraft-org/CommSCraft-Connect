@@ -105,13 +105,8 @@ pub mod sys {
     /// An existing directory (no link: opened as itself): private already, or owned by this
     /// user and then given the protected access list, inherited by its contents.
     pub fn own_dir(dir: &Path, _: &Metadata) -> Result<(), String> {
-        let handle = OpenOptions::new()
-            .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL | WRITE_DAC)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
-        let meta = handle.metadata().map_err(|e| e.to_string())?;
-        if !meta.is_dir() {
+        let handle = open_dir(dir, WRITE_DAC).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if !handle.metadata().is_ok_and(|m| m.is_dir()) {
             return Err(format!("{} is not a directory", dir.display()));
         }
         // Already private: left as it is (setting the list again would pass it on to every
@@ -130,16 +125,40 @@ pub mod sys {
         o.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
     }
 
-    pub use super::win::{program_data, AdminControl};
+    /// A directory opened as itself (a link or junction is not followed), with the right to
+    /// read its access list and `extra` rights.
+    pub(crate) fn open_dir(dir: &Path, extra: u32) -> std::io::Result<File> {
+        OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL | extra)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(dir)
+    }
 
-    /// A file of the administrators (SR-90): read when the administrators alone control it and
-    /// its directory, never through a link, at most `max` bytes. `Ok(None)` when it or its
-    /// directory is not there, or when it belongs to someone else – a file a user put there is
-    /// not the administrators' and is not used; an error when it is theirs but others may
-    /// change it or its directory, when it is no regular file or is too large (fail closed).
+    pub use super::win::{program_files, AdminControl};
+
+    /// A file of the administrators (SR-90), at most `max` bytes, never through a link. Its
+    /// directory is checked first: `Ok(None)` when the directory or the file is not there;
+    /// an error (fail closed) when the directory is no real directory or others may add,
+    /// delete or change entries in it, or when the file is not theirs, others may change it,
+    /// it is no regular file or too large. Meant for a place only administrators can create
+    /// anything in ([`program_files`]), so a user can neither put a file there nor take the
+    /// administrators' away.
     pub fn read_administrators_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
-        use std::io::Read;
         let fail = |what: &str| format!("{}: {what}", path.display());
+        let dir = path.parent().ok_or_else(|| fail("no directory"))?;
+        let dir_handle = match open_dir(dir, 0) {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(fail(&e.to_string())),
+        };
+        // A link or junction in place of the directory is not the administrators' directory.
+        if !dir_handle.metadata().is_ok_and(|m| m.is_dir())
+            || win::admin_control(&dir_handle, true) != AdminControl::Only
+        {
+            return Err(fail(
+                "its directory is not the administrators' alone (others may change it)",
+            ));
+        }
         let file = match no_follow_read(OpenOptions::new().read(true)).open(path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -147,19 +166,12 @@ pub mod sys {
         };
         match win::admin_control(&file, false) {
             AdminControl::Only => {}
-            AdminControl::NotTheirs => return Ok(None),
+            AdminControl::NotTheirs => {
+                return Err(fail(
+                    "not owned by the administrators or the system (icacls FILE /setowner *S-1-5-32-544)",
+                ))
+            }
             AdminControl::Shared => return Err(fail("others may change it")),
-        }
-        let dir = path.parent().ok_or_else(|| fail("no directory"))?;
-        let dir_handle = OpenOptions::new()
-            .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(dir)
-            .map_err(|e| fail(&e.to_string()))?;
-        // A link or junction in place of the directory is not the administrators' directory.
-        let dir_is_dir = dir_handle.metadata().is_ok_and(|m| m.is_dir());
-        if !dir_is_dir || win::admin_control(&dir_handle, true) != AdminControl::Only {
-            return Err(fail("others may change its directory"));
         }
         let meta = file.metadata().map_err(|e| fail(&e.to_string()))?;
         if !meta.is_file() {
@@ -168,14 +180,9 @@ pub mod sys {
         if meta.len() > max {
             return Err(fail("too large"));
         }
-        let mut data = Vec::new();
-        file.take(max.saturating_add(1))
-            .read_to_end(&mut data)
-            .map_err(|e| fail(&e.to_string()))?;
-        if data.len() as u64 > max {
-            return Err(fail("too large"));
-        }
-        Ok(Some(data))
+        super::read_open(file, meta, max)
+            .map(|(data, _)| Some(data))
+            .ok_or_else(|| fail("too large or unreadable"))
     }
 
     /// A new file, never through a link, with the right to set its access list ([`seal`]).
@@ -447,18 +454,14 @@ mod windows_tests {
         assert!(ok, "icacls");
     }
 
-    /// SR-90 on Windows: the ProgramData known folder is an absolute directory of the
-    /// system, which the administrators alone may change or empty.
+    /// SR-90 on Windows: the Program Files known folder is an absolute directory that the
+    /// administrators alone may change (TrustedInstaller owns it; the passed-on `CREATOR
+    /// OWNER` entry does not count for it).
     #[test]
-    fn program_data_is_the_systems() {
-        let dir = sys::program_data().unwrap();
+    fn program_files_is_the_administrators() {
+        let dir = sys::program_files().unwrap();
         assert!(dir.is_absolute() && dir.is_dir(), "{}", dir.display());
-        use std::os::windows::fs::OpenOptionsExt;
-        let handle = std::fs::OpenOptions::new()
-            .access_mode(windows_sys::Win32::Storage::FileSystem::READ_CONTROL)
-            .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS)
-            .open(&dir)
-            .unwrap();
+        let handle = sys::open_dir(&dir, 0).unwrap();
         assert_eq!(win::admin_control(&handle, true), sys::AdminControl::Only);
     }
 

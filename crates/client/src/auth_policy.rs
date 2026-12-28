@@ -2,9 +2,9 @@
 //! may use, per account and service. One file at a fixed place – not found through an
 //! environment variable, so a user cannot point the client elsewhere – owned by root and
 //! writable by nobody else, in a directory of the same kind (on Windows
-//! `CommSCraft-Connect\auth-policy.conf` in the ProgramData known folder, owned by the
-//! system or the administrators, whom alone it and its directory let change them; a file
-//! there that belongs to a user is not the administrators' and is not used):
+//! `CommSCraft-Connect\auth-policy.conf` in the Program Files known folder, where only
+//! administrators may create anything; it and its directory owned by the system, the
+//! administrators or TrustedInstaller, whom alone they let change them):
 //!
 //! ```text
 //! # service  account             mechanisms
@@ -26,7 +26,13 @@
 use commscraft_register::{AuthPolicy, Mechanisms};
 use std::path::Path;
 
-/// The policy file (Unix; on Windows under ProgramData, [`for_account`]).
+/// The policy's folder and file under the Program Files known folder (Windows).
+#[cfg(windows)]
+const POLICY_DIR: &str = "CommSCraft-Connect";
+#[cfg(windows)]
+const POLICY_NAME: &str = "auth-policy.conf";
+
+/// The policy file (Unix; on Windows see [`policy_files`]).
 pub const SYSTEM_FILE: &str = "/etc/xdg/CommSCraft-Connect/auth-policy.conf";
 /// The policy file of versions before the name CommSCraft Connect: read when [`SYSTEM_FILE`]
 /// does not exist, so a policy is never lost with the new name (SR-90).
@@ -105,6 +111,8 @@ fn account(word: &str, line: usize) -> Result<Account, String> {
 
 /// Parses the policy text; any line that is not understood is an error.
 pub fn parse(text: &str) -> Result<Rules, String> {
+    // A UTF-8 byte order mark, as Windows tools write one, is no part of the first line.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut rules = Vec::new();
     for (i, raw) in text.lines().enumerate() {
         let line = i + 1;
@@ -225,18 +233,25 @@ pub fn load_from(path: &Path, owner: u32) -> Result<Option<Rules>, String> {
     parse(&text).map(Some).map_err(|e| unsafe_file(&e))
 }
 
-/// The administrator's policy for `aor` ([`SYSTEM_FILE`], on Windows under ProgramData);
-/// without the file every mechanism.
-pub fn for_account(aor: &str) -> Result<AuthPolicy, String> {
+/// The policy files in the order they are read: on Windows the one under Program Files, on
+/// Unix [`SYSTEM_FILE`], then [`LEGACY_SYSTEM_FILE`].
+fn policy_files() -> Result<Vec<std::path::PathBuf>, String> {
     #[cfg(windows)]
-    let windows_file = crate::private_file::sys::program_data()
-        .ok_or("the authentication policy: the ProgramData folder is unknown")?
-        .join("CommSCraft-Connect")
-        .join("auth-policy.conf");
-    #[cfg(windows)]
-    let files = [windows_file.as_path()];
+    return Ok(vec![crate::private_file::sys::program_files()
+        .ok_or("the authentication policy: the Program Files folder is unknown")?
+        .join(POLICY_DIR)
+        .join(POLICY_NAME)]);
     #[cfg(not(windows))]
-    let files = [Path::new(SYSTEM_FILE), Path::new(LEGACY_SYSTEM_FILE)];
+    Ok([SYSTEM_FILE, LEGACY_SYSTEM_FILE]
+        .iter()
+        .map(std::path::PathBuf::from)
+        .collect())
+}
+
+/// The administrator's policy for `aor` ([`policy_files`]); without the file every mechanism.
+pub fn for_account(aor: &str) -> Result<AuthPolicy, String> {
+    let files = policy_files()?;
+    let files: Vec<&Path> = files.iter().map(|p| p.as_path()).collect();
     Ok(first_policy(&files, 0)?
         .map(|r| r.for_account(aor))
         .unwrap_or_default())
@@ -244,20 +259,17 @@ pub fn for_account(aor: &str) -> Result<AuthPolicy, String> {
 
 /// Windows: reads the policy at `path` when the administrators alone control it and its
 /// directory (`private_file::sys::read_administrators_file`; the owner argument is Unix's).
-/// `Ok(None)` when there is no file of theirs.
+/// `Ok(None)` when there is none.
 #[cfg(windows)]
 pub fn load_from(path: &Path, _: u32) -> Result<Option<Rules>, String> {
-    let unsafe_file = |what: &str| format!("the authentication policy {what}");
+    let refused = |what: &str| format!("the authentication policy {}: {what}", path.display());
     let Some(data) = crate::private_file::sys::read_administrators_file(path, MAX_FILE)
-        .map_err(|e| unsafe_file(&e))?
+        .map_err(|e| format!("the authentication policy {e}"))?
     else {
         return Ok(None);
     };
-    let text = String::from_utf8(data)
-        .map_err(|_| unsafe_file(&format!("{}: not UTF-8", path.display())))?;
-    parse(&text)
-        .map(Some)
-        .map_err(|e| unsafe_file(&format!("{}: {e}", path.display())))
+    let text = String::from_utf8(data).map_err(|_| refused("not UTF-8"))?;
+    parse(&text).map(Some).map_err(|e| refused(&e))
 }
 
 /// The first of `files` that exists, read under the rules of [`load_from`]; a file that exists
@@ -335,6 +347,9 @@ web   *@Contoso.test       kerberos   # comment
             assert!(parse(bad).is_err(), "{bad}");
         }
         assert!(parse(&"# x\n".repeat(MAX_LINES + 1)).is_err());
+        // A byte order mark at the start is no part of the first word; elsewhere it is.
+        assert!(parse("\u{feff}sip *@c.test kerberos\n").is_ok());
+        assert!(parse("sip *@c.test \u{feff}kerberos\n").is_err());
     }
 
     /// SR-90 with the new name: the policy under `CommSCraft-Connect` comes first; without it
@@ -443,17 +458,21 @@ web   *@Contoso.test       kerberos   # comment
     }
 
     /// SR-90 on Windows: the policy is used when the administrators alone control it and its
-    /// directory; a file of a user is not theirs and not used (so a user cannot stop others'
-    /// sign-ins with one); a file of theirs that others may change, or in a directory others
-    /// may empty, ends the sign-in.
+    /// directory; no directory or no file is no policy; a directory others may change, a file
+    /// others may change or one that is not theirs ends the sign-in.
     #[cfg(windows)]
     #[test]
     fn only_the_administrators_policy_counts() {
         let dir = std::env::temp_dir().join(format!("cs-policy-win-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("auth-policy.conf");
-        assert_eq!(load_from(&file, 0), Ok(None), "no file");
-        std::fs::write(&file, "sip *@contoso.test kerberos\n").unwrap();
+        assert_eq!(
+            load_from(&dir.join("none").join("auth-policy.conf"), 0),
+            Ok(None),
+            "no directory"
+        );
+        // A byte order mark as Windows tools write it.
+        std::fs::write(&file, "\u{feff}sip *@contoso.test kerberos\n").unwrap();
         // The administrators' directory and file, readable by the users.
         let admins = ["/setowner", "*S-1-5-32-544"];
         icacls(&dir, &admins);
@@ -479,6 +498,9 @@ web   *@Contoso.test       kerberos   # comment
             ],
         );
         let rules = load_from(&file, 0).unwrap().unwrap();
+        // No file in the administrators' directory: no policy.
+        let other = dir.join("other.conf");
+        assert_eq!(load_from(&other, 0), Ok(None), "no file");
         assert_eq!(
             rules.for_account("sip:bob@contoso.test").sip,
             Mechanisms::KERBEROS_ONLY
@@ -493,10 +515,14 @@ web   *@Contoso.test       kerberos   # comment
         assert!(load_from(&file, 0).is_err(), "directory open to the users");
         icacls(&dir, &["/remove:g", "*S-1-5-32-545"]);
         assert!(load_from(&file, 0).unwrap().is_some());
-        // A file a user owns is not the administrators': not used, whatever it says.
+        // A file a user owns is not the administrators': refused.
         let me = std::env::var("USERNAME").unwrap();
         icacls(&file, &["/setowner", &me]);
-        assert_eq!(load_from(&file, 0), Ok(None), "a user's file");
+        assert!(load_from(&file, 0).is_err(), "a user's file");
+        // A directory a user owns: refused, whatever is inside.
+        icacls(&file, &admins);
+        icacls(&dir, &["/setowner", &me]);
+        assert!(load_from(&file, 0).is_err(), "a user's directory");
         icacls(&dir, &["/reset", "/T"]);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -12,12 +12,13 @@
 //!   it never depends on what the folder above allows (SetSecurityInfo with
 //!   `PROTECTED_DACL_SECURITY_INFORMATION`). This is the counterpart of 0700 and 0600 on Unix;
 //!   the system and the administrators keep access, as root does there.
-//! - A file of the administrators (the authentication policy, SR-90) is owned by the system or
-//!   the administrators, and its access list lets nobody else change it: other entries may
-//!   allow reading, never writing, deleting or changing the owner or the list
-//!   ([`admin_control`]); its fixed place is under the ProgramData known folder
-//!   ([`program_data`], SHGetKnownFolderPath – not an environment variable, which the user
-//!   sets).
+//! - A file of the administrators (the authentication policy, SR-90) and its directory are
+//!   owned by the system, the administrators or TrustedInstaller, and their access lists let
+//!   nobody else change them: other entries may allow reading, never writing, adding,
+//!   deleting or changing the owner or the list; entries that only pass inheritance on do not
+//!   count for the object itself ([`admin_control`]). Its fixed place is under the Program
+//!   Files known folder ([`program_files`], SHGetKnownFolderPath – not an environment
+//!   variable, which the user sets), where only administrators may create anything.
 #![allow(unsafe_code)]
 
 use std::ffi::{c_void, OsString};
@@ -32,7 +33,7 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, LocalFree, ERROR_SUCCESS, GENERIC_ALL, GENERIC_WRITE, HANDLE, S_OK,
 };
 use windows_sys::Win32::Security::Authorization::{
-    GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT,
+    ConvertStringSidToSidW, GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
     AddAccessAllowedAceEx, CreateWellKnownSid, EqualSid, GetAce, GetLengthSid,
@@ -50,7 +51,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
 /// The words of the largest SID (`SECURITY_MAX_SID_SIZE` octets).
 const SID_WORDS: usize = SECURITY_MAX_SID_SIZE as usize / 4;
@@ -94,6 +95,21 @@ impl Sid {
         Some(sid)
     }
 
+    /// A SID given as text (`S-1-…`); `None` if it is not one.
+    fn from_text(text: &str) -> Option<Sid> {
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut p: PSID = null_mut();
+        // SAFETY: `wide` is NUL-terminated UTF-16; `p` receives a SID the call allocates with
+        // LocalAlloc, copied and freed below.
+        if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut p) } == 0 {
+            return None;
+        }
+        let sid = Sid::copy_of(p);
+        // SAFETY: allocated by ConvertStringSidToSidW for this call, freed once.
+        unsafe { LocalFree(p) };
+        sid
+    }
+
     fn is(&self, p: PSID) -> bool {
         // SAFETY: both are valid SIDs (ours always, `p` checked first).
         valid(p) && unsafe { EqualSid(self.ptr(), p) } != 0
@@ -112,7 +128,12 @@ struct Trusted {
     system: Sid,
     admins: Sid,
     owner_rights: Sid,
+    /// `NT SERVICE\TrustedInstaller`, which owns what Windows installs (Program Files).
+    installer: Sid,
 }
+
+/// The SID of the TrustedInstaller service (fixed: derived from its service name).
+const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 
 fn trusted() -> Option<&'static Trusted> {
     static TRUSTED: OnceLock<Option<Trusted>> = OnceLock::new();
@@ -123,6 +144,7 @@ fn trusted() -> Option<&'static Trusted> {
                 system: Sid::well_known(WinLocalSystemSid)?,
                 admins: Sid::well_known(WinBuiltinAdministratorsSid)?,
                 owner_rights: Sid::well_known(WinCreatorOwnerRightsSid)?,
+                installer: Sid::from_text(TRUSTED_INSTALLER)?,
             })
         })
         .as_ref()
@@ -170,6 +192,11 @@ impl Trusted {
     /// Who may own a private file.
     fn owner(&self, sid: PSID) -> bool {
         self.user.is(sid) || self.admins.is(sid) || self.system.is(sid)
+    }
+
+    /// Who may own and change a file of the administrators.
+    fn admin(&self, sid: PSID) -> bool {
+        self.admins.is(sid) || self.system.is(sid) || self.installer.is(sid)
     }
 
     /// Whom its access list may allow: the owners and `OWNER RIGHTS`.
@@ -235,11 +262,12 @@ fn check(file: &File, dir: bool) -> bool {
     let Some(sec) = query(file, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION) else {
         return false;
     };
-    // A null DACL admits everyone.
-    if sec.dacl.is_null() || !t.owner(sec.owner) || (dir && !protected(&sec)) {
+    // A null DACL admits everyone (`entries` refuses it).
+    if !t.owner(sec.owner) || (dir && !protected(&sec)) {
         return false;
     }
-    entries(&sec, dir, |entry| match entry {
+    // A private directory: also no entry passed on to its contents admits anyone else.
+    entries(&sec, !dir, |entry| match entry {
         Entry::Denied => true,
         Entry::Allowed { sid, .. } => t.admits(sid),
         // Object and callback entries: not what this crate writes, refused.
@@ -258,9 +286,9 @@ enum Entry {
 }
 
 /// Whether `ok` holds for every entry of the live access list of `sec` (not null), leaving
-/// out, for a file, the entries that only pass inheritance on; `false` when an entry cannot be
-/// read.
-fn entries(sec: &Security, dir: bool, mut ok: impl FnMut(Entry) -> bool) -> bool {
+/// out with `skip_inherit_only` the entries that only pass inheritance on (they do not apply
+/// to the object itself); `false` when an entry cannot be read.
+fn entries(sec: &Security, skip_inherit_only: bool, mut ok: impl FnMut(Entry) -> bool) -> bool {
     let dacl = sec.dacl;
     if dacl.is_null() {
         return false;
@@ -278,8 +306,7 @@ fn entries(sec: &Security, dir: bool, mut ok: impl FnMut(Entry) -> bool) -> bool
         };
         // SAFETY: a non-null entry of the live ACL; every entry starts with an ACE_HEADER.
         let header = unsafe { ace.cast::<ACE_HEADER>().read() };
-        if !dir && u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
-            // Passed on to what is created inside: of no account for a file.
+        if skip_inherit_only && u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
             return true;
         }
         ok(match u32::from(header.AceType) {
@@ -305,17 +332,19 @@ fn entries(sec: &Security, dir: bool, mut ok: impl FnMut(Entry) -> bool) -> bool
 /// How far the administrators alone control an opened file or directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdminControl {
-    /// Owned by the system or the administrators, and nobody else may change it.
+    /// Owned by the system, the administrators or TrustedInstaller, and nobody else may
+    /// change it.
     Only,
-    /// Owned by someone else: not the administrators' file.
+    /// Owned by someone else.
     NotTheirs,
-    /// Theirs, but others may change it, or it cannot be read: not to be trusted.
+    /// Theirs, but others may change it, or it cannot be read.
     Shared,
 }
 
 /// Whether the administrators alone control the opened file or directory (opened with
-/// `READ_CONTROL`). Others may read; a right to write, to delete, to change the owner or the
-/// access list – for a directory to delete what is inside – makes it shared.
+/// `READ_CONTROL`). Others may read; a right to write or add, to delete, to change the owner
+/// or the access list – for a directory to delete what is inside – makes it shared. Entries
+/// that only pass inheritance on (`CREATOR OWNER` of a folder) do not apply to it.
 pub fn admin_control(file: &File, dir: bool) -> AdminControl {
     let Some(t) = trusted() else {
         return AdminControl::Shared;
@@ -323,24 +352,23 @@ pub fn admin_control(file: &File, dir: bool) -> AdminControl {
     let Some(sec) = query(file, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION) else {
         return AdminControl::Shared;
     };
-    let admin = |sid: PSID| t.admins.is(sid) || t.system.is(sid);
-    if !admin(sec.owner) {
+    if !t.admin(sec.owner) {
         return AdminControl::NotTheirs;
     }
+    // For a directory FILE_WRITE_DATA and FILE_APPEND_DATA are adding a file and a folder.
     let changes = DELETE
         | WRITE_DAC
         | WRITE_OWNER
         | GENERIC_ALL
         | GENERIC_WRITE
-        | if dir {
-            FILE_DELETE_CHILD
-        } else {
-            FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA
-        };
+        | FILE_WRITE_DATA
+        | FILE_APPEND_DATA
+        | FILE_WRITE_EA
+        | if dir { FILE_DELETE_CHILD } else { 0 };
     // A null DACL lets everyone change it (`entries` refuses it).
-    let only = entries(&sec, dir, |entry| match entry {
+    let only = entries(&sec, true, |entry| match entry {
         Entry::Denied => true,
-        Entry::Allowed { sid, mask } => admin(sid) || mask & changes == 0,
+        Entry::Allowed { sid, mask } => t.admin(sid) || mask & changes == 0,
         Entry::Other => false,
     });
     if only {
@@ -350,15 +378,15 @@ pub fn admin_control(file: &File, dir: bool) -> AdminControl {
     }
 }
 
-/// The ProgramData known folder (`C:\ProgramData` as installed), from the shell, not from an
-/// environment variable; `None` if it is unknown or not an absolute path.
-pub fn program_data() -> Option<PathBuf> {
+/// The Program Files known folder (`C:\Program Files` as installed), from the shell, not
+/// from an environment variable; `None` if it is unknown or not an absolute path.
+pub fn program_files() -> Option<PathBuf> {
     let mut path: *mut u16 = null_mut();
     // SAFETY: the folder ID is a static GUID of the bindings; no token (this user); `path`
     // receives a string the shell allocates, freed below.
     let hr = unsafe {
         SHGetKnownFolderPath(
-            &FOLDERID_ProgramData,
+            &FOLDERID_ProgramFiles,
             KF_FLAG_DEFAULT.cast_unsigned(),
             null_mut(),
             &mut path,
