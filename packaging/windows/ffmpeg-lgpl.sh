@@ -39,12 +39,13 @@ cldir=$(dirname "$(command -v cl)")
 export PATH="$cldir:$PATH"
 command -v link | grep -qi "msvc\|visual studio" || { echo "link.exe is not MSVC's" >&2; exit 1; }
 
-# libopus (BSD-3-Clause) with CMake and MSVC: a shared library and its pkg-config file.
+# libopus (BSD-3-Clause) with CMake and MSVC: a shared library and its pkg-config file, with the
+# static C runtime (libopus's own switch, which sets it over any given from outside).
 opussrc=$w/opus
 mkdir -p "$opussrc"
 tar -xzf "$opus" -C "$opussrc" --strip-components=1
 cmake -S "$opussrc" -B "$w/opus-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+    -DOPUS_STATIC_RUNTIME=ON \
     -DBUILD_SHARED_LIBS=ON -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF \
     -DCMAKE_INSTALL_PREFIX="$wprefix" > "$w/opus-cmake.log" ||
     { tail -20 "$w/opus-cmake.log" >&2; exit 1; }
