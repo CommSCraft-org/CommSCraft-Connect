@@ -473,7 +473,10 @@ web   *@Contoso.test       kerberos   # comment
         );
         // A byte order mark as Windows tools write it.
         std::fs::write(&file, "\u{feff}sip *@contoso.test kerberos\n").unwrap();
-        // The administrators' directory and file, readable by the users.
+        // The administrators' directory and file, readable by the users. The temporary
+        // directory carries an explicit entry for this user, which `/inheritance:r` keeps: it
+        // is taken away, as a user with full access may change the directory.
+        let me = std::env::var("USERNAME").unwrap();
         let admins = ["/setowner", "*S-1-5-32-544"];
         icacls(&dir, &admins);
         icacls(&file, &admins);
@@ -487,6 +490,12 @@ web   *@Contoso.test       kerberos   # comment
                 "*S-1-5-32-545:(OI)(CI)RX",
             ],
         );
+        icacls(&dir, &["/remove:g", &me]);
+        icacls(&file, &["/remove:g", &me]);
+        // Full access for this user: the directory is not theirs alone.
+        icacls(&dir, &["/grant", &format!("{me}:(OI)(CI)F")]);
+        assert!(load_from(&file, 0).is_err(), "directory open to this user");
+        icacls(&dir, &["/remove:g", &me]);
         icacls(
             &file,
             &[
@@ -530,7 +539,6 @@ web   *@Contoso.test       kerberos   # comment
         icacls(&dir, &["/remove:g", "*S-1-5-32-545"]);
         assert!(load_from(&file, 0).unwrap().is_some());
         // A file a user owns is not the administrators': refused.
-        let me = std::env::var("USERNAME").unwrap();
         icacls(&file, &["/setowner", &me]);
         assert!(load_from(&file, 0).is_err(), "a user's file");
         // A directory a user owns: refused, whatever is inside.
