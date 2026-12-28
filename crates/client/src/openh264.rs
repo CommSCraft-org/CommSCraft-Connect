@@ -7,6 +7,13 @@
 //! script checks the library's SHA-256 again and puts the directory first in the library path,
 //! so the next start uses it. Distribution packages and the Flatpak bring their own H.264
 //! encoder and never use this.
+//!
+//! On Windows the program's FFmpeg loads `openh264-8.dll` from the program's folder when the
+//! program starts (the folder comes first in Windows' search order): the checked DLL is put
+//! there in the stand-in's place, which is kept beside it under another name (a loaded DLL can be
+//! renamed, not overwritten), and the next start uses it. Whoever can write that folder can also
+//! replace the program itself, so the folder is the boundary of trust, as for the program; a
+//! folder the user cannot write (an installation by an administrator) is refused.
 
 use commscraft_net::download::{download, Connector, DownloadError, Fetch};
 use std::io::Read;
@@ -51,7 +58,7 @@ pub const X86_64: Binary = Binary {
 
 /// Cisco OpenH264 2.7.0 for 64-bit Windows: the DLL takes the place of the stand-in the Windows
 /// FFmpeg is built against (`openh264-8.dll`, packaging/windows/ffmpeg-lgpl.sh, which exports
-/// exactly this DLL's functions). Not yet offered by the client; the CI tests H.264 with it.
+/// exactly this DLL's functions), beside the program (`install_beside`).
 pub const WIN64: Binary = Binary {
     version: "2.7.0",
     soname: "openh264-8.dll",
@@ -62,9 +69,16 @@ pub const WIN64: Binary = Binary {
     sha256: "0ef5e7f3b38753b15c13afa0418d4d7805fa228e6adfd3e425bbf758cff1c288",
 };
 
-/// Cisco's binary for this machine, if Cisco builds one and the AppImage exists for it.
+/// Cisco's binary for this machine, if Cisco builds one and CommSCraft uses it there: the AppImage
+/// (Linux, x86-64) and the Windows program (x86-64).
 pub fn binary() -> Option<&'static Binary> {
-    cfg!(target_arch = "x86_64").then_some(&X86_64)
+    if cfg!(all(windows, target_arch = "x86_64")) {
+        Some(&WIN64)
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some(&X86_64)
+    } else {
+        None
+    }
 }
 
 /// The `.AppImage` file this program runs from: its runtime sets `APPIMAGE` (the file) and
@@ -126,7 +140,8 @@ pub fn status_in(dir: &Path, b: &Binary, maps: &str) -> Status {
     }
 }
 
-/// This process's state of Cisco's library.
+/// This process's state of Cisco's library (the AppImage's, Linux; on Windows see
+/// `beside_is_cisco`).
 pub fn status() -> Option<Status> {
     let (dir, b) = (dir()?, binary()?);
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
@@ -135,8 +150,7 @@ pub fn status() -> Option<Status> {
 
 /// A regular file (not a link) of the expected size and SHA-256.
 fn verified(file: &Path, b: &Binary) -> bool {
-    let regular =
-        std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_file() && m.len() == b.size);
+    let regular = is_regular(file) && std::fs::metadata(file).is_ok_and(|m| m.len() == b.size);
     regular
         && commscraft_net::download::file_sha256(file)
             .is_ok_and(|s| Some(s) == crate::models::unhex(b.sha256))
@@ -157,9 +171,23 @@ pub fn install_in(
     user_agent: &str,
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<(), DownloadError> {
-    let check = |what: &str| DownloadError::Check(what.to_string());
     // Only for its owner (the start script loads code from it).
     crate::private_file::ensure_dir(dir).map_err(std::io::Error::other)?;
+    let library = fetch_checked(connector, dir, b, user_agent, progress)?;
+    crate::setup::replace_private(&dir.join(b.soname), &library)?;
+    Ok(())
+}
+
+/// Downloads `b`'s archive into `dir` (a partial file, removed again) and returns the library
+/// inside once its size and SHA-256 are Cisco's.
+fn fetch_checked(
+    connector: &dyn Connector,
+    dir: &Path,
+    b: &Binary,
+    user_agent: &str,
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<Vec<u8>, DownloadError> {
+    let check = |what: &str| DownloadError::Check(what.to_string());
     let archive = dir.join(format!("{}.bz2.partial", b.soname));
     let fetch = Fetch {
         url: b.url,
@@ -182,8 +210,142 @@ pub fn install_in(
     if library.len() as u64 != b.size || Some(sum) != crate::models::unhex(b.sha256) {
         return Err(check("the library is not Cisco's release"));
     }
-    crate::setup::replace_private(&dir.join(b.soname), &library)?;
+    Ok(library)
+}
+
+/// The folder of the running program (Windows: where its DLLs are loaded from).
+pub fn program_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(Path::to_path_buf)
+}
+
+/// Beside the program: the stand-in while Cisco's DLL is in its place, a DLL set aside until it
+/// can be removed (a loaded DLL cannot be deleted), and the new DLL before it goes in place.
+fn beside(dir: &Path, b: &Binary, what: &str) -> PathBuf {
+    dir.join(format!("{}.{what}", b.soname))
+}
+
+/// The DLL beside the program is Cisco's release (size and SHA-256), not the stand-in.
+pub fn beside_is_cisco(dir: &Path, b: &Binary) -> bool {
+    verified(&dir.join(b.soname), b)
+}
+
+/// Downloads `b` from Cisco, checks archive and DLL, and puts the DLL in place of the one in
+/// `dir` (the program's folder), which is kept as `….stand-in` the first time; the next start
+/// of the program uses it. Nothing in `dir` changes unless the download is Cisco's.
+pub fn install_beside(
+    connector: &dyn Connector,
+    dir: &Path,
+    b: &Binary,
+    user_agent: &str,
+    progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<(), DownloadError> {
+    remove_replaced(dir, b);
+    if beside_is_cisco(dir, b) {
+        return Ok(());
+    }
+    let library = fetch_checked(connector, dir, b, user_agent, progress)?;
+    let (dll, stand_in) = (dir.join(b.soname), beside(dir, b, "stand-in"));
+    let new = beside(dir, b, "new");
+    write_new(&new, &library)?;
+    let swapped = (|| {
+        let moved = if is_regular(&stand_in) {
+            // A stand-in is kept already: the file in its place is no Cisco release (checked
+            // above), so it goes.
+            set_aside(dir, b, &dll)?
+        } else if is_regular(&dll) {
+            std::fs::rename(&dll, &stand_in)?;
+            Some(stand_in.clone())
+        } else {
+            None
+        };
+        put_in_place(&new, &dll, moved)
+    })();
+    if swapped.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    swapped?;
+    if !beside_is_cisco(dir, b) {
+        return Err(DownloadError::Check(
+            "the DLL in place is not Cisco's release".into(),
+        ));
+    }
     Ok(())
+}
+
+/// Puts the stand-in back in Cisco's DLL's place (the next start uses it again); Cisco's DLL is
+/// set aside and removed once no program has it loaded.
+pub fn remove_beside(dir: &Path, b: &Binary) -> std::io::Result<()> {
+    let (dll, stand_in) = (dir.join(b.soname), beside(dir, b, "stand-in"));
+    if !is_regular(&stand_in) {
+        return Ok(());
+    }
+    let moved = set_aside(dir, b, &dll)?;
+    put_in_place(&stand_in, &dll, moved)?;
+    remove_replaced(dir, b);
+    Ok(())
+}
+
+/// Renames `from` to `dll`; if that fails (a scanner holding the new file, for example), the file
+/// `moved` away from `dll` before goes back, so the program always finds a DLL to start with.
+fn put_in_place(from: &Path, dll: &Path, moved: Option<PathBuf>) -> std::io::Result<()> {
+    std::fs::rename(from, dll).inspect_err(|_| {
+        if let Some(m) = moved {
+            let _ = std::fs::rename(m, dll);
+        }
+    })
+}
+
+/// A regular file, not a link.
+fn is_regular(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file())
+}
+
+/// Writes `data` as a new file (an existing one, or a link of that name, is removed first and
+/// never followed). Not a private file: everyone who may start the program must be able to load
+/// the DLL, as the stand-in it replaces.
+fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    f.write_all(data)?;
+    f.sync_all()
+}
+
+/// How many DLLs set aside can wait for removal at once (each still loaded by a running program).
+const ASIDE: usize = 16;
+
+/// Moves `from` (if it is there) to a free `….replaced-N` (one whose earlier DLL no program has
+/// loaded any more is removed and taken) and says where.
+fn set_aside(dir: &Path, b: &Binary, from: &Path) -> std::io::Result<Option<PathBuf>> {
+    if std::fs::symlink_metadata(from).is_err() {
+        return Ok(None);
+    }
+    for n in 0..ASIDE {
+        let to = beside(dir, b, &format!("replaced-{n}"));
+        if std::fs::symlink_metadata(&to).is_err() || std::fs::remove_file(&to).is_ok() {
+            std::fs::rename(from, &to)?;
+            return Ok(Some(to));
+        }
+    }
+    Err(std::io::Error::other(
+        "too many replaced DLLs still in use: close the running programs",
+    ))
+}
+
+/// Removes the DLLs set aside earlier, except those a running program still has loaded.
+fn remove_replaced(dir: &Path, b: &Binary) {
+    for n in 0..ASIDE {
+        let _ = std::fs::remove_file(beside(dir, b, &format!("replaced-{n}")));
+    }
 }
 
 /// Removes the downloaded library (the next start uses the stand-in again).
@@ -318,6 +480,69 @@ mod tests {
         assert_eq!(status_in(&dir, &b, &maps), Status::Active);
         remove_in(&dir, &b).unwrap();
         assert_eq!(status_in(&dir, &b, ""), Status::Missing);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Windows' way, on any system: Cisco's checked DLL takes the stand-in's place beside the
+    /// program, the stand-in is kept and comes back on removal; a second install changes nothing,
+    /// and a refused download leaves the folder as it was.
+    #[test]
+    fn swaps_beside_the_program() {
+        let library = b"MZ Cisco stand-in for the test".repeat(100);
+        let archive = bz2(&library);
+        let b = Binary {
+            soname: "openh264-8.dll",
+            ..release(&library, &archive)
+        };
+        let dir = temp("beside");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (dll, stand_in) = (dir.join(b.soname), dir.join("openh264-8.dll.stand-in"));
+        std::fs::write(&dll, b"noopenh264").unwrap();
+        assert!(!beside_is_cisco(&dir, &b));
+        // Another archive: refused, nothing changes.
+        let other = bz2(b"something else");
+        let e = install_beside(&Cisco(other), &dir, &b, "test", &mut |_, _| true);
+        assert!(e.is_err());
+        assert_eq!(std::fs::read(&dll).unwrap(), b"noopenh264");
+        assert!(!stand_in.exists() && !dir.join("openh264-8.dll.new").exists());
+        install_beside(&Cisco(archive.clone()), &dir, &b, "test", &mut |_, _| true).unwrap();
+        assert!(beside_is_cisco(&dir, &b));
+        assert_eq!(std::fs::read(&stand_in).unwrap(), b"noopenh264");
+        assert!(!dir.join("openh264-8.dll.bz2.partial").exists());
+        // Already Cisco's: nothing is downloaded (this connector would serve rubbish).
+        install_beside(&Cisco(vec![0; 8]), &dir, &b, "test", &mut |_, _| true).unwrap();
+        assert!(beside_is_cisco(&dir, &b));
+        // A changed DLL in Cisco's place is replaced, the stand-in stays as it is.
+        std::fs::write(&dll, b"changed").unwrap();
+        install_beside(&Cisco(archive), &dir, &b, "test", &mut |_, _| true).unwrap();
+        assert!(beside_is_cisco(&dir, &b));
+        assert_eq!(std::fs::read(&stand_in).unwrap(), b"noopenh264");
+        remove_beside(&dir, &b).unwrap();
+        assert_eq!(std::fs::read(&dll).unwrap(), b"noopenh264");
+        assert!(!stand_in.exists() && !dir.join("openh264-8.dll.replaced-0").exists());
+        // Without a kept stand-in there is nothing to put back.
+        remove_beside(&dir, &b).unwrap();
+        assert_eq!(std::fs::read(&dll).unwrap(), b"noopenh264");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// When the last rename fails, the DLL moved away goes back: the program still finds one. A
+    /// slot that cannot be cleared (here a directory, as a DLL still loaded) is skipped.
+    #[test]
+    fn a_failed_swap_leaves_a_dll_in_place() {
+        let b = Binary {
+            soname: "openh264-8.dll",
+            ..X86_64
+        };
+        let dir = temp("rollback");
+        std::fs::create_dir_all(dir.join("openh264-8.dll.replaced-0")).unwrap();
+        let dll = dir.join(b.soname);
+        std::fs::write(&dll, b"stand-in").unwrap();
+        let moved = set_aside(&dir, &b, &dll).unwrap();
+        assert_eq!(moved, Some(dir.join("openh264-8.dll.replaced-1")));
+        assert!(put_in_place(&dir.join("missing"), &dll, moved).is_err());
+        assert_eq!(std::fs::read(&dll).unwrap(), b"stand-in");
+        assert_eq!(set_aside(&dir, &b, &dir.join("missing")).unwrap(), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
