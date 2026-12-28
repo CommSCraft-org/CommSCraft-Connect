@@ -497,7 +497,21 @@ web   *@Contoso.test       kerberos   # comment
                 "*S-1-5-32-545:R",
             ],
         );
-        let rules = load_from(&file, 0).unwrap().unwrap();
+        // On failure the access lists as icacls shows them.
+        let shown = |p: &Path| {
+            String::from_utf8_lossy(
+                &std::process::Command::new("icacls")
+                    .arg(p)
+                    .output()
+                    .unwrap()
+                    .stdout,
+            )
+            .into_owned()
+        };
+        let rules = match load_from(&file, 0) {
+            Ok(Some(r)) => r,
+            other => panic!("{other:?}\n{}\n{}", shown(&dir), shown(&file)),
+        };
         // No file in the administrators' directory: no policy.
         let other = dir.join("other.conf");
         assert_eq!(load_from(&other, 0), Ok(None), "no file");
