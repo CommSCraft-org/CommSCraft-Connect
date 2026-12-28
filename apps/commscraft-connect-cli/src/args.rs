@@ -295,7 +295,7 @@ mod tests {
         parse_from(line.split_whitespace().map(String::from)).unwrap()
     }
 
-    /// Function 5: single sign-on names the account itself; NTLM still needs it.
+    /// Single sign-on names the account itself; NTLM still needs it.
     #[test]
     fn the_signed_in_user_needs_no_account() {
         let sso = parse("sign-in --aor sip:a@example.test --signed-in-user");

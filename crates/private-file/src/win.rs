@@ -146,11 +146,10 @@ fn trusted() -> Option<&'static Trusted> {
     TRUSTED
         .get_or_init(|| {
             let admins = Sid::well_known(WinBuiltinAdministratorsSid)?;
-            let creator = token_sid(TokenOwner)?;
             Some(Trusted {
                 user: token_sid(TokenUser)?,
                 system: Sid::well_known(WinLocalSystemSid)?,
-                creates_as_admins: admins.is(creator.ptr()),
+                creates_as_admins: token_sid(TokenOwner).is_some_and(|o| admins.is(o.ptr())),
                 admins,
                 owner_rights: Sid::well_known(WinCreatorOwnerRightsSid)?,
                 installer: Sid::from_text(TRUSTED_INSTALLER)?,
@@ -173,14 +172,16 @@ fn token_sid(class: TOKEN_INFORMATION_CLASS) -> Option<Sid> {
     let size = u32::try_from(std::mem::size_of_val(&buf)).ok()?;
     let mut len = 0u32;
     // SAFETY: `buf` is writable for `size` octets and aligned for both structures.
-    let ok = unsafe { GetTokenInformation(token, class, buf.as_mut_ptr().cast(), size, &mut len) };
+    let ok = (class == TokenUser || class == TokenOwner)
+        && unsafe { GetTokenInformation(token, class, buf.as_mut_ptr().cast(), size, &mut len) }
+            != 0;
     // SAFETY: `token` was opened above and is closed once.
     unsafe { CloseHandle(token) };
-    if ok == 0 {
+    if !ok {
         return None;
     }
-    // SAFETY: on success the buffer starts with the structure of `class` (only these two are
-    // asked for); its SID points into the buffer, which lives until the copy is made.
+    // SAFETY: on success the buffer starts with the structure of `class`, one of the two
+    // checked above; its SID points into the buffer, which lives until the copy is made.
     let sid = unsafe {
         if class == TokenOwner {
             (*buf.as_ptr().cast::<TOKEN_OWNER>()).Owner

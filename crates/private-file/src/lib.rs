@@ -44,7 +44,7 @@ pub mod sys {
 
     /// A directory: owned by this user, narrowed to 0700 (`created`: made just now, which
     /// changes nothing here).
-    pub fn own_dir(dir: &Path, meta: &Metadata, _created: bool) -> Result<(), String> {
+    pub(crate) fn own_dir(dir: &Path, meta: &Metadata, _created: bool) -> Result<(), String> {
         if meta.uid() != me() {
             return Err(format!("{} belongs to another user", dir.display()));
         }
@@ -107,7 +107,7 @@ pub mod sys {
     /// then given the protected access list, inherited by its contents. `created`: this call
     /// made it, so it may also belong to whom Windows gives what this process creates (the
     /// administrators for an elevated administrator).
-    pub fn own_dir(dir: &Path, _: &Metadata, created: bool) -> Result<(), String> {
+    pub(crate) fn own_dir(dir: &Path, _: &Metadata, created: bool) -> Result<(), String> {
         let handle = open_dir(dir, WRITE_DAC).map_err(|e| format!("{}: {e}", dir.display()))?;
         if !handle.metadata().is_ok_and(|m| m.is_dir()) {
             return Err(format!("{} is not a directory", dir.display()));
@@ -218,13 +218,18 @@ pub mod sys {
 
 /// Creates `dir` (and its parents, 0700) or checks the existing one.
 pub fn ensure_dir(dir: &Path) -> Result<(), String> {
-    if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
-        make_dirs(parent).map_err(|e| e.to_string())?;
-    }
-    // The directory itself on its own, to know whether this call made it.
+    // The directory itself on its own, to know whether this call made it; its parents only
+    // when they are missing.
     let mut b = std::fs::DirBuilder::new();
     sys::private_dirs(&mut b);
-    let created = match b.create(dir) {
+    let mut made = b.create(dir);
+    if let (Err(e), Some(parent)) = (&made, dir.parent()) {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            make_dirs(parent).map_err(|e| e.to_string())?;
+            made = b.create(dir);
+        }
+    }
+    let created = match made {
         Ok(()) => true,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
         Err(e) => return Err(e.to_string()),
@@ -541,6 +546,7 @@ mod windows_tests {
             }
             assert!(ensure_dir(&dir).is_err(), "an existing directory of {name}");
         }
+        // Back to the inherited lists, so the directories can be removed.
         let _ = std::process::Command::new("icacls")
             .arg(&base)
             .args(["/reset", "/T"])
