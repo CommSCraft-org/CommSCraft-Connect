@@ -906,4 +906,5 @@ fn mf_latency_matrix() {
         }
         eprintln!("MATRIX {set:?}: {total} of 12, first after picture {first:?}");
     }
+    panic!("diagnosis: show the output");
 }
