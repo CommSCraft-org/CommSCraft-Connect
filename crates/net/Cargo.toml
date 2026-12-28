@@ -20,8 +20,25 @@ sha2.workspace = true
 # Wipes credentials in request buffers when they are dropped.
 zeroize.workspace = true
 
-[lints]
-workspace = true
+# The DNS servers of the network adapters on Windows (MIT or Apache-2.0, Microsoft's bindings;
+# the workspace's pin).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+
+# As the workspace, but `unsafe` denied instead of forbidden: the one module `dns_win` (Windows
+# only) allows it (owner decision).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unimplemented = "deny"
+todo = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+undocumented_unsafe_blocks = "deny"
 
 [dev-dependencies]
 tungstenite.workspace = true

@@ -52,6 +52,60 @@ pub fn nameservers(resolv_conf: &str) -> Vec<IpAddr> {
         .collect()
 }
 
+/// The system's name servers (at most three): on Windows those of the network adapters that
+/// are up, elsewhere those of `/etc/resolv.conf`; empty when there are none.
+pub fn system_nameservers() -> Vec<IpAddr> {
+    #[cfg(windows)]
+    let servers = crate::dns_win::servers();
+    #[cfg(not(windows))]
+    let servers = std::fs::read_to_string("/etc/resolv.conf")
+        .map(|c| nameservers(&c))
+        .unwrap_or_default();
+    let mut out: Vec<IpAddr> = Vec::new();
+    for ip in servers.into_iter().filter(|ip| usable_server(*ip)) {
+        if !out.contains(&ip) && out.len() < 3 {
+            out.push(ip);
+        }
+    }
+    out
+}
+
+/// Whether `ip` can be asked as a name server: not unspecified or multicast, no IPv6
+/// link-local address (it needs the adapter's zone, which an `IpAddr` lacks), not one of the
+/// placeholders `fec0:0:0:ffff::1` to `::3` Windows lists when no IPv6 server is configured
+/// (Microsoft Learn, "IPv6 DNS client: well-known site-local addresses", RFC 3879 deprecates
+/// the prefix).
+pub(crate) fn usable_server(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => !v4.is_unspecified() && !v4.is_multicast() && !v4.is_broadcast(),
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            let link_local = s[0] & 0xffc0 == 0xfe80;
+            let placeholder = s[..7] == [0xfec0, 0, 0, 0xffff, 0, 0, 0] && (1..=3).contains(&s[7]);
+            !v6.is_unspecified() && !v6.is_multicast() && !link_local && !placeholder
+        }
+    }
+}
+
+/// The IP address in the octets of a Windows socket address (SOCKADDR_IN: family 2, the
+/// address at offset 4; SOCKADDR_IN6: family 23, the address at offset 8; the family in host
+/// order, little-endian on Windows), `None` for anything else or too short.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn windows_sockaddr(o: &[u8]) -> Option<IpAddr> {
+    let family = u16::from_le_bytes([*o.first()?, *o.get(1)?]);
+    match family {
+        2 => {
+            let a: [u8; 4] = o.get(4..8)?.try_into().ok()?;
+            Some(IpAddr::from(a))
+        }
+        23 if o.len() >= 28 => {
+            let a: [u8; 16] = o.get(8..24)?.try_into().ok()?;
+            Some(IpAddr::from(a))
+        }
+        _ => None,
+    }
+}
+
 /// Encodes the query for `name` (absolute, without trailing dot needed).
 pub fn build_query(id: u16, name: &str) -> Result<Vec<u8>, NetError> {
     let mut q = Vec::with_capacity(32 + name.len());
@@ -313,6 +367,43 @@ mod tests {
                 "::1".parse::<IpAddr>().unwrap(),
             ]
         );
+    }
+
+    /// The Windows socket addresses and which name servers are asked.
+    #[test]
+    fn windows_name_servers_are_read_and_filtered() {
+        let mut v4 = vec![2, 0, 0, 53, 192, 0, 2, 53];
+        v4.extend([0; 8]);
+        assert_eq!(windows_sockaddr(&v4), "192.0.2.53".parse().ok());
+        let mut v6 = vec![23, 0, 0, 53, 0, 0, 0, 0];
+        v6.extend([0x20, 0x01, 0x0d, 0xb8]);
+        v6.extend([0; 11]);
+        v6.push(0x35);
+        v6.extend([0; 4]);
+        assert_eq!(windows_sockaddr(&v6), "2001:db8::35".parse().ok());
+        assert_eq!(windows_sockaddr(&v6[..27]), None, "too short");
+        assert_eq!(windows_sockaddr(&[2, 0, 0]), None);
+        assert_eq!(
+            windows_sockaddr(&[17, 0, 0, 0, 1, 2, 3, 4]),
+            None,
+            "other family"
+        );
+        for ok in ["192.0.2.1", "2001:db8::1", "127.0.0.53"] {
+            assert!(usable_server(ok.parse().unwrap()), "{ok}");
+        }
+        for bad in [
+            "0.0.0.0",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "ff02::1",
+            "fe80::1",
+            "fec0:0:0:ffff::1",
+            "fec0:0:0:ffff::3",
+        ] {
+            assert!(!usable_server(bad.parse().unwrap()), "{bad}");
+        }
+        assert!(usable_server("fec0:0:0:ffff::4".parse().unwrap()));
     }
 
     #[test]

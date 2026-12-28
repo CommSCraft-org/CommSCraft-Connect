@@ -1500,6 +1500,7 @@ dependencies = [
  "rustls-native-certs",
  "sha2",
  "tungstenite",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

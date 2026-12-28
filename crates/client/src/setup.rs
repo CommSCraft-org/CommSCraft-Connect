@@ -457,9 +457,7 @@ pub fn discover(
             (io.log)("  no SIP access point in the Autodiscover answer (interop test IT-16)");
         }
     }
-    let servers = std::fs::read_to_string("/etc/resolv.conf")
-        .map(|c| commscraft_net::dns::nameservers(&c))
-        .unwrap_or_default();
+    let servers = commscraft_net::dns::system_nameservers();
     let mut rng = OsRandom::new().map_err(|e| e.to_string())?;
     let mut lookup = |name: &str| -> Vec<d::SrvRecord> {
         let mut id = [0u8; 2];
