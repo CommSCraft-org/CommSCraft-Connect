@@ -29,13 +29,18 @@ const MAX_SERVERS: usize = 16;
 /// The largest socket address copied (SOCKADDR_IN6: 28 octets).
 const MAX_SOCKADDR: usize = 28;
 
-/// The DNS server addresses of the adapters that are up, in the system's order, each as the
-/// octets of its socket address; empty when they cannot be read.
+/// The DNS server addresses of the adapters that are up, each as the octets of its socket
+/// address; empty when they cannot be read. The adapters come in the order of their interface
+/// metric, lowest first: the list itself has no meaningful order, and Windows prefers the
+/// interface with the lowest metric (Microsoft Learn, "The Automatic Metric feature for IPv4
+/// routes"), so a VPN's servers come before those of the network beneath it (inference: the
+/// resolver's own rules, such as the name resolution policy table, are not read here).
 pub(crate) fn server_sockaddrs() -> Vec<Vec<u8>> {
     let Some(buf) = adapters() else {
         return Vec::new();
     };
-    let mut out = Vec::new();
+    // (metric, the adapter's servers), sorted at the end.
+    let mut found: Vec<(u32, Vec<Vec<u8>>)> = Vec::new();
     let mut adapter = buf.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
     for _ in 0..MAX_ADAPTERS {
         if !inside(&buf, adapter) {
@@ -43,13 +48,15 @@ pub(crate) fn server_sockaddrs() -> Vec<Vec<u8>> {
         }
         // SAFETY: `adapter` points into `buf` with room for the whole structure and is aligned
         // (checked by `inside`); GetAdaptersAddresses wrote it there.
-        let (next, up, mut server) = unsafe {
+        let (next, up, mut server, metric) = unsafe {
             (
                 (*adapter).Next,
                 (*adapter).OperStatus == IfOperStatusUp,
                 (*adapter).FirstDnsServerAddress,
+                (*adapter).Ipv4Metric.min((*adapter).Ipv6Metric),
             )
         };
+        let mut servers = Vec::new();
         for _ in 0..MAX_SERVERS {
             if !up || !inside(&buf, server) {
                 break;
@@ -74,13 +81,18 @@ pub(crate) fn server_sockaddrs() -> Vec<Vec<u8>> {
                         length,
                     );
                 }
-                out.push(octets);
+                servers.push(octets);
             }
             server = next_server;
         }
+        if !servers.is_empty() {
+            found.push((metric, servers));
+        }
         adapter = next;
     }
-    out
+    // Stable: adapters of the same metric keep the list's order.
+    found.sort_by_key(|(metric, _)| *metric);
+    found.into_iter().flat_map(|(_, s)| s).collect()
 }
 
 /// The DNS server addresses of [`server_sockaddrs`] as IP addresses.
@@ -129,9 +141,7 @@ fn adapters() -> Option<Vec<u64>> {
 
 /// Whether `p` is a non-null, aligned pointer to a whole `T` inside `buf`.
 fn inside<T>(buf: &[u64], p: *const T) -> bool {
-    !p.is_null()
-        && (p as usize) % std::mem::align_of::<T>() == 0
-        && inside_octets(buf, p.cast::<u8>(), std::mem::size_of::<T>())
+    !p.is_null() && p.is_aligned() && inside_octets(buf, p.cast::<u8>(), std::mem::size_of::<T>())
 }
 
 /// Whether the `len` octets from `p` lie inside `buf`.
