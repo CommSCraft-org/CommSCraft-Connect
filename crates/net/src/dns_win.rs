@@ -159,13 +159,15 @@ fn inside_octets(buf: &[u64], p: *const u8, len: usize) -> bool {
 mod tests {
     use super::*;
 
-    /// The adapters of the test machine are read without error, and what is read is a usable
-    /// name server address (the runner has at least one, as it resolves names).
+    /// The adapters of the test machine are read without error, and at least one usable name
+    /// server remains after the filter (the runner has one, as it resolves names). The raw list
+    /// may hold placeholders such as `fec0:0:0:ffff::1`; the filter of `dns` drops them.
     #[test]
     fn the_adapters_name_servers_are_read() {
-        let found = servers();
-        assert!(!found.is_empty(), "no DNS server of an adapter");
-        assert!(found.iter().all(|ip| crate::dns::usable_server(*ip)));
+        assert!(!servers().is_empty(), "no DNS server of an adapter");
+        let usable = crate::dns::system_nameservers();
+        assert!(!usable.is_empty(), "no usable DNS server");
+        assert!(usable.iter().all(|ip| crate::dns::usable_server(*ip)));
     }
 
     /// The pointer check refuses what lies outside or runs past the buffer.
