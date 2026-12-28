@@ -10,6 +10,8 @@ The FFmpeg the AppImage builds from source (FFMPEG_VERSION in the linux-packages
 checked against the newest release of its series on ffmpeg.org: a newer point release of the
 same series fails the check; a newer series is reported only. Its SVT-AV1 (SVT_AV1_VERSION) is
 checked against the latest release of the project's canonical repository on GitHub.
+The Windows FFmpeg the CI builds (job windows-media) must pin the same FFmpeg as the AppImage;
+its libopus (OPUS_VERSION) is checked against the newest release on downloads.xiph.org.
 
 Usage: check_native_components.py [MANIFEST [WORKFLOW]]
 Exit 0: up to date; 1: a newer release exists; 2: the manifest or upstream could not be read.
@@ -22,6 +24,8 @@ import urllib.request
 
 MANIFEST = "packaging/flatpak/io.github.CommSCraft_org.Connect.yml"
 WORKFLOW = ".github/workflows/linux-packages.yml"
+CI_WORKFLOW = ".github/workflows/ci.yml"
+OPUS_RELEASES = "https://downloads.xiph.org/releases/opus/"
 FFMPEG_RELEASES = "https://ffmpeg.org/releases/"
 SVT_AV1_LATEST = "https://api.github.com/repos/AOMediaCodec/SVT-AV1/releases/latest"
 OPENH264_LATEST = "https://api.github.com/repos/cisco/openh264/releases/latest"
@@ -90,15 +94,33 @@ def newest_krb5():
     raise error
 
 
-def pinned_env(workflow, name):
-    """The version the workflow pins in its `env` as NAME: "X.Y[.Z]"."""
-    m = re.search(rf'^\s*{name}:\s*"([0-9]+(?:\.[0-9]+){{1,2}})"', workflow, re.M)
+VERSION_VALUE = r'"([0-9]+(?:\.[0-9]+){1,2})"'
+SHA256_VALUE = r'"?([0-9a-f]{64})"?\s*$'
+
+
+def pinned_env(workflow, name, value=VERSION_VALUE):
+    """The value the workflow pins in its `env` as NAME: by default a version "X.Y[.Z]"."""
+    m = re.search(rf'^\s*{name}:\s*{value}', workflow, re.M)
     return m.group(1) if m else None
+
+
+def tarball_releases(listing, name, ext):
+    """The release versions of NAME-X.Y[.Z].EXT a download listing names, oldest first."""
+    found = re.findall(rf'href="{name}-([0-9]+(?:\.[0-9]+){{1,2}})\.{re.escape(ext)}"', listing)
+    return sorted(set(found), key=version)
 
 
 def ffmpeg_releases(listing):
     """The release versions a listing of ffmpeg.org/releases names."""
-    return sorted(set(re.findall(r'href="ffmpeg-([0-9]+(?:\.[0-9]+){1,2})\.tar\.xz"', listing)), key=version)
+    return tarball_releases(listing, "ffmpeg", "tar.xz")
+
+
+def opus_newest(listing):
+    """The newest libopus release a listing of downloads.xiph.org/releases/opus names."""
+    releases = tarball_releases(listing, "opus", "tar.gz")
+    if not releases:
+        raise ValueError("no release found")
+    return releases[-1]
 
 
 def ffmpeg_status(pinned, releases):
@@ -123,9 +145,14 @@ def check_appimage_components(path):
     except (OSError, ValueError) as e:
         print(f"cannot read the FFmpeg releases: {e}")
         return 2
+    try:
+        ci = pathlib.Path(CI_WORKFLOW).read_text(encoding="utf-8")
+    except OSError as e:
+        print(f"cannot read {CI_WORKFLOW}: {e}")
+        return 2
+    status = 0 if windows_pins_in_step(ci, workflow) else 1
     in_series, newest = ffmpeg_status(pinned, releases)
     print(f"FFmpeg (AppImage) pinned {pinned}, newest of its series {in_series}, newest {newest}")
-    status = 0
     if version(in_series) > version(pinned):
         print(f"FFmpeg {in_series} is newer: update FFMPEG_VERSION and FFMPEG_SHA256 (signature checked)")
         status = 1
@@ -135,12 +162,14 @@ def check_appimage_components(path):
         print(f"cannot read {OPENH264_PIN}: {e}")
         return 2
     others = [
-        ("SVT-AV1", pinned_env(workflow, "SVT_AV1_VERSION"), SVT_AV1_LATEST, github_latest,
+        ("SVT-AV1 (AppImage)", pinned_env(workflow, "SVT_AV1_VERSION"), SVT_AV1_LATEST, github_latest,
          "SVT_AV1_VERSION and SVT_AV1_SHA256"),
-        ("noopenh264", pinned_env(workflow, "NOOPENH264_VERSION"), NOOPENH264_TAGS, gitlab_newest_tag,
+        ("noopenh264 (AppImage)", pinned_env(workflow, "NOOPENH264_VERSION"), NOOPENH264_TAGS, gitlab_newest_tag,
          "NOOPENH264_VERSION and NOOPENH264_SHA256 (same interface as Cisco's)"),
-        ("Cisco OpenH264", cisco.group(1) if cisco else None, OPENH264_LATEST, github_latest,
+        ("Cisco OpenH264 (AppImage)", cisco.group(1) if cisco else None, OPENH264_LATEST, github_latest,
          "X86_64 in crates/client/src/openh264.rs (URL, sizes, both SHA-256; soname)"),
+        ("libopus (Windows)", pinned_env(ci, "OPUS_VERSION"), OPUS_RELEASES, opus_newest,
+         "OPUS_VERSION and OPUS_SHA256 in ci.yml"),
     ]
     for name, pin, url, parse, where in others:
         if pin is None:
@@ -151,12 +180,22 @@ def check_appimage_components(path):
         except (OSError, ValueError) as e:
             print(f"cannot read the {name} releases: {e}")
             return 2
-        print(f"{name} (AppImage) pinned {pin}, latest release {latest}")
+        print(f"{name} pinned {pin}, latest release {latest}")
         if version(latest) > version(pin):
             print(f"{name} {latest} is newer: update {where}")
             status = 1
     return status
 
+
+
+def windows_pins_in_step(ci, appimage):
+    """Whether the Windows FFmpeg (ci.yml) pins the AppImage's FFmpeg."""
+    for name, value in (("FFMPEG_VERSION", VERSION_VALUE), ("FFMPEG_SHA256", SHA256_VALUE)):
+        pin = pinned_env(ci, name, value)
+        if pin is None or pin != pinned_env(appimage, name, value):
+            print(f"{name} of the Windows build differs from the AppImage's: keep them in step")
+            return False
+    return True
 
 
 def github_latest(answer):

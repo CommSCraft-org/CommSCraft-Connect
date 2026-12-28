@@ -11,14 +11,24 @@
 //! panics on an out-of-range plane; every FFmpeg error is returned, never unwrapped.
 //! A decoder on the GPU keeps these limits and moves to the CPU for good when input or driver keep
 //! failing or the picture size keeps changing: a hostile stream cannot keep working on the driver.
+//!
+//! The GPU paths (VA-API, DMA-BUF surfaces for the window) are Linux only; elsewhere the CPU
+//! encodes and decodes (`no_hw` stands in for `hw`).
 
 #![warn(missing_docs)]
 
+#[cfg(target_os = "linux")]
 use std::os::fd::OwnedFd;
 
 use ffmpeg_next as ff;
 
+// The platform's part: VA-API on Linux, the stand-in without a GPU path elsewhere.
+#[cfg(target_os = "linux")]
 mod hw;
+#[cfg(not(target_os = "linux"))]
+mod no_hw;
+#[cfg(not(target_os = "linux"))]
+use no_hw as hw;
 pub mod opus;
 pub use hw::set_device as set_vaapi_device;
 
@@ -172,6 +182,7 @@ fn from_frame(f: &ff::frame::Video) -> Result<Picture, Error> {
 }
 
 /// Copies an NV12 frame (what a VA-API surface downloads to) into a packed I420 picture.
+#[cfg(any(target_os = "linux", test))]
 fn from_nv12(f: &ff::frame::Video) -> Result<Picture, Error> {
     if f.format() != ff::format::Pixel::NV12 || f.planes() < 2 {
         return Err(Error::Ffmpeg("unexpected frame format".into()));
@@ -542,11 +553,15 @@ impl Encoder {
 }
 
 /// DRM format codes (drm_fourcc.h).
+#[cfg(target_os = "linux")]
 const DRM_NV12: u32 = u32::from_le_bytes(*b"NV12");
+#[cfg(target_os = "linux")]
 const DRM_R8: u32 = u32::from_le_bytes(*b"R8  ");
+#[cfg(target_os = "linux")]
 const DRM_GR88: u32 = u32::from_le_bytes(*b"GR88");
 
 /// One plane of a [`DmaBuf`].
+#[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub struct DmaBufPlane {
     /// The buffer.
@@ -558,6 +573,7 @@ pub struct DmaBufPlane {
 }
 
 /// A decoded picture in GPU memory, for a window that shows it without copying.
+#[cfg(target_os = "linux")]
 pub struct DmaBuf {
     /// Width in pixels.
     pub width: u32,
@@ -573,6 +589,7 @@ pub struct DmaBuf {
     _mapped: ff::frame::Video,
 }
 
+#[cfg(target_os = "linux")]
 impl DmaBuf {
     fn new(
         width: u32,
@@ -598,7 +615,19 @@ pub enum Decoded {
     /// In memory.
     Picture(Picture),
     /// In GPU memory.
+    #[cfg(target_os = "linux")]
     Surface(DmaBuf),
+}
+
+impl Decoded {
+    /// The picture in memory, if it is one.
+    fn picture(self) -> Option<Picture> {
+        match self {
+            Decoded::Picture(p) => Some(p),
+            #[cfg(target_os = "linux")]
+            Decoded::Surface(_) => None,
+        }
+    }
 }
 
 /// Failed access units before a GPU decoder moves to the CPU (design: a stream that starts between
@@ -688,13 +717,7 @@ impl Decoder {
     /// Pictures in another pixel format than YUV 4:2:0 or above the size limit are refused.
     pub fn decode(&mut self, access_unit: &[u8]) -> Result<Vec<Picture>, Error> {
         let decoded = self.decode_as(access_unit, false)?;
-        Ok(decoded
-            .into_iter()
-            .filter_map(|d| match d {
-                Decoded::Picture(p) => Some(p),
-                Decoded::Surface(_) => None,
-            })
-            .collect())
+        Ok(decoded.into_iter().filter_map(Decoded::picture).collect())
     }
 
     /// Like [`Decoder::decode`], but pictures on the GPU stay there where that works.
@@ -731,6 +754,9 @@ impl Decoder {
         access_unit: &[u8],
         surfaces: bool,
     ) -> Result<Vec<Decoded>, Error> {
+        // Without a GPU path there are no surfaces to keep.
+        #[cfg(not(target_os = "linux"))]
+        let _ = surfaces;
         self.dec.send_packet(&ff::Packet::copy(access_unit))?;
         let mut out = Vec::new();
         let mut frame = ff::frame::Video::empty();
@@ -741,6 +767,7 @@ impl Decoder {
                 self.resizes = self.resizes.saturating_add(1);
             }
             self.size = Some((width, height));
+            #[cfg(target_os = "linux")]
             if frame.format() == ff::format::Pixel::VAAPI {
                 self.backend = Backend::Vaapi;
                 // A surface that cannot be mapped is still a picture, through the copy.
@@ -749,10 +776,10 @@ impl Decoder {
                     Some(s) => Decoded::Surface(s),
                     None => Decoded::Picture(from_nv12(&hw::download(&frame)?)?),
                 });
-            } else {
-                self.backend = Backend::Software;
-                out.push(Decoded::Picture(from_frame(&frame)?));
+                continue;
             }
+            self.backend = Backend::Software;
+            out.push(Decoded::Picture(from_frame(&frame)?));
         }
         Ok(out)
     }
