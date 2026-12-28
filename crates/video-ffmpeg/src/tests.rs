@@ -844,3 +844,66 @@ fn vp9_and_av1_round_trip() {
         );
     }
 }
+
+/// TEMPORARY diagnosis (removed before merge): access units of h264_mf per option set.
+#[cfg(windows)]
+#[test]
+fn mf_latency_matrix() {
+    init().unwrap();
+    let sets: &[&[(&str, &str)]] = &[
+        &[],
+        &[("flags", "+low_delay")],
+        &[("flags", "+low_delay"), ("scenario", "display_remoting")],
+        &[("flags", "+low_delay"), ("rate_control", "ld_vbr")],
+        &[
+            ("flags", "+low_delay"),
+            ("rate_control", "cbr"),
+            ("scenario", "video_conference"),
+        ],
+        &[("flags", "+low_delay"), ("rate_control", "quality")],
+        &[("hw_encoding", "1"), ("flags", "+low_delay")],
+    ];
+    for set in sets {
+        let ffc = ff::encoder::find_by_name("h264_mf").unwrap();
+        let mut enc = ff::codec::context::Context::new_with_codec(ffc)
+            .encoder()
+            .video()
+            .unwrap();
+        enc.set_width(320);
+        enc.set_height(240);
+        enc.set_format(ff::format::Pixel::YUV420P);
+        enc.set_time_base((1, 30));
+        enc.set_frame_rate(Some((30, 1)));
+        enc.set_bit_rate(400_000);
+        enc.set_max_b_frames(0);
+        enc.set_gop(300);
+        let mut opts = ff::Dictionary::new();
+        for (k, v) in *set {
+            opts.set(k, v);
+        }
+        let mut enc = match enc.open_as_with(ffc, opts) {
+            Ok(e) => e,
+            Err(e) => {
+                eprintln!("MATRIX {set:?}: open failed {e}");
+                continue;
+            }
+        };
+        let mut first = Vec::new();
+        let mut total = 0;
+        for n in 0..12u32 {
+            let mut f = to_frame(&gradient(320, 240, n)).unwrap();
+            f.set_pts(Some(i64::from(n)));
+            enc.send_frame(&f).unwrap();
+            let mut p = ff::Packet::empty();
+            let mut got = 0;
+            while enc.receive_packet(&mut p).is_ok() {
+                got += 1;
+            }
+            total += got;
+            if got > 0 && first.is_empty() {
+                first.push(n);
+            }
+        }
+        eprintln!("MATRIX {set:?}: {total} of 12, first after picture {first:?}");
+    }
+}
