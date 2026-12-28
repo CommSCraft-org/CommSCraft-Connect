@@ -7,7 +7,7 @@
 //! function", "IP_ADAPTER_ADDRESSES_LH structure", "IP_ADAPTER_DNS_SERVER_ADDRESS_XP
 //! structure"). Every pointer in that list is checked to lie, with the whole structure it points
 //! to, inside the buffer before it is read; only the octets of each socket address are copied
-//! out, and [`crate::dns::windows_sockaddr`] reads the address from them in safe code.
+//! out, into a local array, and [`crate::dns::windows_sockaddr`] reads the address from them in safe code.
 #![allow(unsafe_code)]
 
 use std::net::IpAddr;
@@ -16,6 +16,7 @@ use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_FRIENDLY_NAME,
     GAA_FLAG_SKIP_MULTICAST, GAA_FLAG_SKIP_UNICAST, IP_ADAPTER_ADDRESSES_LH,
+    IP_ADAPTER_DNS_SERVER_ADDRESS_XP,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
@@ -29,18 +30,18 @@ const MAX_SERVERS: usize = 16;
 /// The largest socket address copied (SOCKADDR_IN6: 28 octets).
 const MAX_SOCKADDR: usize = 28;
 
-/// The DNS server addresses of the adapters that are up, each as the octets of its socket
-/// address; empty when they cannot be read. The adapters come in the order of their interface
-/// metric, lowest first: the list itself has no meaningful order, and Windows prefers the
-/// interface with the lowest metric (Microsoft Learn, "The Automatic Metric feature for IPv4
-/// routes"), so a VPN's servers come before those of the network beneath it (inference: the
-/// resolver's own rules, such as the name resolution policy table, are not read here).
-pub(crate) fn server_sockaddrs() -> Vec<Vec<u8>> {
+/// The DNS servers of the adapters that are up; empty when they cannot be read. The adapters
+/// come in the order of their interface metric, lowest first: the list itself has no
+/// meaningful order, and Windows prefers the interface with the lowest metric (Microsoft Learn,
+/// "The Automatic Metric feature for IPv4 routes"), so a VPN's servers come before those of the
+/// network beneath it (inference: the resolver's own rules, such as the name resolution policy
+/// table, are not read here).
+pub(crate) fn servers() -> Vec<IpAddr> {
     let Some(buf) = adapters() else {
         return Vec::new();
     };
     // (metric, the adapter's servers), sorted at the end.
-    let mut found: Vec<(u32, Vec<Vec<u8>>)> = Vec::new();
+    let mut found: Vec<(u32, Vec<IpAddr>)> = Vec::new();
     let mut adapter = buf.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
     for _ in 0..MAX_ADAPTERS {
         if !inside(&buf, adapter) {
@@ -48,7 +49,7 @@ pub(crate) fn server_sockaddrs() -> Vec<Vec<u8>> {
         }
         // SAFETY: `adapter` points into `buf` with room for the whole structure and is aligned
         // (checked by `inside`); GetAdaptersAddresses wrote it there.
-        let (next, up, mut server, metric) = unsafe {
+        let (next, up, first, metric) = unsafe {
             (
                 (*adapter).Next,
                 (*adapter).OperStatus == IfOperStatusUp,
@@ -56,37 +57,11 @@ pub(crate) fn server_sockaddrs() -> Vec<Vec<u8>> {
                 (*adapter).Ipv4Metric.min((*adapter).Ipv6Metric),
             )
         };
-        let mut servers = Vec::new();
-        for _ in 0..MAX_SERVERS {
-            if !up || !inside(&buf, server) {
-                break;
+        if up {
+            let servers = adapter_servers(&buf, first);
+            if !servers.is_empty() {
+                found.push((metric, servers));
             }
-            // SAFETY: as above, for the server entry.
-            let (next_server, address, length) = unsafe {
-                (
-                    (*server).Next,
-                    (*server).Address.lpSockaddr,
-                    (*server).Address.iSockaddrLength,
-                )
-            };
-            let length = usize::try_from(length).unwrap_or(0).min(MAX_SOCKADDR);
-            if length > 0 && inside_octets(&buf, address.cast::<u8>(), length) {
-                let mut octets = vec![0u8; length];
-                // SAFETY: `length` octets from `address` lie inside `buf` (checked above); the
-                // destination is a new vector of that length, not overlapping.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        address.cast::<u8>(),
-                        octets.as_mut_ptr(),
-                        length,
-                    );
-                }
-                servers.push(octets);
-            }
-            server = next_server;
-        }
-        if !servers.is_empty() {
-            found.push((metric, servers));
         }
         adapter = next;
     }
@@ -95,12 +70,40 @@ pub(crate) fn server_sockaddrs() -> Vec<Vec<u8>> {
     found.into_iter().flat_map(|(_, s)| s).collect()
 }
 
-/// The DNS server addresses of [`server_sockaddrs`] as IP addresses.
-pub(crate) fn servers() -> Vec<IpAddr> {
-    server_sockaddrs()
-        .iter()
-        .filter_map(|o| crate::dns::windows_sockaddr(o))
-        .collect()
+/// The servers of one adapter's list, starting at `server`.
+fn adapter_servers(
+    buf: &[u64],
+    mut server: *const IP_ADAPTER_DNS_SERVER_ADDRESS_XP,
+) -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    for _ in 0..MAX_SERVERS {
+        if !inside(buf, server) {
+            break;
+        }
+        // SAFETY: `server` points into `buf` with room for the whole structure and is aligned
+        // (checked by `inside`); GetAdaptersAddresses wrote it there.
+        let (next, address, length) = unsafe {
+            (
+                (*server).Next,
+                (*server).Address.lpSockaddr,
+                (*server).Address.iSockaddrLength,
+            )
+        };
+        let length = usize::try_from(length).unwrap_or(0).min(MAX_SOCKADDR);
+        if length > 0 && inside_octets(buf, address.cast::<u8>(), length) {
+            let mut octets = [0u8; MAX_SOCKADDR];
+            // SAFETY: `length` octets from `address` lie inside `buf` (checked above), and
+            // `length` is at most the size of `octets`, a local array that does not overlap.
+            unsafe {
+                std::ptr::copy_nonoverlapping(address.cast::<u8>(), octets.as_mut_ptr(), length);
+            }
+            if let Some(ip) = octets.get(..length).and_then(crate::dns::windows_sockaddr) {
+                out.push(ip);
+            }
+        }
+        server = next;
+    }
+    out
 }
 
 /// The adapter list in a buffer of ours, 8-byte aligned for its pointers; asked for again with
