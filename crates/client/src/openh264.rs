@@ -145,8 +145,8 @@ pub fn install_in(
     progress: &mut dyn FnMut(u64, u64) -> bool,
 ) -> Result<(), DownloadError> {
     let check = |what: &str| DownloadError::Check(what.to_string());
-    std::fs::create_dir_all(dir)?;
-    restrict(dir)?;
+    // Only for its owner (the start script loads code from it).
+    crate::private_file::ensure_dir(dir).map_err(std::io::Error::other)?;
     let archive = dir.join(format!("{}.bz2.partial", b.soname));
     let fetch = Fetch {
         url: b.url,
@@ -171,15 +171,6 @@ pub fn install_in(
     }
     crate::setup::replace_private(&dir.join(b.soname), &library)?;
     Ok(())
-}
-
-/// The directory only for its owner (the start script loads code from it).
-fn restrict(dir: &Path) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(dir)?;
-    if !meta.file_type().is_dir() {
-        return Err(std::io::Error::other("not a directory"));
-    }
-    crate::private_file::sys::own_dir(dir, &meta).map_err(std::io::Error::other)
 }
 
 /// Removes the downloaded library (the next start uses the stand-in again).

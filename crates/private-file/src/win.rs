@@ -37,12 +37,13 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{
     AddAccessAllowedAceEx, CreateWellKnownSid, EqualSid, GetAce, GetLengthSid,
-    GetSecurityDescriptorControl, GetTokenInformation, InitializeAcl, IsValidSid, TokenUser,
-    WinBuiltinAdministratorsSid, WinCreatorOwnerRightsSid, WinLocalSystemSid, ACCESS_ALLOWED_ACE,
-    ACE_HEADER, ACL, ACL_REVISION, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION,
-    INHERIT_ONLY_ACE, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION,
+    GetSecurityDescriptorControl, GetTokenInformation, InitializeAcl, IsValidSid, TokenOwner,
+    TokenUser, WinBuiltinAdministratorsSid, WinCreatorOwnerRightsSid, WinLocalSystemSid,
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_REVISION, CONTAINER_INHERIT_ACE,
+    DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION,
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_MAX_SID_SIZE,
-    SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER, WELL_KNOWN_SID_TYPE,
+    SE_DACL_PROTECTED, TOKEN_INFORMATION_CLASS, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER,
+    WELL_KNOWN_SID_TYPE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ALL_ACCESS, FILE_APPEND_DATA, FILE_DELETE_CHILD, FILE_WRITE_DATA, FILE_WRITE_EA,
@@ -130,6 +131,11 @@ struct Trusted {
     owner_rights: Sid,
     /// `NT SERVICE\TrustedInstaller`, which owns what Windows installs (Program Files).
     installer: Sid,
+    /// Whether what this process creates belongs to the administrators: the default owner of
+    /// an elevated administrator's token is `BUILTIN\Administrators`, not the user (Microsoft
+    /// Learn, "TOKEN_OWNER", "Default security descriptor"), so a directory it has just made
+    /// is owned by them.
+    creates_as_admins: bool,
 }
 
 /// The SID of the TrustedInstaller service (fixed: derived from its service name).
@@ -139,10 +145,12 @@ fn trusted() -> Option<&'static Trusted> {
     static TRUSTED: OnceLock<Option<Trusted>> = OnceLock::new();
     TRUSTED
         .get_or_init(|| {
+            let admins = Sid::well_known(WinBuiltinAdministratorsSid)?;
             Some(Trusted {
-                user: user()?,
+                user: token_sid(TokenUser)?,
                 system: Sid::well_known(WinLocalSystemSid)?,
-                admins: Sid::well_known(WinBuiltinAdministratorsSid)?,
+                creates_as_admins: token_sid(TokenOwner).is_some_and(|o| admins.is(o.ptr())),
+                admins,
                 owner_rights: Sid::well_known(WinCreatorOwnerRightsSid)?,
                 installer: Sid::from_text(TRUSTED_INSTALLER)?,
             })
@@ -150,29 +158,37 @@ fn trusted() -> Option<&'static Trusted> {
         .as_ref()
 }
 
-/// The user this process runs as (its token's user SID).
-fn user() -> Option<Sid> {
+/// A SID of this process's token: with `TokenUser` the user it runs as, with `TokenOwner` the
+/// default owner of what it creates.
+fn token_sid(class: TOKEN_INFORMATION_CLASS) -> Option<Sid> {
     let mut token: HANDLE = null_mut();
     // SAFETY: the pseudo handle of this process needs no closing; `token` receives a handle,
     // closed below.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return None;
     }
-    // TOKEN_USER and the SID it points to, 8-byte aligned for its pointer.
+    // TOKEN_USER or TOKEN_OWNER and the SID it points to, 8-byte aligned for its pointer.
     let mut buf = [0u64; 16];
     let size = u32::try_from(std::mem::size_of_val(&buf)).ok()?;
     let mut len = 0u32;
-    // SAFETY: `buf` is writable for `size` octets and aligned for TOKEN_USER.
-    let ok =
-        unsafe { GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), size, &mut len) };
+    // SAFETY: `buf` is writable for `size` octets and aligned for both structures.
+    let ok = (class == TokenUser || class == TokenOwner)
+        && unsafe { GetTokenInformation(token, class, buf.as_mut_ptr().cast(), size, &mut len) }
+            != 0;
     // SAFETY: `token` was opened above and is closed once.
     unsafe { CloseHandle(token) };
-    if ok == 0 {
+    if !ok {
         return None;
     }
-    // SAFETY: on success the buffer starts with a TOKEN_USER; its SID points into the buffer,
-    // which lives until the copy is made.
-    let sid = unsafe { (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    // SAFETY: on success the buffer starts with the structure of `class`, one of the two
+    // checked above; its SID points into the buffer, which lives until the copy is made.
+    let sid = unsafe {
+        if class == TokenOwner {
+            (*buf.as_ptr().cast::<TOKEN_OWNER>()).Owner
+        } else {
+            (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid
+        }
+    };
     Sid::copy_of(sid)
 }
 
@@ -429,11 +445,15 @@ fn protected(sec: &Security) -> bool {
 }
 
 /// Whether the opened file or directory belongs to this user (only then may its access list
-/// be replaced, as only the owner's mode is narrowed on Unix).
-pub fn is_mine(file: &File) -> bool {
+/// be replaced, as only the owner's mode is narrowed on Unix). `created`: this process has
+/// just made it, so for an elevated administrator it may belong to the administrators, as
+/// Windows gives them what such a process creates; one they owned before is not taken over.
+pub fn is_mine(file: &File, created: bool) -> bool {
     trusted()
         .zip(query(file, OWNER_SECURITY_INFORMATION))
-        .is_some_and(|(t, sec)| t.user.is(sec.owner))
+        .is_some_and(|(t, sec)| {
+            t.user.is(sec.owner) || (created && t.creates_as_admins && t.admins.is(sec.owner))
+        })
 }
 
 /// Gives the opened file or directory (opened with `WRITE_DAC`) the protected access list of
