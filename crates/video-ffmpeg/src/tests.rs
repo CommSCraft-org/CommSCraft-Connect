@@ -143,7 +143,8 @@ fn encode_decode_round_trip() {
     }
     assert!(
         aus.len() >= 10,
-        "zero latency: about one access unit per picture"
+        "zero latency: about one access unit per picture, got {} for 12",
+        aus.len()
     );
     assert_constrained_baseline(&aus);
     assert!(!decoded.is_empty());
@@ -200,7 +201,7 @@ fn through_the_payload_format() {
             }
         }
     }
-    assert!(pictures >= 5);
+    assert!(pictures >= 5, "{pictures} pictures of 6");
 }
 
 /// Hostile decoder input: garbage and truncated access units give an error or nothing, never a
