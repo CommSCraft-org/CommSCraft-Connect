@@ -1,11 +1,10 @@
-; The functions of OpenH264's C interface (codec_api.h of noopenh264 2.6.0, the same as Cisco's
-; DLL exports): the stand-in DLL exports them too, so that FFmpeg links against the same names
-; and either DLL can be the one loaded.
+; The functions Cisco's OpenH264 2.7.0 DLL for Windows exports (its export table, checked
+; 2026-12-28): the stand-in DLL exports exactly these too, so that FFmpeg links only against
+; names either DLL has, and either can be the one loaded.
 EXPORTS
-    WelsCreateSVCEncoder
-    WelsDestroySVCEncoder
-    WelsGetDecoderCapability
     WelsCreateDecoder
+    WelsCreateSVCEncoder
     WelsDestroyDecoder
+    WelsDestroySVCEncoder
     WelsGetCodecVersion
     WelsGetCodecVersionEx
