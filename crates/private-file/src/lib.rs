@@ -497,6 +497,44 @@ mod windows_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    fn set_owner(path: &Path, sid: &str) {
+        let ok = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/setowner", sid])
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "icacls /setowner {sid}");
+    }
+
+    /// SR-88 on Windows: an elevated administrator creates as `BUILTIN\Administrators`, so a
+    /// directory the administrators own counts as this user's exactly then (not only the one
+    /// owned by the user's SID); one the system owns never does.
+    #[test]
+    fn the_owner_windows_gives_what_this_process_creates_counts() {
+        let base = temp("owner");
+        let dir = base.join("d");
+        std::fs::create_dir_all(&dir).unwrap();
+        grant_everyone(&dir, "(OI)(CI)F");
+        set_owner(&dir, "*S-1-5-32-544");
+        assert_eq!(
+            ensure_dir(&dir).is_ok(),
+            win::creates_as_admins(),
+            "owned by the administrators"
+        );
+        let other = base.join("s");
+        std::fs::create_dir_all(&other).unwrap();
+        grant_everyone(&other, "(OI)(CI)F");
+        set_owner(&other, "*S-1-5-18");
+        assert!(ensure_dir(&other).is_err(), "owned by the system");
+        let _ = std::process::Command::new("icacls")
+            .arg(&base)
+            .args(["/reset", "/T"])
+            .output();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// Links are never followed on Windows either (where the account may make them).
     #[test]
     fn links_are_refused() {
