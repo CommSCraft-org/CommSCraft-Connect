@@ -424,8 +424,10 @@ impl Encoder {
             }
             "h264_mf" => {
                 // Windows' H.264 encoder: baseline (FFmpeg asks for it unless another profile
-                // is set), constant rate, the video conference scenario; a requested I picture
-                // becomes a key frame.
+                // is set), constant rate, the video conference scenario, low latency (one
+                // access unit per picture, nothing held back); a requested I picture becomes a
+                // key frame.
+                opts.set("flags", "+low_delay");
                 opts.set("rate_control", "cbr");
                 opts.set("scenario", "video_conference");
             }
