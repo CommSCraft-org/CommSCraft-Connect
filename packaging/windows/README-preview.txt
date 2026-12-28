@@ -1,0 +1,50 @@
+CommSCraft Connect - terminal client for Windows (preview)
+==========================================================
+
+This is a preview of the terminal client for 64-bit Windows (x86_64), the
+same program as on Linux: it signs in to Skype for Business Server and to
+CommSCraft Core and stays signed in (contacts, presence, messages, calls,
+meetings). It is built and its tests pass on Windows; it is a preview
+because it has not yet been used on Windows as widely as on Linux. Please
+report problems as issues. The desktop client for Windows is not part of
+this preview.
+
+Not yet on Windows: video and screen sharing and live captions.
+
+Administrators can restrict the sign-in methods (for example Kerberos
+only) in C:\Program Files\CommSCraft-Connect\auth-policy.conf. The file
+and its folder must belong to the administrators and be changeable by
+them alone; otherwise the sign-in stops. The format is described in
+docs/security.md of the repository (rule SR-90).
+
+Sign-in
+-------
+  commscraft-connect-cli interactive --aor sip:alice@contoso.com ^
+      --user alice --domain CONTOSO --authorized
+
+The password is asked for in the console (it is not shown). With
+--kerberos the client signs in with Kerberos (NTLM if Kerberos fails);
+with --signed-in-user it uses the Windows account you are signed in with
+and asks no password (single sign-on, Kerberos only). Run the program
+without arguments for all options.
+
+Your files are kept in %APPDATA%\CommSCraft-Connect and
+%LOCALAPPDATA%\CommSCraft-Connect, readable by you, the system and the
+administrators only.
+
+Checking the download
+---------------------
+The program is not yet code-signed, so Windows SmartScreen may warn when
+it is first started. Check the download instead:
+
+1. SHA256SUMS.txt of the release lists the ZIP's SHA-256:
+     certutil -hashfile commscraft-connect-cli-VERSION-windows-x86_64.zip SHA256
+2. SHA256SUMS.txt.asc is its OpenPGP signature by the release key
+   (docs/releases.md in the repository, section "OpenPGP signature").
+3. The build provenance of the ZIP is attested by GitHub:
+     gh attestation verify commscraft-connect-cli-VERSION-windows-x86_64.zip ^
+         -R CommSCraft-org/CommSCraft-Connect
+
+Licence: MIT or Apache-2.0 (LICENSE-MIT, LICENSE-APACHE). The software
+bill of materials of the Rust dependencies is commscraft-connect-cli.cdx.json.
+Source and documentation: https://github.com/CommSCraft-org/CommSCraft-Connect

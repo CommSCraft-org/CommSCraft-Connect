@@ -121,7 +121,7 @@ cargo build --release
 
 - `commscraft-connect-cli` connects only with `--authorized` (systems you may test).
 - `commscraft-connect-cli` without arguments prints the usage.
-- Installation packages (Flatpak, AppImage, deb, rpm, Arch): [`docs/releases.md`](docs/releases.md).
+- Installation packages (Flatpak, AppImage, deb, rpm, Arch) and the Windows preview of the terminal client (ZIP): [`docs/releases.md`](docs/releases.md).
 
 ## Documentation
 
