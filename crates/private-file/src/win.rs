@@ -12,15 +12,25 @@
 //!   it never depends on what the folder above allows (SetSecurityInfo with
 //!   `PROTECTED_DACL_SECURITY_INFORMATION`). This is the counterpart of 0700 and 0600 on Unix;
 //!   the system and the administrators keep access, as root does there.
+//! - A file of the administrators (the authentication policy, SR-90) is owned by the system or
+//!   the administrators, and its access list lets nobody else change it: other entries may
+//!   allow reading, never writing, deleting or changing the owner or the list
+//!   ([`admin_control`]); its fixed place is under the ProgramData known folder
+//!   ([`program_data`], SHGetKnownFolderPath – not an environment variable, which the user
+//!   sets).
 #![allow(unsafe_code)]
 
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
 use std::fs::File;
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::AsRawHandle;
+use std::path::PathBuf;
 use std::ptr::{null, null_mut, NonNull};
 use std::sync::OnceLock;
 
-use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, LocalFree, ERROR_SUCCESS, GENERIC_ALL, GENERIC_WRITE, HANDLE, S_OK,
+};
 use windows_sys::Win32::Security::Authorization::{
     GetSecurityInfo, SetSecurityInfo, SE_FILE_OBJECT,
 };
@@ -33,9 +43,14 @@ use windows_sys::Win32::Security::{
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_MAX_SID_SIZE,
     SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER, WELL_KNOWN_SID_TYPE,
 };
-use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
+use windows_sys::Win32::Storage::FileSystem::{
+    DELETE, FILE_ALL_ACCESS, FILE_APPEND_DATA, FILE_DELETE_CHILD, FILE_WRITE_DATA, FILE_WRITE_EA,
+    WRITE_DAC, WRITE_OWNER,
+};
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
 /// The words of the largest SID (`SECURITY_MAX_SID_SIZE` octets).
 const SID_WORDS: usize = SECURITY_MAX_SID_SIZE as usize / 4;
@@ -224,7 +239,32 @@ fn check(file: &File, dir: bool) -> bool {
     if sec.dacl.is_null() || !t.owner(sec.owner) || (dir && !protected(&sec)) {
         return false;
     }
+    entries(&sec, dir, |entry| match entry {
+        Entry::Denied => true,
+        Entry::Allowed { sid, .. } => t.admits(sid),
+        // Object and callback entries: not what this crate writes, refused.
+        Entry::Other => false,
+    })
+}
+
+/// One entry of an access list, as the checks see it.
+enum Entry {
+    /// An allowing entry: whom, and which rights.
+    Allowed { sid: PSID, mask: u32 },
+    /// A denying entry (takes rights away, so never a reason to refuse).
+    Denied,
+    /// An object or callback entry.
+    Other,
+}
+
+/// Whether `ok` holds for every entry of the live access list of `sec` (not null), leaving
+/// out, for a file, the entries that only pass inheritance on; `false` when an entry cannot be
+/// read.
+fn entries(sec: &Security, dir: bool, mut ok: impl FnMut(Entry) -> bool) -> bool {
     let dacl = sec.dacl;
+    if dacl.is_null() {
+        return false;
+    }
     // SAFETY: `dacl` is the valid ACL inside the live descriptor of `sec`.
     let count = unsafe { (*dacl).AceCount };
     (0..u32::from(count)).all(|i| {
@@ -242,21 +282,106 @@ fn check(file: &File, dir: bool) -> bool {
             // Passed on to what is created inside: of no account for a file.
             return true;
         }
-        match u32::from(header.AceType) {
-            ACCESS_DENIED_ACE_TYPE => true,
+        ok(match u32::from(header.AceType) {
+            ACCESS_DENIED_ACE_TYPE => Entry::Denied,
             ACCESS_ALLOWED_ACE_TYPE => {
-                // SAFETY: an ACCESS_ALLOWED_ACE: its SID begins at `SidStart`, inside the entry
-                // (IsValidSid checks it before it is compared).
-                let sid = unsafe {
-                    std::ptr::addr_of_mut!((*ace.cast::<ACCESS_ALLOWED_ACE>().as_ptr()).SidStart)
-                }
-                .cast::<c_void>();
-                t.admits(sid)
+                let allowed = ace.cast::<ACCESS_ALLOWED_ACE>().as_ptr();
+                // SAFETY: an ACCESS_ALLOWED_ACE: its mask is its first field after the header,
+                // its SID begins at `SidStart`, inside the entry (IsValidSid checks it before
+                // it is compared).
+                let (mask, sid) = unsafe {
+                    (
+                        (*allowed).Mask,
+                        std::ptr::addr_of_mut!((*allowed).SidStart).cast::<c_void>(),
+                    )
+                };
+                Entry::Allowed { sid, mask }
             }
-            // Object and callback entries: not what this crate writes, refused.
-            _ => false,
-        }
+            _ => Entry::Other,
+        })
     })
+}
+
+/// How far the administrators alone control an opened file or directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminControl {
+    /// Owned by the system or the administrators, and nobody else may change it.
+    Only,
+    /// Owned by someone else: not the administrators' file.
+    NotTheirs,
+    /// Theirs, but others may change it, or it cannot be read: not to be trusted.
+    Shared,
+}
+
+/// Whether the administrators alone control the opened file or directory (opened with
+/// `READ_CONTROL`). Others may read; a right to write, to delete, to change the owner or the
+/// access list – for a directory to delete what is inside – makes it shared.
+pub fn admin_control(file: &File, dir: bool) -> AdminControl {
+    let Some(t) = trusted() else {
+        return AdminControl::Shared;
+    };
+    let Some(sec) = query(file, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION) else {
+        return AdminControl::Shared;
+    };
+    let admin = |sid: PSID| t.admins.is(sid) || t.system.is(sid);
+    if !admin(sec.owner) {
+        return AdminControl::NotTheirs;
+    }
+    let changes = DELETE
+        | WRITE_DAC
+        | WRITE_OWNER
+        | GENERIC_ALL
+        | GENERIC_WRITE
+        | if dir {
+            FILE_DELETE_CHILD
+        } else {
+            FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA
+        };
+    // A null DACL lets everyone change it (`entries` refuses it).
+    let only = entries(&sec, dir, |entry| match entry {
+        Entry::Denied => true,
+        Entry::Allowed { sid, mask } => admin(sid) || mask & changes == 0,
+        Entry::Other => false,
+    });
+    if only {
+        AdminControl::Only
+    } else {
+        AdminControl::Shared
+    }
+}
+
+/// The ProgramData known folder (`C:\ProgramData` as installed), from the shell, not from an
+/// environment variable; `None` if it is unknown or not an absolute path.
+pub fn program_data() -> Option<PathBuf> {
+    let mut path: *mut u16 = null_mut();
+    // SAFETY: the folder ID is a static GUID of the bindings; no token (this user); `path`
+    // receives a string the shell allocates, freed below.
+    let hr = unsafe {
+        SHGetKnownFolderPath(
+            &FOLDERID_ProgramData,
+            KF_FLAG_DEFAULT.cast_unsigned(),
+            null_mut(),
+            &mut path,
+        )
+    };
+    let mut found = None;
+    if hr == S_OK && !path.is_null() {
+        // The longest path Windows knows, in UTF-16 units; a longer string is refused.
+        const MAX: usize = 32_768;
+        // SAFETY: on success `path` is a NUL-terminated UTF-16 string; it is read up to its
+        // NUL, at most MAX units, while it lives.
+        let len = (0..MAX)
+            .take_while(|&i| unsafe { *path.add(i) } != 0)
+            .count();
+        if len < MAX {
+            // SAFETY: the `len` units before the NUL, read above.
+            let wide = unsafe { std::slice::from_raw_parts(path, len) };
+            found = Some(PathBuf::from(OsString::from_wide(wide)));
+        }
+    }
+    // SAFETY: the string the shell allocated for this call (null is allowed), freed once.
+    unsafe { CoTaskMemFree(path.cast_const().cast()) };
+    found.filter(|p| p.is_absolute())
 }
 
 /// Whether the descriptor's DACL is protected from inheritance (`SE_DACL_PROTECTED`).

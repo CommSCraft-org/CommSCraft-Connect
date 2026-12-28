@@ -130,6 +130,54 @@ pub mod sys {
         o.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
     }
 
+    pub use super::win::{program_data, AdminControl};
+
+    /// A file of the administrators (SR-90): read when the administrators alone control it and
+    /// its directory, never through a link, at most `max` bytes. `Ok(None)` when it or its
+    /// directory is not there, or when it belongs to someone else – a file a user put there is
+    /// not the administrators' and is not used; an error when it is theirs but others may
+    /// change it or its directory, when it is no regular file or is too large (fail closed).
+    pub fn read_administrators_file(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
+        use std::io::Read;
+        let fail = |what: &str| format!("{}: {what}", path.display());
+        let file = match no_follow_read(OpenOptions::new().read(true)).open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(fail(&e.to_string())),
+        };
+        match win::admin_control(&file, false) {
+            AdminControl::Only => {}
+            AdminControl::NotTheirs => return Ok(None),
+            AdminControl::Shared => return Err(fail("others may change it")),
+        }
+        let dir = path.parent().ok_or_else(|| fail("no directory"))?;
+        let dir_handle = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(dir)
+            .map_err(|e| fail(&e.to_string()))?;
+        // A link or junction in place of the directory is not the administrators' directory.
+        let dir_is_dir = dir_handle.metadata().is_ok_and(|m| m.is_dir());
+        if !dir_is_dir || win::admin_control(&dir_handle, true) != AdminControl::Only {
+            return Err(fail("others may change its directory"));
+        }
+        let meta = file.metadata().map_err(|e| fail(&e.to_string()))?;
+        if !meta.is_file() {
+            return Err(fail("not a regular file"));
+        }
+        if meta.len() > max {
+            return Err(fail("too large"));
+        }
+        let mut data = Vec::new();
+        file.take(max.saturating_add(1))
+            .read_to_end(&mut data)
+            .map_err(|e| fail(&e.to_string()))?;
+        if data.len() as u64 > max {
+            return Err(fail("too large"));
+        }
+        Ok(Some(data))
+    }
+
     /// A new file, never through a link, with the right to set its access list ([`seal`]).
     /// Not shared: nobody else may open it before [`seal`] (rights granted to an open handle
     /// are not taken back).
@@ -397,6 +445,21 @@ mod windows_tests {
             .status
             .success();
         assert!(ok, "icacls");
+    }
+
+    /// SR-90 on Windows: the ProgramData known folder is an absolute directory of the
+    /// system, which the administrators alone may change or empty.
+    #[test]
+    fn program_data_is_the_systems() {
+        let dir = sys::program_data().unwrap();
+        assert!(dir.is_absolute() && dir.is_dir(), "{}", dir.display());
+        use std::os::windows::fs::OpenOptionsExt;
+        let handle = std::fs::OpenOptions::new()
+            .access_mode(windows_sys::Win32::Storage::FileSystem::READ_CONTROL)
+            .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&dir)
+            .unwrap();
+        assert_eq!(win::admin_control(&handle, true), sys::AdminControl::Only);
     }
 
     /// SR-88 on Windows: what this crate writes is private and read back; a file another
