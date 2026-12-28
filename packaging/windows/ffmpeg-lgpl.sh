@@ -38,7 +38,7 @@ command -v link | grep -qi "msvc\|visual studio" || { echo "link.exe is not MSVC
 opussrc=$w/opus
 mkdir -p "$opussrc"
 tar -xzf "$opus" -C "$opussrc" --strip-components=1
-cmake -S "$opussrc" -B "$w/opus-build" -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release \
+cmake -S "$opussrc" -B "$w/opus-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_SHARED_LIBS=ON -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF \
     -DCMAKE_INSTALL_PREFIX="$wprefix" > "$w/opus-cmake.log" ||
     { tail -20 "$w/opus-cmake.log" >&2; exit 1; }

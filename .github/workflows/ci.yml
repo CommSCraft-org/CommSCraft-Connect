@@ -77,7 +77,9 @@ jobs:
   # the AppImage (keep FFMPEG_* in step with linux-packages.yml) and libopus, both checked
   # against their SHA-256. The build tools (make, diffutils, pkgconf, nasm) come from the
   # runner's MSYS2, whose packages pacman checks against their signatures; none of them ends up
-  # in the result. Without an H.264 encoder on Windows yet, the tests that need none run.
+  # in the result. The built FFmpeg is cached under a key of both tarballs' SHA-256 and the build
+  # script, so it is built again whenever one of them changes. Without an H.264 encoder on
+  # Windows yet, the tests that need none run.
   windows-media:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -95,7 +97,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The built FFmpeg of the same inputs
+        id: ffmpeg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/ffmpeg
+            ${{ runner.temp }}/ffmpeg-sources
+          key: ffmpeg-windows-${{ env.FFMPEG_SHA256 }}-${{ env.OPUS_SHA256 }}-${{ hashFiles('packaging/windows/ffmpeg-lgpl.sh') }}
       - name: Checked tarballs
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/src"
           curl --proto '=https' --tlsv1.2 -sSfLo "$RUNNER_TEMP/src/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
@@ -105,6 +116,7 @@ jobs:
           printf '%s  %s\n' "${FFMPEG_SHA256}" "$RUNNER_TEMP/src/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
             "${OPUS_SHA256}" "$RUNNER_TEMP/src/opus-${OPUS_VERSION}.tar.gz" | sha256sum -c -
       - name: FFmpeg (LGPL, MSVC) and libopus
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -120,10 +132,11 @@ jobs:
           # Single quotes: the shell below expands the variables it inherits.
           C:\msys64\usr\bin\bash.exe -lc 't=$(cygpath -u "$RUNNER_TEMP") && sh packaging/windows/ffmpeg-lgpl.sh "$t/src/ffmpeg-$FFMPEG_VERSION.tar.xz" "$t/src/opus-$OPUS_VERSION.tar.gz" "$t/ffmpeg" "$t/ffmpeg-sources"'
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          "FFMPEG_DIR=$env:RUNNER_TEMP\ffmpeg" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "$env:RUNNER_TEMP\ffmpeg\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-      - name: What was built
+      - name: Use the built FFmpeg
         run: |
+          FFMPEG_DIR=$(cygpath -w "$RUNNER_TEMP/ffmpeg")
+          printf 'FFMPEG_DIR=%s\n' "$FFMPEG_DIR" >> "$GITHUB_ENV"
+          printf '%s\n' "$FFMPEG_DIR\\bin" >> "$GITHUB_PATH"
           ls "$FFMPEG_DIR/bin" "$FFMPEG_DIR/lib"
           cat "$RUNNER_TEMP"/ffmpeg-sources/*-configuration.txt
       - name: Toolchain
