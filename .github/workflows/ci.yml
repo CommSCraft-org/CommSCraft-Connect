@@ -72,6 +72,76 @@ jobs:
       - name: Tests
         run: read -ra P <<< "$PORTABLE" && cargo test --locked "${P[@]}"
 
+  # The video and Opus adapter (`video-ffmpeg`) on Windows, against an FFmpeg built here under the
+  # LGPL only with MSVC (packaging/windows/ffmpeg-lgpl.sh): the same FFmpeg release tarball as
+  # the AppImage (keep FFMPEG_* in step with linux-packages.yml) and libopus, both checked
+  # against their SHA-256. The build tools (make, diffutils, pkgconf, nasm) come from the
+  # runner's MSYS2, whose packages pacman checks against their signatures; none of them ends up
+  # in the result. Without an H.264 encoder on Windows yet, the tests that need none run.
+  windows-media:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      FFMPEG_VERSION: "8.1.4"
+      FFMPEG_SHA256: 8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+      # libopus: the release tarball, its SHA-256 as in downloads.xiph.org/releases/opus/SHA256SUMS.txt
+      # (2026-12-28).
+      OPUS_VERSION: "1.6.1"
+      OPUS_SHA256: 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checked tarballs
+        run: |
+          mkdir -p "$RUNNER_TEMP/src"
+          curl --proto '=https' --tlsv1.2 -sSfLo "$RUNNER_TEMP/src/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
+            "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
+          curl --proto '=https' --tlsv1.2 -sSfLo "$RUNNER_TEMP/src/opus-${OPUS_VERSION}.tar.gz" \
+            "https://downloads.xiph.org/releases/opus/opus-${OPUS_VERSION}.tar.gz"
+          printf '%s  %s\n' "${FFMPEG_SHA256}" "$RUNNER_TEMP/src/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
+            "${OPUS_SHA256}" "$RUNNER_TEMP/src/opus-${OPUS_VERSION}.tar.gz" | sha256sum -c -
+      - name: FFmpeg (LGPL, MSVC) and libopus
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The Visual Studio developer environment of the runner, for the MSYS2 shell below.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2]) }
+          }
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed make diffutils pkgconf nasm
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:MSYS2_PATH_TYPE = 'inherit'
+          $env:CHERE_INVOKING = '1'
+          # Single quotes: the shell below expands the variables it inherits.
+          C:\msys64\usr\bin\bash.exe -lc 't=$(cygpath -u "$RUNNER_TEMP") && sh packaging/windows/ffmpeg-lgpl.sh "$t/src/ffmpeg-$FFMPEG_VERSION.tar.xz" "$t/src/opus-$OPUS_VERSION.tar.gz" "$t/ffmpeg" "$t/ffmpeg-sources"'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "FFMPEG_DIR=$env:RUNNER_TEMP\ffmpeg" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "$env:RUNNER_TEMP\ffmpeg\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: What was built
+        run: |
+          ls "$FFMPEG_DIR/bin" "$FFMPEG_DIR/lib"
+          cat "$RUNNER_TEMP"/ffmpeg-sources/*-configuration.txt
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      # bindgen reads FFmpeg's headers through the runner's LLVM.
+      - name: Clippy
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: cargo clippy --all-targets --locked -p commscraft-video-ffmpeg -- -D warnings
+      - name: Tests without an H.264 encoder
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+          COMMSCRAFT_REQUIRE_OPUS: "1"
+        run: |
+          cargo test --locked -p commscraft-video-ffmpeg -- picture_frame_round_trip \
+            decoder_hostile_input nv12_to_i420 screen_frame_to_i420 camera_yuyv_frame_to_i420 \
+            cameras_from_sysfs opus_round_trip
+
   # Issue #147: known advisories (RustSec) for every crate in Cargo.lock, warnings such as
   # unmaintained or unsound crates included. The native libraries are covered elsewhere: the
   # bundled MIT Kerberos by the native-components workflow, the Flatpak runtime and FFmpeg by

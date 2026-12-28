@@ -473,6 +473,7 @@ fn decode_load() {
 
 /// Where the time of GPU decoding goes: decoding alone, then download, then the conversion (not a
 /// regular test).
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore]
 fn decode_phases() {
@@ -690,6 +691,11 @@ fn cameras_from_sysfs() {
 fn opus_round_trip() {
     init().unwrap();
     if !opus::available() {
+        // The Windows build sets COMMSCRAFT_REQUIRE_OPUS=1 so that this cannot pass by skipping.
+        assert!(
+            std::env::var_os("COMMSCRAFT_REQUIRE_OPUS").is_none(),
+            "libopus required but missing"
+        );
         eprintln!("no libopus in this FFmpeg");
         return;
     }
