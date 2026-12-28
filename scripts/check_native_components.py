@@ -10,7 +10,8 @@ The FFmpeg the AppImage builds from source (FFMPEG_VERSION in the linux-packages
 checked against the newest release of its series on ffmpeg.org: a newer point release of the
 same series fails the check; a newer series is reported only. Its SVT-AV1 (SVT_AV1_VERSION) is
 checked against the latest release of the project's canonical repository on GitHub.
-The Windows FFmpeg the CI builds (job windows-media) must pin the same FFmpeg as the AppImage;
+The Windows FFmpeg the CI builds (job windows-media) must pin the same FFmpeg and noopenh264 as
+the AppImage;
 its libopus (OPUS_VERSION) is checked against the newest release on downloads.xiph.org.
 
 Usage: check_native_components.py [MANIFEST [WORKFLOW]]
@@ -189,8 +190,10 @@ def check_appimage_components(path):
 
 
 def windows_pins_in_step(ci, appimage):
-    """Whether the Windows FFmpeg (ci.yml) pins the AppImage's FFmpeg."""
-    for name, value in (("FFMPEG_VERSION", VERSION_VALUE), ("FFMPEG_SHA256", SHA256_VALUE)):
+    """Whether the Windows FFmpeg (ci.yml) pins the AppImage's FFmpeg and noopenh264."""
+    pins = (("FFMPEG_VERSION", VERSION_VALUE), ("FFMPEG_SHA256", SHA256_VALUE),
+            ("NOOPENH264_VERSION", VERSION_VALUE), ("NOOPENH264_SHA256", SHA256_VALUE))
+    for name, value in pins:
         pin = pinned_env(ci, name, value)
         if pin is None or pin != pinned_env(appimage, name, value):
             print(f"{name} of the Windows build differs from the AppImage's: keep them in step")

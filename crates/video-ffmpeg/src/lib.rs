@@ -240,8 +240,10 @@ impl VideoCodec {
     fn software_encoders(self) -> &'static [&'static str] {
         match self {
             // OpenH264 (BSD) where FFmpeg is built without GPL parts, as in the AppImage; on
-            // Windows the system's own encoder through Media Foundation first.
-            VideoCodec::H264 if cfg!(windows) => &["h264_mf", "libx264", "libopenh264"],
+            // Windows the system's own encoder through Media Foundation last: its software
+            // encoder holds back four pictures whatever it is told (measured on the CI runner:
+            // the first access unit after the fifth picture, also in its low-latency mode).
+            VideoCodec::H264 if cfg!(windows) => &["libx264", "libopenh264", "h264_mf"],
             VideoCodec::H264 => &["libx264", "libopenh264"],
             VideoCodec::Vp9 => &["libvpx-vp9"],
             VideoCodec::Av1 => &["libsvtav1", "libaom-av1", "librav1e"],
