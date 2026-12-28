@@ -9,9 +9,13 @@ because it has not yet been used on Windows as widely as on Linux. Please
 report problems as issues. The desktop client for Windows is not part of
 this preview.
 
-Not yet on Windows: video and screen sharing, live captions, and the
-administrator's authentication policy file (if one exists, the sign-in
-stops instead of ignoring it).
+Not yet on Windows: video and screen sharing and live captions.
+
+Administrators can restrict the sign-in methods (for example Kerberos
+only) in C:\Program Files\CommSCraft-Connect\auth-policy.conf. The file
+and its folder must belong to the administrators and be changeable by
+them alone; otherwise the sign-in stops. The format is described in
+docs/security.md of the repository (rule SR-90).
 
 Sign-in
 -------
