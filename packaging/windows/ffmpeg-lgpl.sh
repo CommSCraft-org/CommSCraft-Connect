@@ -66,6 +66,8 @@ if ! grep -q '^#define CONFIG_GPL 0$' "$src/config.h" ||
 fi
 make -C "$src" -j "$(nproc)" > "$w/make.log" 2>&1 || { tail -40 "$w/make.log" >&2; exit 1; }
 make -C "$src" install > /dev/null
+# FFmpeg's MSVC build installs the import libraries beside the DLLs; the linker looks in lib/.
+mv "$prefix"/bin/*.lib "$prefix/lib/"
 install -Dm644 "$src/COPYING.LGPLv2.1" "$prefix/share/doc/ffmpeg/COPYING.LGPLv2.1"
 install -Dm644 "$src/LICENSE.md" "$prefix/share/doc/ffmpeg/LICENSE.md"
 

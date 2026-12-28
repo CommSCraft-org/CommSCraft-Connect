@@ -1,6 +1,6 @@
 # Native interfaces and `unsafe` boundaries
 
-> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-28 · **Change:** minor (SR-54 the DNS servers of the adapters on Windows in `net::dns_win`; the administrators' files and the Program Files folder in `private-file`; Windows Kerberos security package in `kerberos-sspi`, the console password prompt through `rpassword`; Windows owners and access lists of the private files in `private-file`; DTLS-SRTP on AWS-LC with post-quantum key exchange in vendor/dimpl; TLS on AWS-LC with post-quantum key exchange)
+> **Last reviewed:** 2026-12-13 · **Last updated:** 2026-12-28 · **Change:** minor (Windows: FFmpeg under the LGPL built with MSVC, the video adapter tested on Windows in the CI; SR-54 the DNS servers of the adapters on Windows in `net::dns_win`; the administrators' files and the Program Files folder in `private-file`; Windows Kerberos security package in `kerberos-sspi`, the console password prompt through `rpassword`; Windows owners and access lists of the private files in `private-file`; DTLS-SRTP on AWS-LC with post-quantum key exchange in vendor/dimpl; TLS on AWS-LC with post-quantum key exchange)
 
 The workspace forbids `unsafe` code (`unsafe_code = "forbid"` in `Cargo.toml`). This page lists
 every place where CommSCraft still reaches native code: the four reviewed exceptions with
@@ -27,7 +27,7 @@ when a binding, the linked library or its isolation changes.
 
 | Crate of ours | Native library | Binding | Linked | Platform | Isolation and notes |
 |---|---|---|---|---|---|
-| `video-ffmpeg` | FFmpeg (`libavcodec`, `libavformat`, `libavdevice`, `libavutil`, `libswscale`) | `ffmpeg-next` / `ffmpeg-sys-next` | dynamically, the system's | Linux | Hostile video only in the sandboxed decoder process; sizes bounded before decoding |
+| `video-ffmpeg` | FFmpeg (`libavcodec`, `libavformat`, `libavdevice`, `libavutil`, `libswscale`) | `ffmpeg-next` / `ffmpeg-sys-next` | dynamically, the system's; on Windows the DLLs of the LGPL build with MSVC (`packaging/windows/ffmpeg-lgpl.sh`, so far in the CI) | Linux; Windows on the CPU (the VA-API module is Linux only) | Hostile video only in the sandboxed decoder process; sizes bounded before decoding |
 | `audio-alsa` | `libasound` | `alsa` / `alsa-sys` | dynamically | Linux | Device names only from the ALSA list or checked; buffers bounded |
 | `audio-alsa` | WASAPI (Windows), CoreAudio and AudioToolbox (macOS) | `cpal` / `windows`, `coreaudio-rs`, `objc2-core-audio`, `objc2-audio-toolbox` | the system's frameworks | Windows, macOS | Device names checked (printable, no format or bidi characters); the device at its own rate, converted by a bounded resampler; queues bounded to 4 frames; the stream on its own thread, stopped before a device is reopened. On Linux `cpal` is in the lock file only, not linked (its ALSA binding is the version `audio-alsa` uses, 0.11) |
 | `commscraft-connect-cli` | the Windows console (`kernel32`) | `rpassword` / `windows-sys` | the system's | Windows | Reads the password with the console's echo switched off and restores the mode; elsewhere the CLI uses `stty` as before |

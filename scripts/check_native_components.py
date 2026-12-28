@@ -10,6 +10,8 @@ The FFmpeg the AppImage builds from source (FFMPEG_VERSION in the linux-packages
 checked against the newest release of its series on ffmpeg.org: a newer point release of the
 same series fails the check; a newer series is reported only. Its SVT-AV1 (SVT_AV1_VERSION) is
 checked against the latest release of the project's canonical repository on GitHub.
+The Windows FFmpeg the CI builds (job windows-media) must pin the same FFmpeg as the AppImage;
+its libopus (OPUS_VERSION) is checked against the newest release on downloads.xiph.org.
 
 Usage: check_native_components.py [MANIFEST [WORKFLOW]]
 Exit 0: up to date; 1: a newer release exists; 2: the manifest or upstream could not be read.
@@ -22,6 +24,8 @@ import urllib.request
 
 MANIFEST = "packaging/flatpak/io.github.CommSCraft_org.Connect.yml"
 WORKFLOW = ".github/workflows/linux-packages.yml"
+CI_WORKFLOW = pathlib.Path(__file__).resolve().parent.parent / ".github/workflows/ci.yml"
+OPUS_RELEASES = "https://downloads.xiph.org/releases/opus/"
 FFMPEG_RELEASES = "https://ffmpeg.org/releases/"
 SVT_AV1_LATEST = "https://api.github.com/repos/AOMediaCodec/SVT-AV1/releases/latest"
 OPENH264_LATEST = "https://api.github.com/repos/cisco/openh264/releases/latest"
@@ -159,6 +163,46 @@ def check_appimage_components(path):
 
 
 
+def pinned_sha256(workflow, name):
+    """The SHA-256 the workflow pins in its `env` as NAME."""
+    m = re.search(rf'^\s*{name}:\s*"?([0-9a-f]{{64}})"?\s*$', workflow, re.M)
+    return m.group(1) if m else None
+
+
+def opus_releases(listing):
+    """The libopus release versions a listing of downloads.xiph.org/releases/opus names."""
+    return sorted(set(re.findall(r'href="opus-([0-9]+(?:\.[0-9]+){1,2})\.tar\.gz"', listing)), key=version)
+
+
+def check_windows_components(appimage_path):
+    """The Windows FFmpeg pins the AppImage's FFmpeg; its libopus is the newest release."""
+    try:
+        ci = CI_WORKFLOW.read_text(encoding="utf-8")
+        appimage = pathlib.Path(appimage_path).read_text(encoding="utf-8")
+    except OSError as e:
+        print(f"cannot read the workflows: {e}")
+        return 2
+    for name, read in (("FFMPEG_VERSION", pinned_env), ("FFMPEG_SHA256", pinned_sha256)):
+        if read(ci, name) is None or read(ci, name) != read(appimage, name):
+            print(f"{name} of the Windows build differs from the AppImage's: keep them in step")
+            return 1
+    pin = pinned_env(ci, "OPUS_VERSION")
+    if pin is None or pinned_sha256(ci, "OPUS_SHA256") is None:
+        print("no pinned libopus in the CI workflow")
+        return 2
+    try:
+        releases = opus_releases(fetch(OPUS_RELEASES))
+    except (OSError, ValueError) as e:
+        print(f"cannot read the libopus releases: {e}")
+        return 2
+    latest = releases[-1] if releases else pin
+    print(f"libopus (Windows) pinned {pin}, latest release {latest}")
+    if version(latest) > version(pin):
+        print(f"libopus {latest} is newer: update OPUS_VERSION and OPUS_SHA256 in ci.yml")
+        return 1
+    return 0
+
+
 def github_latest(answer):
     """The version of the latest release (its tag `vX.Y.Z` or `X.Y.Z`) from GitHub's API answer."""
     m = re.search(r'"tag_name"\s*:\s*"v?([0-9]+(?:\.[0-9]+){1,2})"', answer)
@@ -177,7 +221,8 @@ def gitlab_newest_tag(answer):
 
 def main():
     path = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else MANIFEST)
-    ffmpeg = check_appimage_components(sys.argv[2] if len(sys.argv) > 2 else WORKFLOW)
+    workflow = sys.argv[2] if len(sys.argv) > 2 else WORKFLOW
+    ffmpeg = max(check_appimage_components(workflow), check_windows_components(workflow))
     try:
         manifest = path.read_text(encoding="utf-8")
     except OSError as e:
