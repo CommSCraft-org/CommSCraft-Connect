@@ -53,7 +53,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # Windows only until the Windows client is complete; macOS (macos-latest) comes back
+        # with the macOS port.
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     defaults:
