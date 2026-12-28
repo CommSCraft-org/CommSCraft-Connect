@@ -19,8 +19,12 @@ concurrency:
   group: windows-preview-${{ github.ref }}
   cancel-in-progress: true
 env:
-  # The toolchain the CI tests with (see linux-packages.yml); raised on purpose in a pull request.
+  # Fixed build inputs (as in linux-packages.yml): the toolchain the CI tests with, installed by
+  # a rustup release whose binary is checked against its SHA-256 (not the runner's own rustup).
+  # Raised on purpose in a pull request.
   RUST_TOOLCHAIN: "1.100.1"
+  RUSTUP_VERSION: "1.29.3"
+  RUSTUP_SHA256: 38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db
 jobs:
   zip:
     runs-on: windows-latest
@@ -32,8 +36,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Rust toolchain
-        run: rustup toolchain install "${RUST_TOOLCHAIN}" --profile minimal && rustup default "${RUST_TOOLCHAIN}"
+      - name: Rust toolchain (checked rustup, own home)
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSo "$RUNNER_TEMP/rustup-init.exe" \
+            "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-pc-windows-msvc/rustup-init.exe"
+          echo "${RUSTUP_SHA256}  $RUNNER_TEMP/rustup-init.exe" | sha256sum -c -
+          export RUSTUP_HOME="$RUNNER_TEMP/rustup" CARGO_HOME="$RUNNER_TEMP/cargo"
+          "$RUNNER_TEMP/rustup-init.exe" -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}"
+          { echo "RUSTUP_HOME=$RUSTUP_HOME"; echo "CARGO_HOME=$CARGO_HOME"; } >> "$GITHUB_ENV"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+      - name: Toolchain in use
+        run: |
+          command -v cargo
+          version=$(rustc --version)
+          echo "$version"
+          grep -q " ${RUST_TOOLCHAIN} " <<< "$version"
       - name: Build the terminal client (static C runtime)
         env:
           RUSTFLAGS: -C target-feature=+crt-static
@@ -54,7 +71,9 @@ jobs:
             --format json --spec-version 1.6 --target x86_64-pc-windows-msvc --override-filename sbom
       - name: ZIP
         run: |
-          v=$(cargo metadata --no-deps --format-version 1 --locked | python -I -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="commscraft-connect-cli"))')
+          # Windows' Python ends the line with CR LF: the CR is taken out, and the version checked.
+          v=$(cargo metadata --no-deps --format-version 1 --locked | python -I -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="commscraft-connect-cli"))' | tr -d '\r')
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected version: $v"; exit 1; }
           d="commscraft-connect-cli-$v-windows-x86_64"
           mkdir -p "out/$d"
           cp target/x86_64-pc-windows-msvc/release/commscraft-connect-cli.exe LICENSE-MIT LICENSE-APACHE "out/$d/"
