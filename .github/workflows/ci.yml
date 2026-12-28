@@ -115,7 +115,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ffmpeg
             ${{ runner.temp }}/ffmpeg-sources
-          key: ffmpeg-windows-${{ env.FFMPEG_SHA256 }}-${{ env.OPUS_SHA256 }}-${{ env.NOOPENH264_SHA256 }}-${{ hashFiles('packaging/windows/ffmpeg-lgpl.sh', 'packaging/windows/build-requirements.txt') }}
+          key: ffmpeg-windows-${{ env.FFMPEG_SHA256 }}-${{ env.OPUS_SHA256 }}-${{ env.NOOPENH264_SHA256 }}-${{ hashFiles('packaging/windows/ffmpeg-lgpl.sh', 'packaging/windows/build-requirements.txt', 'packaging/windows/openh264.def') }}
       - name: Checked tarballs
         if: steps.ffmpeg.outputs.cache-hit != 'true'
         run: |

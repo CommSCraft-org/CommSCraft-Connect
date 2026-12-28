@@ -50,12 +50,14 @@ cmake --install "$w/opus-build" > /dev/null
 install -Dm644 "$opussrc/COPYING" "$prefix/share/doc/opus/COPYING"
 
 # noopenh264 (LGPL-2.1-or-later, headers BSD-2-Clause) with Meson and MSVC: openh264-8.dll, the
-# name Cisco's DLL is saved under, and its import library.
+# name Cisco's DLL is saved under, and its import library. noopenh264 marks no export for
+# Windows: the module definition file beside this script names OpenH264's functions.
+def=$(cygpath -m "$(dirname "$(realpath "$0")")/openh264.def")
 noopsrc=$w/noopenh264
 mkdir -p "$noopsrc"
 tar -xzf "$noop" -C "$noopsrc" --strip-components=1
 meson setup "$w/noop-build" "$noopsrc" --prefix="$wprefix" --libdir=lib --buildtype=release \
-    --default-library=shared --backend=ninja > "$w/noop-meson.log" ||
+    --default-library=shared --backend=ninja -Dcpp_link_args="/DEF:$def" > "$w/noop-meson.log" ||
     { tail -20 "$w/noop-meson.log" >&2; exit 1; }
 meson install -C "$w/noop-build" > "$w/noop-install.log" 2>&1 ||
     { tail -40 "$w/noop-install.log" >&2; exit 1; }
