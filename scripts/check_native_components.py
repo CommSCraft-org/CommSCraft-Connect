@@ -10,7 +10,8 @@ The FFmpeg the AppImage builds from source (FFMPEG_VERSION in the linux-packages
 checked against the newest release of its series on ffmpeg.org: a newer point release of the
 same series fails the check; a newer series is reported only. Its SVT-AV1 (SVT_AV1_VERSION) is
 checked against the latest release of the project's canonical repository on GitHub.
-The Windows FFmpeg the CI builds (job windows-media) must pin the same FFmpeg as the AppImage;
+The Windows FFmpeg the CI builds (job windows-media) must pin the same FFmpeg and noopenh264 as
+the AppImage;
 its libopus (OPUS_VERSION) is checked against the newest release on downloads.xiph.org.
 
 Usage: check_native_components.py [MANIFEST [WORKFLOW]]
@@ -157,7 +158,7 @@ def check_appimage_components(path):
         print(f"FFmpeg {in_series} is newer: update FFMPEG_VERSION and FFMPEG_SHA256 (signature checked)")
         status = 1
     try:
-        cisco = re.search(r'^    version: "([0-9.]+)",$', OPENH264_PIN.read_text(encoding="utf-8"), re.M)
+        pins = re.findall(r'^    version: "([0-9.]+)",$', OPENH264_PIN.read_text(encoding="utf-8"), re.M)
     except OSError as e:
         print(f"cannot read {OPENH264_PIN}: {e}")
         return 2
@@ -166,14 +167,14 @@ def check_appimage_components(path):
          "SVT_AV1_VERSION and SVT_AV1_SHA256"),
         ("noopenh264 (AppImage)", pinned_env(workflow, "NOOPENH264_VERSION"), NOOPENH264_TAGS, gitlab_newest_tag,
          "NOOPENH264_VERSION and NOOPENH264_SHA256 (same interface as Cisco's)"),
-        ("Cisco OpenH264 (AppImage)", cisco.group(1) if cisco else None, OPENH264_LATEST, github_latest,
-         "X86_64 in crates/client/src/openh264.rs (URL, sizes, both SHA-256; soname)"),
+        ("Cisco OpenH264 (AppImage, Windows)", pins[0] if len(set(pins)) == 1 else None, OPENH264_LATEST, github_latest,
+         "X86_64 and WIN64 in crates/client/src/openh264.rs (URL, sizes, both SHA-256; soname)"),
         ("libopus (Windows)", pinned_env(ci, "OPUS_VERSION"), OPUS_RELEASES, opus_newest,
          "OPUS_VERSION and OPUS_SHA256 in ci.yml"),
     ]
     for name, pin, url, parse, where in others:
         if pin is None:
-            print(f"no pinned {name}")
+            print(f"no pinned {name}, or its pins differ")
             return 2
         try:
             latest = parse(fetch(url))
@@ -189,8 +190,10 @@ def check_appimage_components(path):
 
 
 def windows_pins_in_step(ci, appimage):
-    """Whether the Windows FFmpeg (ci.yml) pins the AppImage's FFmpeg."""
-    for name, value in (("FFMPEG_VERSION", VERSION_VALUE), ("FFMPEG_SHA256", SHA256_VALUE)):
+    """Whether the Windows FFmpeg (ci.yml) pins the AppImage's FFmpeg and noopenh264."""
+    pins = (("FFMPEG_VERSION", VERSION_VALUE), ("FFMPEG_SHA256", SHA256_VALUE),
+            ("NOOPENH264_VERSION", VERSION_VALUE), ("NOOPENH264_SHA256", SHA256_VALUE))
+    for name, value in pins:
         pin = pinned_env(ci, name, value)
         if pin is None or pin != pinned_env(appimage, name, value):
             print(f"{name} of the Windows build differs from the AppImage's: keep them in step")

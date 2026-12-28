@@ -49,6 +49,19 @@ pub const X86_64: Binary = Binary {
     sha256: "1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3",
 };
 
+/// Cisco OpenH264 2.7.0 for 64-bit Windows: the DLL takes the place of the stand-in the Windows
+/// FFmpeg is built against (`openh264-8.dll`, packaging/windows/ffmpeg-lgpl.sh, which exports
+/// exactly this DLL's functions). Not yet offered by the client; the CI tests H.264 with it.
+pub const WIN64: Binary = Binary {
+    version: "2.7.0",
+    soname: "openh264-8.dll",
+    url: "https://ciscobinary.openh264.org/openh264-2.7.0-win64.dll.bz2",
+    archive_size: 456_237,
+    archive_sha256: "7073fda55e904ac515f787d9728c4bcf9965ec7c91c9f84eae3f260ef9b9b37c",
+    size: 975_352,
+    sha256: "0ef5e7f3b38753b15c13afa0418d4d7805fa228e6adfd3e425bbf758cff1c288",
+};
+
 /// Cisco's binary for this machine, if Cisco builds one and the AppImage exists for it.
 pub fn binary() -> Option<&'static Binary> {
     cfg!(target_arch = "x86_64").then_some(&X86_64)
@@ -275,6 +288,11 @@ mod tests {
         assert!(b.url.contains(b.version) && b.url.ends_with(".8.so.bz2"));
         assert!(crate::models::unhex(b.archive_sha256).is_some());
         assert!(crate::models::unhex(b.sha256).is_some());
+        let w = WIN64;
+        assert!(w.url.starts_with("https://ciscobinary.openh264.org/"));
+        assert!(w.url.contains(w.version) && w.url.ends_with("-win64.dll.bz2"));
+        assert!(crate::models::unhex(w.archive_sha256).is_some());
+        assert!(crate::models::unhex(w.sha256).is_some());
         assert!(allowed_host("ciscobinary.openh264.org") && !allowed_host("example.test"));
     }
 

@@ -1,0 +1,10 @@
+; The functions Cisco's OpenH264 2.7.0 DLL for Windows exports (its export table, checked
+; 2026-12-28): the stand-in DLL exports exactly these too, so that FFmpeg links only against
+; names either DLL has, and either can be the one loaded.
+EXPORTS
+    WelsCreateDecoder
+    WelsCreateSVCEncoder
+    WelsDestroyDecoder
+    WelsDestroySVCEncoder
+    WelsGetCodecVersion
+    WelsGetCodecVersionEx

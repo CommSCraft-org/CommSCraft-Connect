@@ -53,7 +53,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # Windows only until the Windows client is complete; macOS (macos-latest) comes back
+        # with the macOS port.
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     defaults:
@@ -73,13 +75,13 @@ jobs:
         run: read -ra P <<< "$PORTABLE" && cargo test --locked "${P[@]}"
 
   # The video and Opus adapter (`video-ffmpeg`) on Windows, against an FFmpeg built here under the
-  # LGPL only with MSVC (packaging/windows/ffmpeg-lgpl.sh): the same FFmpeg release tarball as
-  # the AppImage (keep FFMPEG_* in step with linux-packages.yml) and libopus, both checked
-  # against their SHA-256. The build tools (make, diffutils, pkgconf, nasm) come from the
-  # runner's MSYS2, whose packages pacman checks against their signatures; none of them ends up
-  # in the result. The built FFmpeg is cached under a key of both tarballs' SHA-256 and the build
-  # script, so it is built again whenever one of them changes. Without an H.264 encoder on
-  # Windows yet, the tests that need none run.
+  # LGPL only with MSVC (packaging/windows/ffmpeg-lgpl.sh): the same FFmpeg release tarball and
+  # noopenh264 as the AppImage (keep FFMPEG_* and NOOPENH264_* in step with linux-packages.yml)
+  # and libopus, all checked against their SHA-256; Meson from PyPI with its hash. The build
+  # tools (make, diffutils, pkgconf, nasm) come from the runner's MSYS2, whose packages pacman
+  # checks against their signatures; none of them ends up in the result. The built FFmpeg is cached under a key of the tarballs' SHA-256 and the build
+  # files, so it is built again whenever one of them changes. The tests run with Cisco's
+  # OpenH264 in place of the stand-in, as the user's download puts it.
   windows-media:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -93,6 +95,10 @@ jobs:
       # (2026-12-28).
       OPUS_VERSION: "1.6.1"
       OPUS_SHA256: 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+      # OpenH264's interface without an encoder, as for the AppImage (keep in step with
+      # linux-packages.yml).
+      NOOPENH264_VERSION: "2.6.0"
+      NOOPENH264_SHA256: a9cd67ee8c75b50d3f96192f5577683c29fca0f13dde5c09f1610b8e78b4d15b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,7 +110,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ffmpeg
             ${{ runner.temp }}/ffmpeg-sources
-          key: ffmpeg-windows-${{ env.FFMPEG_SHA256 }}-${{ env.OPUS_SHA256 }}-${{ hashFiles('packaging/windows/ffmpeg-lgpl.sh') }}
+          key: ffmpeg-windows-${{ env.FFMPEG_SHA256 }}-${{ env.OPUS_SHA256 }}-${{ env.NOOPENH264_SHA256 }}-${{ hashFiles('packaging/windows/ffmpeg-lgpl.sh', 'packaging/windows/build-requirements.txt', 'packaging/windows/openh264.def') }}
       - name: Checked tarballs
         if: steps.ffmpeg.outputs.cache-hit != 'true'
         run: |
@@ -113,9 +119,12 @@ jobs:
             "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
           curl --proto '=https' --tlsv1.2 -sSfLo "$RUNNER_TEMP/src/opus-${OPUS_VERSION}.tar.gz" \
             "https://downloads.xiph.org/releases/opus/opus-${OPUS_VERSION}.tar.gz"
+          curl --proto '=https' --tlsv1.2 -sSfLo "$RUNNER_TEMP/src/noopenh264-${NOOPENH264_VERSION}.tar.gz" \
+            "https://gitlab.com/freedesktop-sdk/noopenh264/-/archive/v${NOOPENH264_VERSION}/noopenh264-v${NOOPENH264_VERSION}.tar.gz"
           printf '%s  %s\n' "${FFMPEG_SHA256}" "$RUNNER_TEMP/src/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
-            "${OPUS_SHA256}" "$RUNNER_TEMP/src/opus-${OPUS_VERSION}.tar.gz" | sha256sum -c -
-      - name: FFmpeg (LGPL, MSVC) and libopus
+            "${OPUS_SHA256}" "$RUNNER_TEMP/src/opus-${OPUS_VERSION}.tar.gz" \
+            "${NOOPENH264_SHA256}" "$RUNNER_TEMP/src/noopenh264-${NOOPENH264_VERSION}.tar.gz" | sha256sum -c -
+      - name: FFmpeg (LGPL, MSVC), libopus and noopenh264
         if: steps.ffmpeg.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
@@ -127,10 +136,12 @@ jobs:
           }
           C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed make diffutils pkgconf nasm
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -m pip install --disable-pip-version-check --require-hashes -r packaging/windows/build-requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           $env:MSYS2_PATH_TYPE = 'inherit'
           $env:CHERE_INVOKING = '1'
           # Single quotes: the shell below expands the variables it inherits.
-          C:\msys64\usr\bin\bash.exe -lc 't=$(cygpath -u "$RUNNER_TEMP") && sh packaging/windows/ffmpeg-lgpl.sh "$t/src/ffmpeg-$FFMPEG_VERSION.tar.xz" "$t/src/opus-$OPUS_VERSION.tar.gz" "$t/ffmpeg" "$t/ffmpeg-sources"'
+          C:\msys64\usr\bin\bash.exe -lc 't=$(cygpath -u "$RUNNER_TEMP") && sh packaging/windows/ffmpeg-lgpl.sh "$t/src/ffmpeg-$FFMPEG_VERSION.tar.xz" "$t/src/opus-$OPUS_VERSION.tar.gz" "$t/src/noopenh264-$NOOPENH264_VERSION.tar.gz" "$t/ffmpeg" "$t/ffmpeg-sources"'
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Use the built FFmpeg
         run: |
@@ -139,6 +150,25 @@ jobs:
           printf '%s\n' "$FFMPEG_DIR\\bin" >> "$GITHUB_PATH"
           ls "$FFMPEG_DIR/bin" "$FFMPEG_DIR/lib"
           cat "$RUNNER_TEMP"/ffmpeg-sources/*-configuration.txt
+      # Cisco's DLL in the stand-in's place, as the user's download puts it: archive and DLL
+      # checked against their pins, kept in a directory of its own that comes first in PATH –
+      # never in the cached FFmpeg, which keeps the stand-in.
+      - name: Cisco's OpenH264 for the tests
+        run: |
+          # Cisco's release and its checksums as the client pins them (WIN64 in
+          # crates/client/src/openh264.rs).
+          pin() { sed -n '/^pub const WIN64/,/^};/p' crates/client/src/openh264.rs | sed -n "s/^    $1: \"\{0,1\}\([^\",]*\)\"\{0,1\},\$/\1/p"; }
+          bin=$(cygpath -u "$FFMPEG_DIR")/bin
+          [ -f "$bin/$(pin soname)" ] || { echo "no stand-in $(pin soname)"; exit 1; }
+          curl --proto '=https' --tlsv1.2 -sSfo "$RUNNER_TEMP/openh264.dll.bz2" "$(pin url)"
+          [ "$(stat -c %s "$RUNNER_TEMP/openh264.dll.bz2")" = "$(pin archive_size | tr -d _)" ]
+          printf '%s  %s\n' "$(pin archive_sha256)" "$RUNNER_TEMP/openh264.dll.bz2" | sha256sum -c -
+          bzip2 -dc "$RUNNER_TEMP/openh264.dll.bz2" > "$RUNNER_TEMP/openh264.dll"
+          [ "$(stat -c %s "$RUNNER_TEMP/openh264.dll")" = "$(pin size | tr -d _)" ]
+          printf '%s  %s\n' "$(pin sha256)" "$RUNNER_TEMP/openh264.dll" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/cisco-openh264"
+          cp "$RUNNER_TEMP/openh264.dll" "$RUNNER_TEMP/cisco-openh264/$(pin soname)"
+          cygpath -w "$RUNNER_TEMP/cisco-openh264" >> "$GITHUB_PATH"
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       # bindgen reads FFmpeg's headers through the runner's LLVM.
@@ -146,14 +176,12 @@ jobs:
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
         run: cargo clippy --all-targets --locked -p commscraft-video-ffmpeg -- -D warnings
-      - name: Tests without an H.264 encoder
+      - name: Tests
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
           COMMSCRAFT_REQUIRE_OPUS: "1"
-        run: |
-          cargo test --locked -p commscraft-video-ffmpeg -- picture_frame_round_trip \
-            decoder_hostile_input nv12_to_i420 screen_frame_to_i420 camera_yuyv_frame_to_i420 \
-            cameras_from_sysfs opus_round_trip
+          COMMSCRAFT_REQUIRE_OPENH264: "1"
+        run: cargo test --locked -p commscraft-video-ffmpeg
 
   # Issue #147: known advisories (RustSec) for every crate in Cargo.lock, warnings such as
   # unmaintained or unsound crates included. The native libraries are covered elsewhere: the

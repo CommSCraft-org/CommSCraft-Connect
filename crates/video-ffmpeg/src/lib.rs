@@ -239,8 +239,11 @@ impl VideoCodec {
     /// The CPU encoders in our order (the fastest real-time one first).
     fn software_encoders(self) -> &'static [&'static str] {
         match self {
-            // OpenH264 (BSD) where FFmpeg is built without GPL parts, as in the AppImage.
-            VideoCodec::H264 => &["libx264", "libopenh264"],
+            // OpenH264 (BSD) where FFmpeg is built without GPL parts, as in the AppImage and on
+            // Windows; Windows' own encoder through Media Foundation (only there) last: its
+            // software encoder holds back four pictures whatever it is told (measured on the CI
+            // runner: the first access unit after the fifth picture, also in its low-latency mode).
+            VideoCodec::H264 => &["libx264", "libopenh264", "h264_mf"],
             VideoCodec::Vp9 => &["libvpx-vp9"],
             VideoCodec::Av1 => &["libsvtav1", "libaom-av1", "librav1e"],
         }
@@ -419,6 +422,15 @@ impl Encoder {
                 opts.set("rc_mode", "bitrate");
                 opts.set("allow_skip_frames", "1");
                 opts.set("coder", "cavlc");
+            }
+            "h264_mf" => {
+                // Windows' H.264 encoder: baseline (FFmpeg asks for it unless another profile
+                // is set), constant rate, the video conference scenario, low latency (one
+                // access unit per picture, nothing held back); a requested I picture becomes a
+                // key frame.
+                opts.set("flags", "+low_delay");
+                opts.set("rate_control", "cbr");
+                opts.set("scenario", "video_conference");
             }
             "libvpx-vp9" => {
                 opts.set("deadline", "realtime");

@@ -93,6 +93,28 @@ fn openh264_constrained_baseline() {
     assert!(decoded >= 10, "decodable: {decoded}");
 }
 
+/// The fallback on Windows before Cisco's OpenH264 is there: Windows' own encoder (Media
+/// Foundation) gives the same kind of stream – constrained baseline, SPS/PPS before every IDR, an
+/// IDR on request – only later (it holds back four pictures, so 8 access units for 12).
+#[cfg(windows)]
+#[test]
+fn media_foundation_constrained_baseline() {
+    init().unwrap();
+    let mut enc = Encoder::new_software(VideoCodec::H264, "h264_mf", config()).unwrap();
+    let mut dec = Decoder::new().unwrap();
+    let mut aus = Vec::new();
+    let mut decoded = 0;
+    for n in 0..12 {
+        for au in enc.encode(&gradient(320, 240, n), n == 6).unwrap() {
+            decoded += dec.decode(&au).unwrap().len();
+            aus.push(au);
+        }
+    }
+    assert!(aus.len() >= 8, "{} access units", aus.len());
+    assert_constrained_baseline(&aus);
+    assert!(decoded >= 8, "decodable: {decoded}");
+}
+
 /// PL-03 for 12 pictures with an IDR requested at the 9th: the first access unit is an IDR with
 /// SPS and PPS (Annex B), SPS profile_idc 66 with constraint_set1 (constrained baseline), two
 /// IDRs each with its SPS, P slices between.
@@ -143,7 +165,8 @@ fn encode_decode_round_trip() {
     }
     assert!(
         aus.len() >= 10,
-        "zero latency: about one access unit per picture"
+        "zero latency: about one access unit per picture, got {} for 12",
+        aus.len()
     );
     assert_constrained_baseline(&aus);
     assert!(!decoded.is_empty());
@@ -200,7 +223,7 @@ fn through_the_payload_format() {
             }
         }
     }
-    assert!(pictures >= 5);
+    assert!(pictures >= 5, "{pictures} pictures of 6");
 }
 
 /// Hostile decoder input: garbage and truncated access units give an error or nothing, never a
