@@ -2,9 +2,9 @@
 # FFmpeg for Windows under the LGPL only, built with the Microsoft C compiler (MSVC) in an MSYS2
 # shell: shared libraries (the DLLs and their import libraries) with FFmpeg's own decoders,
 # OpenH264's interface for H.264 (noopenh264, the stand-in without an encoder that the AppImage
-# carries too; Cisco's DLL takes its place on the user's request), libopus for Opus, Media Foundation, Direct3D 11 video and DirectShow (parts of Windows; FFmpeg's
-# Media Foundation encoders need Direct3D 11 to build), and nothing found
-# by chance (`--disable-autodetect`). The same release tarball and the same checks as the
+# carries too; Cisco's DLL takes its place on the user's request), libopus for Opus, Media
+# Foundation, Direct3D 11 video and DirectShow (parts of Windows; FFmpeg's Media Foundation
+# encoders need Direct3D 11 to build), and nothing found by chance (`--disable-autodetect`). The same release tarball and the same checks as the
 # AppImage's FFmpeg (packaging/linux/ffmpeg-lgpl.sh): configure must report neither GPL nor
 # nonfree parts, else the build stops.
 #
@@ -105,5 +105,5 @@ cp "$ffmpeg" "$opus" "$noop" "$out/"
     echo
     grep '^License:' "$w/configure.log" || :
     echo "libopus $(basename "$opus"), BSD-3-Clause, built with CMake and MSVC (Release, shared)"
-    echo "noopenh264 $(basename "$noop"), LGPL-2.1-or-later (headers BSD-2-Clause), built with Meson and MSVC (release, shared)"
+    echo "noopenh264 $(basename "$noop"), LGPL-2.1-or-later (headers BSD-2-Clause), built with Meson and MSVC (release, static), linked as a DLL with the exports of Cisco's"
 } > "$out/$(basename "$ffmpeg" .tar.xz)-windows-configuration.txt"

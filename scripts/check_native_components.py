@@ -158,7 +158,7 @@ def check_appimage_components(path):
         print(f"FFmpeg {in_series} is newer: update FFMPEG_VERSION and FFMPEG_SHA256 (signature checked)")
         status = 1
     try:
-        cisco = re.search(r'^    version: "([0-9.]+)",$', OPENH264_PIN.read_text(encoding="utf-8"), re.M)
+        pins = re.findall(r'^    version: "([0-9.]+)",$', OPENH264_PIN.read_text(encoding="utf-8"), re.M)
     except OSError as e:
         print(f"cannot read {OPENH264_PIN}: {e}")
         return 2
@@ -167,14 +167,14 @@ def check_appimage_components(path):
          "SVT_AV1_VERSION and SVT_AV1_SHA256"),
         ("noopenh264 (AppImage)", pinned_env(workflow, "NOOPENH264_VERSION"), NOOPENH264_TAGS, gitlab_newest_tag,
          "NOOPENH264_VERSION and NOOPENH264_SHA256 (same interface as Cisco's)"),
-        ("Cisco OpenH264 (AppImage)", cisco.group(1) if cisco else None, OPENH264_LATEST, github_latest,
-         "X86_64 in crates/client/src/openh264.rs (URL, sizes, both SHA-256; soname)"),
+        ("Cisco OpenH264 (AppImage, Windows)", pins[0] if len(set(pins)) == 1 else None, OPENH264_LATEST, github_latest,
+         "X86_64 and WIN64 in crates/client/src/openh264.rs (URL, sizes, both SHA-256; soname)"),
         ("libopus (Windows)", pinned_env(ci, "OPUS_VERSION"), OPUS_RELEASES, opus_newest,
          "OPUS_VERSION and OPUS_SHA256 in ci.yml"),
     ]
     for name, pin, url, parse, where in others:
         if pin is None:
-            print(f"no pinned {name}")
+            print(f"no pinned {name}, or its pins differ")
             return 2
         try:
             latest = parse(fetch(url))

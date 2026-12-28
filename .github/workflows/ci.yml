@@ -75,10 +75,10 @@ jobs:
   # The video and Opus adapter (`video-ffmpeg`) on Windows, against an FFmpeg built here under the
   # LGPL only with MSVC (packaging/windows/ffmpeg-lgpl.sh): the same FFmpeg release tarball and
   # noopenh264 as the AppImage (keep FFMPEG_* and NOOPENH264_* in step with linux-packages.yml)
-  # and libopus, all checked against their SHA-256; Meson from PyPI with its hash. The build tools (make, diffutils, pkgconf, nasm) come from the
-  # runner's MSYS2, whose packages pacman checks against their signatures; none of them ends up
-  # in the result. The built FFmpeg is cached under a key of both tarballs' SHA-256 and the build
-  # script, so it is built again whenever one of them changes. The tests run with Cisco's
+  # and libopus, all checked against their SHA-256; Meson from PyPI with its hash. The build
+  # tools (make, diffutils, pkgconf, nasm) come from the runner's MSYS2, whose packages pacman
+  # checks against their signatures; none of them ends up in the result. The built FFmpeg is cached under a key of the tarballs' SHA-256 and the build
+  # files, so it is built again whenever one of them changes. The tests run with Cisco's
   # OpenH264 in place of the stand-in, as the user's download puts it.
   windows-media:
     runs-on: windows-latest
@@ -97,13 +97,6 @@ jobs:
       # linux-packages.yml).
       NOOPENH264_VERSION: "2.6.0"
       NOOPENH264_SHA256: a9cd67ee8c75b50d3f96192f5577683c29fca0f13dde5c09f1610b8e78b4d15b
-      # Cisco's OpenH264 for Windows, for the tests only (it takes the stand-in's place as the
-      # user's download will): the archive's size and SHA-256, and the DLL's as Cisco's signed
-      # openh264-2.7.0-win64.dll.signed.sha256.txt names it (2026-12-28).
-      CISCO_OPENH264_URL: https://ciscobinary.openh264.org/openh264-2.7.0-win64.dll.bz2
-      CISCO_OPENH264_ARCHIVE_SIZE: "456237"
-      CISCO_OPENH264_ARCHIVE_SHA256: 7073fda55e904ac515f787d9728c4bcf9965ec7c91c9f84eae3f260ef9b9b37c
-      CISCO_OPENH264_DLL_SHA256: 0ef5e7f3b38753b15c13afa0418d4d7805fa228e6adfd3e425bbf758cff1c288
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,17 +149,24 @@ jobs:
           ls "$FFMPEG_DIR/bin" "$FFMPEG_DIR/lib"
           cat "$RUNNER_TEMP"/ffmpeg-sources/*-configuration.txt
       # Cisco's DLL in the stand-in's place, as the user's download puts it: archive and DLL
-      # checked against their pins.
+      # checked against their pins, kept in a directory of its own that comes first in PATH –
+      # never in the cached FFmpeg, which keeps the stand-in.
       - name: Cisco's OpenH264 for the tests
         run: |
+          # Cisco's release and its checksums as the client pins them (WIN64 in
+          # crates/client/src/openh264.rs).
+          pin() { sed -n '/^pub const WIN64/,/^};/p' crates/client/src/openh264.rs | sed -n "s/^    $1: \"\{0,1\}\([^\",]*\)\"\{0,1\},\$/\1/p"; }
           bin=$(cygpath -u "$FFMPEG_DIR")/bin
-          [ -f "$bin/openh264-8.dll" ] || { echo "no stand-in openh264-8.dll"; exit 1; }
-          curl --proto '=https' --tlsv1.2 -sSfo "$RUNNER_TEMP/openh264.dll.bz2" "$CISCO_OPENH264_URL"
-          [ "$(stat -c %s "$RUNNER_TEMP/openh264.dll.bz2")" = "$CISCO_OPENH264_ARCHIVE_SIZE" ]
-          printf '%s  %s\n' "$CISCO_OPENH264_ARCHIVE_SHA256" "$RUNNER_TEMP/openh264.dll.bz2" | sha256sum -c -
-          bzip2 -dc "$RUNNER_TEMP/openh264.dll.bz2" > "$RUNNER_TEMP/openh264-8.dll"
-          printf '%s  %s\n' "$CISCO_OPENH264_DLL_SHA256" "$RUNNER_TEMP/openh264-8.dll" | sha256sum -c -
-          cp "$RUNNER_TEMP/openh264-8.dll" "$bin/openh264-8.dll"
+          [ -f "$bin/$(pin soname)" ] || { echo "no stand-in $(pin soname)"; exit 1; }
+          curl --proto '=https' --tlsv1.2 -sSfo "$RUNNER_TEMP/openh264.dll.bz2" "$(pin url)"
+          [ "$(stat -c %s "$RUNNER_TEMP/openh264.dll.bz2")" = "$(pin archive_size | tr -d _)" ]
+          printf '%s  %s\n' "$(pin archive_sha256)" "$RUNNER_TEMP/openh264.dll.bz2" | sha256sum -c -
+          bzip2 -dc "$RUNNER_TEMP/openh264.dll.bz2" > "$RUNNER_TEMP/openh264.dll"
+          [ "$(stat -c %s "$RUNNER_TEMP/openh264.dll")" = "$(pin size | tr -d _)" ]
+          printf '%s  %s\n' "$(pin sha256)" "$RUNNER_TEMP/openh264.dll" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/cisco-openh264"
+          cp "$RUNNER_TEMP/openh264.dll" "$RUNNER_TEMP/cisco-openh264/$(pin soname)"
+          cygpath -w "$RUNNER_TEMP/cisco-openh264" >> "$GITHUB_PATH"
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       # bindgen reads FFmpeg's headers through the runner's LLVM.
