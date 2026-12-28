@@ -284,9 +284,7 @@ fn srv_autodiscover_urls(domain: &str, log: &mut dyn FnMut(&str)) -> Vec<String>
     let Some(name) = commscraft_ews::autodiscover_srv_name(domain) else {
         return Vec::new();
     };
-    let servers = std::fs::read_to_string("/etc/resolv.conf")
-        .map(|c| commscraft_net::dns::nameservers(&c))
-        .unwrap_or_default();
+    let servers = commscraft_net::dns::system_nameservers();
     let mut id = [0u8; 2];
     match commscraft_net::OsRandom::new() {
         Ok(mut rng) => rng.fill(&mut id),

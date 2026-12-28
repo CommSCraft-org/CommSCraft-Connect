@@ -18,6 +18,8 @@
 
 pub mod deadline;
 pub mod dns;
+#[cfg(windows)]
+mod dns_win;
 pub mod download;
 pub mod http;
 
