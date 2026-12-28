@@ -444,21 +444,15 @@ fn protected(sec: &Security) -> bool {
 }
 
 /// Whether the opened file or directory belongs to this user (only then may its access list
-/// be replaced, as only the owner's mode is narrowed on Unix). For an elevated administrator
-/// this includes what the administrators own, as Windows gives them what it creates.
-pub fn is_mine(file: &File) -> bool {
+/// be replaced, as only the owner's mode is narrowed on Unix). `created`: this process has
+/// just made it, so for an elevated administrator it may belong to the administrators, as
+/// Windows gives them what such a process creates; one they owned before is not taken over.
+pub fn is_mine(file: &File, created: bool) -> bool {
     trusted()
         .zip(query(file, OWNER_SECURITY_INFORMATION))
         .is_some_and(|(t, sec)| {
-            t.user.is(sec.owner) || (t.creates_as_admins && t.admins.is(sec.owner))
+            t.user.is(sec.owner) || (created && t.creates_as_admins && t.admins.is(sec.owner))
         })
-}
-
-/// Whether what this process creates belongs to the administrators (an elevated
-/// administrator's token); for the tests.
-#[cfg(test)]
-pub(crate) fn creates_as_admins() -> bool {
-    trusted().is_some_and(|t| t.creates_as_admins)
 }
 
 /// Gives the opened file or directory (opened with `WRITE_DAC`) the protected access list of

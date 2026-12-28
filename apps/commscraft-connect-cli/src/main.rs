@@ -224,7 +224,7 @@ fn run(a: Args) -> Result<(), String> {
         Some((server, idp)) => Some((oidc_sign_in(&tls, idp, a.browser_sign_in)?, server.url())),
         None => None,
     };
-    if signed_in.is_none() && (a.user.is_empty() || a.domain.is_empty()) {
+    if signed_in.is_none() && a.lacks_account() {
         return Err(USAGE.into());
     }
     if a.signed_in_user && cfg!(not(any(target_os = "linux", windows))) {

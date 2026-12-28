@@ -179,7 +179,7 @@ fn restrict(dir: &Path) -> std::io::Result<()> {
     if !meta.file_type().is_dir() {
         return Err(std::io::Error::other("not a directory"));
     }
-    crate::private_file::sys::own_dir(dir, &meta).map_err(std::io::Error::other)
+    crate::private_file::sys::own_dir(dir, &meta, false).map_err(std::io::Error::other)
 }
 
 /// Removes the downloaded library (the next start uses the stand-in again).

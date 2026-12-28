@@ -68,7 +68,8 @@ im        signs in, opens a 1:1 conversation with --to, sends --text, shows answ
               KDC comes from the system's Kerberos configuration (KRB5_CONFIG). Falls back to NTLM.
 --signed-in-user  Kerberos with the ticket you already have, no password asked: on Windows
               the signed-in Windows user's (single sign-on), on Linux the ticket cache (kinit).
-              Implies --kerberos-only, as NTLM needs the password. Not on macOS.
+              Implies --kerberos-only, as NTLM needs the password; --user and --domain are
+              not needed then. Not on macOS.
 --kerberos-only  Kerberos and nothing else, for the registration and the web services: when
               Kerberos cannot complete the sign-in fails instead of falling back to NTLM (implies
               --kerberos). It narrows the administrator's policy in
@@ -160,7 +161,20 @@ pub(crate) enum Command {
 }
 
 pub(crate) fn parse_args() -> Result<Args, String> {
-    let mut it = std::env::args().skip(1);
+    parse_from(std::env::args().skip(1))
+}
+
+impl Args {
+    /// Whether the NTLM account (`--user`, `--domain`) is missing although the sign-in needs
+    /// it: a ticket at hand (`--signed-in-user`, Kerberos only) names the account itself.
+    pub(crate) fn lacks_account(&self) -> bool {
+        !self.signed_in_user && (self.user.is_empty() || self.domain.is_empty())
+    }
+}
+
+/// The arguments after the program name.
+fn parse_from(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
+    let mut it = args.into_iter();
     let command = match it.next().as_deref() {
         Some("sign-in") => Command::SignIn,
         Some("presence") => Command::Presence,
@@ -270,4 +284,26 @@ pub(crate) fn parse_args() -> Result<Args, String> {
         return Err(USAGE.into());
     }
     Ok(a)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn parse(line: &str) -> Args {
+        parse_from(line.split_whitespace().map(String::from)).unwrap()
+    }
+
+    /// Function 5: single sign-on names the account itself; NTLM still needs it.
+    #[test]
+    fn the_signed_in_user_needs_no_account() {
+        let sso = parse("sign-in --aor sip:a@example.test --signed-in-user");
+        assert!(sso.signed_in_user && sso.kerberos_only && !sso.lacks_account());
+        assert!(parse("sign-in --aor sip:a@example.test").lacks_account());
+        assert!(parse("sign-in --aor sip:a@example.test --user a").lacks_account());
+        assert!(
+            !parse("sign-in --aor sip:a@example.test --user a --domain EXAMPLE").lacks_account()
+        );
+    }
 }

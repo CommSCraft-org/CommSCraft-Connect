@@ -42,8 +42,9 @@ pub mod sys {
         b.mode(0o700);
     }
 
-    /// An existing directory: owned by this user, narrowed to 0700.
-    pub fn own_dir(dir: &Path, meta: &Metadata) -> Result<(), String> {
+    /// A directory: owned by this user, narrowed to 0700 (`created`: made just now, which
+    /// changes nothing here).
+    pub fn own_dir(dir: &Path, meta: &Metadata, _created: bool) -> Result<(), String> {
         if meta.uid() != me() {
             return Err(format!("{} belongs to another user", dir.display()));
         }
@@ -102,9 +103,11 @@ pub mod sys {
     /// A new directory gets its access list in [`own_dir`].
     pub fn private_dirs(_: &mut DirBuilder) {}
 
-    /// An existing directory (no link: opened as itself): private already, or owned by this
-    /// user and then given the protected access list, inherited by its contents.
-    pub fn own_dir(dir: &Path, _: &Metadata) -> Result<(), String> {
+    /// A directory (no link: opened as itself): private already, or owned by this user and
+    /// then given the protected access list, inherited by its contents. `created`: this call
+    /// made it, so it may also belong to whom Windows gives what this process creates (the
+    /// administrators for an elevated administrator).
+    pub fn own_dir(dir: &Path, _: &Metadata, created: bool) -> Result<(), String> {
         let handle = open_dir(dir, WRITE_DAC).map_err(|e| format!("{}: {e}", dir.display()))?;
         if !handle.metadata().is_ok_and(|m| m.is_dir()) {
             return Err(format!("{} is not a directory", dir.display()));
@@ -114,7 +117,7 @@ pub mod sys {
         if win::is_private_dir(&handle) {
             return Ok(());
         }
-        if !win::is_mine(&handle) {
+        if !win::is_mine(&handle, created) {
             return Err(format!("{} belongs to another user", dir.display()));
         }
         win::protect(&handle, true).map_err(|e| format!("{}: {e}", dir.display()))
@@ -215,16 +218,23 @@ pub mod sys {
 
 /// Creates `dir` (and its parents, 0700) or checks the existing one.
 pub fn ensure_dir(dir: &Path) -> Result<(), String> {
+    if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+        make_dirs(parent).map_err(|e| e.to_string())?;
+    }
+    // The directory itself on its own, to know whether this call made it.
     let mut b = std::fs::DirBuilder::new();
-    b.recursive(true);
     sys::private_dirs(&mut b);
-    b.create(dir).map_err(|e| e.to_string())?;
+    let created = match b.create(dir) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(e) => return Err(e.to_string()),
+    };
     // Not followed: a symbolic link in place of the directory is refused (issue #320).
     let meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
     if !meta.is_dir() {
         return Err(format!("{} is not a directory", dir.display()));
     }
-    sys::own_dir(dir, &meta)
+    sys::own_dir(dir, &meta, created)
 }
 
 /// Opens `path` for reading as described above; `None` for anything else.
@@ -497,37 +507,40 @@ mod windows_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    fn set_owner(path: &Path, sid: &str) {
-        let ok = std::process::Command::new("icacls")
+    /// Makes `sid` the owner of `path`; `false` when the account may not (not elevated).
+    fn set_owner(path: &Path, sid: &str) -> bool {
+        std::process::Command::new("icacls")
             .arg(path)
             .args(["/setowner", sid])
             .output()
             .unwrap()
             .status
-            .success();
-        assert!(ok, "icacls /setowner {sid}");
+            .success()
     }
 
-    /// SR-88 on Windows: an elevated administrator creates as `BUILTIN\Administrators`, so a
-    /// directory the administrators own counts as this user's exactly then (not only the one
-    /// owned by the user's SID); one the system owns never does.
+    /// SR-88 on Windows: a directory this call makes is taken, also when Windows gives it to
+    /// the administrators (an elevated administrator's process creates as them); one that
+    /// already belonged to the administrators or to the system is not. Changing the owners
+    /// needs an elevated account: without one only the first part is checked.
     #[test]
-    fn the_owner_windows_gives_what_this_process_creates_counts() {
+    fn only_a_directory_made_now_may_belong_to_the_administrators() {
         let base = temp("owner");
-        let dir = base.join("d");
-        std::fs::create_dir_all(&dir).unwrap();
-        grant_everyone(&dir, "(OI)(CI)F");
-        set_owner(&dir, "*S-1-5-32-544");
-        assert_eq!(
-            ensure_dir(&dir).is_ok(),
-            win::creates_as_admins(),
-            "owned by the administrators"
+        let made = base.join("made");
+        ensure_dir(&made).unwrap();
+        assert!(
+            sys::open_dir(&made, 0).is_ok_and(|h| win::is_private_dir(&h)),
+            "made now"
         );
-        let other = base.join("s");
-        std::fs::create_dir_all(&other).unwrap();
-        grant_everyone(&other, "(OI)(CI)F");
-        set_owner(&other, "*S-1-5-18");
-        assert!(ensure_dir(&other).is_err(), "owned by the system");
+        for (name, sid) in [("admins", "*S-1-5-32-544"), ("system", "*S-1-5-18")] {
+            let dir = base.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            grant_everyone(&dir, "(OI)(CI)F");
+            if !set_owner(&dir, sid) {
+                eprintln!("not elevated: the owner of an existing directory is not changed");
+                break;
+            }
+            assert!(ensure_dir(&dir).is_err(), "an existing directory of {name}");
+        }
         let _ = std::process::Command::new("icacls")
             .arg(&base)
             .args(["/reset", "/T"])
