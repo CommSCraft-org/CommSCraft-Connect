@@ -97,14 +97,22 @@ fn announcing(width: u32, height: u32) -> Vec<u8> {
     au
 }
 
-/// The highest resident memory of this process so far, in KiB.
-fn peak_kib() -> u64 {
-    std::fs::read_to_string("/proc/self/status")
+/// The highest resident memory of this process so far, in KiB (Linux; elsewhere it is not
+/// measured, and the refusals are checked alone).
+#[cfg(target_os = "linux")]
+fn peak_kib() -> Option<u64> {
+    let peak = std::fs::read_to_string("/proc/self/status")
         .unwrap()
         .lines()
         .find_map(|l| l.strip_prefix("VmHWM:"))
-        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
-        .unwrap()
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok());
+    assert!(peak.is_some(), "VmHWM in /proc/self/status");
+    peak
+}
+
+#[cfg(not(target_os = "linux"))]
+fn peak_kib() -> Option<u64> {
+    None
 }
 
 /// Sizes above the limit are refused by FFmpeg before it allocates: under 100 bytes announcing
@@ -137,8 +145,10 @@ fn oversized_pictures_are_refused_before_allocation() {
             "{w}x{h} delivered"
         );
     }
-    let grown = peak_kib().saturating_sub(before);
-    assert!(grown < 64 * 1024, "memory peak grew by {grown} KiB");
+    if let (Some(before), Some(after)) = (before, peak_kib()) {
+        let grown = after.saturating_sub(before);
+        assert!(grown < 64 * 1024, "memory peak grew by {grown} KiB");
+    }
     // Back to a size within the limit.
     assert_eq!(
         decoder.decode(&announcing(640, 480)).map(|p| p.len()),
