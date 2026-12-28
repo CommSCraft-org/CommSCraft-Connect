@@ -111,11 +111,7 @@ pub(crate) fn openh264_command(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("install") => {
-            println!("{}", openh264::NOTICE);
-            println!("licence: {}", openh264::LICENCE_URL);
-            println!("downloading {} …", b.url);
-            let tls = commscraft_net::TlsClient::new(None).map_err(|e| e.to_string())?;
-            let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
+            let (tls, ua) = start_openh264_download(b)?;
             openh264::install_in(&tls, &dir, b, &ua, &mut |_, _| true)
                 .map_err(|e| e.to_string())?;
             println!("installed and checked (SHA-256): restart CommSCraft to use it");
@@ -126,6 +122,18 @@ pub(crate) fn openh264_command(args: &[String]) -> Result<(), String> {
             "unknown openh264 command {other}: status, install or remove"
         )),
     }
+}
+
+/// Cisco's notice and licence, then the TLS client and the user agent for the download.
+fn start_openh264_download(
+    b: &commscraft_client::openh264::Binary,
+) -> Result<(commscraft_net::TlsClient, String), String> {
+    use commscraft_client::openh264;
+    println!("{}", openh264::NOTICE);
+    println!("licence: {}", openh264::LICENCE_URL);
+    println!("downloading {} …", b.url);
+    let tls = commscraft_net::TlsClient::new(None).map_err(|e| e.to_string())?;
+    Ok((tls, format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"))))
 }
 
 /// Windows: Cisco's DLL in the stand-in's place beside the program (the program's FFmpeg loads
@@ -146,11 +154,7 @@ fn openh264_beside_program(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("install") => {
-            println!("{}", openh264::NOTICE);
-            println!("licence: {}", openh264::LICENCE_URL);
-            println!("downloading {} …", b.url);
-            let tls = commscraft_net::TlsClient::new(None).map_err(|e| e.to_string())?;
-            let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
+            let (tls, ua) = start_openh264_download(b)?;
             openh264::install_beside(&tls, &dir, b, &ua, &mut |_, _| true).map_err(|e| {
                 format!(
                     "{e} (the program's folder {} must be writable by you)",

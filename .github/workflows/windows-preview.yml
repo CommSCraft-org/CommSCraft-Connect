@@ -96,14 +96,16 @@ jobs:
           # starts with it), and the stand-in back after removal.
           cp -R "out/$d" "$RUNNER_TEMP/try"
           (
-            cd "$RUNNER_TEMP/try" && export PATH="/c/Windows/System32:/c/Windows"
-            grep -q "not downloaded" <<< "$(./commscraft-connect-cli.exe openh264 status)"
-            ./commscraft-connect-cli.exe openh264 install
-            grep -q "in use" <<< "$(./commscraft-connect-cli.exe openh264 status)"
+            cd "$RUNNER_TEMP/try"
+            # Windows' own directories only for the program, not for the shell's tools.
+            cli() { PATH="/c/Windows/System32:/c/Windows" ./commscraft-connect-cli.exe "$@"; }
+            grep -q "not downloaded" <<< "$(cli openh264 status)"
+            cli openh264 install
+            grep -q "in use" <<< "$(cli openh264 status)"
             [ -f openh264-8.dll.stand-in ]
-            grep -q -- "--signed-in-user" <<< "$(./commscraft-connect-cli.exe --help 2>&1 || true)"
-            ./commscraft-connect-cli.exe openh264 remove
-            grep -q "not downloaded" <<< "$(./commscraft-connect-cli.exe openh264 status)"
+            grep -q -- "--signed-in-user" <<< "$(cli --help 2>&1 || true)"
+            cli openh264 remove
+            grep -q "not downloaded" <<< "$(cli openh264 status)"
             cmp openh264-8.dll "$OLDPWD/out/$d/openh264-8.dll"
           )
           ls -lR "out/$d"

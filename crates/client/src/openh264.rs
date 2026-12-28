@@ -140,7 +140,8 @@ pub fn status_in(dir: &Path, b: &Binary, maps: &str) -> Status {
     }
 }
 
-/// This process's state of Cisco's library.
+/// This process's state of Cisco's library (the AppImage's, Linux; on Windows see
+/// `beside_is_cisco`).
 pub fn status() -> Option<Status> {
     let (dir, b) = (dir()?, binary()?);
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
@@ -149,8 +150,7 @@ pub fn status() -> Option<Status> {
 
 /// A regular file (not a link) of the expected size and SHA-256.
 fn verified(file: &Path, b: &Binary) -> bool {
-    let regular =
-        std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_file() && m.len() == b.size);
+    let regular = is_regular(file) && std::fs::metadata(file).is_ok_and(|m| m.len() == b.size);
     regular
         && commscraft_net::download::file_sha256(file)
             .is_ok_and(|s| Some(s) == crate::models::unhex(b.sha256))
@@ -221,10 +221,10 @@ pub fn program_dir() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The stand-in's name while Cisco's DLL is in its place, and the name a replaced DLL gets until
-/// it can be removed (a loaded DLL cannot be deleted).
-fn kept(b: &Binary, what: &str) -> String {
-    format!("{}.{what}", b.soname)
+/// Beside the program: the stand-in while Cisco's DLL is in its place, a DLL set aside until it
+/// can be removed (a loaded DLL cannot be deleted), and the new DLL before it goes in place.
+fn beside(dir: &Path, b: &Binary, what: &str) -> PathBuf {
+    dir.join(format!("{}.{what}", b.soname))
 }
 
 /// The DLL beside the program is Cisco's release (size and SHA-256), not the stand-in.
@@ -247,18 +247,21 @@ pub fn install_beside(
         return Ok(());
     }
     let library = fetch_checked(connector, dir, b, user_agent, progress)?;
-    let (dll, stand_in) = (dir.join(b.soname), dir.join(kept(b, "stand-in")));
-    let new = dir.join(kept(b, "new"));
+    let (dll, stand_in) = (dir.join(b.soname), beside(dir, b, "stand-in"));
+    let new = beside(dir, b, "new");
     write_new(&new, &library)?;
     let swapped = (|| {
-        if is_regular(&stand_in) {
+        let moved = if is_regular(&stand_in) {
             // A stand-in is kept already: the file in its place is no Cisco release (checked
             // above), so it goes.
-            set_aside(&dll, &dir.join(kept(b, "replaced")))?;
+            set_aside(dir, b, &dll)?
         } else if is_regular(&dll) {
             std::fs::rename(&dll, &stand_in)?;
-        }
-        std::fs::rename(&new, &dll)
+            Some(stand_in.clone())
+        } else {
+            None
+        };
+        put_in_place(&new, &dll, moved)
     })();
     if swapped.is_err() {
         let _ = std::fs::remove_file(&new);
@@ -275,14 +278,24 @@ pub fn install_beside(
 /// Puts the stand-in back in Cisco's DLL's place (the next start uses it again); Cisco's DLL is
 /// set aside and removed once no program has it loaded.
 pub fn remove_beside(dir: &Path, b: &Binary) -> std::io::Result<()> {
-    let (dll, stand_in) = (dir.join(b.soname), dir.join(kept(b, "stand-in")));
+    let (dll, stand_in) = (dir.join(b.soname), beside(dir, b, "stand-in"));
     if !is_regular(&stand_in) {
         return Ok(());
     }
-    set_aside(&dll, &dir.join(kept(b, "replaced")))?;
-    std::fs::rename(&stand_in, &dll)?;
+    let moved = set_aside(dir, b, &dll)?;
+    put_in_place(&stand_in, &dll, moved)?;
     remove_replaced(dir, b);
     Ok(())
+}
+
+/// Renames `from` to `dll`; if that fails (a scanner holding the new file, for example), the file
+/// `moved` away from `dll` before goes back, so the program always finds a DLL to start with.
+fn put_in_place(from: &Path, dll: &Path, moved: Option<PathBuf>) -> std::io::Result<()> {
+    std::fs::rename(from, dll).inspect_err(|_| {
+        if let Some(m) = moved {
+            let _ = std::fs::rename(m, dll);
+        }
+    })
 }
 
 /// A regular file, not a link.
@@ -291,7 +304,8 @@ fn is_regular(p: &Path) -> bool {
 }
 
 /// Writes `data` as a new file (an existing one, or a link of that name, is removed first and
-/// never followed).
+/// never followed). Not a private file: everyone who may start the program must be able to load
+/// the DLL, as the stand-in it replaces.
 fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     match std::fs::remove_file(path) {
@@ -306,19 +320,32 @@ fn write_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
     f.sync_all()
 }
 
-/// Moves `from` (if it is there) to `to`, where an earlier replaced file is removed first if no
-/// program has it loaded any more.
-fn set_aside(from: &Path, to: &Path) -> std::io::Result<()> {
+/// How many DLLs set aside can wait for removal at once (each still loaded by a running program).
+const ASIDE: usize = 16;
+
+/// Moves `from` (if it is there) to a free `….replaced-N` (one whose earlier DLL no program has
+/// loaded any more is removed and taken) and says where.
+fn set_aside(dir: &Path, b: &Binary, from: &Path) -> std::io::Result<Option<PathBuf>> {
     if std::fs::symlink_metadata(from).is_err() {
-        return Ok(());
+        return Ok(None);
     }
-    let _ = std::fs::remove_file(to);
-    std::fs::rename(from, to)
+    for n in 0..ASIDE {
+        let to = beside(dir, b, &format!("replaced-{n}"));
+        if std::fs::symlink_metadata(&to).is_err() || std::fs::remove_file(&to).is_ok() {
+            std::fs::rename(from, &to)?;
+            return Ok(Some(to));
+        }
+    }
+    Err(std::io::Error::other(
+        "too many replaced DLLs still in use: close the running programs",
+    ))
 }
 
-/// Removes a DLL set aside earlier, unless a running program still has it loaded.
+/// Removes the DLLs set aside earlier, except those a running program still has loaded.
 fn remove_replaced(dir: &Path, b: &Binary) {
-    let _ = std::fs::remove_file(dir.join(kept(b, "replaced")));
+    for n in 0..ASIDE {
+        let _ = std::fs::remove_file(beside(dir, b, &format!("replaced-{n}")));
+    }
 }
 
 /// Removes the downloaded library (the next start uses the stand-in again).
@@ -492,10 +519,30 @@ mod tests {
         assert_eq!(std::fs::read(&stand_in).unwrap(), b"noopenh264");
         remove_beside(&dir, &b).unwrap();
         assert_eq!(std::fs::read(&dll).unwrap(), b"noopenh264");
-        assert!(!stand_in.exists() && !dir.join("openh264-8.dll.replaced").exists());
+        assert!(!stand_in.exists() && !dir.join("openh264-8.dll.replaced-0").exists());
         // Without a kept stand-in there is nothing to put back.
         remove_beside(&dir, &b).unwrap();
         assert_eq!(std::fs::read(&dll).unwrap(), b"noopenh264");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// When the last rename fails, the DLL moved away goes back: the program still finds one. A
+    /// slot that cannot be cleared (here a directory, as a DLL still loaded) is skipped.
+    #[test]
+    fn a_failed_swap_leaves_a_dll_in_place() {
+        let b = Binary {
+            soname: "openh264-8.dll",
+            ..X86_64
+        };
+        let dir = temp("rollback");
+        std::fs::create_dir_all(dir.join("openh264-8.dll.replaced-0")).unwrap();
+        let dll = dir.join(b.soname);
+        std::fs::write(&dll, b"stand-in").unwrap();
+        let moved = set_aside(&dir, &b, &dll).unwrap();
+        assert_eq!(moved, Some(dir.join("openh264-8.dll.replaced-1")));
+        assert!(put_in_place(&dir.join("missing"), &dll, moved).is_err());
+        assert_eq!(std::fs::read(&dll).unwrap(), b"stand-in");
+        assert_eq!(set_aside(&dir, &b, &dir.join("missing")).unwrap(), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
