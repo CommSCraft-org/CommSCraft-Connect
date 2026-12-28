@@ -87,8 +87,12 @@ pub(crate) fn audio_check() -> Result<(), String> {
 }
 
 /// `commscraft-connect-cli openh264 [status | install | remove]`: Cisco's OpenH264 binary, which the
-/// AppImage uses for sending H.264 once downloaded (it carries a stand-in that encodes nothing).
+/// AppImage and the Windows program use for sending H.264 once downloaded (they carry a stand-in
+/// that encodes nothing).
 pub(crate) fn openh264_command(args: &[String]) -> Result<(), String> {
+    if cfg!(windows) {
+        return openh264_beside_program(args);
+    }
     use commscraft_client::openh264::{self, Status};
     let dir = openh264::dir().ok_or("no data directory")?;
     let b = openh264::binary().ok_or("Cisco builds no OpenH264 for this machine's architecture")?;
@@ -118,6 +122,49 @@ pub(crate) fn openh264_command(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("remove") => openh264::remove_in(&dir, b).map_err(|e| e.to_string()),
+        Some(other) => Err(format!(
+            "unknown openh264 command {other}: status, install or remove"
+        )),
+    }
+}
+
+/// Windows: Cisco's DLL in the stand-in's place beside the program (the program's FFmpeg loads
+/// it from there when the program starts).
+fn openh264_beside_program(args: &[String]) -> Result<(), String> {
+    use commscraft_client::openh264;
+    let dir = openh264::program_dir().ok_or("the program's folder is not known")?;
+    let b = openh264::binary().ok_or("Cisco builds no OpenH264 for this machine's architecture")?;
+    match args.first().map(String::as_str) {
+        None | Some("status") => {
+            // The DLL beside the program is the one loaded when it started.
+            let state = if openh264::beside_is_cisco(&dir, b) {
+                "in use (checked, SHA-256)"
+            } else {
+                "not downloaded (the stand-in, which encodes nothing, is in use)"
+            };
+            println!("Cisco OpenH264 {} in {}: {state}", b.version, dir.display());
+            Ok(())
+        }
+        Some("install") => {
+            println!("{}", openh264::NOTICE);
+            println!("licence: {}", openh264::LICENCE_URL);
+            println!("downloading {} …", b.url);
+            let tls = commscraft_net::TlsClient::new(None).map_err(|e| e.to_string())?;
+            let ua = format!("CommSCraft/{}", env!("CARGO_PKG_VERSION"));
+            openh264::install_beside(&tls, &dir, b, &ua, &mut |_, _| true).map_err(|e| {
+                format!(
+                    "{e} (the program's folder {} must be writable by you)",
+                    dir.display()
+                )
+            })?;
+            println!("installed and checked (SHA-256): restart CommSCraft to use it");
+            Ok(())
+        }
+        Some("remove") => {
+            openh264::remove_beside(&dir, b).map_err(|e| e.to_string())?;
+            println!("the stand-in is back: restart CommSCraft");
+            Ok(())
+        }
         Some(other) => Err(format!(
             "unknown openh264 command {other}: status, install or remove"
         )),

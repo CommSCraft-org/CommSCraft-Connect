@@ -91,6 +91,21 @@ jobs:
           help=$(cd "out/$d" && PATH="/c/Windows/System32:/c/Windows" ./commscraft-connect-cli.exe --help 2>&1 || true)
           head -5 <<< "$help"
           grep -q -- "--signed-in-user" <<< "$help"
+          # Cisco's OpenH264 as the user gets it, on a copy of the folder: downloaded and checked
+          # by the program, in the stand-in's place, used from the next start (the program
+          # starts with it), and the stand-in back after removal.
+          cp -R "out/$d" "$RUNNER_TEMP/try"
+          (
+            cd "$RUNNER_TEMP/try" && export PATH="/c/Windows/System32:/c/Windows"
+            grep -q "not downloaded" <<< "$(./commscraft-connect-cli.exe openh264 status)"
+            ./commscraft-connect-cli.exe openh264 install
+            grep -q "in use" <<< "$(./commscraft-connect-cli.exe openh264 status)"
+            [ -f openh264-8.dll.stand-in ]
+            grep -q -- "--signed-in-user" <<< "$(./commscraft-connect-cli.exe --help 2>&1 || true)"
+            ./commscraft-connect-cli.exe openh264 remove
+            grep -q "not downloaded" <<< "$(./commscraft-connect-cli.exe openh264 status)"
+            cmp openh264-8.dll "$OLDPWD/out/$d/openh264-8.dll"
+          )
           ls -lR "out/$d"
           (cd out && 7z a -tzip -mx=9 "$d.zip" "$d" >/dev/null && rm -r "$d")
           ls -l out

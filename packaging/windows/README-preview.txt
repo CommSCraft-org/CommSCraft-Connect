@@ -57,3 +57,12 @@ LGPL-2.1-or-later, built without GPL or non-free parts), libopus
 LGPL-2.1-or-later: OpenH264's interface without an encoder). Their licences are in licenses\, the source tarballs they were
 built from and the configuration in sources\. You may replace these DLLs
 with your own builds of the same versions.
+
+H.264 (what Skype for Business sends) needs Cisco's OpenH264, which Cisco
+licenses for its own binary only. In a folder you can write to,
+  commscraft-connect-cli openh264 install
+downloads it from Cisco, checks its size and SHA-256 against the values
+pinned in the program, and puts it in place of openh264-8.dll (kept as
+openh264-8.dll.stand-in); the next start uses it. "openh264 remove" puts
+the stand-in back, "openh264 status" says which one is in use.
+OpenH264 Video Codec provided by Cisco Systems, Inc.
