@@ -1,7 +1,8 @@
 #!/bin/sh
 # FFmpeg for Windows under the LGPL only, built with the Microsoft C compiler (MSVC) in an MSYS2
 # shell: shared libraries (the DLLs and their import libraries) with FFmpeg's own decoders,
-# libopus for Opus, Media Foundation and DirectShow (both parts of Windows), and nothing found
+# libopus for Opus, Media Foundation, Direct3D 11 video and DirectShow (parts of Windows; FFmpeg's
+# Media Foundation encoders need Direct3D 11 to build), and nothing found
 # by chance (`--disable-autodetect`). The same release tarball and the same checks as the
 # AppImage's FFmpeg (packaging/linux/ffmpeg-lgpl.sh): configure must report neither GPL nor
 # nonfree parts, else the build stops.
@@ -50,7 +51,7 @@ mkdir -p "$src"
 tar -xJf "$ffmpeg" -C "$src" --strip-components=1
 flags="--toolchain=msvc --arch=x86_64 --target-os=win64 --prefix=$wprefix --enable-shared
 --disable-static --disable-programs --disable-doc --disable-debug --disable-autodetect
---enable-w32threads --enable-libopus --enable-mediafoundation"
+--enable-w32threads --enable-libopus --enable-mediafoundation --enable-d3d11va"
 # shellcheck disable=SC2086 # the flags are split on purpose
 (cd "$src" && PKG_CONFIG_PATH="$prefix/lib/pkgconfig" ./configure $flags > "$w/configure.log") ||
     { tail -30 "$w/configure.log" >&2; tail -30 "$src/ffbuild/config.log" >&2; exit 1; }
