@@ -5,7 +5,7 @@ on:
   schedule:
     - cron: "17 5 * * 1"
   pull_request:
-    paths: ["packaging/**", "scripts/check_native_components.py", ".github/workflows/native-components.yml", ".github/workflows/ci.yml", ".github/workflows/linux-packages.yml"]
+    paths: ["packaging/**", "scripts/check_native_components.py", ".github/workflows/native-components.yml", ".github/actions/windows-ffmpeg/action.yml", ".github/workflows/linux-packages.yml"]
   workflow_dispatch:
 permissions:
   contents: read

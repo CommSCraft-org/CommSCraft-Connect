@@ -47,8 +47,9 @@ jobs:
 
   # The crates without an operating-system adapter on Windows and macOS (the platforms besides
   # Linux the client is being ported to): built, linted and tested there too, so they stay
-  # portable. Adapter crates (audio, capture, Wayland, seccomp, GSSAPI, FFmpeg) are Linux only
-  # until their Windows and macOS counterparts exist.
+  # portable. Adapter crates (audio, capture, Wayland, seccomp, GSSAPI) are Linux only until their
+  # Windows and macOS counterparts exist; on Windows the client takes Opus from the FFmpeg built
+  # there (.github/actions/windows-ffmpeg).
   portable:
     strategy:
       fail-fast: false
@@ -67,6 +68,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - if: runner.os == 'Windows'
+        uses: ./.github/actions/windows-ffmpeg
+      # The client's Opus must be there on Windows (its FFmpeg has libopus).
+      - if: runner.os == 'Windows'
+        run: echo "COMMSCRAFT_REQUIRE_OPUS=1" >> "$GITHUB_ENV"
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - name: Clippy
@@ -74,82 +80,20 @@ jobs:
       - name: Tests
         run: read -ra P <<< "$PORTABLE" && cargo test --locked "${P[@]}"
 
-  # The video and Opus adapter (`video-ffmpeg`) on Windows, against an FFmpeg built here under the
-  # LGPL only with MSVC (packaging/windows/ffmpeg-lgpl.sh): the same FFmpeg release tarball and
-  # noopenh264 as the AppImage (keep FFMPEG_* and NOOPENH264_* in step with linux-packages.yml)
-  # and libopus, all checked against their SHA-256; Meson from PyPI with its hash. The build
-  # tools (make, diffutils, pkgconf, nasm) come from the runner's MSYS2, whose packages pacman
-  # checks against their signatures; none of them ends up in the result. The built FFmpeg is cached under a key of the tarballs' SHA-256 and the build
-  # files, so it is built again whenever one of them changes. The tests run with Cisco's
-  # OpenH264 in place of the stand-in, as the user's download puts it.
+  # The video and Opus adapter (`video-ffmpeg`) on Windows, against the FFmpeg built under the
+  # LGPL only with MSVC (.github/actions/windows-ffmpeg). The tests run with Cisco's OpenH264 in
+  # place of the stand-in, as the user's download puts it.
   windows-media:
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
       run:
         shell: bash
-    env:
-      FFMPEG_VERSION: "8.1.4"
-      FFMPEG_SHA256: 8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
-      # libopus: the release tarball, its SHA-256 as in downloads.xiph.org/releases/opus/SHA256SUMS.txt
-      # (2026-12-28).
-      OPUS_VERSION: "1.6.1"
-      OPUS_SHA256: 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
-      # OpenH264's interface without an encoder, as for the AppImage (keep in step with
-      # linux-packages.yml).
-      NOOPENH264_VERSION: "2.6.0"
-      NOOPENH264_SHA256: a9cd67ee8c75b50d3f96192f5577683c29fca0f13dde5c09f1610b8e78b4d15b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The built FFmpeg of the same inputs
-        id: ffmpeg
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ runner.temp }}/ffmpeg
-            ${{ runner.temp }}/ffmpeg-sources
-          key: ffmpeg-windows-${{ env.FFMPEG_SHA256 }}-${{ env.OPUS_SHA256 }}-${{ env.NOOPENH264_SHA256 }}-${{ hashFiles('packaging/windows/ffmpeg-lgpl.sh', 'packaging/windows/build-requirements.txt', 'packaging/windows/openh264.def') }}
-      - name: Checked tarballs
-        if: steps.ffmpeg.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/src"
-          curl --proto '=https' --tlsv1.2 -sSfLo "$RUNNER_TEMP/src/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
-            "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
-          curl --proto '=https' --tlsv1.2 -sSfLo "$RUNNER_TEMP/src/opus-${OPUS_VERSION}.tar.gz" \
-            "https://downloads.xiph.org/releases/opus/opus-${OPUS_VERSION}.tar.gz"
-          curl --proto '=https' --tlsv1.2 -sSfLo "$RUNNER_TEMP/src/noopenh264-${NOOPENH264_VERSION}.tar.gz" \
-            "https://gitlab.com/freedesktop-sdk/noopenh264/-/archive/v${NOOPENH264_VERSION}/noopenh264-v${NOOPENH264_VERSION}.tar.gz"
-          printf '%s  %s\n' "${FFMPEG_SHA256}" "$RUNNER_TEMP/src/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
-            "${OPUS_SHA256}" "$RUNNER_TEMP/src/opus-${OPUS_VERSION}.tar.gz" \
-            "${NOOPENH264_SHA256}" "$RUNNER_TEMP/src/noopenh264-${NOOPENH264_VERSION}.tar.gz" | sha256sum -c -
-      - name: FFmpeg (LGPL, MSVC), libopus and noopenh264
-        if: steps.ffmpeg.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # The Visual Studio developer environment of the runner, for the MSYS2 shell below.
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
-            if ($_ -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2]) }
-          }
-          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed make diffutils pkgconf nasm
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          python -m pip install --disable-pip-version-check --require-hashes -r packaging/windows/build-requirements.txt
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $env:MSYS2_PATH_TYPE = 'inherit'
-          $env:CHERE_INVOKING = '1'
-          # Single quotes: the shell below expands the variables it inherits.
-          C:\msys64\usr\bin\bash.exe -lc 't=$(cygpath -u "$RUNNER_TEMP") && sh packaging/windows/ffmpeg-lgpl.sh "$t/src/ffmpeg-$FFMPEG_VERSION.tar.xz" "$t/src/opus-$OPUS_VERSION.tar.gz" "$t/src/noopenh264-$NOOPENH264_VERSION.tar.gz" "$t/ffmpeg" "$t/ffmpeg-sources"'
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Use the built FFmpeg
-        run: |
-          FFMPEG_DIR=$(cygpath -w "$RUNNER_TEMP/ffmpeg")
-          printf 'FFMPEG_DIR=%s\n' "$FFMPEG_DIR" >> "$GITHUB_ENV"
-          printf '%s\n' "$FFMPEG_DIR\\bin" >> "$GITHUB_PATH"
-          ls "$FFMPEG_DIR/bin" "$FFMPEG_DIR/lib"
-          cat "$RUNNER_TEMP"/ffmpeg-sources/*-configuration.txt
+      - uses: ./.github/actions/windows-ffmpeg
       # Cisco's DLL in the stand-in's place, as the user's download puts it: archive and DLL
       # checked against their pins, kept in a directory of its own that comes first in PATH –
       # never in the cached FFmpeg, which keeps the stand-in.
@@ -171,14 +115,10 @@ jobs:
           cygpath -w "$RUNNER_TEMP/cisco-openh264" >> "$GITHUB_PATH"
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
-      # bindgen reads FFmpeg's headers through the runner's LLVM.
       - name: Clippy
-        env:
-          LIBCLANG_PATH: C:\Program Files\LLVM\bin
         run: cargo clippy --all-targets --locked -p commscraft-video-ffmpeg -- -D warnings
       - name: Tests
         env:
-          LIBCLANG_PATH: C:\Program Files\LLVM\bin
           COMMSCRAFT_REQUIRE_OPUS: "1"
           COMMSCRAFT_REQUIRE_OPENH264: "1"
         run: cargo test --locked -p commscraft-video-ffmpeg

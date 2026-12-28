@@ -61,12 +61,16 @@ workspace = true
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = "0.2"
 
-# Video, screen sharing, Opus (FFmpeg), live captions and the sandboxed helper processes: Linux
+# Opus (and later video) through FFmpeg: on Linux the system's or the package's, on Windows the
+# one the program ships (packaging/windows/ffmpeg-lgpl.sh).
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+commscraft-video-ffmpeg = { path = "../video-ffmpeg" }
+
+# Video, screen sharing, live captions and the sandboxed helper processes: Linux
 # only for now (Windows and macOS are being ported).
 [target.'cfg(target_os = "linux")'.dependencies]
 commscraft-rdp-share = { path = "../rdp-share" }
 commscraft-gpu-select = { path = "../gpu-select" }
-commscraft-video-ffmpeg = { path = "../video-ffmpeg" }
 commscraft-captions = { path = "../captions" }
 commscraft-translate = { path = "../translate" }
 commscraft-screen-capture = { path = "../screen-capture" }

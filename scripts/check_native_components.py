@@ -10,9 +10,8 @@ The FFmpeg the AppImage builds from source (FFMPEG_VERSION in the linux-packages
 checked against the newest release of its series on ffmpeg.org: a newer point release of the
 same series fails the check; a newer series is reported only. Its SVT-AV1 (SVT_AV1_VERSION) is
 checked against the latest release of the project's canonical repository on GitHub.
-The Windows FFmpeg the CI builds (job windows-media) must pin the same FFmpeg and noopenh264 as
-the AppImage;
-its libopus (OPUS_VERSION) is checked against the newest release on downloads.xiph.org.
+The Windows FFmpeg (.github/actions/windows-ffmpeg) must pin the same FFmpeg and noopenh264 as
+the AppImage; its libopus (OPUS_VERSION) is checked against the newest release on downloads.xiph.org.
 
 Usage: check_native_components.py [MANIFEST [WORKFLOW]]
 Exit 0: up to date; 1: a newer release exists; 2: the manifest or upstream could not be read.
@@ -25,7 +24,7 @@ import urllib.request
 
 MANIFEST = "packaging/flatpak/io.github.CommSCraft_org.Connect.yml"
 WORKFLOW = ".github/workflows/linux-packages.yml"
-CI_WORKFLOW = ".github/workflows/ci.yml"
+WINDOWS_FFMPEG = ".github/actions/windows-ffmpeg/action.yml"
 OPUS_RELEASES = "https://downloads.xiph.org/releases/opus/"
 FFMPEG_RELEASES = "https://ffmpeg.org/releases/"
 SVT_AV1_LATEST = "https://api.github.com/repos/AOMediaCodec/SVT-AV1/releases/latest"
@@ -147,11 +146,11 @@ def check_appimage_components(path):
         print(f"cannot read the FFmpeg releases: {e}")
         return 2
     try:
-        ci = pathlib.Path(CI_WORKFLOW).read_text(encoding="utf-8")
+        windows = pathlib.Path(WINDOWS_FFMPEG).read_text(encoding="utf-8")
     except OSError as e:
-        print(f"cannot read {CI_WORKFLOW}: {e}")
+        print(f"cannot read {WINDOWS_FFMPEG}: {e}")
         return 2
-    status = 0 if windows_pins_in_step(ci, workflow) else 1
+    status = 0 if windows_pins_in_step(windows, workflow) else 1
     in_series, newest = ffmpeg_status(pinned, releases)
     print(f"FFmpeg (AppImage) pinned {pinned}, newest of its series {in_series}, newest {newest}")
     if version(in_series) > version(pinned):
@@ -169,8 +168,8 @@ def check_appimage_components(path):
          "NOOPENH264_VERSION and NOOPENH264_SHA256 (same interface as Cisco's)"),
         ("Cisco OpenH264 (AppImage, Windows)", pins[0] if len(set(pins)) == 1 else None, OPENH264_LATEST, github_latest,
          "X86_64 and WIN64 in crates/client/src/openh264.rs (URL, sizes, both SHA-256; soname)"),
-        ("libopus (Windows)", pinned_env(ci, "OPUS_VERSION"), OPUS_RELEASES, opus_newest,
-         "OPUS_VERSION and OPUS_SHA256 in ci.yml"),
+        ("libopus (Windows)", pinned_env(windows, "OPUS_VERSION"), OPUS_RELEASES, opus_newest,
+         "OPUS_VERSION and OPUS_SHA256 in .github/actions/windows-ffmpeg"),
     ]
     for name, pin, url, parse, where in others:
         if pin is None:
@@ -189,12 +188,12 @@ def check_appimage_components(path):
 
 
 
-def windows_pins_in_step(ci, appimage):
-    """Whether the Windows FFmpeg (ci.yml) pins the AppImage's FFmpeg and noopenh264."""
+def windows_pins_in_step(windows, appimage):
+    """Whether the Windows FFmpeg (its action) pins the AppImage's FFmpeg and noopenh264."""
     pins = (("FFMPEG_VERSION", VERSION_VALUE), ("FFMPEG_SHA256", SHA256_VALUE),
             ("NOOPENH264_VERSION", VERSION_VALUE), ("NOOPENH264_SHA256", SHA256_VALUE))
     for name, value in pins:
-        pin = pinned_env(ci, name, value)
+        pin = pinned_env(windows, name, value)
         if pin is None or pin != pinned_env(appimage, name, value):
             print(f"{name} of the Windows build differs from the AppImage's: keep them in step")
             return False

@@ -4,9 +4,11 @@
 # OpenH264's interface for H.264 (noopenh264, the stand-in without an encoder that the AppImage
 # carries too; Cisco's DLL takes its place on the user's request), libopus for Opus, Media
 # Foundation, Direct3D 11 video and DirectShow (parts of Windows; FFmpeg's Media Foundation
-# encoders need Direct3D 11 to build), and nothing found by chance (`--disable-autodetect`). The same release tarball and the same checks as the
-# AppImage's FFmpeg (packaging/linux/ffmpeg-lgpl.sh): configure must report neither GPL nor
-# nonfree parts, else the build stops.
+# encoders need Direct3D 11 to build), and nothing found by chance (`--disable-autodetect`). The
+# same release tarball and the same checks as the AppImage's FFmpeg
+# (packaging/linux/ffmpeg-lgpl.sh): configure must report neither GPL nor nonfree parts, else
+# the build stops. Every DLL carries the C runtime statically (`/MT`), as the program does, so
+# none needs the Visual C++ redistributable; the build stops when one names it.
 #
 # Run from an MSYS2 shell that inherits a Visual Studio developer environment (cl.exe, link.exe
 # and the Windows SDK on PATH, INCLUDE and LIB), with make, diffutils, pkgconf and nasm, and
@@ -42,6 +44,7 @@ opussrc=$w/opus
 mkdir -p "$opussrc"
 tar -xzf "$opus" -C "$opussrc" --strip-components=1
 cmake -S "$opussrc" -B "$w/opus-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
     -DBUILD_SHARED_LIBS=ON -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_TESTING=OFF \
     -DCMAKE_INSTALL_PREFIX="$wprefix" > "$w/opus-cmake.log" ||
     { tail -20 "$w/opus-cmake.log" >&2; exit 1; }
@@ -59,7 +62,7 @@ noopsrc=$w/noopenh264
 mkdir -p "$noopsrc"
 tar -xzf "$noop" -C "$noopsrc" --strip-components=1
 CC=cl CXX=cl meson setup "$w/noop-build" "$noopsrc" --prefix="$wprefix" --libdir=lib \
-    --buildtype=release --default-library=static --backend=ninja > "$w/noop-meson.log" ||
+    --buildtype=release --default-library=static -Db_vscrt=mt --backend=ninja > "$w/noop-meson.log" ||
     { tail -20 "$w/noop-meson.log" >&2; exit 1; }
 meson compile -C "$w/noop-build" > "$w/noop-build.log" 2>&1 ||
     { tail -40 "$w/noop-build.log" >&2; exit 1; }
@@ -77,7 +80,8 @@ mkdir -p "$src"
 tar -xJf "$ffmpeg" -C "$src" --strip-components=1
 flags="--toolchain=msvc --arch=x86_64 --target-os=win64 --prefix=$wprefix --enable-shared
 --disable-static --disable-programs --disable-doc --disable-debug --disable-autodetect
---enable-w32threads --enable-libopus --enable-libopenh264 --enable-mediafoundation --enable-d3d11va"
+--enable-w32threads --enable-libopus --enable-libopenh264 --enable-mediafoundation --enable-d3d11va
+--extra-cflags=-MT"
 # shellcheck disable=SC2086 # the flags are split on purpose
 (cd "$src" && PKG_CONFIG_PATH="$prefix/lib/pkgconfig" ./configure $flags > "$w/configure.log") ||
     { tail -30 "$w/configure.log" >&2; tail -30 "$src/ffbuild/config.log" >&2; exit 1; }
@@ -95,6 +99,15 @@ make -C "$src" -j "$(nproc)" > "$w/make.log" 2>&1 || { tail -40 "$w/make.log" >&
 make -C "$src" install > /dev/null
 # FFmpeg's MSVC build installs the import libraries beside the DLLs; the linker looks in lib/.
 mv "$prefix"/bin/*.lib "$prefix/lib/"
+# No DLL may need the Visual C++ runtime or the C runtime as DLLs (only Windows' own libraries).
+for dll in "$prefix"/bin/*.dll; do
+    deps=$(dumpbin -nologo -dependents "$(cygpath -m "$dll")" | tr -d '\r')
+    if echo "$deps" | grep -qiE 'vcruntime|msvcp|ucrtbase|api-ms-win-crt'; then
+        echo "$deps" >&2
+        echo "$(basename "$dll") needs the C runtime as a DLL" >&2
+        exit 1
+    fi
+done
 install -Dm644 "$src/COPYING.LGPLv2.1" "$prefix/share/doc/ffmpeg/COPYING.LGPLv2.1"
 install -Dm644 "$src/LICENSE.md" "$prefix/share/doc/ffmpeg/LICENSE.md"
 
@@ -104,6 +117,6 @@ cp "$ffmpeg" "$opus" "$noop" "$out/"
     echo "$flags" | sed "s|$wprefix|PREFIX|" | tr '\n' ' '
     echo
     grep '^License:' "$w/configure.log" || :
-    echo "libopus $(basename "$opus"), BSD-3-Clause, built with CMake and MSVC (Release, shared)"
+    echo "libopus $(basename "$opus"), BSD-3-Clause, built with CMake and MSVC (Release, shared, static C runtime)"
     echo "noopenh264 $(basename "$noop"), LGPL-2.1-or-later (headers BSD-2-Clause), built with Meson and MSVC (release, static), linked as a DLL with the exports of Cisco's"
 } > "$out/$(basename "$ffmpeg" .tar.xz)-windows-configuration.txt"
