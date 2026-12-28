@@ -17,10 +17,12 @@ downloads.xiph.org.
 Usage: check_native_components.py [MANIFEST [WORKFLOW]]
 Exit 0: up to date; 1: a newer release exists; 2: the manifest or upstream could not be read.
 """
+import os
 import pathlib
 import re
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 MANIFEST = "packaging/flatpak/io.github.CommSCraft_org.Connect.yml"
@@ -44,6 +46,12 @@ TRIES = 2
 
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "native-components-check"})
+    # GitHub's API allows few anonymous requests per address, which a shared runner uses up: the
+    # workflow's read-only token (GITHUB_TOKEN) is sent to api.github.com only, over HTTPS, and
+    # never along a redirect (an unredirected header).
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if token and urllib.parse.urlsplit(url)[:2] == ("https", "api.github.com"):
+        req.add_unredirected_header("Authorization", f"Bearer {token}")
     for attempt in range(1, TRIES + 1):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
