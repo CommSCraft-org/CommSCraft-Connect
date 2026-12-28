@@ -46,8 +46,11 @@ jobs:
           "$RUNNER_TEMP/rustup-init.exe" -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}"
           { echo "RUSTUP_HOME=$RUSTUP_HOME"; echo "CARGO_HOME=$CARGO_HOME"; } >> "$GITHUB_ENV"
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
-      # Opus (and later video) through FFmpeg, the same build as the CI's.
+      # Opus (and later video) through FFmpeg, the same build as the CI's; on tags built here
+      # (not from the cache), since the ZIP ships its DLLs.
       - uses: ./.github/actions/windows-ffmpeg
+        with:
+          cache: ${{ github.ref_type != 'tag' }}
       - name: Toolchain in use
         run: |
           command -v cargo

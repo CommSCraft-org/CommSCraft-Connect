@@ -49,11 +49,11 @@ it is first started. Check the download instead:
 
 Licence: MIT or Apache-2.0 (LICENSE-MIT, LICENSE-APACHE). The software
 bill of materials of the Rust dependencies is commscraft-connect-cli.cdx.json.
+Source and documentation: https://github.com/CommSCraft-org/CommSCraft-Connect
 
 The DLLs beside the program are FFmpeg (av*.dll and sw*.dll;
-LGPL-2.1-or-later, built without GPL or non-free parts), libopus (opus.dll; BSD-3-Clause) and noopenh264
-(openh264-8.dll, LGPL-2.1-or-later: OpenH264's interface without an
-encoder). Their licences are in licenses\, the source tarballs they were
+LGPL-2.1-or-later, built without GPL or non-free parts), libopus
+(opus.dll; BSD-3-Clause) and noopenh264 (openh264-8.dll,
+LGPL-2.1-or-later: OpenH264's interface without an encoder). Their licences are in licenses\, the source tarballs they were
 built from and the configuration in sources\. You may replace these DLLs
 with your own builds of the same versions.
-Source and documentation: https://github.com/CommSCraft-org/CommSCraft-Connect

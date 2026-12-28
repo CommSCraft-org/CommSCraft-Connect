@@ -10,8 +10,9 @@ The FFmpeg the AppImage builds from source (FFMPEG_VERSION in the linux-packages
 checked against the newest release of its series on ffmpeg.org: a newer point release of the
 same series fails the check; a newer series is reported only. Its SVT-AV1 (SVT_AV1_VERSION) is
 checked against the latest release of the project's canonical repository on GitHub.
-The Windows FFmpeg (.github/actions/windows-ffmpeg) must pin the same FFmpeg and noopenh264 as
-the AppImage; its libopus (OPUS_VERSION) is checked against the newest release on downloads.xiph.org.
+The Windows FFmpeg (.github/actions/windows-ffmpeg) must pin the same FFmpeg and noopenh264
+as the AppImage; its libopus (OPUS_VERSION) is checked against the newest release on
+downloads.xiph.org.
 
 Usage: check_native_components.py [MANIFEST [WORKFLOW]]
 Exit 0: up to date; 1: a newer release exists; 2: the manifest or upstream could not be read.

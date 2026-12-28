@@ -48,8 +48,10 @@ jobs:
   # The crates without an operating-system adapter on Windows and macOS (the platforms besides
   # Linux the client is being ported to): built, linted and tested there too, so they stay
   # portable. Adapter crates (audio, capture, Wayland, seccomp, GSSAPI) are Linux only until their
-  # Windows and macOS counterparts exist; on Windows the client takes Opus from the FFmpeg built
-  # there (.github/actions/windows-ffmpeg).
+  # Windows and macOS counterparts exist. On Windows the job builds (or takes from the cache) the
+  # FFmpeg under the LGPL only with MSVC (.github/actions/windows-ffmpeg), from which the client
+  # takes Opus, and tests the video and Opus adapter (`video-ffmpeg`) against it, with Cisco's
+  # OpenH264 in place of the stand-in, as the user's download puts it.
   portable:
     strategy:
       fail-fast: false
@@ -58,7 +60,7 @@ jobs:
         # with the macOS port.
         os: [windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -70,34 +72,11 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Windows'
         uses: ./.github/actions/windows-ffmpeg
-      # The client's Opus must be there on Windows (its FFmpeg has libopus).
-      - if: runner.os == 'Windows'
-        run: echo "COMMSCRAFT_REQUIRE_OPUS=1" >> "$GITHUB_ENV"
-      - name: Toolchain
-        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
-      - name: Clippy
-        run: read -ra P <<< "$PORTABLE" && cargo clippy --all-targets --locked "${P[@]}" -- -D warnings
-      - name: Tests
-        run: read -ra P <<< "$PORTABLE" && cargo test --locked "${P[@]}"
-
-  # The video and Opus adapter (`video-ffmpeg`) on Windows, against the FFmpeg built under the
-  # LGPL only with MSVC (.github/actions/windows-ffmpeg). The tests run with Cisco's OpenH264 in
-  # place of the stand-in, as the user's download puts it.
-  windows-media:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/windows-ffmpeg
       # Cisco's DLL in the stand-in's place, as the user's download puts it: archive and DLL
       # checked against their pins, kept in a directory of its own that comes first in PATH –
       # never in the cached FFmpeg, which keeps the stand-in.
-      - name: Cisco's OpenH264 for the tests
+      - name: Cisco's OpenH264 for the tests, and the video adapter
+        if: runner.os == 'Windows'
         run: |
           # Cisco's release and its checksums as the client pins them (WIN64 in
           # crates/client/src/openh264.rs).
@@ -113,15 +92,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cisco-openh264"
           cp "$RUNNER_TEMP/openh264.dll" "$RUNNER_TEMP/cisco-openh264/$(pin soname)"
           cygpath -w "$RUNNER_TEMP/cisco-openh264" >> "$GITHUB_PATH"
+          {
+            echo "COMMSCRAFT_REQUIRE_OPENH264=1"
+            echo "PORTABLE=$PORTABLE -p commscraft-video-ffmpeg"
+          } >> "$GITHUB_ENV"
       - name: Toolchain
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - name: Clippy
-        run: cargo clippy --all-targets --locked -p commscraft-video-ffmpeg -- -D warnings
+        run: read -ra P <<< "$PORTABLE" && cargo clippy --all-targets --locked "${P[@]}" -- -D warnings
       - name: Tests
-        env:
-          COMMSCRAFT_REQUIRE_OPUS: "1"
-          COMMSCRAFT_REQUIRE_OPENH264: "1"
-        run: cargo test --locked -p commscraft-video-ffmpeg
+        run: read -ra P <<< "$PORTABLE" && cargo test --locked "${P[@]}"
 
   # Issue #147: known advisories (RustSec) for every crate in Cargo.lock, warnings such as
   # unmaintained or unsound crates included. The native libraries are covered elsewhere: the

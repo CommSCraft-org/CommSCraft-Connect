@@ -63,7 +63,8 @@ noopsrc=$w/noopenh264
 mkdir -p "$noopsrc"
 tar -xzf "$noop" -C "$noopsrc" --strip-components=1
 CC=cl CXX=cl meson setup "$w/noop-build" "$noopsrc" --prefix="$wprefix" --libdir=lib \
-    --buildtype=release --default-library=static -Db_vscrt=mt --backend=ninja > "$w/noop-meson.log" ||
+    --buildtype=release --default-library=static -Db_vscrt=mt --backend=ninja \
+    > "$w/noop-meson.log" ||
     { tail -20 "$w/noop-meson.log" >&2; exit 1; }
 meson compile -C "$w/noop-build" > "$w/noop-build.log" 2>&1 ||
     { tail -40 "$w/noop-build.log" >&2; exit 1; }
@@ -118,6 +119,7 @@ cp "$ffmpeg" "$opus" "$noop" "$out/"
     echo "$flags" | sed "s|$wprefix|PREFIX|" | tr '\n' ' '
     echo
     grep '^License:' "$w/configure.log" || :
-    echo "libopus $(basename "$opus"), BSD-3-Clause, built with CMake and MSVC (Release, shared, static C runtime)"
+    echo "libopus $(basename "$opus"), BSD-3-Clause, built with CMake and MSVC" \
+        "(Release, shared, static C runtime)"
     echo "noopenh264 $(basename "$noop"), LGPL-2.1-or-later (headers BSD-2-Clause), built with Meson and MSVC (release, static), linked as a DLL with the exports of Cisco's"
 } > "$out/$(basename "$ffmpeg" .tar.xz)-windows-configuration.txt"

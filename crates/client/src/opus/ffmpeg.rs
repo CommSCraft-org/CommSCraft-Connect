@@ -1,4 +1,5 @@
-//! Opus through FFmpeg (Linux and Windows); the shared types and the documentation are in the parent module.
+//! Opus through FFmpeg (Linux and Windows); the shared types and the documentation are in the
+//! parent module.
 
 use std::sync::Once;
 

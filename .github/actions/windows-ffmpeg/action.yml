@@ -1,7 +1,7 @@
 # The Windows FFmpeg under the LGPL only with MSVC (packaging/windows/ffmpeg-lgpl.sh), for every
-# Windows job that builds the video and Opus adapter (`video-ffmpeg`): the CI's tests and the
-# portable client, and the Windows preview that ships its DLLs. The same FFmpeg release tarball
-# and noopenh264 as the AppImage (keep FFMPEG_* and NOOPENH264_* in step with
+# Windows job that builds the video and Opus adapter (`video-ffmpeg`): the CI's job `portable`
+# and the Windows preview that ships its DLLs. The same FFmpeg release tarball and noopenh264 as
+# the AppImage (keep FFMPEG_* and NOOPENH264_* in step with
 # linux-packages.yml; the weekly native-components check compares them) and libopus, all checked
 # against their SHA-256; Meson from PyPI with its hash. The build tools (make, diffutils,
 # pkgconf, nasm) come from the runner's MSYS2, whose packages pacman checks against their
@@ -11,9 +11,16 @@
 # Afterwards FFMPEG_DIR names it (bin/ with the DLLs, lib/, include/, share/doc/ with the
 # licences), its bin/ is on PATH, FFMPEG_SOURCES names the tarballs and the configuration (the
 # corresponding source, LGPL), and LIBCLANG_PATH the runner's LLVM, through which bindgen reads
-# FFmpeg's headers. Runs in jobs with `shell: bash` as their default.
+# FFmpeg's headers, and COMMSCRAFT_REQUIRE_OPUS that this FFmpeg has libopus (the tests then fail
+# without Opus). The pins below stay in the job's environment too.
 name: Windows FFmpeg (LGPL, MSVC)
 description: FFmpeg, libopus and noopenh264 built with MSVC, or taken from the cache.
+inputs:
+  cache:
+    description: >-
+      "true" to take the build from the cache (and fill it); release builds pass "false", so
+      the DLLs they ship are built and checked in the attested run itself.
+    default: "true"
 runs:
   using: composite
   steps:
@@ -30,10 +37,12 @@ runs:
         NOOPENH264_VERSION: "2.6.0"
         NOOPENH264_SHA256: a9cd67ee8c75b50d3f96192f5577683c29fca0f13dde5c09f1610b8e78b4d15b
       run: |
-        for v in FFMPEG_VERSION FFMPEG_SHA256 OPUS_VERSION OPUS_SHA256 NOOPENH264_VERSION NOOPENH264_SHA256; do
+        for v in FFMPEG_VERSION FFMPEG_SHA256 OPUS_VERSION OPUS_SHA256 \
+          NOOPENH264_VERSION NOOPENH264_SHA256; do
           printf '%s=%s\n' "$v" "${!v}" >> "$GITHUB_ENV"
         done
     - name: The built FFmpeg of the same inputs
+      if: inputs.cache == 'true'
       id: ffmpeg
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -82,6 +91,7 @@ runs:
           printf 'FFMPEG_DIR=%s\n' "$FFMPEG_DIR"
           printf 'FFMPEG_SOURCES=%s\n' "$(cygpath -w "$RUNNER_TEMP/ffmpeg-sources")"
           printf 'LIBCLANG_PATH=%s\n' 'C:\Program Files\LLVM\bin'
+          echo "COMMSCRAFT_REQUIRE_OPUS=1"
         } >> "$GITHUB_ENV"
         printf '%s\n' "$FFMPEG_DIR\\bin" >> "$GITHUB_PATH"
         ls "$FFMPEG_DIR/bin" "$FFMPEG_DIR/lib"
