@@ -501,6 +501,8 @@ impl DesktopApp {
     /// at once (xdg-activation on Wayland). Here the conversation windows then open anew in
     /// front of it.
     fn activate_from_notification(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        #[cfg(not(target_os = "linux"))]
+        let _ = frame;
         #[cfg(target_os = "linux")]
         commscraft_wayland_activation::global().track(frame);
         let Some(Some(n)) = &self.notifier else {
@@ -1757,6 +1759,7 @@ fn main() {
         ));
     }
     // The sandboxed process of the local models (captions, translation).
+    #[cfg(target_os = "linux")]
     if std::env::args().nth(1).as_deref() == Some(commscraft_client::infer::COMMAND) {
         std::process::exit(commscraft_client::infer::helper_main());
     }

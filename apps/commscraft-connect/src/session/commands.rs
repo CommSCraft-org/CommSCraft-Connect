@@ -436,6 +436,11 @@ impl Session {
                 self.v.rdp_share_conf.insert(id, conversation);
                 Vec::new()
             }
+            // Sharing with control over RDP is refused before it gets here on Windows
+            // (`rdp_capture`).
+            #[cfg(not(target_os = "linux"))]
+            ToWorker::ShareRdp { .. } => Vec::new(),
+            #[cfg(target_os = "linux")]
             ToWorker::ShareRdp { to, capture } => {
                 // As the Windows client shares a desktop: the screen as video, an RDP session
                 // beside it for the request for control, RDP alone once the viewer has control.
