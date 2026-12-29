@@ -586,7 +586,8 @@ Checked before the build; measured with `e2ee::the_most_members_meet` (`E2EE_MEA
   sign-in: one item per sign-in address (Secret Service over D-Bus, or the keyring portal in
   the Flatpak sandbox, through `oo7`; on Windows a generic credential in the Credential Manager
   with persistence `Local` – this computer only, not roaming with the profile –, encrypted by
-  Windows with the user's logon secret, through `keyring-core`), never in a file of its own. A failed sign-in stores
+  Windows with the user's logon secret, through `keyring-core`; kept as UTF-8 bytes, a longer
+  secret such as a refresh token in parts of 2560 bytes, at most eight), never in a file of its own. A failed sign-in stores
   nothing. With the field left empty the stored password is read for that address only; a
   missing, locked or refusing keyring only means the password is asked for (a warning says
   that the keyring gave none). Signing out keeps the item so the next sign-in can use it;
