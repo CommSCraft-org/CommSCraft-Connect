@@ -136,7 +136,23 @@ pub enum Choose {
 /// file dialog on Windows (`rfd`: the shell's Common Item Dialog, in the calling thread), with
 /// equivalent filters (MIME types there, extensions here); elsewhere there is no chooser
 /// yet, which the caller shows as a notice.
+///
+/// One chooser at a time: a second request while one is open is refused with a notice (the
+/// dialogs run in threads of their own and have no owner window, so two could otherwise be
+/// open at once). On Windows a dialog that fails cannot be told from one the user cancelled
+/// (`rfd`'s blocking call answers `None` for both); both end quietly.
 pub fn choose(kind: Choose, title: &str) -> Chosen {
+    static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering;
+    if OPEN.swap(true, Ordering::AcqRel) {
+        return Err("a file dialog is already open".into());
+    }
+    let chosen = choose_now(kind, title);
+    OPEN.store(false, Ordering::Release);
+    chosen
+}
+
+fn choose_now(kind: Choose, title: &str) -> Chosen {
     #[cfg(target_os = "linux")]
     {
         use commscraft_screen_capture as portal;
