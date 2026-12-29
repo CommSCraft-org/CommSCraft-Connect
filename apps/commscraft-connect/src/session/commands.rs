@@ -439,7 +439,10 @@ impl Session {
             // Sharing with control over RDP is refused before it gets here on Windows
             // (`rdp_capture`).
             #[cfg(not(target_os = "linux"))]
-            ToWorker::ShareRdp { .. } => Vec::new(),
+            ToWorker::ShareRdp { to, capture } => {
+                drop((to, capture));
+                Vec::new()
+            }
             #[cfg(target_os = "linux")]
             ToWorker::ShareRdp { to, capture } => {
                 // As the Windows client shares a desktop: the screen as video, an RDP session

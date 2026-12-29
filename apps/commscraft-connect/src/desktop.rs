@@ -13,6 +13,7 @@ use commscraft_ui::model::{AppEvent, NoticeKind};
 use std::path::PathBuf;
 
 /// Most sound devices listed (design).
+#[cfg(target_os = "linux")]
 const MAX_DEVICES: usize = 64;
 
 fn autostart_file() -> Option<PathBuf> {

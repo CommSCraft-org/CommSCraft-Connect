@@ -26,6 +26,7 @@ const PATH: &str = "/org/freedesktop/Notifications";
 const MAX_BODY: usize = 200;
 
 /// A notification to show.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct Show {
     pub tag: u64,
     pub summary: String,
