@@ -459,8 +459,20 @@ fn mock_udp_turn_bwm(
         let key = stun::ms_turn_sha256_key(b"nonce", b"pw", b"user", b"realm");
         let mut seen = Vec::new();
         let mut buf = [0u8; 2048];
-        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-            let Ok((n, from)) = socket.recv_from(&mut buf) else {
+        // After the stop the socket is drained first: a request sent just before it still
+        // counts (a slow runner may not have read it yet).
+        let mut drain_until = None;
+        loop {
+            let got = socket.recv_from(&mut buf);
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let until = *drain_until.get_or_insert_with(|| {
+                    std::time::Instant::now() + std::time::Duration::from_secs(2)
+                });
+                if got.is_err() || std::time::Instant::now() > until {
+                    break;
+                }
+            }
+            let Ok((n, from)) = got else {
                 continue;
             };
             let Some(req) = turn::parse(&buf[..n]) else {
