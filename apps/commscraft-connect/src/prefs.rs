@@ -473,14 +473,9 @@ fn read(path: &std::path::Path) -> Option<String> {
 /// Written to a new private file that is renamed into place, never through a symbolic link
 /// (issue #382).
 pub fn save(p: &Prefs) -> Result<(), String> {
-    use std::os::unix::fs::DirBuilderExt;
     let path = path().ok_or("no HOME")?;
     if let Some(dir) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(|e| e.to_string())?;
+        commscraft_private_file::make_dirs(dir).map_err(|e| e.to_string())?;
     }
     commscraft_client::setup::replace_private(&path, format(p).as_bytes())
         .map_err(|e| e.to_string())
@@ -491,6 +486,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)]
     fn the_file_is_read_only_as_a_bounded_regular_file() {
         // Issue #388: no symbolic link, nothing larger than the limit.
         let dir = std::env::temp_dir().join(format!("commscraft-prefs-{}", std::process::id()));

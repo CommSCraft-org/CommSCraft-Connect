@@ -10,9 +10,11 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 /// Seconds between two questions.
+#[cfg(target_os = "linux")]
 const EVERY: u64 = 10;
 /// No answer: the idle time is not known.
 pub const UNKNOWN: u64 = u64::MAX;
@@ -24,20 +26,24 @@ pub struct Idle(Arc<AtomicU64>);
 impl Idle {
     pub fn start() -> Idle {
         let idle = Idle(Arc::new(AtomicU64::new(UNKNOWN)));
-        let shared = idle.0.clone();
-        let _ = std::thread::Builder::new()
-            .name("idle".into())
-            .spawn(move || {
-                let conn = futures_lite::future::block_on(zbus::Connection::session()).ok();
-                loop {
-                    let secs = conn
-                        .as_ref()
-                        .and_then(|c| futures_lite::future::block_on(idle_ms(c)))
-                        .map_or(UNKNOWN, |ms| ms / 1000);
-                    shared.store(secs, Ordering::Relaxed);
-                    std::thread::sleep(Duration::from_secs(EVERY));
-                }
-            });
+        // Elsewhere than on Linux the idle time is not known yet: the automation stays off.
+        #[cfg(target_os = "linux")]
+        {
+            let shared = idle.0.clone();
+            let _ = std::thread::Builder::new()
+                .name("idle".into())
+                .spawn(move || {
+                    let conn = futures_lite::future::block_on(zbus::Connection::session()).ok();
+                    loop {
+                        let secs = conn
+                            .as_ref()
+                            .and_then(|c| futures_lite::future::block_on(idle_ms(c)))
+                            .map_or(UNKNOWN, |ms| ms / 1000);
+                        shared.store(secs, Ordering::Relaxed);
+                        std::thread::sleep(Duration::from_secs(EVERY));
+                    }
+                });
+        }
         idle
     }
 
@@ -47,6 +53,7 @@ impl Idle {
     }
 }
 
+#[cfg(target_os = "linux")]
 async fn idle_ms(c: &zbus::Connection) -> Option<u64> {
     if let Ok(m) = c
         .call_method(

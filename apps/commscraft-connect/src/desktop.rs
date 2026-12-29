@@ -107,6 +107,34 @@ pub fn watch_sound_devices(repaint: Repaint) -> std::sync::mpsc::Receiver<Vec<Au
 /// Seconds between two readings of the sound devices.
 const DEVICES_EVERY: u64 = 5;
 
+/// The desktop's file chooser (the portal on Linux); none on Windows yet, so nothing is
+/// chosen there.
+#[cfg(target_os = "linux")]
+pub use commscraft_screen_capture::{choose_file, choose_picture, choose_presentation};
+
+#[cfg(not(target_os = "linux"))]
+pub fn choose_picture(_: &str) -> Option<std::path::PathBuf> {
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn choose_file(_: &str) -> Option<std::path::PathBuf> {
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn choose_presentation(_: &str) -> Option<std::path::PathBuf> {
+    None
+}
+
+/// The sound devices by name: none listed on Windows yet (the system's default devices are
+/// used).
+#[cfg(not(target_os = "linux"))]
+pub fn sound_devices() -> Vec<AudioDevice> {
+    Vec::new()
+}
+
+#[cfg(target_os = "linux")]
 pub fn sound_devices() -> Vec<AudioDevice> {
     use commscraft_audio_devices::Kind;
     match commscraft_audio_devices::list() {
@@ -136,6 +164,7 @@ pub fn sound_devices() -> Vec<AudioDevice> {
 
 /// `CC-DD: id : name : playback 1 : capture 1` lines → `plughw:C,D`. `plughw` converts the
 /// sample rate.
+#[cfg(target_os = "linux")]
 fn parse_pcm(text: &str) -> Vec<(String, String)> {
     text.lines()
         .filter_map(|l| {
@@ -275,13 +304,28 @@ fn unix_now() -> u64 {
 /// Asks the window to draw again (from a test thread).
 pub type Repaint = std::sync::Arc<dyn Fn() + Send + Sync>;
 
+/// What opens an address or a folder with the user's chosen program: `xdg-open` (the OpenURI
+/// portal inside the sandbox); on Windows the Explorer of the system folder (an address opens
+/// with its default program, a folder in itself).
+fn opener() -> std::path::PathBuf {
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        return std::path::Path::new(&root).join("explorer.exe");
+    }
+    std::path::PathBuf::from(if cfg!(windows) {
+        "explorer.exe"
+    } else {
+        "xdg-open"
+    })
+}
+
 /// Opens the system's mail program for this address (`xdg-open mailto:`); only plain addresses
 /// pass, so nothing else reaches the command line.
 pub fn send_email(address: &str) {
     if !valid_mail(address) {
         return;
     }
-    let _ = std::process::Command::new("xdg-open")
+    let _ = std::process::Command::new(opener())
         .arg(format!("mailto:{address}"))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -308,17 +352,12 @@ pub fn open_browser(url: &str) -> Result<(), String> {
     }
     if let Some(path) = SIGN_IN_URL_FILE.get() {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        // Scripted tests: a new file only (no link or existing file is written through).
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
+        // Scripted tests: a new private file only (no link or existing file is written through).
+        let mut f = commscraft_private_file::create_new(path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         return writeln!(f, "{url}").map_err(|e| e.to_string());
     }
-    std::process::Command::new("xdg-open")
+    std::process::Command::new(opener())
         .arg(url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -337,7 +376,7 @@ pub fn open_recordings() {
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let _ = std::process::Command::new("xdg-open")
+    let _ = std::process::Command::new(opener())
         .arg(&dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -354,7 +393,7 @@ pub fn open_downloads() {
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let _ = std::process::Command::new("xdg-open")
+    let _ = std::process::Command::new(opener())
         .arg(&dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -393,6 +432,14 @@ pub fn default_camera() -> String {
 /// at program start (the desktop asks the user once and remembers), so that a video call finds
 /// the camera ready; a refusal comes back as a notice.
 pub fn request_camera_access(tx: std::sync::mpsc::Sender<AppEvent>, repaint: Repaint) {
+    #[cfg(target_os = "linux")]
+    camera_portal(tx, repaint);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (tx, repaint);
+}
+
+#[cfg(target_os = "linux")]
+fn camera_portal(tx: std::sync::mpsc::Sender<AppEvent>, repaint: Repaint) {
     if !std::path::Path::new("/.flatpak-info").exists() {
         return;
     }
@@ -419,6 +466,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn pcm_lines_become_device_names() {
         let d = parse_pcm(
             "00-03: HDMI 0 : HDMI 0 : playback 1\n01-00: USB Audio : USB Audio : playback 1 : capture 1\nnonsense\n",
@@ -441,6 +489,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn the_autostart_entry_is_written_and_removed() {
         let dir = std::env::temp_dir().join(format!("commscraft-autostart-{}", std::process::id()));
         let file = dir.join("autostart").join("commscraft.desktop");

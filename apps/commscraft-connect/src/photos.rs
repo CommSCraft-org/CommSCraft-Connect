@@ -1014,6 +1014,7 @@ mod kept_tests {
     /// Photos shown are kept per account (names one-to-one), read back only as JPEG or PNG;
     /// failures are asked for again with a growing, bounded wait.
     #[test]
+    #[cfg(unix)]
     fn kept_photos_and_retries() {
         let base = std::env::temp_dir().join(format!("commscraft-kept-{}", std::process::id()));
         let a = shown_file_in(&base, "sip:me@contoso.com", "sip:Anna@contoso.com").unwrap();

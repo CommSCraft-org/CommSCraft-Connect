@@ -1,4 +1,5 @@
-//! Desktop notifications over the session bus: the Desktop Notifications Specification 1.2
+//! Desktop notifications over the session bus (Linux; on Windows the interface shows its own
+//! window until the system's notifications follow): the Desktop Notifications Specification 1.2
 //! (`org.freedesktop.Notifications`: `Notify`, `CloseNotification`, the signals `ActionInvoked`,
 //! `ActivationToken` and `NotificationClosed`) – the standard notification service of Linux desktops, which a
 //! Flatpak reaches with `--talk-name=org.freedesktop.Notifications`. Next to the notification
@@ -10,14 +11,18 @@
 //! else is ignored.
 
 use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
+#[cfg(target_os = "linux")]
 use futures_lite::StreamExt;
 
+#[cfg(target_os = "linux")]
 const DEST: &str = "org.freedesktop.Notifications";
+#[cfg(target_os = "linux")]
 const PATH: &str = "/org/freedesktop/Notifications";
 /// The text of a message notification is cut to this many characters (design).
+#[cfg(target_os = "linux")]
 const MAX_BODY: usize = 200;
 
 /// A notification to show.
@@ -30,6 +35,7 @@ pub struct Show {
     pub urgent: bool,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 enum Request {
     Show(Show),
     Close(u64),
@@ -38,6 +44,7 @@ enum Request {
 /// What happened to a notification: an action (or `default`), or `closed` by the user.
 pub type Reply = (u64, String);
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct Notifier {
     tx: Mutex<Sender<Request>>,
     replies: Mutex<Receiver<Reply>>,
@@ -47,11 +54,13 @@ pub struct Notifier {
 }
 
 /// The service's IDs of our notifications, and ours for them.
+#[cfg(target_os = "linux")]
 type Ids = Arc<Mutex<HashMap<u32, u64>>>;
 
 impl Notifier {
     /// Connects to the notification service; `None` without one (the interface then shows its
     /// own window).
+    #[cfg(target_os = "linux")]
     pub fn start() -> Option<Notifier> {
         let conn = futures_lite::future::block_on(async {
             let c = zbus::Connection::session().await.ok()?;
@@ -61,8 +70,8 @@ impl Notifier {
             Some(c)
         })?;
         let ids: Ids = Arc::new(Mutex::new(HashMap::new()));
-        let (tx, rx) = mpsc::channel::<Request>();
-        let (reply_tx, replies) = mpsc::channel::<Reply>();
+        let (tx, rx) = std::sync::mpsc::channel::<Request>();
+        let (reply_tx, replies) = std::sync::mpsc::channel::<Reply>();
         let activated = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let activated1 = activated.clone();
         let (c1, ids1) = (conn.clone(), ids.clone());
@@ -81,6 +90,12 @@ impl Notifier {
             replies: Mutex::new(replies),
             activated,
         })
+    }
+
+    /// No notification service on Windows yet: the interface shows its own window.
+    #[cfg(not(target_os = "linux"))]
+    pub fn start() -> Option<Notifier> {
+        None
     }
 
     pub fn show(&self, s: Show) {
@@ -110,6 +125,7 @@ impl Notifier {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn requests(conn: &zbus::Connection, ids: &Ids, rx: &Receiver<Request>) {
     while let Ok(r) = rx.recv() {
         match r {
@@ -168,6 +184,7 @@ fn requests(conn: &zbus::Connection, ids: &Ids, rx: &Receiver<Request>) {
     }
 }
 
+#[cfg(target_os = "linux")]
 async fn signals(
     conn: &zbus::Connection,
     ids: &Ids,

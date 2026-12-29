@@ -14,14 +14,11 @@ commscraft-audio-alsa = { path = "../../crates/audio-alsa" }
 commscraft-client = { path = "../../crates/client" }
 commscraft-discovery = { path = "../../crates/discovery" }
 commscraft-oidc = { path = "../../crates/oidc" }
-# Sharing the own screen: the ScreenCast portal and PipeWire (function 43).
-commscraft-screen-capture = { path = "../../crates/screen-capture" }
 commscraft-video-effects = { path = "../../crates/video-effects" }
 # The computer's cameras by their names (V4L2 devices).
 commscraft-video-ffmpeg = { path = "../../crates/video-ffmpeg" }
 commscraft-conf = { path = "../../crates/conf" }
 commscraft-dlx = { path = "../../crates/dlx" }
-commscraft-gssapi = { path = "../../crates/gssapi" }
 commscraft-ews = { path = "../../crates/ews" }
 commscraft-net = { path = "../../crates/net" }
 commscraft-ocer = { path = "../../crates/ocer" }
@@ -46,14 +43,31 @@ commscraft-url = { path = "../../crates/url" }
 commscraft-xml = { path = "../../crates/xml" }
 commscraft-xccos = { path = "../../crates/xccos" }
 zeroize.workspace = true
-# Window and OpenGL rendering on Wayland and X11; no bundled fonts (the system's sans font is
+# Window and OpenGL rendering (Wayland on Linux, below; Win32 on Windows); no bundled fonts (the system's sans font is
 # loaded at start). `accesskit`: the screen reader bridge (AT-SPI, read by Orca). Its Linux adapter
 # still uses zbus 5, whose `zvariant`, `zvariant_derive` and `zbus_names` RustSec lists as
 # unmaintained (RUSTSEC-2026-0370 … 0372) because their author merged them into zbus 6; those
 # three are ignored in .cargo/audit.toml until the adapter moves to zbus 6 (everything else in
 # CommSCraft uses zbus 6). That zbus 5 is carried in vendor/zbus with the fix of
-# RUSTSEC-2026-0724 (unknown header fields and flags skipped). Wayland only (owner decision of 2026-12-03): no X11 backend.
-eframe = { version = "=0.38.0", default-features = false, features = ["accesskit", "clipboard", "glow", "wayland"] }
+# RUSTSEC-2026-0724 (unknown header fields and flags skipped).
+eframe = { version = "=0.38.0", default-features = false, features = ["accesskit", "clipboard", "glow"] }
+# Decoding the unchanged brand icon (PNG) for the window and the top bar.
+png = "0.18"
+# JPEG contact photos (pure Rust; already in the lock through IronRDP).
+zune-jpeg = "0.5.15"
+zspell = { version = "=0.5.5", default-features = false, features = ["unstable-suggestions"] }
+
+# Private files and folders (0600/0700, or the protected access list on Windows).
+commscraft-private-file = { path = "../../crates/private-file" }
+
+# The Linux desktop: Wayland, D-Bus (notifications, the notification area, the keyring, idle
+# time, appearance) and the portals (screen, files, camera, global shortcuts).
+[target.'cfg(target_os = "linux")'.dependencies]
+# Wayland only, no X11 backend.
+eframe = { version = "=0.38.0", default-features = false, features = ["wayland"] }
+# Sharing the own screen: the ScreenCast portal and PipeWire (function 43).
+commscraft-screen-capture = { path = "../../crates/screen-capture" }
+commscraft-gssapi = { path = "../../crates/gssapi" }
 # The title bar on Wayland desktops without server-side decorations (GNOME): winit's Adwaita-style
 # client-side decorations instead of its plain fallback frame (eframe without default features
 # leaves the winit feature out). The title is drawn with the system's fonts (FreeType and
@@ -64,13 +78,8 @@ winit = { version = "=0.30.13", default-features = false, features = ["wayland-c
 commscraft-audio-devices = { path = "../../crates/audio-devices" }
 # Bringing the window to the front with a desktop notification's activation token (Wayland).
 commscraft-wayland-activation = { path = "../../crates/wayland-activation" }
-# Decoding the unchanged brand icon (PNG) for the window and the top bar.
-png = "0.18"
-# JPEG contact photos (pure Rust; already in the lock through IronRDP).
-zune-jpeg = "0.5.15"
 # The Linux keyring (Secret Service, or the portal in a sandbox) on zbus 6; no tokio: the
 # async-std runtime of zbus, block_on from futures-lite; cryptography in Rust.
-zspell = { version = "=0.5.5", default-features = false, features = ["unstable-suggestions"] }
 oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
 # The session's idle time over D-Bus (status automation): the zbus 6 that oo7 already brings;
 # 6.9.0 or later (RUSTSEC-2026-0724: earlier versions stop reading at an unknown header field).
@@ -79,6 +88,10 @@ futures-lite = "2"
 # The desktop's global shortcuts (portal) for mute and push-to-talk: the ashpd the screen
 # capture already uses.
 ashpd = { version = "=0.14.3", default-features = false, features = ["async-io", "global_shortcuts"] }
+
+# Windows: Kerberos through SSPI (as in the terminal client).
+[target.'cfg(windows)'.dependencies]
+commscraft-kerberos-sspi = { path = "../../crates/kerberos-sspi" }
 
 [dev-dependencies]
 # A slide's picture in the tests (the version commscraft-odp uses).
