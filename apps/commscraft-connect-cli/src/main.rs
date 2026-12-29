@@ -4503,8 +4503,8 @@ fn main() {
             }
         });
     }
-    // The video helper on Windows, confined as in a call: it must decode a picture.
-    #[cfg(windows)]
+    // The video helper, confined as in a call: it must decode a picture.
+    #[cfg(any(target_os = "linux", windows))]
     if std::env::args().nth(1).as_deref() == Some("video-check") {
         std::process::exit(match commscraft_client::video_window::self_check() {
             Ok(report) => {

@@ -106,7 +106,7 @@ jobs:
             # libraries of the folder readable, it decodes pictures encoded with Cisco's codec.
             check=$(cli video-check)
             echo "$check"
-            grep -q "confined video helper decoded a picture (320 240 " <<< "$check"
+            grep -q "(320x240)" <<< "$check"
             [ -f openh264-8.dll.stand-in ]
             grep -q -- "--signed-in-user" <<< "$(cli --help 2>&1 || true)"
             cli openh264 remove
