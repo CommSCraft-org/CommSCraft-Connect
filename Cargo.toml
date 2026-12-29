@@ -77,7 +77,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.2.4"
+version = "2.2.5"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/CommSCraft-org/CommSCraft-Connect"
