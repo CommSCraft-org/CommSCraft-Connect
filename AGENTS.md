@@ -65,7 +65,7 @@ row there in the same pull request (checked in CI).
 
 ## Never crash (once code exists)
 - No panics in non-test code: no `unwrap()`, `expect()`, `panic!`, `unreachable!`, `todo!`,
-  `unimplemented!`; `unsafe_code = "forbid"` unless an owner decision allows a reviewed FFI crate (so far the modules `video-ffmpeg::hw`, `private-file::win`, `kerberos-sspi::win` and `net::dns_win` and the crate `wayland-activation`).
+  `unimplemented!`; `unsafe_code = "forbid"` unless an owner decision allows a reviewed FFI crate (so far the modules `video-ffmpeg::hw`, `private-file::win`, `kerberos-sspi::win`, `net::dns_win` and `sandbox-win::win` and the crate `wayland-activation`).
 - Errors are `Result<T, E>`; unfinished features return an error or are disabled.
 - Every crash fix lands with a regression test.
 
