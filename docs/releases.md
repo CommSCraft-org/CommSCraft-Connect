@@ -37,8 +37,8 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
    bills of materials `commscraft-‹version›-sbom.cdx.json` (desktop client) and
    `commscraft-connect-cli-‹version›-sbom.cdx.json` (command-line tool) – CycloneDX 1.6, every Rust
    crate with version, package URL, licence and source SHA-256 (issue #407) – the Windows
-   preview `commscraft-connect-cli-‹version›-windows-x86_64.zip` (the terminal client with its
-   licences, a note on the preview and its SBOM for Windows, and FFmpeg's, libopus's and the
+   preview `commscraft-connect-‹version›-windows-x86_64.zip` (the terminal and the desktop client with their
+   licences, a note on the preview and their SBOMs for Windows, and FFmpeg's, libopus's and the
    OpenH264 stand-in's DLLs with their licences and source tarballs; built by the `windows-preview`
    workflow, not yet code-signed) and `SHA256SUMS.txt`.
 6. **Provenance check:** every package, `components.txt` and both SBOMs are downloaded again

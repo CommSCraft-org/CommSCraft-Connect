@@ -1,5 +1,5 @@
-# The Windows preview of a release: the terminal client for x86_64 Windows as one ZIP (the
-# program, FFmpeg's DLLs under the LGPL with the corresponding source, the licences, a note on
+# The Windows preview of a release: the terminal client and the desktop client for x86_64
+# Windows as one ZIP (the programs, FFmpeg's DLLs under the LGPL with the corresponding source, the licences, a note on
 # what the preview can do, and the SBOM of its Rust dependencies), built on the free
 # GitHub-hosted runner windows-latest with the Rust toolchain the CI tests with. The C runtime is
 # linked statically into the program and into every DLL, so nothing needs the Visual C++
@@ -26,6 +26,8 @@ env:
   RUST_TOOLCHAIN: "1.100.1"
   RUSTUP_VERSION: "1.29.3"
   RUSTUP_SHA256: 38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db
+  # The desktop client's interface fonts (as in linux-packages.yml).
+  CRAFT_FONTS_COMMIT: 26a79230872f9b2acd3dd68500677e294350ab94
 jobs:
   zip:
     runs-on: windows-latest
@@ -57,26 +59,35 @@ jobs:
           version=$(rustc --version)
           echo "$version"
           grep -q " ${RUST_TOOLCHAIN} " <<< "$version"
-      - name: Build the terminal client (static C runtime)
+      - name: craft-fonts
+        run: |
+          git clone --filter=blob:none https://github.com/storytold/craft-fonts.git "$RUNNER_TEMP/craft-fonts"
+          git -C "$RUNNER_TEMP/craft-fonts" checkout --detach "$CRAFT_FONTS_COMMIT"
+      - name: Build the terminal and the desktop client (static C runtime)
         env:
           RUSTFLAGS: -C target-feature=+crt-static
-        run: cargo build --release --locked -p commscraft-connect-cli --target x86_64-pc-windows-msvc
+          CRAFT_FONTS_DIR: ${{ runner.temp }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+        run: cargo build --release --locked -p commscraft-connect-cli -p commscraft-connect --target x86_64-pc-windows-msvc
       # The SBOM of the Rust dependencies (CycloneDX), for the Windows target.
       - name: SBOM
         run: |
           cargo install --locked cargo-cyclonedx --version 0.5.10 --root "$RUNNER_TEMP/cdx"
           "$RUNNER_TEMP/cdx/bin/cargo-cyclonedx" cyclonedx --manifest-path apps/commscraft-connect-cli/Cargo.toml \
             --format json --spec-version 1.6 --target x86_64-pc-windows-msvc --override-filename sbom
+          "$RUNNER_TEMP/cdx/bin/cargo-cyclonedx" cyclonedx --manifest-path apps/commscraft-connect/Cargo.toml \
+            --format json --spec-version 1.6 --target x86_64-pc-windows-msvc --override-filename sbom
       - name: ZIP
         run: |
           # Windows' Python ends the line with CR LF: the CR is taken out, and the version checked.
           v=$(cargo metadata --no-deps --format-version 1 --locked | python -I -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="commscraft-connect-cli"))' | tr -d '\r')
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected version: $v"; exit 1; }
-          d="commscraft-connect-cli-$v-windows-x86_64"
+          d="commscraft-connect-$v-windows-x86_64"
           mkdir -p "out/$d"
-          cp target/x86_64-pc-windows-msvc/release/commscraft-connect-cli.exe LICENSE-MIT LICENSE-APACHE "out/$d/"
+          cp target/x86_64-pc-windows-msvc/release/commscraft-connect-cli.exe target/x86_64-pc-windows-msvc/release/commscraft-connect.exe LICENSE-MIT LICENSE-APACHE "out/$d/"
           cp packaging/windows/README-preview.txt "out/$d/README.txt"
           cp apps/commscraft-connect-cli/sbom.json "out/$d/commscraft-connect-cli.cdx.json"
+          cp apps/commscraft-connect/sbom.json "out/$d/commscraft-connect.cdx.json"
           # FFmpeg, libopus and the OpenH264 stand-in: the DLLs beside the program, their
           # licences, and the tarballs they were built from with the configuration (LGPL: the
           # corresponding source).
@@ -112,6 +123,18 @@ jobs:
             cli openh264 remove
             grep -q "not downloaded" <<< "$(cli openh264 status)"
             cmp openh264-8.dll "$OLDPWD/out/$d/openh264-8.dll"
+          )
+          # The desktop client starts from the folder with Windows' own directories on PATH and
+          # draws its demo in a picture (OpenGL through the runner's driver); the result is
+          # reported, as a runner may have no OpenGL beyond Windows' own 1.1.
+          (
+            cd "$RUNNER_TEMP/try"
+            if PATH="/c/Windows/System32:/c/Windows" timeout 120 ./commscraft-connect.exe --demo --screenshot "$RUNNER_TEMP/gui.png"; then :; fi
+            if [ -s "$RUNNER_TEMP/gui.png" ]; then
+              echo "desktop client: demo drawn ($(stat -c %s "$RUNNER_TEMP/gui.png") bytes)"
+            else
+              echo "::warning::desktop client: no picture drawn on this runner (OpenGL?)"
+            fi
           )
           ls -lR "out/$d"
           (cd out && 7z a -tzip -mx=9 "$d.zip" "$d" >/dev/null && rm -r "$d")

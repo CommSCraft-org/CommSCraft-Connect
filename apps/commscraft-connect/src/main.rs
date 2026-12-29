@@ -2,9 +2,12 @@
 //!
 //! Without arguments it shows the sign-in and then works through the session engine (a worker
 //! thread, `session.rs`). `commscraft-connect --demo` shows the interface with made-up data and never
-//! //! opens a network connection. `--screenshot FILE` saves the first settled frame as PNG and
+//! opens a network connection. `--screenshot FILE` saves the first settled frame as PNG and
 //! quits (used for the documentation screenshots). `--commands FILE` follows a file of test
 //! commands (`script.rs`) that trigger the same actions as the interface.
+
+// A window program on Windows: no console window opens beside it.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod appearance;
 mod desktop;

@@ -1,13 +1,24 @@
-CommSCraft Connect - terminal client for Windows (preview)
-==========================================================
+CommSCraft Connect for Windows (preview)
+========================================
 
-This is a preview of the terminal client for 64-bit Windows (x86_64), the
-same program as on Linux: it signs in to Skype for Business Server and to
-CommSCraft Core and stays signed in (contacts, presence, messages, calls,
-meetings). It is built and its tests pass on Windows; it is a preview
-because it has not yet been used on Windows as widely as on Linux. Please
-report problems as issues. The desktop client for Windows is not part of
-this preview.
+This is a preview of CommSCraft Connect for 64-bit Windows (x86_64), the
+same programs as on Linux: commscraft-connect.exe is the desktop client
+(the window), commscraft-connect-cli.exe the terminal client. Both sign
+in to Skype for Business Server and to CommSCraft Core and stay signed in
+(contacts, presence, messages, calls, meetings). They are built and their
+tests pass on Windows; it is a preview because they have not yet been
+used on Windows as widely as on Linux. Please report problems as issues.
+
+The desktop client on Windows, compared with Linux: sharing the screen
+shares the whole desktop - every monitor - after you confirm it in a
+window of its own; Kerberos without a password uses the Windows account
+you are signed in with. Not there yet: the notification area icon (closing
+the window quits), Windows' own notifications (the client shows its own
+window), keeping the password (it is asked for at every sign-in), global
+shortcuts, the idle time for the automatic status, the list of sound
+devices (Windows' default devices are used), starting with Windows,
+sharing one window and sharing with control. It needs OpenGL 2 or later
+from the graphics driver.
 
 Calls offer Opus besides G.722 and G.711, as on Linux (through FFmpeg,
 whose DLLs are in this folder), and video: the camera through DirectShow
@@ -48,15 +59,16 @@ The program is not yet code-signed, so Windows SmartScreen may warn when
 it is first started. Check the download instead:
 
 1. SHA256SUMS.txt of the release lists the ZIP's SHA-256:
-     certutil -hashfile commscraft-connect-cli-VERSION-windows-x86_64.zip SHA256
+     certutil -hashfile commscraft-connect-VERSION-windows-x86_64.zip SHA256
 2. SHA256SUMS.txt.asc is its OpenPGP signature by the release key
    (docs/releases.md in the repository, section "OpenPGP signature").
 3. The build provenance of the ZIP is attested by GitHub:
-     gh attestation verify commscraft-connect-cli-VERSION-windows-x86_64.zip ^
+     gh attestation verify commscraft-connect-VERSION-windows-x86_64.zip ^
          -R CommSCraft-org/CommSCraft-Connect
 
 Licence: MIT or Apache-2.0 (LICENSE-MIT, LICENSE-APACHE). The software
-bill of materials of the Rust dependencies is commscraft-connect-cli.cdx.json.
+bills of materials of the Rust dependencies are commscraft-connect.cdx.json
+and commscraft-connect-cli.cdx.json.
 Source and documentation: https://github.com/CommSCraft-org/CommSCraft-Connect
 
 The DLLs beside the program are FFmpeg (av*.dll and sw*.dll;
