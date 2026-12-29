@@ -97,6 +97,12 @@ commscraft-kerberos-sspi = { path = "../../crates/kerberos-sspi" }
 rfd = { version = "=0.18.0", default-features = false }
 # The local UTC offset from the system's time zone (GetDynamicTimeZoneInformation, with the
 # time zone data bundled on Windows; MIT or Unlicense): Windows has no `date +%z`.
+# Drawing through Direct3D 12 (wgpu, the version egui-wgpu uses; MIT or Apache-2.0) instead of
+# OpenGL: Windows' own OpenGL is 1.1 without a graphics driver (virtual machines, remote
+# desktop), while Direct3D 12 has WARP, the system's software adapter, everywhere. Only the
+# Direct3D 12 backend and WGSL.
+eframe = { version = "=0.38.0", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu-d3d12 = { package = "wgpu", version = "=30.0.2", default-features = false, features = ["dx12", "wgsl", "std"] }
 jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
 
 [dev-dependencies]

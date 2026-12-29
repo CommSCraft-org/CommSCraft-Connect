@@ -134,8 +134,8 @@ jobs:
           # The desktop client starts from the ZIP's folder with only Windows' own directories on
           # PATH (narrowed by `env` for the program alone, not for coreutils' timeout): its usage
           # text and exit status 2 for --help show that every DLL it needs is there. It then
-          # draws its demo in a picture, kept as an artifact; no picture is reported only, as a
-          # runner may have no OpenGL beyond Windows' own 1.1.
+          # draws its demo in a picture through Direct3D 12 (the runner has no graphics driver:
+          # Windows' software adapter WARP), kept as an artifact.
           (
             cd "out/$d"
             rc=0
@@ -143,12 +143,9 @@ jobs:
             head -3 <<< "$usage"
             [ "$rc" -eq 2 ] && grep -q -- "--demo" <<< "$usage"
             rc=0
-            timeout 60 env PATH="/c/Windows/System32:/c/Windows" ./commscraft-connect.exe --demo --screenshot "$RUNNER_TEMP/gui.png" || rc=$?
-            if [ -s "$RUNNER_TEMP/gui.png" ]; then
-              echo "desktop client: demo drawn ($(stat -c %s "$RUNNER_TEMP/gui.png") bytes)"
-            else
-              echo "::warning::desktop client: no picture drawn on this runner (exit status $rc; OpenGL?)"
-            fi
+            timeout 120 env PATH="/c/Windows/System32:/c/Windows" ./commscraft-connect.exe --demo --screenshot "$RUNNER_TEMP/gui.png" || rc=$?
+            [ "$rc" -eq 0 ] && [ -s "$RUNNER_TEMP/gui.png" ] || { echo "desktop client: no picture drawn (exit status $rc)"; exit 1; }
+            echo "desktop client: demo drawn ($(stat -c %s "$RUNNER_TEMP/gui.png") bytes)"
           )
           ls -lR "out/$d"
           (cd out && 7z a -tzip -mx=9 "$d.zip" "$d" >/dev/null && rm -r "$d")

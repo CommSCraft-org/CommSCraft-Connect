@@ -17,9 +17,9 @@ the window quits), Windows' own notifications (the client shows its own
 window), keeping the password (it is asked for at every sign-in), global
 shortcuts, the idle time for the automatic status, the list of sound
 devices (Windows' default devices are used), starting with Windows,
-sharing one window and sharing with control. It needs OpenGL 2 or later
-from the graphics driver; if it
-cannot start, it says why in a message box.
+sharing one window and sharing with control. It draws through Direct3D 12
+(without a graphics driver, as in a virtual machine, with Windows' own
+software rendering); if it cannot start, it says why in a message box.
 
 Calls offer Opus besides G.722 and G.711, as on Linux (through FFmpeg,
 whose DLLs are in this folder), and video: the camera through DirectShow

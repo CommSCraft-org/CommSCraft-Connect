@@ -1898,6 +1898,10 @@ fn main() {
     }
     let options = eframe::NativeOptions {
         viewport,
+        // Windows draws through Direct3D 12 (with WARP when there is no graphics driver); Linux
+        // through OpenGL (EGL on Wayland).
+        #[cfg(windows)]
+        renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
     let embed = args.embed_windows;
