@@ -30,8 +30,8 @@ mod no_hw;
 #[cfg(not(target_os = "linux"))]
 use no_hw as hw;
 pub mod opus;
-// Cameras on Windows (DirectShow).
-#[cfg(windows)]
+// Cameras on Windows (DirectShow); its name checks are tested everywhere.
+#[cfg(any(windows, test))]
 mod dshow;
 pub use hw::set_device as set_vaapi_device;
 
@@ -824,29 +824,12 @@ impl Camera {
         opts.set("video_size", &format!("{width}x{height}"));
         opts.set("framerate", &fps.to_string());
         #[cfg(windows)]
-        let (url, input_name, missing) = {
-            opts.set("pixel_format", "yuyv422");
-            (
-                dshow::url(device)?,
-                "dshow",
-                "FFmpeg has no DirectShow input",
-            )
-        };
+        let (url, input_name) = dshow::input(device, &mut opts)?;
         #[cfg(not(windows))]
-        let (url, input_name, missing) = {
-            if !device.starts_with("/dev/video") || device.contains("..") {
-                return Err(Error::BadParameter("camera device"));
-            }
-            opts.set("input_format", "yuyv422");
-            (
-                device.to_string(),
-                "video4linux2,v4l2",
-                "FFmpeg has no V4L2 input",
-            )
-        };
+        let (url, input_name) = v4l2_input(device, &mut opts)?;
         let format = ff::device::input::video()
             .find(|f| f.name() == input_name)
-            .ok_or(Error::NoCamera(missing.into()))?;
+            .ok_or_else(|| Error::NoCamera(format!("FFmpeg has no {input_name} input")))?;
         let input = match ff::format::open_with(&url, &format, opts) {
             Ok(ff::format::context::Context::Input(i)) => i,
             Ok(_) => return Err(Error::NoCamera("not an input".into())),
@@ -907,6 +890,17 @@ impl Camera {
             return from_frame(&yuv);
         }
     }
+}
+
+/// The V4L2 input for `device` (`/dev/videoN`): its URL and FFmpeg's name of the input; the
+/// camera is asked for YUYV through `opts`.
+#[cfg(not(windows))]
+fn v4l2_input(device: &str, opts: &mut ff::Dictionary) -> Result<(String, &'static str), Error> {
+    if !device.starts_with("/dev/video") || device.contains("..") {
+        return Err(Error::BadParameter("camera device"));
+    }
+    opts.set("input_format", "yuyv422");
+    Ok((device.to_string(), "video4linux2,v4l2"))
 }
 
 /// Scales I420 pictures to another size (swscale), e.g. to what a video source request allows.

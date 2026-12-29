@@ -709,14 +709,16 @@ fn cameras_from_sysfs() {
 }
 
 /// SR-110: a camera name reaches DirectShow only as `video=NAME`; names that could change that
-/// form are refused and not listed, infrared cameras and repeated names are left out.
-#[cfg(windows)]
+/// form (also bidi and format characters, which could make it pass for another camera) are refused
+/// and not listed, infrared cameras and repeated names are left out.
 #[test]
 fn dshow_camera_names_are_checked() {
+    let mut opts = ff::Dictionary::new();
     assert_eq!(
-        dshow::url("HD Pro Webcam C920").unwrap(),
-        "video=HD Pro Webcam C920"
+        dshow::input("HD Pro Webcam C920", &mut opts).unwrap(),
+        ("video=HD Pro Webcam C920".to_string(), "dshow")
     );
+    assert_eq!(opts.get("pixel_format"), Some("yuyv422"));
     for bad in [
         "",
         " Cam",
@@ -724,10 +726,13 @@ fn dshow_camera_names_are_checked() {
         "Cam:audio=Mic",
         "Cam\"x",
         "Cam\u{1b}",
+        "Cam\u{202E}lanretnI",
+        "Cam\u{200B}",
+        "Cam\u{2066}x",
         &"x".repeat(129),
     ] {
         assert_eq!(
-            dshow::url(bad),
+            dshow::input(bad, &mut opts),
             Err(Error::BadParameter("camera device")),
             "{bad:?}"
         );
