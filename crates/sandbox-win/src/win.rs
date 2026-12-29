@@ -89,6 +89,21 @@ const IMAGE_LOAD_NO_LOW_LABEL: u64 = 1 << 56;
 /// The attributes the start sets (keep in step with the `list.set` calls in [`spawn`]).
 const ATTRIBUTES: u32 = 4;
 
+/// The system's variables a helper gets from the client unless given: folders only, no
+/// `PATH` and nothing of the user's beyond the names of their folders. Without them
+/// CreateProcessW fails for an AppContainer with ERROR_ENVVAR_NOT_FOUND (measured on
+/// `windows-latest`; which of them it reads is not documented).
+const SYSTEM_VARIABLES: [&str; 8] = [
+    "SystemRoot",
+    "windir",
+    "SystemDrive",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+];
+
 /// Starts one at a time (see [`spawn`]).
 static START: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -190,7 +205,7 @@ pub fn in_app_container() -> io::Result<bool> {
 
 /// Starts `program` with `args` confined: in the AppContainer `profile` (made on first use,
 /// without any capability), in a job with at most `memory` bytes, the mitigation policies,
-/// and only the environment given (plus `SystemRoot`, which system libraries need). Its
+/// and only the environment given (plus [`SYSTEM_VARIABLES`], which the system needs). Its
 /// working directory is the system folder; the program and the libraries beside it are made
 /// readable and executable for the AppContainer ([`grant_files`]). Arguments and environment
 /// are checked before anything is changed.
@@ -211,11 +226,14 @@ pub fn spawn(
         .iter()
         .map(|(k, v)| (wide(OsStr::new(k)), wide(v)))
         .collect();
-    if !env
-        .iter()
-        .any(|(k, _)| k.eq_ignore_ascii_case("SystemRoot"))
-    {
-        vars.push((wide(OsStr::new("SystemRoot")), wide(&root)));
+    // The system's own variables (folders, no secrets): taken from the client unless given.
+    for name in SYSTEM_VARIABLES {
+        if env.iter().any(|(k, _)| k.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        if let Some(value) = std::env::var_os(name) {
+            vars.push((wide(OsStr::new(name)), wide(&value)));
+        }
     }
     let block = environment_block(&vars).map_err(refused)?;
     // The system folder, which every AppContainer may read: the program's folder need not be
