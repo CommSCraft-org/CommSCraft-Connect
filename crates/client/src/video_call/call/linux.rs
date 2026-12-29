@@ -197,17 +197,45 @@ pub(super) fn spawn_screen(
     });
 }
 
+/// The least time before a shared screen's encoder opens anew for a higher rate (design).
+const SCREEN_REBUILD_MS: u64 = 10_000;
+
+/// Whether a shared screen's encoder is opened anew for the bit rate `want`: below 60 % of
+/// `open` at once, above 160 % once the last encoder is [`SCREEN_REBUILD_MS`] old.
+fn screen_rebuild_due(open: u32, want: u32, age_ms: u64) -> bool {
+    let (open, want) = (u64::from(open), u64::from(want));
+    // Lower at once (a stream above a viewer's limit reaches no one), higher only after a while.
+    want * 10 < open * 6 || (age_ms >= SCREEN_REBUILD_MS && want * 10 > open * 16)
+}
+
 /// A still screen's last picture is sent again after this long (design: the viewer sees a
 /// late joiner's picture within a second, at little cost).
 const REPEAT_MS: u64 = 1000;
 
 #[cfg(test)]
-mod screen_size_tests {
+mod screen_tests {
+    use super::*;
+
+    /// A shared screen's encoder opens anew only for a clearly other rate, and not too often.
+    #[test]
+    fn a_shared_screen_rebuilds_its_encoder_rarely() {
+        assert!(!screen_rebuild_due(1_000_000, 700_000, 60_000));
+        assert!(screen_rebuild_due(1_000_000, 500_000, 60_000));
+        assert!(screen_rebuild_due(1_000_000, 1_700_000, SCREEN_REBUILD_MS));
+        assert!(!screen_rebuild_due(1_000_000, 1_500_000, 60_000));
+        assert!(screen_rebuild_due(1_000_000, 100_000, 0), "lower at once");
+        assert!(!screen_rebuild_due(
+            1_000_000,
+            1_700_000,
+            SCREEN_REBUILD_MS - 1
+        ));
+    }
+
     #[test]
     fn screen_size_keeps_the_aspect() {
-        assert_eq!(super::screen_size((2560, 1440), (1920, 1200)), (1920, 1080));
-        assert_eq!(super::screen_size((1920, 1200), (1920, 1200)), (1728, 1080));
-        assert_eq!(super::screen_size((800, 1280), (1280, 720)), (450, 720));
-        assert_eq!(super::screen_size((1, 1), (5, 5)), (16, 16));
+        assert_eq!(screen_size((2560, 1440), (1920, 1200)), (1920, 1080));
+        assert_eq!(screen_size((1920, 1200), (1920, 1200)), (1728, 1080));
+        assert_eq!(screen_size((800, 1280), (1280, 720)), (450, 720));
+        assert_eq!(screen_size((1, 1), (5, 5)), (16, 16));
     }
 }

@@ -45,7 +45,8 @@ pub fn spawn_sharing(
 
 /// No camera is used here yet.
 pub fn default_camera() -> String {
-    String::new()
+    // Never empty: an empty device means viewing a shared screen.
+    "none".into()
 }
 
 /// A preview that reports at once that there is no video.

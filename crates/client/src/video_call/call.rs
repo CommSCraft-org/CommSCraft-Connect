@@ -15,39 +15,10 @@ use commscraft_rtp::feedback;
 use commscraft_sdp as sdp;
 use commscraft_video_ffmpeg as vf;
 
-// The Linux part: the camera portal and the shared screen; Windows has neither yet (its
-// `crate::screen::Capture` has no value, and its camera is opened through DirectShow).
+// The Linux part: the camera portal and the shared screen. Windows has neither yet: its
+// `crate::screen::Capture` has no value, and its camera is opened through DirectShow.
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(windows)]
-mod linux {
-    use super::*;
-
-    /// Windows has no Camera portal.
-    pub(super) fn portal_wanted(_: &str) -> bool {
-        false
-    }
-
-    /// See [`portal_wanted`].
-    pub(super) fn portal_camera_present() -> bool {
-        false
-    }
-
-    /// No screen can be captured on Windows yet: no [`crate::screen::Capture`] exists.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn spawn_screen(
-        capture: crate::screen::Capture,
-        _: SyncSender<(u8, Vec<u8>, u32)>,
-        _: Arc<AtomicBool>,
-        _: Arc<AtomicBool>,
-        _: Arc<Mutex<Vec<Target>>>,
-        _: Sender<FromVideo>,
-        _: u32,
-        _: vf::VideoCodec,
-    ) {
-        match capture {}
-    }
-}
 
 /// What we send: VGA at 30 frames per second, constrained baseline, one base layer.
 pub const WIDTH: u32 = 640;
@@ -730,6 +701,11 @@ fn run(
     let simulcast_ok = Arc::new(AtomicBool::new(codec == vf::VideoCodec::H264));
     let (au_tx, au_rx) = mpsc::sync_channel::<(u8, Vec<u8>, u32)>(8);
     let (dec_tx, dec_rx) = mpsc::sync_channel::<Vec<u8>>(8);
+    #[cfg(windows)]
+    if let Some(capture) = share {
+        match capture {}
+    }
+    #[cfg(target_os = "linux")]
     if let Some(capture) = share {
         linux::spawn_screen(
             capture,
@@ -1029,17 +1005,6 @@ const SCREEN_START: Target = Target {
     ..START
 };
 
-/// The least time before a shared screen's encoder opens anew for a higher rate (design).
-const SCREEN_REBUILD_MS: u64 = 10_000;
-
-/// Whether a shared screen's encoder is opened anew for the bit rate `want`: below 60 % of
-/// `open` at once, above 160 % once the last encoder is [`SCREEN_REBUILD_MS`] old.
-fn screen_rebuild_due(open: u32, want: u32, age_ms: u64) -> bool {
-    let (open, want) = (u64::from(open), u64::from(want));
-    // Lower at once (a stream above a viewer's limit reaches no one), higher only after a while.
-    want * 10 < open * 6 || (age_ms >= SCREEN_REBUILD_MS && want * 10 > open * 16)
-}
-
 /// Whether a viewer asks for a key frame now (a shared screen's once its path is there, any
 /// H.264 stream's on an access unit without them): until the first parameter sets came; after `sent` requests the wait doubles from [`KEY_REQUEST_MS`]
 /// up to 32 times that (a stopped sharer or missing keys cost no request a second).
@@ -1111,33 +1076,40 @@ fn camera_available(device: &str) -> bool {
     if std::env::var_os("COMMSCRAFT_TEST_CAMERA").is_some() {
         return test_camera().is_some();
     }
+    #[cfg(target_os = "linux")]
     if linux::portal_wanted(device) {
         return linux::portal_camera_present();
     }
-    vf::init()
-        .and_then(|()| vf::Camera::open(device, WIDTH, HEIGHT, FPS))
-        .is_ok()
-        || linux::portal_camera_present()
+    let direct = vf::init().and_then(|()| vf::Camera::open(device, WIDTH, HEIGHT, FPS));
+    #[cfg(target_os = "linux")]
+    if direct.is_err() {
+        return linux::portal_camera_present();
+    }
+    direct.is_ok()
 }
 
-/// The camera used unless one is chosen: the first V4L2 device on Linux.
-#[cfg(target_os = "linux")]
-pub fn default_camera() -> String {
-    "/dev/video0".into()
-}
-
-/// The camera used unless one is chosen: the first Windows lists (none: empty, the call then
-/// receives video only).
-#[cfg(windows)]
+/// The camera used unless one is chosen: the first camera listed, else `/dev/video0` on Linux
+/// (the portal may still find one) and [`NO_CAMERA`] on Windows (the call then receives video
+/// only). Never empty: an empty device means viewing a shared screen.
 pub fn default_camera() -> String {
     vf::cameras()
         .into_iter()
         .next()
         .map(|c| c.path)
-        .unwrap_or_default()
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "linux") {
+                "/dev/video0".into()
+            } else {
+                NO_CAMERA.into()
+            }
+        })
 }
 
-/// Starts the preview of `device` (`/dev/videoN`, or empty for the portal's default camera).
+/// The device name when no camera is found: opening it fails, so the call receives video only.
+const NO_CAMERA: &str = "none";
+
+/// Starts the preview of `device` (`/dev/videoN` or the portal's default camera when empty on
+/// Linux, the camera's name on Windows).
 pub fn start_preview(device: &str) -> Preview {
     let (tx, frames) = mpsc::sync_channel(1);
     let (fail_tx, failed) = mpsc::channel();
@@ -1234,14 +1206,15 @@ impl CameraSource {
         if linux::portal_wanted(device) {
             return linux::camera_portal(device);
         }
-        match vf::Camera::open(device, WIDTH, HEIGHT, FPS) {
-            Ok(c) => Ok(CameraSource::Direct(c)),
-            #[cfg(target_os = "linux")]
-            Err(e) => linux::camera_portal(device)
-                .map_err(|p: String| format!("{e:?}; camera portal: {p}")),
-            #[cfg(windows)]
-            Err(e) => Err(format!("{e:?}")),
+        let direct = vf::Camera::open(device, WIDTH, HEIGHT, FPS);
+        #[cfg(target_os = "linux")]
+        if let Err(e) = &direct {
+            return linux::camera_portal(device)
+                .map_err(|p: String| format!("{e:?}; camera portal: {p}"));
         }
+        direct
+            .map(CameraSource::Direct)
+            .map_err(|e| format!("{e:?}"))
     }
 
     /// The next picture (blocks until the camera delivers one, at most two seconds through the
@@ -1268,10 +1241,8 @@ impl CameraSource {
 
     fn kind(&self) -> &'static str {
         match self {
-            #[cfg(target_os = "linux")]
+            CameraSource::Direct(_) if cfg!(windows) => "DirectShow",
             CameraSource::Direct(_) => "V4L2",
-            #[cfg(windows)]
-            CameraSource::Direct(_) => "DirectShow",
             CameraSource::Still(_) => "test picture",
             #[cfg(target_os = "linux")]
             CameraSource::Portal(..) => "camera portal",
@@ -1648,6 +1619,14 @@ fn needs_rebuild(current: Target, wanted: Target, since_ms: u64) -> bool {
 mod tests {
     use super::*;
 
+    /// A camera call without a camera receives video only: the default camera is never empty
+    /// (empty means viewing a shared screen).
+    #[test]
+    fn the_default_camera_is_never_a_screen_view() {
+        assert!(!default_camera().is_empty());
+        assert!(!NO_CAMERA.is_empty());
+    }
+
     /// A shared screen follows the request with a rate of its own: the smallest histogram top
     /// of the H.264 entries within the path and `SCREEN_MAX_BPS` (above the camera's 800 kbit/s),
     /// never below the smallest minimum (capped at the start rate); without an entry the start
@@ -1693,21 +1672,6 @@ mod tests {
             SCREEN_START_BPS
         );
         assert_eq!(SCREEN_START.bitrate, SCREEN_START_BPS);
-    }
-
-    /// A shared screen's encoder opens anew only for a clearly other rate, and not too often.
-    #[test]
-    fn a_shared_screen_rebuilds_its_encoder_rarely() {
-        assert!(!screen_rebuild_due(1_000_000, 700_000, 60_000));
-        assert!(screen_rebuild_due(1_000_000, 500_000, 60_000));
-        assert!(screen_rebuild_due(1_000_000, 1_700_000, SCREEN_REBUILD_MS));
-        assert!(!screen_rebuild_due(1_000_000, 1_500_000, 60_000));
-        assert!(screen_rebuild_due(1_000_000, 100_000, 0), "lower at once");
-        assert!(!screen_rebuild_due(
-            1_000_000,
-            1_700_000,
-            SCREEN_REBUILD_MS - 1
-        ));
     }
 
     /// A screen's viewer asks for a key frame before anything arrives, waiting longer after each
