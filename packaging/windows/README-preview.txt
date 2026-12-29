@@ -55,7 +55,7 @@ administrators only.
 
 Checking the download
 ---------------------
-The program is not yet code-signed, so Windows SmartScreen may warn when
+The programs are not yet code-signed, so Windows SmartScreen may warn when
 it is first started. Check the download instead:
 
 1. SHA256SUMS.txt of the release lists the ZIP's SHA-256:
@@ -71,7 +71,7 @@ bills of materials of the Rust dependencies are commscraft-connect.cdx.json
 and commscraft-connect-cli.cdx.json.
 Source and documentation: https://github.com/CommSCraft-org/CommSCraft-Connect
 
-The DLLs beside the program are FFmpeg (av*.dll and sw*.dll;
+The DLLs beside the programs are FFmpeg (av*.dll and sw*.dll;
 LGPL-2.1-or-later, built without GPL or non-free parts), libopus
 (opus.dll; BSD-3-Clause) and noopenh264 (openh264-8.dll,
 LGPL-2.1-or-later: OpenH264's interface without an encoder). Their licences are in licenses\, the source tarballs they were
