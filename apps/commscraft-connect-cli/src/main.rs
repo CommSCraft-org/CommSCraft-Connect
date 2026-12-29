@@ -4463,24 +4463,20 @@ fn interactive(
 const MAX_VIDEO_CANDIDATES: usize = 64;
 
 fn main() {
-    // The sandboxed helper processes (Linux): the video window, the local models (captions,
-    // translation).
-    #[cfg(target_os = "linux")]
-    {
-        use commscraft_client::{infer, video_window};
-        if std::env::args().nth(1).as_deref() == Some(video_window::COMMAND) {
-            std::process::exit(video_window::helper_main(std::env::args().skip(2)));
-        }
-        if std::env::args().nth(1).as_deref() == Some(infer::COMMAND) {
-            std::process::exit(infer::helper_main());
-        }
-    }
-    // The video helper on Windows, confined by the AppContainer it is started in.
-    #[cfg(windows)]
+    // The sandboxed helper processes: the video window (Linux; on Windows the decoder in its
+    // AppContainer), the local models (captions, translation; Linux).
+    #[cfg(any(target_os = "linux", windows))]
     {
         use commscraft_client::video_window;
         if std::env::args().nth(1).as_deref() == Some(video_window::COMMAND) {
             std::process::exit(video_window::helper_main(std::env::args().skip(2)));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use commscraft_client::infer;
+        if std::env::args().nth(1).as_deref() == Some(infer::COMMAND) {
+            std::process::exit(infer::helper_main());
         }
     }
     if std::env::args().nth(1).as_deref() == Some("models") {
