@@ -696,25 +696,19 @@ fn commit_update_cancel_without_ice() {
     // Commit, then (with a simulated clock) an update after 19 s. The commit's answer is
     // awaited in real time (a slow runner), while the simulated clock stays below the
     // commit's repetition (bwm::COMMIT_MS), so it is sent once.
+    let committed = |m: &CallMedia| {
+        m.bwm
+            .as_ref()
+            .is_some_and(|b| b.phase == bwm::Phase::Committed)
+    };
     let t = now_ms();
-    let deadline = now_ms() + 5000;
     let mut k = 0u64;
-    while m
-        .bwm
-        .as_ref()
-        .is_some_and(|b| b.phase != crate::bwm::Phase::Committed)
-        && now_ms() < deadline
-    {
-        m.poll(t + k.min(39) * 10);
+    while !committed(&m) && now_ms() < t + 5000 {
+        m.poll(t + (k * 10).min(bwm::COMMIT_MS - 10));
         k += 1;
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(
-        m.bwm
-            .as_ref()
-            .is_some_and(|b| b.phase == crate::bwm::Phase::Committed),
-        "the commit was answered"
-    );
+    assert!(committed(&m), "the commit was answered");
     m.poll(t + bwm::UPDATE_MS + 1000);
     std::thread::sleep(std::time::Duration::from_millis(50));
     m.poll(t + bwm::UPDATE_MS + 1100);
