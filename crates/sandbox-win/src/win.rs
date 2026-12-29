@@ -133,12 +133,12 @@ impl Confined {
                 let mut code = 0u32;
                 // SAFETY: as above; `code` is a valid u32 to write.
                 if unsafe { GetExitCodeProcess(h, &mut code) } == 0 {
-                    return Err(io::Error::last_os_error());
+                    return Err(os("GetExitCodeProcess"));
                 }
                 Ok(Some(code))
             }
             WAIT_TIMEOUT => Ok(None),
-            _ => Err(io::Error::last_os_error()),
+            _ => Err(os("WaitForSingleObject")),
         }
     }
 
@@ -166,7 +166,7 @@ pub fn in_app_container() -> io::Result<bool> {
     let mut token: HANDLE = null_mut();
     // SAFETY: the pseudo handle of this process needs no closing; `token` receives a handle.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return Err(io::Error::last_os_error());
+        return Err(os("OpenProcessToken"));
     }
     // SAFETY: `token` is a handle just opened for us and closed only by this owner.
     let token = unsafe { OwnedHandle::from_raw_handle(token as RawHandle) };
@@ -183,7 +183,7 @@ pub fn in_app_container() -> io::Result<bool> {
         )
     };
     if ok == 0 {
-        return Err(io::Error::last_os_error());
+        return Err(os("GetTokenInformation"));
     }
     Ok(value != 0)
 }
@@ -249,7 +249,7 @@ pub fn spawn(
     for h in handles {
         // SAFETY: `h` is one of our open pipe handles, owned above until after the start.
         if unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } == 0 {
-            return Err(io::Error::last_os_error());
+            return Err(os("SetHandleInformation"));
         }
     }
 
@@ -316,7 +316,7 @@ pub fn spawn(
         )
     };
     if created == 0 {
-        return Err(io::Error::last_os_error());
+        return Err(os("CreateProcessW"));
     }
     // SAFETY: both handles were just returned to us by CreateProcessW and are owned here alone.
     let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess as RawHandle) };
@@ -337,11 +337,11 @@ pub fn spawn(
         )
     } == 0
     {
-        return Err(fail(io::Error::last_os_error()));
+        return Err(fail(os("AssignProcessToJobObject")));
     }
     // SAFETY: our open thread handle of the suspended process.
     if unsafe { ResumeThread(thread.as_raw_handle() as HANDLE) } == u32::MAX {
-        return Err(fail(io::Error::last_os_error()));
+        return Err(fail(os("ResumeThread")));
     }
     Ok(Confined {
         process,
@@ -350,6 +350,12 @@ pub fn spawn(
         stdout: Some(File::from(parent_out)),
         stderr: Some(File::from(parent_err)),
     })
+}
+
+/// The last error of the call `step`, named (a failing start says which step failed).
+fn os(step: &str) -> io::Error {
+    let e = io::Error::last_os_error();
+    io::Error::new(e.kind(), format!("{step}: {e}"))
 }
 
 fn refused(e: Refused) -> io::Error {
@@ -367,7 +373,7 @@ fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
     };
     // SAFETY: both out pointers are writable; the attributes live for the call.
     if unsafe { CreatePipe(&mut read, &mut write, &attributes, 0) } == 0 {
-        return Err(io::Error::last_os_error());
+        return Err(os("CreatePipe"));
     }
     // SAFETY: two handles just created for us, each owned here alone.
     Ok(unsafe {
@@ -385,7 +391,7 @@ fn job(memory: usize) -> io::Result<OwnedHandle> {
     // SAFETY: no attributes, no name: an unnamed job of our own.
     let h = unsafe { CreateJobObjectW(null(), null()) };
     if h.is_null() {
-        return Err(io::Error::last_os_error());
+        return Err(os("CreateJobObjectW"));
     }
     // SAFETY: a handle just returned to us, owned here alone.
     let job = unsafe { OwnedHandle::from_raw_handle(h as RawHandle) };
@@ -407,7 +413,7 @@ fn job(memory: usize) -> io::Result<OwnedHandle> {
         )
     } == 0
     {
-        return Err(io::Error::last_os_error());
+        return Err(os("SetInformationJobObject"));
     }
     let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
         UIRestrictionsClass: JOB_OBJECT_UILIMIT_ALL,
@@ -422,7 +428,7 @@ fn job(memory: usize) -> io::Result<OwnedHandle> {
         )
     } == 0
     {
-        return Err(io::Error::last_os_error());
+        return Err(os("SetInformationJobObject"));
     }
     Ok(job)
 }
@@ -440,14 +446,14 @@ impl AttributeList {
         // SAFETY: a null list asks only for the size (the call fails by design and sets it).
         unsafe { InitializeProcThreadAttributeList(null_mut(), ATTRIBUTES, 0, &mut size) };
         if size == 0 {
-            return Err(io::Error::last_os_error());
+            return Err(os("InitializeProcThreadAttributeList"));
         }
         let mut memory = vec![0u64; size.div_ceil(8)];
         let list = memory.as_mut_ptr().cast::<c_void>();
         // SAFETY: `memory` has at least `size` bytes and stays with the list (the Vec's heap
         // buffer does not move when the Vec does).
         if unsafe { InitializeProcThreadAttributeList(list, ATTRIBUTES, 0, &mut size) } == 0 {
-            return Err(io::Error::last_os_error());
+            return Err(os("InitializeProcThreadAttributeList"));
         }
         Ok(AttributeList {
             list,
@@ -471,7 +477,7 @@ impl AttributeList {
             )
         } == 0
         {
-            return Err(io::Error::last_os_error());
+            return Err(os("UpdateProcThreadAttribute"));
         }
         Ok(())
     }
@@ -589,7 +595,7 @@ fn grant_files(sid: PSID, program: &Path) -> io::Result<()> {
         )
     } == 0
     {
-        return Err(io::Error::last_os_error());
+        return Err(os("CreateWellKnownSid"));
     }
     for file in files {
         grant_file(sid, any.as_mut_ptr().cast(), &file)?;
@@ -667,22 +673,33 @@ fn grant_file(sid: PSID, any: PSID, file: &Path) -> io::Result<()> {
 /// Whether the list has an allowing entry for `sid` that applies to the file itself and
 /// grants reading and executing.
 fn allows(dacl: *mut ACL, sid: PSID) -> io::Result<bool> {
+    if dacl.is_null() || sid.is_null() {
+        return Ok(false);
+    }
     // SAFETY: `dacl` is a valid list from GetNamedSecurityInfoW (its header is readable).
     let count = unsafe { (*dacl).AceCount };
     for i in 0..u32::from(count) {
         let mut ace: *mut c_void = null_mut();
         // SAFETY: `i` is below the list's entry count; `ace` receives a pointer into the list.
         if unsafe { GetAce(dacl, i, &mut ace) } == 0 {
-            return Err(io::Error::last_os_error());
+            return Err(os("GetAce"));
         }
-        // SAFETY: every entry starts with its header.
+        if ace.is_null() {
+            return Err(io::Error::other("GetAce: no entry"));
+        }
+        // SAFETY: a non-null entry of the list; every entry starts with its header.
         let header = unsafe { &*ace.cast::<ACE_HEADER>() };
         if u32::from(header.AceType) != ACCESS_ALLOWED_ACE_TYPE
             || u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0
         {
             continue;
         }
-        // SAFETY: an allowing entry has this layout; its SID starts at `SidStart`.
+        // An allowing entry holds its mask and at least the start of its SID.
+        if usize::from(header.AceSize) < std::mem::size_of::<ACCESS_ALLOWED_ACE>() {
+            continue;
+        }
+        // SAFETY: an allowing entry of at least this size has this layout; its SID starts at
+        // `SidStart` and lies within the entry (GetAce keeps entries within the list).
         let allowed = unsafe { &*ace.cast::<ACCESS_ALLOWED_ACE>() };
         let mask = allowed.Mask;
         if mask & READ_EXECUTE != READ_EXECUTE && mask & GENERIC_ALL == 0 {
