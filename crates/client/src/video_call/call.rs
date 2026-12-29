@@ -1,4 +1,5 @@
-//! Video calls on Linux; the shared types and the documentation are in the parent module.
+//! Video calls on Linux and Windows; the shared types and the documentation are in the parent
+//! module. The Linux part (the camera portal, the shared screen) is in [`linux`].
 
 use super::*;
 use std::net::IpAddr;
@@ -13,6 +14,11 @@ use commscraft_media::{rate, VideoEvent};
 use commscraft_rtp::feedback;
 use commscraft_sdp as sdp;
 use commscraft_video_ffmpeg as vf;
+
+// The Linux part: the camera portal and the shared screen. Windows has neither yet: its
+// `crate::screen::Capture` has no value, and its camera is opened through DirectShow.
+#[cfg(target_os = "linux")]
+mod linux;
 
 /// What we send: VGA at 30 frames per second, constrained baseline, one base layer.
 pub const WIDTH: u32 = 640;
@@ -499,7 +505,7 @@ pub fn spawn_sharing(
     local_ip: IpAddr,
     relay: Option<cm::Relay>,
     bwm: Option<cm::BwmConfig>,
-    capture: commscraft_screen_capture::Capture,
+    capture: crate::screen::Capture,
     e2ee: E2ee,
     events: Sender<FromVideo>,
 ) -> VideoHandle {
@@ -548,7 +554,7 @@ fn run(
     relay: Option<cm::Relay>,
     bwm: Option<cm::BwmConfig>,
     camera: String,
-    share: Option<commscraft_screen_capture::Capture>,
+    share: Option<crate::screen::Capture>,
     e2ee: E2ee,
     rx: Receiver<ToVideo>,
     events: Sender<FromVideo>,
@@ -695,8 +701,13 @@ fn run(
     let simulcast_ok = Arc::new(AtomicBool::new(codec == vf::VideoCodec::H264));
     let (au_tx, au_rx) = mpsc::sync_channel::<(u8, Vec<u8>, u32)>(8);
     let (dec_tx, dec_rx) = mpsc::sync_channel::<Vec<u8>>(8);
+    #[cfg(windows)]
     if let Some(capture) = share {
-        spawn_screen(
+        match capture {}
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(capture) = share {
+        linux::spawn_screen(
             capture,
             au_tx.clone(),
             stop.clone(),
@@ -994,17 +1005,6 @@ const SCREEN_START: Target = Target {
     ..START
 };
 
-/// The least time before a shared screen's encoder opens anew for a higher rate (design).
-const SCREEN_REBUILD_MS: u64 = 10_000;
-
-/// Whether a shared screen's encoder is opened anew for the bit rate `want`: below 60 % of
-/// `open` at once, above 160 % once the last encoder is [`SCREEN_REBUILD_MS`] old.
-fn screen_rebuild_due(open: u32, want: u32, age_ms: u64) -> bool {
-    let (open, want) = (u64::from(open), u64::from(want));
-    // Lower at once (a stream above a viewer's limit reaches no one), higher only after a while.
-    want * 10 < open * 6 || (age_ms >= SCREEN_REBUILD_MS && want * 10 > open * 16)
-}
-
 /// Whether a viewer asks for a key frame now (a shared screen's once its path is there, any
 /// H.264 stream's on an access unit without them): until the first parameter sets came; after `sent` requests the wait doubles from [`KEY_REQUEST_MS`]
 /// up to 32 times that (a stopped sharer or missing keys cost no request a second).
@@ -1076,26 +1076,40 @@ fn camera_available(device: &str) -> bool {
     if std::env::var_os("COMMSCRAFT_TEST_CAMERA").is_some() {
         return test_camera().is_some();
     }
-    if portal_wanted(device) {
-        return commscraft_screen_capture::camera_present();
+    #[cfg(target_os = "linux")]
+    if linux::portal_wanted(device) {
+        return linux::portal_camera_present();
     }
-    vf::init()
-        .and_then(|()| vf::Camera::open(device, WIDTH, HEIGHT, FPS))
-        .is_ok()
-        || commscraft_screen_capture::camera_present()
+    let direct = vf::init().and_then(|()| vf::Camera::open(device, WIDTH, HEIGHT, FPS));
+    #[cfg(target_os = "linux")]
+    if direct.is_err() {
+        return linux::portal_camera_present();
+    }
+    direct.is_ok()
 }
 
-/// Inside the Flatpak sandbox (it has no `/dev/video*`, issue #257).
-fn sandboxed() -> bool {
-    std::path::Path::new("/.flatpak-info").exists()
+/// The camera used unless one is chosen: the first camera listed, else `/dev/video0` on Linux
+/// (the portal may still find one) and [`NO_CAMERA`] on Windows (the call then receives video
+/// only). Never empty: an empty device means viewing a shared screen.
+pub fn default_camera() -> String {
+    vf::cameras()
+        .into_iter()
+        .next()
+        .map(|c| c.path)
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "linux") {
+                "/dev/video0".into()
+            } else {
+                NO_CAMERA.into()
+            }
+        })
 }
 
-/// The camera through the desktop's Camera portal: in the sandbox, or when chosen.
-fn portal_wanted(device: &str) -> bool {
-    sandboxed() || device == "portal"
-}
+/// The device name when no camera is found: opening it fails, so the call receives video only.
+const NO_CAMERA: &str = "none";
 
-/// Starts the preview of `device` (`/dev/videoN`, or empty for the portal's default camera).
+/// Starts the preview of `device` (`/dev/videoN` or the portal's default camera when empty on
+/// Linux, the camera's name on Windows).
 pub fn start_preview(device: &str) -> Preview {
     let (tx, frames) = mpsc::sync_channel(1);
     let (fail_tx, failed) = mpsc::channel();
@@ -1147,11 +1161,13 @@ pub fn start_preview(device: &str) -> Preview {
     }
 }
 
-/// The camera: V4L2 directly, or the Camera portal over PipeWire (the Flatpak, issue #257).
-/// Both deliver I420 pictures of [`WIDTH`] × [`HEIGHT`].
+/// The camera: FFmpeg's camera input (V4L2 on Linux, DirectShow on Windows), or on Linux the
+/// Camera portal over PipeWire (the Flatpak, issue #257). All deliver I420 pictures of
+/// [`WIDTH`] × [`HEIGHT`].
 enum CameraSource {
-    V4l2(vf::Camera),
-    Portal(commscraft_screen_capture::Capture, vf::RgbConverter),
+    Direct(vf::Camera),
+    #[cfg(target_os = "linux")]
+    Portal(crate::screen::Capture, vf::RgbConverter),
     /// The diagnostic still picture (`COMMSCRAFT_TEST_CAMERA`), 30 times a second.
     Still(vf::Picture),
     /// No camera: the avatar is drawn over an empty picture (#249), [`AVATAR_FPS`] a second.
@@ -1178,27 +1194,27 @@ fn follow_avatar(
 }
 
 impl CameraSource {
-    /// Opens the camera: the portal when wanted, else V4L2 and the portal if that fails.
+    /// Opens the camera: on Linux the portal when wanted, else V4L2 and the portal if that
+    /// fails; on Windows through DirectShow.
     fn open(device: &str) -> Result<CameraSource, String> {
         if std::env::var_os("COMMSCRAFT_TEST_CAMERA").is_some() {
             return test_camera()
                 .map(CameraSource::Still)
                 .ok_or_else(|| "COMMSCRAFT_TEST_CAMERA: no readable picture".to_string());
         }
-        let portal = || {
-            let chosen = device.starts_with("/dev/video").then_some(device);
-            let c = commscraft_screen_capture::start_camera_portal(WIDTH, HEIGHT, FPS, chosen)
-                .map_err(|e| e.to_string())?;
-            let conv = vf::RgbConverter::new((WIDTH, HEIGHT)).map_err(|e| format!("{e:?}"))?;
-            Ok(CameraSource::Portal(c, conv))
-        };
-        if portal_wanted(device) {
-            return portal();
+        #[cfg(target_os = "linux")]
+        if linux::portal_wanted(device) {
+            return linux::camera_portal(device);
         }
-        match vf::Camera::open(device, WIDTH, HEIGHT, FPS) {
-            Ok(c) => Ok(CameraSource::V4l2(c)),
-            Err(e) => portal().map_err(|p: String| format!("{e:?}; camera portal: {p}")),
+        let direct = vf::Camera::open(device, WIDTH, HEIGHT, FPS);
+        #[cfg(target_os = "linux")]
+        if let Err(e) = &direct {
+            return linux::camera_portal(device)
+                .map_err(|p: String| format!("{e:?}; camera portal: {p}"));
         }
+        direct
+            .map(CameraSource::Direct)
+            .map_err(|e| format!("{e:?}"))
     }
 
     /// The next picture (blocks until the camera delivers one, at most two seconds through the
@@ -1213,33 +1229,22 @@ impl CameraSource {
                     data: p.data.clone(),
                 })
             }
-            CameraSource::V4l2(c) => c.next_picture().map_err(|e| format!("{e:?}")),
+            CameraSource::Direct(c) => c.next_picture().map_err(|e| format!("{e:?}")),
             CameraSource::Avatar => {
                 std::thread::sleep(Duration::from_millis(1000 / AVATAR_FPS));
                 Ok(vf::Picture::filled(WIDTH, HEIGHT, 16, 128, 128))
             }
-            CameraSource::Portal(c, conv) => {
-                let f = c
-                    .frames
-                    .recv_timeout(Duration::from_secs(2))
-                    .map_err(|_| "no picture from the camera portal".to_string())?;
-                let layout = match f.pixels {
-                    commscraft_screen_capture::Pixels::Yuy2 => vf::Rgb4::Yuyv,
-                    commscraft_screen_capture::Pixels::Bgrx => vf::Rgb4::Bgrx,
-                    commscraft_screen_capture::Pixels::Rgbx => vf::Rgb4::Rgbx,
-                    commscraft_screen_capture::Pixels::Bgra => vf::Rgb4::Bgra,
-                    commscraft_screen_capture::Pixels::Rgba => vf::Rgb4::Rgba,
-                };
-                conv.convert(f.width, f.height, f.stride, layout, &f.data)
-                    .map_err(|e| format!("{e:?}"))
-            }
+            #[cfg(target_os = "linux")]
+            CameraSource::Portal(c, conv) => linux::portal_picture(c, conv),
         }
     }
 
     fn kind(&self) -> &'static str {
         match self {
-            CameraSource::V4l2(_) => "V4L2",
+            CameraSource::Direct(_) if cfg!(windows) => "DirectShow",
+            CameraSource::Direct(_) => "V4L2",
             CameraSource::Still(_) => "test picture",
+            #[cfg(target_os = "linux")]
             CameraSource::Portal(..) => "camera portal",
             CameraSource::Avatar => "avatar, no camera",
         }
@@ -1493,160 +1498,6 @@ fn spawn_camera(
     });
 }
 
-/// The size we send a screen at: the source's aspect inside what the viewer allows (at most
-/// 1920×1080, design), even sides of at least 16.
-fn screen_size(src: (u32, u32), allowed: (u32, u32)) -> (u32, u32) {
-    let (mw, mh) = (allowed.0.clamp(16, 1920), allowed.1.clamp(16, 1080));
-    let (sw, sh) = (src.0.max(1), src.1.max(1));
-    let (w, h) = if u64::from(sw) * u64::from(mh) > u64::from(sh) * u64::from(mw) {
-        (mw, (u64::from(mw) * u64::from(sh) / u64::from(sw)) as u32)
-    } else {
-        ((u64::from(mh) * u64::from(sw) / u64::from(sh)) as u32, mh)
-    };
-    ((w.max(16) / 2) * 2, (h.max(16) / 2) * 2)
-}
-
-/// Screen frames to the encoder (function 43): one stream (no simulcast), at most 15 frames a
-/// second (design: a desktop changes little), sized by [`screen_size`]; the encoder is rebuilt
-/// when the source or the request changes.
-#[allow(clippy::too_many_arguments)]
-fn spawn_screen(
-    capture: commscraft_screen_capture::Capture,
-    out: SyncSender<(u8, Vec<u8>, u32)>,
-    stop: Arc<AtomicBool>,
-    idr: Arc<AtomicBool>,
-    targets: Arc<Mutex<Vec<Target>>>,
-    events: Sender<FromVideo>,
-    id: u32,
-    codec: vf::VideoCodec,
-) {
-    std::thread::spawn(move || {
-        if vf::init().is_err() {
-            return;
-        }
-        // The encoder with the size and bit rate it was opened for.
-        let mut state: Option<((u32, u32, u32), vf::RgbConverter, vf::Encoder)> = None;
-        let mut opened_at = 0u64;
-        let mut hardware = hardware_allowed();
-        let mut next_due = 0u64;
-        let mut announced = false;
-        // The desktop sends a picture only when the screen changes: the last one is sent again
-        // when a key frame is asked for or nothing new came for a while (the viewer may have
-        // joined after the first key frame).
-        let mut last: Option<commscraft_screen_capture::Frame> = None;
-        let mut last_sent = 0u64;
-        while !stop.load(Ordering::Relaxed) {
-            let f = match capture.frames.recv_timeout(Duration::from_millis(200)) {
-                Ok(f) => {
-                    last = Some(f.clone());
-                    f
-                }
-                Err(_) => {
-                    let due = idr.load(Ordering::Relaxed)
-                        || now_ms().saturating_sub(last_sent) >= REPEAT_MS;
-                    match (due, &last) {
-                        (true, Some(f)) => f.clone(),
-                        _ => continue,
-                    }
-                }
-            };
-            let now = now_ms();
-            let t = targets
-                .lock()
-                .ok()
-                .and_then(|t| t.first().copied())
-                .unwrap_or(SCREEN_START);
-            let fps = t.fps.clamp(1, 15);
-            if now < next_due {
-                continue;
-            }
-            next_due = now + 1000 / u64::from(fps) - 5;
-            let size = screen_size((f.width, f.height), (t.width.max(1280), t.height.max(720)));
-            // A new encoder means a key frame: only for a new size or a clearly other rate, and
-            // a higher one not sooner than SCREEN_REBUILD_MS after the last (`screen_rebuild_due`).
-            let bitrate = match &state {
-                Some(((w, h, b), _, _))
-                    if (*w, *h) == size
-                        && !screen_rebuild_due(*b, t.bitrate, now.saturating_sub(opened_at)) =>
-                {
-                    *b
-                }
-                _ => t.bitrate,
-            };
-            let key = (size.0, size.1, bitrate);
-            if state.as_ref().is_none_or(|(k, _, _)| *k != key) {
-                // The old encoder (and its GPU session) goes before the new one is opened.
-                drop(state.take());
-                let target = Target {
-                    width: size.0,
-                    height: size.1,
-                    fps,
-                    bitrate,
-                };
-                let enc = encoder_for(codec, target, hardware, true).or_else(|_| {
-                    hardware = false;
-                    encoder_for(codec, target, false, true)
-                });
-                match (vf::RgbConverter::new(size), enc) {
-                    (Ok(c), Ok(e)) => {
-                        if !announced {
-                            announced = true;
-                            let _ = events.send(FromVideo::Notice(
-                                id,
-                                format!("sharing the screen at {}x{}", size.0, size.1),
-                            ));
-                        }
-                        state = Some((key, c, e));
-                        opened_at = now;
-                        idr.store(true, Ordering::Relaxed);
-                    }
-                    (_, Err(e)) | (Err(e), _) => {
-                        let _ = events.send(FromVideo::Notice(
-                            id,
-                            format!("screen encoder stopped: {e:?}"),
-                        ));
-                        return;
-                    }
-                }
-            }
-            let Some((_, conv, enc)) = state.as_mut() else {
-                continue;
-            };
-            let layout = match f.pixels {
-                commscraft_screen_capture::Pixels::Bgrx => vf::Rgb4::Bgrx,
-                commscraft_screen_capture::Pixels::Rgbx => vf::Rgb4::Rgbx,
-                commscraft_screen_capture::Pixels::Bgra => vf::Rgb4::Bgra,
-                commscraft_screen_capture::Pixels::Rgba => vf::Rgb4::Rgba,
-                commscraft_screen_capture::Pixels::Yuy2 => vf::Rgb4::Yuyv,
-            };
-            let Ok(picture) = conv.convert(f.width, f.height, f.stride, layout, &f.data) else {
-                continue;
-            };
-            let key = idr.swap(false, Ordering::Relaxed);
-            let ts = (now as u32).wrapping_mul(90);
-            last_sent = now;
-            match enc.encode(&picture, key) {
-                Ok(units) => {
-                    for au in units {
-                        let _ = out.try_send((0, au, ts));
-                    }
-                }
-                Err(e) => {
-                    let _ = events.send(FromVideo::Notice(
-                        id,
-                        format!("screen encoder stopped: {e:?}"),
-                    ));
-                    return;
-                }
-            }
-        }
-    });
-}
-
-/// A still screen's last picture is sent again after this long (design: the viewer sees a
-/// late joiner's picture within a second, at little cost).
-const REPEAT_MS: u64 = 1000;
-
 /// The video codecs we offer besides H.264 UC, in our order (AV1 before VP9: the smaller
 /// stream for the same picture), as far as the system's FFmpeg codes them. Diagnosis:
 /// `COMMSCRAFT_VIDEO_CODECS=h264` (or a list like `vp9,h264`) limits the offer.
@@ -1768,6 +1619,14 @@ fn needs_rebuild(current: Target, wanted: Target, since_ms: u64) -> bool {
 mod tests {
     use super::*;
 
+    /// A camera call without a camera receives video only: the default camera is never empty
+    /// (empty means viewing a shared screen).
+    #[test]
+    fn the_default_camera_is_never_a_screen_view() {
+        assert!(!default_camera().is_empty());
+        assert!(!NO_CAMERA.is_empty());
+    }
+
     /// A shared screen follows the request with a rate of its own: the smallest histogram top
     /// of the H.264 entries within the path and `SCREEN_MAX_BPS` (above the camera's 800 kbit/s),
     /// never below the smallest minimum (capped at the start rate); without an entry the start
@@ -1813,21 +1672,6 @@ mod tests {
             SCREEN_START_BPS
         );
         assert_eq!(SCREEN_START.bitrate, SCREEN_START_BPS);
-    }
-
-    /// A shared screen's encoder opens anew only for a clearly other rate, and not too often.
-    #[test]
-    fn a_shared_screen_rebuilds_its_encoder_rarely() {
-        assert!(!screen_rebuild_due(1_000_000, 700_000, 60_000));
-        assert!(screen_rebuild_due(1_000_000, 500_000, 60_000));
-        assert!(screen_rebuild_due(1_000_000, 1_700_000, SCREEN_REBUILD_MS));
-        assert!(!screen_rebuild_due(1_000_000, 1_500_000, 60_000));
-        assert!(screen_rebuild_due(1_000_000, 100_000, 0), "lower at once");
-        assert!(!screen_rebuild_due(
-            1_000_000,
-            1_700_000,
-            SCREEN_REBUILD_MS - 1
-        ));
     }
 
     /// A screen's viewer asks for a key frame before anything arrives, waiting longer after each
@@ -2101,16 +1945,5 @@ mod tests {
             "too soon"
         );
         assert!(needs_rebuild(cur, t(640, 480, 30, 720_000), 2_000));
-    }
-}
-
-#[cfg(test)]
-mod screen_size_tests {
-    #[test]
-    fn screen_size_keeps_the_aspect() {
-        assert_eq!(super::screen_size((2560, 1440), (1920, 1200)), (1920, 1080));
-        assert_eq!(super::screen_size((1920, 1200), (1920, 1200)), (1728, 1080));
-        assert_eq!(super::screen_size((800, 1280), (1280, 720)), (450, 720));
-        assert_eq!(super::screen_size((1, 1), (5, 5)), (16, 16));
     }
 }

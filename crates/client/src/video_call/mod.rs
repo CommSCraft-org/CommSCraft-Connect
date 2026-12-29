@@ -7,8 +7,9 @@
 //! never queued without limit); the window shows only decoded pictures of the negotiated stream;
 //! a missing camera, encoder or window does not end the call – the user is told.
 //!
-//! Runs on Linux; on Windows and macOS the stand-in says at once that video is not there yet
-//! (being ported).
+//! Runs on Linux and Windows (there the received video is decoded by the confined helper and
+//! shown in the client, no screen is shared yet); on macOS the stand-in says at once that video
+//! is not there yet (being ported).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -16,14 +17,14 @@ use std::sync::Arc;
 
 use commscraft_sdp as sdp;
 
-// The platform's part: Linux, or the stand-in that says what is not there yet.
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-pub use linux::*;
-#[cfg(not(target_os = "linux"))]
+// The call's video: Linux and Windows, or the stand-in that says what is not there yet (macOS).
+#[cfg(any(target_os = "linux", windows))]
+mod call;
+#[cfg(any(target_os = "linux", windows))]
+pub use call::*;
+#[cfg(not(any(target_os = "linux", windows)))]
 mod unsupported;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub use unsupported::*;
 
 /// Commands to a video thread.

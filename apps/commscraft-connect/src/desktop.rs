@@ -386,14 +386,7 @@ pub fn cameras() -> Vec<(String, String)> {
 /// `/dev/video0`.
 pub fn default_camera() -> String {
     std::env::var("COMMSCRAFT_CAMERA")
-        .ok()
-        .or_else(|| {
-            commscraft_video_ffmpeg::cameras()
-                .into_iter()
-                .next()
-                .map(|c| c.path)
-        })
-        .unwrap_or_else(|| "/dev/video0".into())
+        .unwrap_or_else(|_| commscraft_client::video_call::default_camera())
 }
 
 /// Inside the Flatpak sandbox the camera comes through the desktop's Camera portal: ask for it
