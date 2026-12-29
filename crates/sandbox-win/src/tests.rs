@@ -94,8 +94,8 @@ fn arguments_come_back_as_they_were() {
 
 #[test]
 fn nul_and_quotes_in_the_program_are_refused() {
-    assert_eq!(command_line(&w("a\0b"), &[]), Err(Refused::Nul));
-    assert_eq!(command_line(&w("a\"b"), &[]), Err(Refused::Nul));
+    assert_eq!(command_line(&w("a\0b"), &[]), Err(Refused::Program));
+    assert_eq!(command_line(&w("a\"b"), &[]), Err(Refused::Program));
     assert_eq!(command_line(&w("a"), &[w("x\0")]), Err(Refused::Nul));
 }
 

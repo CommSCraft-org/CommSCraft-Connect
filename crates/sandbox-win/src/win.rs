@@ -86,13 +86,13 @@ const FONT_DISABLE: u64 = 1 << 48;
 const IMAGE_LOAD_NO_REMOTE: u64 = 1 << 52;
 const IMAGE_LOAD_NO_LOW_LABEL: u64 = 1 << 56;
 
-/// The attributes the start sets.
+/// The attributes the start sets (keep in step with the `list.set` calls in [`spawn`]).
 const ATTRIBUTES: u32 = 4;
 
-/// `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`: the profile was made by an earlier start.
 /// Starts one at a time (see [`spawn`]).
 static START: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`: the profile was made by an earlier start.
 const PROFILE_EXISTS: i32 = (0x8007_0000 | ERROR_ALREADY_EXISTS) as i32;
 
 /// The longest AppContainer name (Microsoft Learn, CreateAppContainerProfile: up to 64
@@ -203,7 +203,10 @@ pub fn spawn(
 ) -> io::Result<Confined> {
     let wide = |s: &OsStr| s.encode_wide().collect::<Vec<u16>>();
     let args: Vec<Vec<u16>> = args.iter().map(|a| wide(a)).collect();
-    let mut line = command_line(&wide(program.as_os_str()), &args).map_err(refused)?;
+    let mut application = wide(program.as_os_str());
+    let mut line = command_line(&application, &args).map_err(refused)?;
+    application.push(0);
+    let root = std::env::var_os("SystemRoot").ok_or_else(|| io::Error::other("no SystemRoot"))?;
     let mut vars: Vec<(Vec<u16>, Vec<u16>)> = env
         .iter()
         .map(|(k, v)| (wide(OsStr::new(k)), wide(v)))
@@ -212,18 +215,12 @@ pub fn spawn(
         .iter()
         .any(|(k, _)| k.eq_ignore_ascii_case("SystemRoot"))
     {
-        if let Some(root) = std::env::var_os("SystemRoot") {
-            vars.push((wide(OsStr::new("SystemRoot")), wide(&root)));
-        }
+        vars.push((wide(OsStr::new("SystemRoot")), wide(&root)));
     }
     let block = environment_block(&vars).map_err(refused)?;
-    let mut application = wide(program.as_os_str());
-    application.push(0);
     // The system folder, which every AppContainer may read: the program's folder need not be
     // listable for it.
-    let system = std::env::var_os("SystemRoot")
-        .map(|root| Path::new(&root).join("System32"))
-        .ok_or_else(|| io::Error::other("no SystemRoot"))?;
+    let system = Path::new(&root).join("System32");
     let mut cwd = wide(system.as_os_str());
     cwd.push(0);
 
@@ -294,7 +291,7 @@ pub fn spawn(
     startup.StartupInfo.hStdInput = handles[0];
     startup.StartupInfo.hStdOutput = handles[1];
     startup.StartupInfo.hStdError = handles[2];
-    startup.lpAttributeList = list.0;
+    startup.lpAttributeList = list.list;
     // SAFETY: as above, plain data the call fills in.
     let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: every string is NUL-terminated and lives to the end of the call (the command line
@@ -432,7 +429,10 @@ fn job(memory: usize) -> io::Result<OwnedHandle> {
 
 /// The attribute list of one start, in our own memory (aligned for its pointers), which it
 /// holds for as long as the list lives.
-struct AttributeList(LPPROC_THREAD_ATTRIBUTE_LIST, #[allow(dead_code)] Vec<u64>);
+struct AttributeList {
+    list: LPPROC_THREAD_ATTRIBUTE_LIST,
+    _memory: Vec<u64>,
+}
 
 impl AttributeList {
     fn new() -> io::Result<Self> {
@@ -449,7 +449,10 @@ impl AttributeList {
         if unsafe { InitializeProcThreadAttributeList(list, ATTRIBUTES, 0, &mut size) } == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(AttributeList(list, memory))
+        Ok(AttributeList {
+            list,
+            _memory: memory,
+        })
     }
 
     /// Sets one attribute; `value` must live until the process is created.
@@ -458,7 +461,7 @@ impl AttributeList {
         // (of `size` bytes) alive until CreateProcessW has returned.
         if unsafe {
             UpdateProcThreadAttribute(
-                self.0,
+                self.list,
                 0,
                 attribute as usize,
                 value,
@@ -476,8 +479,8 @@ impl AttributeList {
 
 impl Drop for AttributeList {
     fn drop(&mut self) {
-        // SAFETY: an initialised list in `self.1`, deleted once.
-        unsafe { DeleteProcThreadAttributeList(self.0) };
+        // SAFETY: an initialised list in `self._memory`, deleted once.
+        unsafe { DeleteProcThreadAttributeList(self.list) };
     }
 }
 
@@ -573,14 +576,29 @@ fn grant_files(sid: PSID, program: &Path) -> io::Result<()> {
             files.push(path);
         }
     }
+    // ALL APPLICATION PACKAGES.
+    let mut any = [0u32; SECURITY_MAX_SID_SIZE as usize / 4];
+    let mut len = SECURITY_MAX_SID_SIZE;
+    // SAFETY: `any` has room for the largest SID, its size passed.
+    if unsafe {
+        CreateWellKnownSid(
+            WinBuiltinAnyPackageSid,
+            null_mut(),
+            any.as_mut_ptr().cast(),
+            &mut len,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
     for file in files {
-        grant_file(sid, &file)?;
+        grant_file(sid, any.as_mut_ptr().cast(), &file)?;
     }
     Ok(())
 }
 
 /// One file of [`grant_files`].
-fn grant_file(sid: PSID, file: &Path) -> io::Result<()> {
+fn grant_file(sid: PSID, any: PSID, file: &Path) -> io::Result<()> {
     let mut path: Vec<u16> = file.as_os_str().encode_wide().collect();
     path.push(0);
     let mut dacl: *mut ACL = null_mut();
@@ -606,21 +624,7 @@ fn grant_file(sid: PSID, file: &Path) -> io::Result<()> {
     if dacl.is_null() {
         return Ok(());
     }
-    let mut any = [0u32; SECURITY_MAX_SID_SIZE as usize / 4];
-    let mut len = SECURITY_MAX_SID_SIZE;
-    // SAFETY: `any` has room for the largest SID, its size passed.
-    if unsafe {
-        CreateWellKnownSid(
-            WinBuiltinAnyPackageSid,
-            null_mut(),
-            any.as_mut_ptr().cast(),
-            &mut len,
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    if allows(dacl, sid)? || allows(dacl, any.as_mut_ptr().cast())? {
+    if allows(dacl, sid)? || allows(dacl, any)? {
         return Ok(());
     }
     let access = EXPLICIT_ACCESS_W {

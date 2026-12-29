@@ -26,6 +26,8 @@ pub mod win;
 pub enum Refused {
     /// An argument or a value with a NUL character (it would end the string early).
     Nul,
+    /// A program path with a quote or a NUL character (no file name has them).
+    Program,
     /// A variable name that is empty or holds `=` (it would change another variable).
     Name,
 }
@@ -34,6 +36,7 @@ impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Refused::Nul => "a NUL character in an argument or a value",
+            Refused::Program => "a quote or a NUL character in the program's path",
             Refused::Name => "an empty variable name or one with '='",
         })
     }
@@ -83,7 +86,7 @@ fn quote(arg: &[u16], line: &mut Vec<u16>) -> Result<(), Refused> {
 pub fn command_line(program: &[u16], args: &[Vec<u16>]) -> Result<Vec<u16>, Refused> {
     let mut line = Vec::new();
     if program.contains(&QUOTE) || program.contains(&0) {
-        return Err(Refused::Nul);
+        return Err(Refused::Program);
     }
     line.push(QUOTE);
     line.extend_from_slice(program);
@@ -110,7 +113,7 @@ pub fn environment_block(vars: &[(Vec<u16>, Vec<u16>)]) -> Result<Vec<u16>, Refu
             return Err(Refused::Nul);
         }
     }
-    sorted.sort_by_key(|(name, _)| upper(name));
+    sorted.sort_by_cached_key(|(name, _)| upper(name));
     let mut block = Vec::new();
     for (name, value) in sorted {
         block.extend_from_slice(name);
