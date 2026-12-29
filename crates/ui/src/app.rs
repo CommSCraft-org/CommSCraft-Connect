@@ -1166,7 +1166,7 @@ pub struct CommsUi {
     pub(crate) focus_window: Option<Win>,
     /// A share of the whole desktop waiting for the user's confirmation in a window of its own
     /// (Windows, SR-112): the conversation.
-    pub share_confirm: Option<ConvKey>,
+    pub(crate) share_confirm: Option<ConvKey>,
     /// Wayland: after the main window came to the front with a notification's activation token,
     /// the conversation windows are left out until this time (egui seconds) and then made anew –
     /// a new window of the active program gets the focus, an existing one cannot be raised.
@@ -1910,6 +1910,12 @@ impl CommsUi {
         }
     }
 
+    /// Asks the user in a window of its own before the whole desktop of the conversation `key`
+    /// is shared (Windows, SR-112).
+    pub fn confirm_desktop_share(&mut self, key: ConvKey) {
+        self.share_confirm = Some(key);
+    }
+
     /// The answer in the window that confirms sharing the whole desktop: yes starts the share,
     /// no (or closing the window) shares nothing.
     pub fn answer_share_confirm(&mut self, yes: bool) {
@@ -2340,12 +2346,12 @@ mod share_confirm_tests {
     #[test]
     fn the_desktop_is_shared_only_after_a_yes() {
         let mut app = CommsUi::new(Lang::En, 0);
-        app.share_confirm = Some(ConvKey(7));
+        app.confirm_desktop_share(ConvKey(7));
         app.answer_share_confirm(false);
         assert!(app.share_confirm.is_none());
         assert!(app.take_intents().is_empty(), "no: nothing is shared");
 
-        app.share_confirm = Some(ConvKey(7));
+        app.confirm_desktop_share(ConvKey(7));
         app.answer_share_confirm(true);
         let intents = app.take_intents();
         assert!(matches!(

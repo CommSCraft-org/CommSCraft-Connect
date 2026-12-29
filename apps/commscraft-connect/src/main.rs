@@ -897,7 +897,7 @@ impl DesktopApp {
                 // SR-112: on Windows the whole desktop is shared only after the user confirmed
                 // it in a window of its own.
                 if cfg!(windows) && !windows && !control {
-                    self.ui.share_confirm = Some(key);
+                    self.ui.confirm_desktop_share(key);
                 } else {
                     self.share_screen(key, windows, control);
                 }

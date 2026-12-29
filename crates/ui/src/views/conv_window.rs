@@ -3000,47 +3000,18 @@ fn control_requests(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
         .map(|c| (c.id, app.state.name_of(&c.peer)))
         .collect();
     for (id, name) in asking {
-        let builder = ViewportBuilder::default()
-            .with_title(t.control_request_title.to_string())
-            .with_inner_size([380.0, 150.0])
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_app_id("commscraft-connect");
-        let title = t.control_request_title.to_string();
-        let mut answer = None;
-        let closed = window(
-            ctx,
-            ViewportId::from_hash_of(("control-request", id)),
-            builder,
-            &title,
-            [380.0, 150.0],
-            [900.0, 200.0],
-            |ui| {
-                theme::apply(ui.ctx(), pal);
-                egui::CentralPanel::default()
-                    .frame(
-                        Frame::new()
-                            .fill(pal.surface)
-                            .inner_margin(Margin::same(12)),
-                    )
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(&name).family(theme::bold()).color(pal.ink));
-                        ui.label(RichText::new(t.control_request).color(pal.ink));
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            if widgets::primary(ui, t.control_yes, true, pal).clicked() {
-                                answer = Some(true);
-                            }
-                            if ui.button(t.control_no).clicked() {
-                                answer = Some(false);
-                            }
-                        });
-                    });
-            },
-        );
-        // Closing the window is a no, as is the Windows client's "No".
-        if closed && answer.is_none() {
-            answer = Some(false);
-        }
+        let question = YesNo {
+            id: ViewportId::from_hash_of(("control-request", id)),
+            title: t.control_request_title,
+            size: [380.0, 150.0],
+            max: [900.0, 200.0],
+            yes: t.control_yes,
+            no: t.control_no,
+        };
+        let answer = yes_no_window(ctx, pal, question, |ui| {
+            ui.label(RichText::new(&name).family(theme::bold()).color(pal.ink));
+            ui.label(RichText::new(t.control_request).color(pal.ink));
+        });
         if let Some(yes) = answer {
             if let Some(sc) = app.state.share_control.get_mut(&id) {
                 sc.requested = false;
@@ -3057,47 +3028,67 @@ fn share_confirm(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
         return;
     };
     let t = app.t;
+    let question = YesNo {
+        id: ViewportId::from_hash_of(("share-confirm", key.0)),
+        title: t.share_confirm_title,
+        size: [420.0, 170.0],
+        max: [900.0, 260.0],
+        yes: t.share_confirm_yes,
+        no: t.share_confirm_no,
+    };
+    if let Some(yes) = yes_no_window(ctx, pal, question, |ui| {
+        ui.label(RichText::new(t.share_confirm).color(pal.ink));
+    }) {
+        app.answer_share_confirm(yes);
+    }
+}
+
+/// A question in a window of its own, always on top.
+struct YesNo {
+    id: ViewportId,
+    title: &'static str,
+    size: [f32; 2],
+    max: [f32; 2],
+    yes: &'static str,
+    no: &'static str,
+}
+
+/// Shows the question with its body and the two buttons; the answer, closing the window being
+/// a no (as the Windows client's "No"), `None` while it waits.
+fn yes_no_window(
+    ctx: &egui::Context,
+    pal: &Palette,
+    q: YesNo,
+    body: impl FnOnce(&mut Ui),
+) -> Option<bool> {
     let builder = ViewportBuilder::default()
-        .with_title(t.share_confirm_title.to_string())
-        .with_inner_size([420.0, 170.0])
+        .with_title(q.title)
+        .with_inner_size(q.size)
         .with_window_level(egui::WindowLevel::AlwaysOnTop)
         .with_app_id("commscraft-connect");
-    let title = t.share_confirm_title.to_string();
     let mut answer = None;
-    let closed = window(
-        ctx,
-        ViewportId::from_hash_of(("share-confirm", key.0)),
-        builder,
-        &title,
-        [420.0, 170.0],
-        [900.0, 260.0],
-        |ui| {
-            theme::apply(ui.ctx(), pal);
-            egui::CentralPanel::default()
-                .frame(
-                    Frame::new()
-                        .fill(pal.surface)
-                        .inner_margin(Margin::same(12)),
-                )
-                .show(ui, |ui| {
-                    ui.label(RichText::new(t.share_confirm).color(pal.ink));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if widgets::primary(ui, t.share_confirm_yes, true, pal).clicked() {
-                            answer = Some(true);
-                        }
-                        if ui.button(t.share_confirm_no).clicked() {
-                            answer = Some(false);
-                        }
-                    });
+    let closed = window(ctx, q.id, builder, q.title, q.size, q.max, |ui| {
+        theme::apply(ui.ctx(), pal);
+        egui::CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(pal.surface)
+                    .inner_margin(Margin::same(12)),
+            )
+            .show(ui, |ui| {
+                body(ui);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if widgets::primary(ui, q.yes, true, pal).clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button(q.no).clicked() {
+                        answer = Some(false);
+                    }
                 });
-        },
-    );
-    match answer {
-        Some(yes) => app.answer_share_confirm(yes),
-        None if closed => app.answer_share_confirm(false),
-        None => {}
-    }
+            });
+    });
+    answer.or(closed.then_some(false))
 }
 
 /// A round button of the stage: filled circle, white symbol; `None` colour: the theme's.
