@@ -962,13 +962,14 @@ fn the_desktop_is_captured() {
     assert!(matches!(ScreenGrab::open(0), Err(Error::BadParameter(_))));
     assert!(matches!(ScreenGrab::open(31), Err(Error::BadParameter(_))));
     let mut grab = ScreenGrab::open(5).unwrap();
-    let ((w, h), p) = grab.next_picture(|_, _| (320, 180)).unwrap();
+    let ((w, h), p) = grab.next_picture(|_, _| Some((320, 180))).unwrap().unwrap();
     assert!(screen_size_ok(w, h), "{w}x{h}");
     assert_eq!((p.width, p.height), (320, 180));
     assert_eq!(p.data.len(), Picture::i420_len(320, 180));
-    // A target the encoder cannot take is refused.
+    // A picture not wanted is let go; a target the encoder cannot take is refused.
+    assert!(grab.next_picture(|_, _| None).unwrap().is_none());
     assert!(matches!(
-        grab.next_picture(|_, _| (3840, 2160)),
+        grab.next_picture(|_, _| Some((3840, 2160))),
         Err(Error::BadParameter(_))
     ));
 }

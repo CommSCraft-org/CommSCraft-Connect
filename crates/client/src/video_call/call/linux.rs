@@ -52,27 +52,31 @@ pub(super) fn portal_picture(
 pub(super) struct PortalScreen {
     capture: crate::screen::Capture,
     last: Option<commscraft_screen_capture::Frame>,
-    converter: Option<vf::RgbConverter>,
+    /// The converter and the size it converts to.
+    converter: Option<((u32, u32), vf::RgbConverter)>,
 }
 
 impl PortalScreen {
-    pub(super) fn new(capture: crate::screen::Capture) -> PortalScreen {
-        PortalScreen {
+    pub(super) fn new(capture: crate::screen::Capture) -> Result<PortalScreen, String> {
+        Ok(PortalScreen {
             capture,
             last: None,
             converter: None,
-        }
+        })
     }
 }
 
 impl screen::ScreenSource for PortalScreen {
     fn next(
         &mut self,
-        due: bool,
+        due_at: u64,
         repeat: bool,
         size: &dyn Fn(u32, u32) -> (u32, u32),
     ) -> Result<Option<vf::Picture>, String> {
-        match self.capture.frames.recv_timeout(Duration::from_millis(200)) {
+        let received = self.capture.frames.recv_timeout(Duration::from_millis(200));
+        // Judged when the picture came (or the wait ended), not before.
+        let due = now_ms() >= due_at;
+        match received {
             Ok(f) => {
                 self.last = Some(f);
                 if !due {
@@ -93,11 +97,12 @@ impl screen::ScreenSource for PortalScreen {
             return Ok(None);
         };
         let to = size(f.width, f.height);
-        if self.converter.as_ref().is_none_or(|c| c.target() != to) {
-            self.converter = vf::RgbConverter::new(to).ok();
-        }
-        let Some(converter) = self.converter.as_mut() else {
-            return Err(format!("no converter for {}x{}", to.0, to.1));
+        let converter = match &mut self.converter {
+            Some((size, c)) if *size == to => c,
+            _ => {
+                let c = vf::RgbConverter::new(to).map_err(|e| format!("{e:?}"))?;
+                &mut self.converter.insert((to, c)).1
+            }
         };
         let layout = match f.pixels {
             commscraft_screen_capture::Pixels::Bgrx => vf::Rgb4::Bgrx,

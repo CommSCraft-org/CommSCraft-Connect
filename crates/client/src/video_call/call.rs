@@ -710,7 +710,7 @@ fn run(
         #[cfg(windows)]
         let source = {
             let _ = capture;
-            screen::DesktopScreen::new
+            screen::DesktopScreen::open
         };
         screen::spawn_screen(
             source,

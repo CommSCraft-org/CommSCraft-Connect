@@ -2851,7 +2851,7 @@ fn interactive(
                         Ok(c) => {
                             // SR-112: Windows shares every monitor; the user is told first.
                             #[cfg(windows)]
-                            println!("* sharing the whole desktop (every monitor) as one picture");
+                            println!("* {}", commscraft_client::screen::SCOPE);
                             let vid = next_media;
                             next_media = next_media.wrapping_add(1).max(1);
                             // A meeting's media: IPv4 relay only (the conferencing server

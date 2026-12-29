@@ -19,27 +19,38 @@ fn screen_size(src: (u32, u32), allowed: (u32, u32)) -> (u32, u32) {
 /// Where a shared screen's pictures come from: the screen cast portal (Linux), the desktop
 /// through GDI (Windows).
 pub(super) trait ScreenSource {
-    /// The next picture as I420 of the size `size` picks for the source's size. `due`: a picture
-    /// is wanted now (else one that comes is dropped); `repeat`: the last one is wanted again
-    /// when nothing new comes (a key frame asked for, or a still screen). `None`: nothing to
-    /// send now; an error ends the share.
+    /// The next picture as I420 of the size `size` picks for the source's size. `due_at`: from
+    /// when on (`now_ms`) a picture is wanted, judged when it comes (one before is dropped);
+    /// `repeat`: the last one is wanted again when nothing new comes (a key frame asked for, or
+    /// a still screen). `None`: nothing to send now; an error ends the share.
     fn next(
         &mut self,
-        due: bool,
+        due_at: u64,
         repeat: bool,
         size: &dyn Fn(u32, u32) -> (u32, u32),
     ) -> Result<Option<vf::Picture>, String>;
 }
 
 /// The desktop through GDI (Windows, SR-112), at most 15 pictures a second; it delivers one
-/// whether the screen changed or not, so there is nothing to repeat.
+/// whether the screen changed or not, and one not wanted now is let go unscaled. A capture that
+/// fails (a locked screen, the secure desktop of an elevation prompt, monitors changing) does
+/// not end the share: the last picture stays, and the desktop is opened again a second later.
 #[cfg(windows)]
-pub(super) struct DesktopScreen(Option<vf::ScreenGrab>);
+pub(super) struct DesktopScreen {
+    grab: Option<vf::ScreenGrab>,
+    last: Option<vf::Picture>,
+    retry_at: u64,
+}
 
 #[cfg(windows)]
 impl DesktopScreen {
-    pub(super) fn new() -> DesktopScreen {
-        DesktopScreen(None)
+    pub(super) fn open() -> Result<DesktopScreen, String> {
+        let grab = vf::ScreenGrab::open(15).map_err(|e| format!("{e:?}"))?;
+        Ok(DesktopScreen {
+            grab: Some(grab),
+            last: None,
+            retry_at: 0,
+        })
     }
 }
 
@@ -47,20 +58,44 @@ impl DesktopScreen {
 impl ScreenSource for DesktopScreen {
     fn next(
         &mut self,
-        due: bool,
-        _: bool,
+        due_at: u64,
+        repeat: bool,
         size: &dyn Fn(u32, u32) -> (u32, u32),
     ) -> Result<Option<vf::Picture>, String> {
-        // Opened in the share's own thread (FFmpeg's scaler stays there).
-        let grab = match &mut self.0 {
-            Some(g) => g,
-            None => self
-                .0
-                .insert(vf::ScreenGrab::open(15).map_err(|e| format!("{e:?}"))?),
+        if self.grab.is_none() && now_ms() >= self.retry_at {
+            self.grab = vf::ScreenGrab::open(15).ok();
+            self.retry_at = now_ms() + 1000;
+        }
+        let Some(grab) = self.grab.as_mut() else {
+            // Not capturable now: the last picture again when it is asked for.
+            std::thread::sleep(Duration::from_millis(200));
+            let again = repeat && now_ms() >= due_at;
+            return Ok(self.last.as_ref().filter(|_| again).cloned());
         };
-        let (_, picture) = grab.next_picture(size).map_err(|e| format!("{e:?}"))?;
-        Ok(due.then_some(picture))
+        match grab.next_picture(|w, h| (now_ms() >= due_at).then(|| size(w, h))) {
+            Ok(Some((_, picture))) => {
+                self.last = Some(picture.clone());
+                Ok(Some(picture))
+            }
+            Ok(None) => Ok(None),
+            Err(_) => {
+                self.grab = None;
+                self.retry_at = now_ms() + 1000;
+                Ok(None)
+            }
+        }
     }
+}
+
+/// A notice of the share: the reason cut to what may be shown.
+fn stopped(id: u32, what: &str, reason: &str) -> FromVideo {
+    FromVideo::Notice(
+        id,
+        format!(
+            "{what} stopped: {}",
+            reason.chars().take(200).collect::<String>()
+        ),
+    )
 }
 
 /// Screen pictures to the encoder (function 43), from the source `source` makes: one stream (no simulcast), at most 15 a second
@@ -68,7 +103,7 @@ impl ScreenSource for DesktopScreen {
 /// source or the request changes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_screen<S: ScreenSource>(
-    source: impl FnOnce() -> S + Send + 'static,
+    source: impl FnOnce() -> Result<S, String> + Send + 'static,
     out: SyncSender<(u8, Vec<u8>, u32)>,
     stop: Arc<AtomicBool>,
     idr: Arc<AtomicBool>,
@@ -82,7 +117,13 @@ pub(super) fn spawn_screen<S: ScreenSource>(
             return;
         }
         // Made in this thread: FFmpeg's scalers stay in the thread that made them.
-        let mut source = source();
+        let mut source = match source() {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = events.send(stopped(id, "screen capture", &e));
+                return;
+            }
+        };
         // The encoder with the size and bit rate it was opened for.
         let mut state: Option<((u32, u32, u32), vf::Encoder)> = None;
         let mut opened_at = 0u64;
@@ -102,19 +143,12 @@ pub(super) fn spawn_screen<S: ScreenSource>(
             // while (the viewer may have joined after the first key frame).
             let repeat = idr.load(Ordering::Relaxed) || now.saturating_sub(last_sent) >= REPEAT_MS;
             let allowed = (t.width.max(1280), t.height.max(720));
-            let picture = match source.next(now >= next_due, repeat, &|w, h| {
-                screen_size((w, h), allowed)
-            }) {
+            let picture = match source.next(next_due, repeat, &|w, h| screen_size((w, h), allowed))
+            {
                 Ok(Some(p)) => p,
                 Ok(None) => continue,
                 Err(e) => {
-                    let _ = events.send(FromVideo::Notice(
-                        id,
-                        format!(
-                            "screen capture stopped: {}",
-                            e.chars().take(200).collect::<String>()
-                        ),
-                    ));
+                    let _ = events.send(stopped(id, "screen capture", &e));
                     return;
                 }
             };
@@ -160,10 +194,7 @@ pub(super) fn spawn_screen<S: ScreenSource>(
                         idr.store(true, Ordering::Relaxed);
                     }
                     Err(e) => {
-                        let _ = events.send(FromVideo::Notice(
-                            id,
-                            format!("screen encoder stopped: {e:?}"),
-                        ));
+                        let _ = events.send(stopped(id, "screen encoder", &format!("{e:?}")));
                         return;
                     }
                 }
@@ -181,10 +212,7 @@ pub(super) fn spawn_screen<S: ScreenSource>(
                     }
                 }
                 Err(e) => {
-                    let _ = events.send(FromVideo::Notice(
-                        id,
-                        format!("screen encoder stopped: {e:?}"),
-                    ));
+                    let _ = events.send(stopped(id, "screen encoder", &format!("{e:?}")));
                     return;
                 }
             }

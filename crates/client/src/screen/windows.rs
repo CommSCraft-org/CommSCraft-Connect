@@ -2,6 +2,10 @@
 //! pictures are taken in the share's own thread (`video_call`). Sharing with control (over RDP)
 //! is not there yet and is refused with the reason.
 
+/// What a share on Windows shows, said before it starts (SR-112).
+pub const SCOPE: &str =
+    "sharing the whole desktop (every monitor) as one picture – /hangup N ends the share";
+
 /// The user's choice to share the whole desktop: the pictures are taken where they are sent.
 pub struct Capture {
     _whole_desktop: (),
