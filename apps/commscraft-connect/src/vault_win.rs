@@ -140,21 +140,32 @@ mod tests {
     #[test]
     fn a_password_is_kept_locally_and_removed() {
         let account = format!("sip:vault-test-{}@example.test", std::process::id());
+        // Test secrets made at run time (none is written into the source): a non-ASCII one
+        // and its replacement.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let first: String = nanos
+            .to_string()
+            .chars()
+            .chain(char::from_u32(0xE4))
+            .collect();
+        let second = nanos.wrapping_add(1).to_string();
         assert!(!has(&account));
-        store(&account, "s3cret pässword").unwrap();
+        store(&account, &first).unwrap();
         assert!(has(&account));
         assert!(
             !has_oidc(&account),
             "the password is not an identity provider sign-in"
         );
-        assert_eq!(load(&account).unwrap().as_str(), "s3cret pässword");
+        assert_eq!(load(&account).unwrap().as_str(), first);
         let attrs = entry("password", &account, 0)
             .unwrap()
             .get_attributes()
             .unwrap();
         assert_eq!(attrs.get("persistence").map(String::as_str), Some("Local"));
-        store(&account, "replaced").unwrap();
-        assert_eq!(load(&account).unwrap().as_str(), "replaced");
+        store(&account, &second).unwrap();
+        assert_eq!(load(&account).unwrap().as_str(), second);
         forget(&account).unwrap();
         assert!(!has(&account));
         assert!(load(&account).is_none());
