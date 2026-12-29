@@ -9,13 +9,19 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::NetError;
 
 const TYPE_SRV: u16 = 33;
 const CLASS_IN: u16 = 1;
 const MAX_ANSWERS: usize = 64;
+/// The least time a name server is given within a lookup (design).
+const MIN_SHARE: Duration = Duration::from_secs(1);
+/// The longest lookup (design).
+const MAX_LOOKUP: Duration = Duration::from_secs(60);
+/// Most name servers asked in one lookup (design; the system gives at most three).
+const MAX_SERVERS: usize = 8;
 
 /// One SRV answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,30 +258,153 @@ pub fn parse_answer(query: &[u8], p: &[u8]) -> Result<Option<Vec<Srv>>, NetError
 }
 
 /// Looks up SRV records of `name` at the given name servers. `id` comes from the CSPRNG.
+///
+/// `timeout` bounds the whole lookup, not each server. The servers are asked in their order, each
+/// in a thread of its own that may answer until the deadline: the next one is asked as well once
+/// the one before has failed or has had its share of the time left (that time over the servers
+/// still to ask, at least [`MIN_SHARE`]). So a server that does not answer – say of a VPN adapter
+/// that is up but unreachable – costs only its share, a slow but working first server still
+/// counts when it answers late, and the lookup ends by the deadline whatever the servers do.
+///
+/// The order is kept within each server's share: a later server is asked only after the one before
+/// failed or had its share, and an empty answer (NXDOMAIN) counts only once every server before it
+/// is done. Records from a later server win over a first server that is still silent after its
+/// share – a silent and a slow server cannot be told apart, and waiting for the deadline would
+/// cost what a dead server costs. That only chooses the way in: every target must lie in the
+/// user's SIP domain (SR-16) and TLS verifies the host.
 pub fn lookup_srv(
     servers: &[IpAddr],
     name: &str,
     id: u16,
     timeout: Duration,
 ) -> Result<Vec<Srv>, NetError> {
-    let query = build_query(id, name)?;
-    let mut last = bad("no name server");
-    for ip in servers {
-        let addr = SocketAddr::new(*ip, 53);
-        match udp(addr, &query, timeout).and_then(|a| parse_answer(&query, &a)) {
-            Ok(Some(r)) => return Ok(r),
-            Ok(None) => match tcp(addr, &query, timeout).and_then(|a| parse_answer(&query, &a)) {
-                Ok(Some(r)) => return Ok(r),
-                Ok(None) => last = bad("truncated over TCP"),
-                Err(e) => last = e,
-            },
-            Err(e) => last = e,
-        }
-    }
-    Err(last)
+    let at: Vec<SocketAddr> = servers.iter().map(|ip| SocketAddr::new(*ip, 53)).collect();
+    lookup_srv_at(&at, name, id, timeout)
 }
 
-fn udp(addr: SocketAddr, query: &[u8], timeout: Duration) -> Result<Vec<u8>, NetError> {
+fn lookup_srv_at(
+    servers: &[SocketAddr],
+    name: &str,
+    id: u16,
+    timeout: Duration,
+) -> Result<Vec<Srv>, NetError> {
+    let query = std::sync::Arc::new(build_query(id, name)?);
+    let servers = servers
+        .get(..servers.len().min(MAX_SERVERS))
+        .unwrap_or_default();
+    // The deadline as an instant (the time bounded, so the addition cannot overflow).
+    let start = Instant::now();
+    let end = start.checked_add(timeout.min(MAX_LOOKUP)).unwrap_or(start);
+    let (tx, rx) = std::sync::mpsc::channel();
+    // Which servers are done (answered or failed), and an empty answer kept back while a server
+    // before it in the order may still name records (split DNS: the internal server first).
+    let mut done = vec![false; servers.len()];
+    let mut empty: Option<usize> = None;
+    let (mut asked, mut failed) = (0, 0);
+    let mut next = start;
+    let mut last = bad("no name server");
+    loop {
+        let now = Instant::now();
+        let finished = done.iter().filter(|d| **d).count();
+        // An empty answer counts once every server before it is done.
+        if let Some(at) = empty {
+            if done.get(..at).is_some_and(|d| d.iter().all(|d| *d)) || finished == servers.len() {
+                return Ok(Vec::new());
+            }
+        }
+        if now >= end {
+            if empty.is_some() {
+                return Ok(Vec::new());
+            }
+            // A server's own error says more than the deadline.
+            return Err(if failed > 0 {
+                last
+            } else {
+                bad("no answer in time")
+            });
+        }
+        // Ask the next server once the ones before are done or the last had its share.
+        if let Some(&addr) = servers
+            .get(asked)
+            .filter(|_| now >= next || finished == asked)
+        {
+            let (query, tx, n) = (query.clone(), tx.clone(), asked);
+            let spawned = std::thread::Builder::new()
+                .name("dns".into())
+                .spawn(move || {
+                    let _ = tx.send((n, ask(addr, &query, end)));
+                });
+            if let Some(d) = done.get_mut(asked).filter(|_| spawned.is_err()) {
+                *d = true;
+                failed += 1;
+                last = bad("no thread for the lookup");
+            }
+            asked += 1;
+            let rest = u32::try_from(servers.len() - asked + 1).unwrap_or(u32::MAX);
+            let share = (end.saturating_duration_since(now) / rest).max(MIN_SHARE);
+            next = now.checked_add(share).map_or(end, |n| n.min(end));
+            continue;
+        }
+        if finished == asked && asked == servers.len() {
+            return Err(last); // every server failed (or there is none)
+        }
+        let until = if asked < servers.len() { next } else { end };
+        // A timeout only means it is time to look again.
+        if let Ok((n, result)) = rx.recv_timeout(until.saturating_duration_since(now)) {
+            if let Some(d) = done.get_mut(n) {
+                *d = true;
+            }
+            match result {
+                Ok(r) if !r.is_empty() => return Ok(r),
+                Ok(_) => empty = Some(empty.map_or(n, |e| e.min(n))),
+                Err(e) => {
+                    failed += 1;
+                    last = e;
+                }
+            }
+        }
+    }
+}
+
+/// One server's answer by `stop`: over UDP, over TCP when that is truncated.
+fn ask(addr: SocketAddr, query: &[u8], stop: Instant) -> Result<Vec<Srv>, NetError> {
+    match udp(addr, query, stop)? {
+        Some(r) => Ok(r),
+        None => {
+            parse_answer(query, &tcp(addr, query, stop)?)?.ok_or_else(|| bad("truncated over TCP"))
+        }
+    }
+}
+
+/// Whether `p` is a response to `query` at all (same ID and question), right or wrong; what is
+/// not is a stray or forged datagram.
+fn responds_to(query: &[u8], p: &[u8]) -> bool {
+    let question = query.get(12..).unwrap_or_default();
+    let echoed = p
+        .get(12..12 + question.len())
+        .is_some_and(|q| q.eq_ignore_ascii_case(question));
+    // An error answer often comes without the question (REFUSED, FORMERR): it still is the
+    // server's answer.
+    let bare_error = p.get(3).is_some_and(|f| f & 0x0f != 0) && p.get(4..6) == Some(&[0, 0][..]);
+    p.len() >= 12
+        && p.get(..2) == query.get(..2)
+        && p.get(2).is_some_and(|f| f & 0x80 != 0)
+        && (echoed || bare_error)
+}
+
+/// What is left until `stop`, or an error once it has passed.
+fn until(stop: Instant) -> Result<Duration, NetError> {
+    let wait = stop.saturating_duration_since(Instant::now());
+    if wait.is_zero() {
+        return Err(bad("no answer in time"));
+    }
+    Ok(wait)
+}
+
+/// The server's answer over UDP by `stop`: `None` when it is truncated (ask over TCP). A datagram
+/// that is not the answer to our query (another ID or question – a stray or forged one) does not
+/// end the wait: the next one is read until `stop`.
+fn udp(addr: SocketAddr, query: &[u8], stop: Instant) -> Result<Option<Vec<Srv>>, NetError> {
     let bind: SocketAddr = if addr.is_ipv4() {
         ([0, 0, 0, 0], 0).into()
     } else {
@@ -283,25 +412,65 @@ fn udp(addr: SocketAddr, query: &[u8], timeout: Duration) -> Result<Vec<u8>, Net
     };
     let sock = UdpSocket::bind(bind).map_err(NetError::Io)?;
     sock.connect(addr).map_err(NetError::Io)?; // only datagrams from this server are accepted
-    sock.set_read_timeout(Some(timeout)).map_err(NetError::Io)?;
     sock.send(query).map_err(NetError::Io)?;
     let mut buf = vec![0u8; 4096];
-    let n = sock.recv(&mut buf).map_err(NetError::Io)?;
-    buf.truncate(n);
-    Ok(buf)
+    let mut last = bad("no answer in time");
+    loop {
+        let Ok(wait) = until(stop) else {
+            return Err(last);
+        };
+        sock.set_read_timeout(Some(wait)).map_err(NetError::Io)?;
+        let n = match sock.recv(&mut buf) {
+            Ok(n) => n,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(last)
+            }
+            Err(e) => return Err(NetError::Io(e)),
+        };
+        let p = buf.get(..n).unwrap_or_default();
+        if responds_to(query, p) {
+            // The server's answer, an error too (REFUSED, SERVFAIL …): the next server's turn.
+            return parse_answer(query, p);
+        }
+        last = bad("not an answer to the query");
+    }
 }
 
-fn tcp(addr: SocketAddr, query: &[u8], timeout: Duration) -> Result<Vec<u8>, NetError> {
-    let mut s = TcpStream::connect_timeout(&addr, timeout).map_err(NetError::Connect)?;
-    s.set_read_timeout(Some(timeout)).map_err(NetError::Io)?;
+/// The server's answer over TCP by `stop`: the connection and every read get only what is left,
+/// so a server sending slowly cannot hold the lookup beyond it.
+fn tcp(addr: SocketAddr, query: &[u8], stop: Instant) -> Result<Vec<u8>, NetError> {
+    let mut s = TcpStream::connect_timeout(&addr, until(stop)?).map_err(NetError::Connect)?;
     let len = u16::try_from(query.len()).map_err(|_| bad("query too long"))?;
+    s.set_write_timeout(Some(until(stop)?))
+        .map_err(NetError::Io)?;
     s.write_all(&len.to_be_bytes()).map_err(NetError::Io)?;
     s.write_all(query).map_err(NetError::Io)?;
     let mut l = [0u8; 2];
-    s.read_exact(&mut l).map_err(NetError::Io)?;
+    read_by(&mut s, &mut l, stop)?;
     let mut buf = vec![0u8; usize::from(u16::from_be_bytes(l))];
-    s.read_exact(&mut buf).map_err(NetError::Io)?;
+    read_by(&mut s, &mut buf, stop)?;
     Ok(buf)
+}
+
+/// Fills `buf` from `s` by `stop`, each read waiting only for what is left.
+fn read_by(s: &mut TcpStream, buf: &mut [u8], stop: Instant) -> Result<(), NetError> {
+    let mut at = 0;
+    while let Some(rest) = buf.get_mut(at..).filter(|r| !r.is_empty()) {
+        s.set_read_timeout(Some(until(stop)?))
+            .map_err(NetError::Io)?;
+        match s.read(rest) {
+            Ok(0) => return Err(bad("connection closed")),
+            Ok(n) => at += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(NetError::Io(e)),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -371,6 +540,199 @@ mod tests {
                 "127.0.0.53".parse::<IpAddr>().unwrap(),
                 "::1".parse::<IpAddr>().unwrap(),
             ]
+        );
+    }
+
+    /// A server that does not answer costs only its share of the lookup's time: the next one is
+    /// asked and answers in time; with silent servers only, the lookup ends by its deadline.
+    #[test]
+    fn a_silent_server_costs_only_its_share() {
+        let silent = || UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (dead1, dead2) = (silent(), silent());
+        let good = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let good_at = good.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (n, from) = good.recv_from(&mut buf).unwrap();
+            let reply = answer(&buf[..n], &[(0, 0, 5061, "pool1.contoso.test")], 0x8180);
+            good.send_to(&reply, from).unwrap();
+        });
+        // The lookup's result and how long it took.
+        let timed = |servers: &[SocketAddr], id: u16, secs: u64| {
+            let t = Instant::now();
+            let r = lookup_srv_at(
+                servers,
+                "_sip._tls.contoso.test",
+                id,
+                Duration::from_secs(secs),
+            );
+            (r, t.elapsed())
+        };
+        let (r, took) = timed(&[dead1.local_addr().unwrap(), good_at], 7, 4);
+        assert_eq!(r.unwrap()[0].target, "pool1.contoso.test");
+        assert!(
+            took >= Duration::from_secs(2) && took < Duration::from_secs(3),
+            "{took:?}"
+        );
+        let dead = [dead1.local_addr().unwrap(), dead2.local_addr().unwrap()];
+        let (r, took) = timed(&dead, 8, 2);
+        assert!(r.is_err() && took < Duration::from_millis(2500), "{took:?}");
+        // Fewer seconds than servers: each still gets a second, the deadline ends it.
+        let (r, took) = timed(&[dead[0], dead[1], dead[0]], 9, 2);
+        assert!(r.is_err() && took < Duration::from_millis(2500), "{took:?}");
+    }
+
+    /// Time a failing server did not use goes to the next one; a stray datagram (another ID) does
+    /// not drop a server whose answer follows; a server sending over TCP one byte at a time is
+    /// cut off at the deadline.
+    #[test]
+    fn time_is_handed_on_and_strays_are_skipped() {
+        let quick_fail = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let fail_at = quick_fail.local_addr().unwrap();
+        drop(quick_fail); // nothing listens: refused at once (or silent, then its share)
+        let good = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let good_at = good.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (n, from) = good.recv_from(&mut buf).unwrap();
+            // A stray datagram first, then the answer after the share of an even split.
+            let mut stray = answer(&buf[..n], &[(0, 0, 5061, "evil.example.test")], 0x8180);
+            stray[0] ^= 0xff;
+            good.send_to(&stray, from).unwrap();
+            std::thread::sleep(Duration::from_millis(1300));
+            let reply = answer(&buf[..n], &[(0, 0, 5061, "pool1.contoso.test")], 0x8180);
+            good.send_to(&reply, from).unwrap();
+        });
+        let r = lookup_srv_at(
+            &[fail_at, good_at],
+            "_sip._tls.contoso.test",
+            5,
+            Duration::from_secs(2),
+        );
+        assert_eq!(r.unwrap()[0].target, "pool1.contoso.test");
+
+        // TCP: a truncated UDP answer, then one byte every 300 ms over TCP.
+        let udp_srv = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let at = udp_srv.local_addr().unwrap();
+        let tcp_srv = std::net::TcpListener::bind(at).unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (n, from) = udp_srv.recv_from(&mut buf).unwrap();
+            udp_srv
+                .send_to(&answer(&buf[..n], &[], 0x8380), from)
+                .unwrap();
+        });
+        std::thread::spawn(move || {
+            let (mut c, _) = tcp_srv.accept().unwrap();
+            for _ in 0..100 {
+                std::thread::sleep(Duration::from_millis(300));
+                if c.write_all(&[0]).is_err() {
+                    return;
+                }
+            }
+        });
+        let t = Instant::now();
+        assert!(lookup_srv_at(&[at], "_sip._tls.contoso.test", 6, Duration::from_secs(2)).is_err());
+        assert!(
+            t.elapsed() < Duration::from_millis(2500),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    /// A server's own error answer (REFUSED, also without the question) hands on to the next server
+    /// at once; a slow first server that answers after its share still counts while the next one is
+    /// asked as well, and a later server's empty answer does not win over its records (split DNS).
+    #[test]
+    fn errors_move_on_and_late_answers_count() {
+        // A server answering after `delay` with `flags` and the given target.
+        let server = |delay: u64, flags: u16, target: &'static str| {
+            let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+            let at = sock.local_addr().unwrap();
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 512];
+                let (n, from) = sock.recv_from(&mut buf).unwrap();
+                std::thread::sleep(Duration::from_millis(delay));
+                let records: &[(u16, u16, u16, &str)] = &[(0, 0, 5061, target)];
+                sock.send_to(&answer(&buf[..n], records, flags), from)
+                    .unwrap();
+            });
+            at
+        };
+        let refusing = server(0, 0x8185, "refused.contoso.test");
+        let good = server(0, 0x8180, "pool1.contoso.test");
+        let t = Instant::now();
+        let r = lookup_srv_at(
+            &[refusing, good],
+            "_sip._tls.contoso.test",
+            3,
+            Duration::from_secs(4),
+        );
+        assert_eq!(r.unwrap()[0].target, "pool1.contoso.test");
+        assert!(
+            t.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            t.elapsed()
+        );
+
+        // REFUSED without the question section (a bare header) hands on at once as well.
+        let bare = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let bare_at = bare.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (_, from) = bare.recv_from(&mut buf).unwrap();
+            let mut header = [0u8; 12];
+            header[..2].copy_from_slice(&buf[..2]);
+            header[2..4].copy_from_slice(&0x8185u16.to_be_bytes());
+            bare.send_to(&header, from).unwrap();
+        });
+        let good = server(0, 0x8180, "pool1.contoso.test");
+        let t = Instant::now();
+        let r = lookup_srv_at(
+            &[bare_at, good],
+            "_sip._tls.contoso.test",
+            2,
+            Duration::from_secs(4),
+        );
+        assert_eq!(r.unwrap()[0].target, "pool1.contoso.test");
+        assert!(
+            t.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            t.elapsed()
+        );
+
+        // Split DNS: the second server's NXDOMAIN does not win over the slower first server's
+        // records.
+        let internal = server(2000, 0x8180, "pool1.contoso.test");
+        let public = server(0, 0x8183, "ignored.contoso.test");
+        let r = lookup_srv_at(
+            &[internal, public],
+            "_sip._tls.contoso.test",
+            1,
+            Duration::from_secs(3),
+        );
+        assert_eq!(r.unwrap()[0].target, "pool1.contoso.test");
+        // Only empty answers: empty, not an error.
+        let (a, b) = (server(0, 0x8183, "x.test"), server(0, 0x8183, "y.test"));
+        assert_eq!(
+            lookup_srv_at(&[a, b], "_sip._tls.contoso.test", 0, Duration::from_secs(3)).unwrap(),
+            vec![]
+        );
+
+        let slow = server(2000, 0x8180, "slow.contoso.test");
+        let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let t = Instant::now();
+        let r = lookup_srv_at(
+            &[slow, silent.local_addr().unwrap()],
+            "_sip._tls.contoso.test",
+            4,
+            Duration::from_secs(3),
+        );
+        assert_eq!(r.unwrap()[0].target, "slow.contoso.test");
+        let took = t.elapsed();
+        assert!(
+            took >= Duration::from_secs(2) && took < Duration::from_millis(2800),
+            "{took:?}"
         );
     }
 
