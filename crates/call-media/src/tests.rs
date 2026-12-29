@@ -693,12 +693,22 @@ fn commit_update_cancel_without_ice() {
     n.remote_rtp = ("198.51.100.7".parse().unwrap(), 7000);
     n.remote_rtcp = ("198.51.100.7".parse().unwrap(), 7001);
     m.start(&n, true, "a@test", now_ms()).unwrap();
-    // Commit, then (with a simulated clock) an update after 19 s.
+    // Commit, then (with a simulated clock) an update after 19 s. The commit's answer is
+    // awaited in real time (a slow runner), while the simulated clock stays below the
+    // commit's repetition (bwm::COMMIT_MS), so it is sent once.
+    let committed = |m: &CallMedia| {
+        m.bwm
+            .as_ref()
+            .is_some_and(|b| b.phase == bwm::Phase::Committed)
+    };
     let t = now_ms();
-    for k in 0..40u64 {
-        m.poll(t + k * 10);
+    let mut k = 0u64;
+    while !committed(&m) && now_ms() < t + 5000 {
+        m.poll(t + (k * 10).min(bwm::COMMIT_MS - 10));
+        k += 1;
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    assert!(committed(&m), "the commit was answered");
     m.poll(t + bwm::UPDATE_MS + 1000);
     std::thread::sleep(std::time::Duration::from_millis(50));
     m.poll(t + bwm::UPDATE_MS + 1100);
