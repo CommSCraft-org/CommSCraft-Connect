@@ -124,8 +124,9 @@ const DEVICES_EVERY: u64 = 5;
 /// What the desktop's file chooser gave: a file, or `Ok(None)` when the user cancelled.
 pub type Chosen = Result<Option<PathBuf>, String>;
 
-/// A file chosen in the desktop's dialog with this title: the portal on Linux; on Windows there
-/// is no chooser yet, which the caller shows as a notice.
+/// A file chosen in the desktop's dialog with this title: the portal on Linux, the system's
+/// file dialog on Windows (`rfd`: the shell's Common Item Dialog, in the calling thread), with
+/// the same filters; elsewhere there is no chooser yet, which the caller shows as a notice.
 #[derive(Clone, Copy)]
 pub enum Choose {
     Picture,
@@ -143,10 +144,21 @@ pub fn choose(kind: Choose, title: &str) -> Chosen {
             Choose::Presentation => portal::choose_presentation(title),
         })
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let dialog = rfd::FileDialog::new().set_title(title);
+        Ok(match kind {
+            Choose::Picture => dialog.add_filter("PNG/JPEG", &["png", "jpg", "jpeg"]),
+            Choose::File => dialog,
+            // ODF 1.4 Part 2 §3.3: `.odp`, `.otp`; a flat `.fodp`.
+            Choose::Presentation => dialog.add_filter("OpenDocument", &["odp", "otp", "fodp"]),
+        }
+        .pick_file())
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (kind, title);
-        Err("choosing a file is not available on Windows yet".into())
+        Err("choosing a file is not available on this platform yet".into())
     }
 }
 
