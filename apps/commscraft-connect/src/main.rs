@@ -1898,6 +1898,8 @@ fn main() {
     }
     let options = eframe::NativeOptions {
         viewport,
+        // The renderer follows the build: Direct3D 12 through wgpu on Windows (with WARP when
+        // there is no graphics driver), OpenGL elsewhere (EGL on Wayland).
         ..Default::default()
     };
     let embed = args.embed_windows;
@@ -2103,7 +2105,19 @@ impl eframe::App for Shell {
 
     /// The window goes (closed into the notification area, or the end): no activation may use
     /// its surface any more.
+    #[cfg(not(windows))]
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.window_gone();
+    }
+
+    #[cfg(windows)]
+    fn on_exit(&mut self) {
+        self.window_gone();
+    }
+}
+
+impl Shell {
+    fn window_gone(&mut self) {
         #[cfg(target_os = "linux")]
         commscraft_wayland_activation::global().forget();
         // A size changed just before closing is kept too.
