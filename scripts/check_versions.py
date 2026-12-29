@@ -13,11 +13,20 @@ import sys
 import tomllib
 
 
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+# Where each overview names the version.
+NAMED = {
+    "README.md": r"^\| Version \| ([^ |]+) \|",
+    "ROADMAP.md": r"^\*\*Version ([^*]+)\*\*",
+}
+
+
 def main() -> int:
-    version = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+    cargo = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    version = cargo["workspace"]["package"]["version"]
     found = {
-        "README.md": re.search(r"^\| Version \| ([^ |]+) \|", pathlib.Path("README.md").read_text(encoding="utf-8"), re.M),
-        "ROADMAP.md": re.search(r"^\*\*Version ([^*]+)\*\*", pathlib.Path("ROADMAP.md").read_text(encoding="utf-8"), re.M),
+        name: re.search(pattern, (ROOT / name).read_text(encoding="utf-8"), re.M)
+        for name, pattern in NAMED.items()
     }
     bad = False
     for name, match in found.items():
