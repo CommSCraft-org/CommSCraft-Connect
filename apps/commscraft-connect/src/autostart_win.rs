@@ -74,7 +74,13 @@ fn set_run_value(name: &str, on: bool, exe: &str) -> Result<(), String> {
     key.set_string(name, quoted(exe))
         .map_err(|e| e.to_string())?;
     // Turned off in "Startup apps" earlier: on again (no such key is fine).
-    match windows_registry::CURRENT_USER.open(APPROVED_KEY) {
+    // Opened for writing (`open` alone reads only).
+    match windows_registry::CURRENT_USER
+        .options()
+        .read()
+        .write()
+        .open(APPROVED_KEY)
+    {
         Ok(approved) => remove(&approved, name),
         Err(_) => Ok(()),
     }
