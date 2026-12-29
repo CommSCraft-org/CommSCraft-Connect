@@ -265,6 +265,13 @@ pub fn parse_answer(query: &[u8], p: &[u8]) -> Result<Option<Vec<Srv>>, NetError
 /// still to ask, at least [`MIN_SHARE`]). So a server that does not answer – say of a VPN adapter
 /// that is up but unreachable – costs only its share, a slow but working first server still
 /// counts when it answers late, and the lookup ends by the deadline whatever the servers do.
+///
+/// The order is kept within each server's share: a later server is asked only after the one before
+/// failed or had its share, and an empty answer (NXDOMAIN) counts only once every server before it
+/// is done. Records from a later server win over a first server that is still silent after its
+/// share – a silent and a slow server cannot be told apart, and waiting for the deadline would
+/// cost what a dead server costs. That only chooses the way in: every target must lie in the
+/// user's SIP domain (SR-16) and TLS verifies the host.
 pub fn lookup_srv(
     servers: &[IpAddr],
     name: &str,
