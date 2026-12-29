@@ -33,6 +33,11 @@ pub mod opus;
 // Cameras on Windows (DirectShow); its name checks are tested everywhere.
 #[cfg(any(windows, test))]
 mod dshow;
+// The desktop on Windows (GDI); its bounds are checked on every platform.
+#[cfg(any(windows, test))]
+mod gdigrab;
+#[cfg(windows)]
+pub use gdigrab::{ScreenGrab, ScreenPicture};
 pub use hw::set_device as set_vaapi_device;
 
 /// Largest access unit handed to the decoder (as `commscraft-h264uc`).

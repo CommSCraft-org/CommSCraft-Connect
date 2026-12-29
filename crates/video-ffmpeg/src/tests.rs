@@ -942,3 +942,34 @@ fn vp9_and_av1_round_trip() {
         );
     }
 }
+
+/// The desktop's bounds: a picture beyond three 4K monitors is refused, rows are copied without
+/// their padding, and data short of its rows is refused.
+#[test]
+fn desktop_pictures_are_bounded_and_tight() {
+    use super::gdigrab::{fits, tight, MAX_PIXELS};
+    assert!(fits(1920, 1080) && fits(3 * 3840, 2160));
+    assert!(!fits(0, 1080) && !fits(3 * 3840 + 1, 2160));
+    assert_eq!(MAX_PIXELS, 3 * 3840 * 2160);
+    let data: Vec<u8> = (0..2 * 12).map(|i| i as u8).collect();
+    let p = tight(2, 2, 12, &data).unwrap();
+    assert_eq!((p.width, p.height, p.stride), (2, 2, 8));
+    assert_eq!(p.data, [&data[0..8], &data[12..20]].concat());
+    assert!(matches!(tight(2, 3, 12, &data), Err(Error::TooLarge)));
+    assert!(matches!(tight(4, 2, 12, &data), Err(Error::TooLarge)));
+}
+
+/// SR-112: FFmpeg has its GDI input on Windows and captures the desktop as BGRA pictures within
+/// the bound; a rate outside the bounds is refused before FFmpeg is asked.
+#[cfg(windows)]
+#[test]
+fn the_desktop_is_captured() {
+    init().unwrap();
+    assert!(matches!(ScreenGrab::open(0), Err(Error::BadParameter(_))));
+    assert!(matches!(ScreenGrab::open(31), Err(Error::BadParameter(_))));
+    let mut grab = ScreenGrab::open(5).unwrap();
+    let p = grab.next_picture().unwrap();
+    assert!(p.width >= 16 && p.height >= 16, "{}x{}", p.width, p.height);
+    assert_eq!(p.stride, p.width * 4);
+    assert_eq!(p.data.len(), (p.width * p.height * 4) as usize);
+}
