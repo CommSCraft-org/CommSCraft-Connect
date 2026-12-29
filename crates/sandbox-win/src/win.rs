@@ -15,7 +15,7 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::path::Path;
-use std::ptr::{null, null_mut};
+use std::ptr::{null, null_mut, NonNull};
 
 use windows_sys::Win32::Foundation::{
     LocalFree, SetHandleInformation, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_SUCCESS,
@@ -697,16 +697,16 @@ fn allows(dacl: *mut ACL, sid: PSID) -> io::Result<bool> {
     // SAFETY: `dacl` is a valid list from GetNamedSecurityInfoW (its header is readable).
     let count = unsafe { (*dacl).AceCount };
     for i in 0..u32::from(count) {
-        let mut ace: *mut c_void = null_mut();
-        // SAFETY: `i` is below the list's entry count; `ace` receives a pointer into the list.
-        if unsafe { GetAce(dacl, i, &mut ace) } == 0 {
+        let mut raw: *mut c_void = null_mut();
+        // SAFETY: `i` is below the list's entry count; `raw` receives a pointer into the list.
+        if unsafe { GetAce(dacl, i, &mut raw) } == 0 {
             return Err(os("GetAce"));
         }
-        if ace.is_null() {
+        let Some(ace) = NonNull::new(raw) else {
             return Err(io::Error::other("GetAce: no entry"));
-        }
-        // SAFETY: a non-null entry of the list; every entry starts with its header.
-        let header = unsafe { &*ace.cast::<ACE_HEADER>() };
+        };
+        // SAFETY: a non-null entry of the live list; every entry starts with its header.
+        let header = unsafe { ace.cast::<ACE_HEADER>().read() };
         if u32::from(header.AceType) != ACCESS_ALLOWED_ACE_TYPE
             || u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0
         {
@@ -716,15 +716,21 @@ fn allows(dacl: *mut ACL, sid: PSID) -> io::Result<bool> {
         if usize::from(header.AceSize) < std::mem::size_of::<ACCESS_ALLOWED_ACE>() {
             continue;
         }
-        // SAFETY: an allowing entry of at least this size has this layout; its SID starts at
-        // `SidStart` and lies within the entry (GetAce keeps entries within the list).
-        let allowed = unsafe { &*ace.cast::<ACCESS_ALLOWED_ACE>() };
-        let mask = allowed.Mask;
+        let allowed = ace.cast::<ACCESS_ALLOWED_ACE>().as_ptr();
+        // SAFETY: an allowing entry of at least this size has this layout: its mask follows the
+        // header, its SID starts at `SidStart` within the entry (GetAce keeps entries within
+        // the list).
+        let (mask, entry_sid) = unsafe {
+            (
+                (*allowed).Mask,
+                std::ptr::addr_of_mut!((*allowed).SidStart).cast::<c_void>(),
+            )
+        };
         if mask & READ_EXECUTE != READ_EXECUTE && mask & GENERIC_ALL == 0 {
             continue;
         }
         // SAFETY: both are valid SIDs (the entry's within the list, `sid` the caller's).
-        if unsafe { EqualSid((&raw const allowed.SidStart).cast_mut().cast(), sid) } != 0 {
+        if unsafe { EqualSid(entry_sid, sid) } != 0 {
             return Ok(true);
         }
     }
