@@ -943,24 +943,18 @@ fn vp9_and_av1_round_trip() {
     }
 }
 
-/// The desktop's bounds: a picture beyond three 4K monitors is refused, rows are copied without
-/// their padding, and data short of its rows is refused.
+/// The screen bound (a shared screen, the desktop on Windows): up to 7680 × 4352, nothing
+/// empty.
 #[test]
-fn desktop_pictures_are_bounded_and_tight() {
-    use super::gdigrab::{fits, tight, MAX_PIXELS};
-    assert!(fits(1920, 1080) && fits(3 * 3840, 2160));
-    assert!(!fits(0, 1080) && !fits(3 * 3840 + 1, 2160));
-    assert_eq!(MAX_PIXELS, 3 * 3840 * 2160);
-    let data: Vec<u8> = (0..2 * 12).map(|i| i as u8).collect();
-    let p = tight(2, 2, 12, &data).unwrap();
-    assert_eq!((p.width, p.height, p.stride), (2, 2, 8));
-    assert_eq!(p.data, [&data[0..8], &data[12..20]].concat());
-    assert!(matches!(tight(2, 3, 12, &data), Err(Error::TooLarge)));
-    assert!(matches!(tight(4, 2, 12, &data), Err(Error::TooLarge)));
+fn screen_pictures_are_bounded() {
+    assert!(screen_size_ok(1920, 1080) && screen_size_ok(7680, 4352));
+    assert!(!screen_size_ok(0, 1080) && !screen_size_ok(1920, 0));
+    assert!(!screen_size_ok(7681, 1080) && !screen_size_ok(1920, 4353));
 }
 
-/// SR-112: FFmpeg has its GDI input on Windows and captures the desktop as BGRA pictures within
-/// the bound; a rate outside the bounds is refused before FFmpeg is asked.
+/// SR-112: FFmpeg has its GDI input on Windows and captures the desktop within the bound as I420
+/// of the size asked for; a rate outside the bounds and a target beyond the encoder's are
+/// refused.
 #[cfg(windows)]
 #[test]
 fn the_desktop_is_captured() {
@@ -968,8 +962,13 @@ fn the_desktop_is_captured() {
     assert!(matches!(ScreenGrab::open(0), Err(Error::BadParameter(_))));
     assert!(matches!(ScreenGrab::open(31), Err(Error::BadParameter(_))));
     let mut grab = ScreenGrab::open(5).unwrap();
-    let p = grab.next_picture().unwrap();
-    assert!(p.width >= 16 && p.height >= 16, "{}x{}", p.width, p.height);
-    assert_eq!(p.stride, p.width * 4);
-    assert_eq!(p.data.len(), (p.width * p.height * 4) as usize);
+    let ((w, h), p) = grab.next_picture(|_, _| (320, 180)).unwrap();
+    assert!(screen_size_ok(w, h), "{w}x{h}");
+    assert_eq!((p.width, p.height), (320, 180));
+    assert_eq!(p.data.len(), Picture::i420_len(320, 180));
+    // A target the encoder cannot take is refused.
+    assert!(matches!(
+        grab.next_picture(|_, _| (3840, 2160)),
+        Err(Error::BadParameter(_))
+    ));
 }
