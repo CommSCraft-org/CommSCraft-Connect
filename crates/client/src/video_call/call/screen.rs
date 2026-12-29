@@ -73,7 +73,7 @@ impl ScreenSource for DesktopScreen {
             return Ok(self.last.as_ref().filter(|_| again).cloned());
         };
         match grab.next_picture(|w, h| (now_ms() >= due_at).then(|| size(w, h))) {
-            Ok(Some((_, picture))) => {
+            Ok(Some(picture)) => {
                 self.last = Some(picture.clone());
                 Ok(Some(picture))
             }

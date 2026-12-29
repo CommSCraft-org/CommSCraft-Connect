@@ -962,8 +962,15 @@ fn the_desktop_is_captured() {
     assert!(matches!(ScreenGrab::open(0), Err(Error::BadParameter(_))));
     assert!(matches!(ScreenGrab::open(31), Err(Error::BadParameter(_))));
     let mut grab = ScreenGrab::open(5).unwrap();
-    let ((w, h), p) = grab.next_picture(|_, _| Some((320, 180))).unwrap().unwrap();
-    assert!(screen_size_ok(w, h), "{w}x{h}");
+    let mut desktop = (0, 0);
+    let p = grab
+        .next_picture(|w, h| {
+            desktop = (w, h);
+            Some((320, 180))
+        })
+        .unwrap()
+        .unwrap();
+    assert!(screen_size_ok(desktop.0, desktop.1), "{desktop:?}");
     assert_eq!((p.width, p.height), (320, 180));
     assert_eq!(p.data.len(), Picture::i420_len(320, 180));
     // A picture not wanted is let go; a target the encoder cannot take is refused.
