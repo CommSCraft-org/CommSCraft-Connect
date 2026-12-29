@@ -721,12 +721,19 @@ impl DesktopApp {
                     self.background_pick.0.clone(),
                     self.ui.t.opt_background_choose,
                 );
+                let notices = self.audio_test.0.clone();
                 let repaint = self.repaint();
                 std::thread::spawn(move || {
-                    if let Some(p) = desktop::choose_picture(title) {
-                        let _ = tx.send(p);
-                        repaint();
+                    match desktop::choose(desktop::Choose::Picture, title) {
+                        Ok(Some(p)) => {
+                            let _ = tx.send(p);
+                        }
+                        Ok(None) => return,
+                        Err(e) => {
+                            let _ = notices.send(AppEvent::Notice(NoticeKind::Warning, e, now()));
+                        }
                     }
+                    repaint();
                 });
                 return;
             }
@@ -1280,14 +1287,19 @@ impl DesktopApp {
         let _ = std::thread::Builder::new()
             .name("file-portal".into())
             .spawn(move || {
-                if let Some(path) = desktop::choose_file(title) {
-                    if let Err(e) = tx.try_send(ToWorker::SendFile { to: peer, path }) {
-                        let _ = notices.send(AppEvent::Notice(
-                            NoticeKind::Warning,
-                            format!("{failed}: {e}"),
-                            now(),
-                        ));
-                    }
+                let sent = match desktop::choose(desktop::Choose::File, title) {
+                    Ok(Some(path)) => tx
+                        .try_send(ToWorker::SendFile { to: peer, path })
+                        .map_err(|e| e.to_string()),
+                    Ok(None) => Ok(()),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = sent {
+                    let _ = notices.send(AppEvent::Notice(
+                        NoticeKind::Warning,
+                        format!("{failed}: {e}"),
+                        now(),
+                    ));
                 }
             });
     }
@@ -1310,11 +1322,17 @@ impl DesktopApp {
         let _ = std::thread::Builder::new()
             .name("presentation".into())
             .spawn(move || {
-                let Some(path) = desktop::choose_presentation(title) else {
-                    return;
-                };
                 let notice = |kind, text| {
                     let _ = notices.send(AppEvent::Notice(kind, text, now()));
+                };
+                let path = match desktop::choose(desktop::Choose::Presentation, title) {
+                    Ok(Some(p)) => p,
+                    Ok(None) => return,
+                    Err(e) => {
+                        notice(NoticeKind::Warning, format!("{failed}: {e}"));
+                        repaint();
+                        return;
+                    }
                 };
                 let sent = read_presentation(&path, session).and_then(|(m, counts)| {
                     tx.send(m).map_err(|e| e.to_string())?;
@@ -2752,17 +2770,22 @@ fn remote_input(e: commscraft_ui::model::RemoteInput) -> commscraft_client::rdp_
 }
 
 /// The capture for a share as video: the ScreenCast portal on Linux (a screen or a `windows`
-/// window, the user picks it in the desktop's dialog); on Windows the whole desktop, every
-/// monitor (SR-112), no single window yet.
+/// window, the user picks it in the desktop's dialog); refused on Windows until the desktop
+/// client confirms the whole desktop's scope first (SR-112).
 fn screen_capture(windows: bool) -> Result<commscraft_client::screen::Capture, String> {
     #[cfg(target_os = "linux")]
     return commscraft_screen_capture::start_portal(windows).map_err(|e| e.to_string());
+    // SR-112: the whole desktop is shared only after the user has seen that it is; the desktop
+    // client has no such confirmation window on Windows yet, so it refuses (the terminal
+    // client names the scope before it shares).
     #[cfg(not(target_os = "linux"))]
     {
-        if windows {
-            return Err("sharing a single window is not available on Windows yet".into());
-        }
-        commscraft_client::screen::start(false)
+        let _ = windows;
+        Err(format!(
+            "not yet in the desktop client on Windows (it must first confirm {}); the terminal \
+             client shares with /share",
+            commscraft_client::screen::SCOPE
+        ))
     }
 }
 

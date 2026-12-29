@@ -16,7 +16,12 @@ use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 const MAX_DEVICES: usize = 64;
 
+/// The XDG autostart entry; none on Windows (its Startup folder is to come), so the option
+/// shows off there and turning it on says why it cannot.
 fn autostart_file() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -56,6 +61,9 @@ fn entry(exe: &str) -> Option<String> {
 
 /// Turns starting with the session on or off.
 pub fn set_autostart(on: bool) -> Result<(), String> {
+    if cfg!(windows) {
+        return Err("starting with the session is not available on Windows yet".into());
+    }
     let file = autostart_file().ok_or("no configuration directory")?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     // In its own AppImage the `.AppImage` file: the running binary lies in a mount that goes
@@ -113,28 +121,32 @@ pub fn watch_sound_devices(repaint: Repaint) -> std::sync::mpsc::Receiver<Vec<Au
 #[cfg(target_os = "linux")]
 const DEVICES_EVERY: u64 = 5;
 
-/// The desktop's file chooser (the portal on Linux); none on Windows yet, so nothing is
-/// chosen there.
-#[cfg(target_os = "linux")]
-pub use commscraft_screen_capture::{choose_file, choose_picture, choose_presentation};
+/// What the desktop's file chooser gave: a file, or `Ok(None)` when the user cancelled.
+pub type Chosen = Result<Option<PathBuf>, String>;
 
-#[cfg(not(target_os = "linux"))]
-pub use no_chooser::*;
+/// A file chosen in the desktop's dialog with this title: the portal on Linux; on Windows there
+/// is no chooser yet, which the caller shows as a notice.
+#[derive(Clone, Copy)]
+pub enum Choose {
+    Picture,
+    File,
+    Presentation,
+}
 
-#[cfg(not(target_os = "linux"))]
-mod no_chooser {
-    use std::path::PathBuf;
-
-    pub fn choose_picture(_: &str) -> Option<PathBuf> {
-        None
+pub fn choose(kind: Choose, title: &str) -> Chosen {
+    #[cfg(target_os = "linux")]
+    {
+        use commscraft_screen_capture as portal;
+        Ok(match kind {
+            Choose::Picture => portal::choose_picture(title),
+            Choose::File => portal::choose_file(title),
+            Choose::Presentation => portal::choose_presentation(title),
+        })
     }
-
-    pub fn choose_file(_: &str) -> Option<PathBuf> {
-        None
-    }
-
-    pub fn choose_presentation(_: &str) -> Option<PathBuf> {
-        None
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (kind, title);
+        Err("choosing a file is not available on Windows yet".into())
     }
 }
 
@@ -322,16 +334,41 @@ pub type Repaint = std::sync::Arc<dyn Fn() + Send + Sync>;
 /// portal inside the sandbox); on Windows the Explorer of the system folder (an address opens
 /// with its default program, a folder in itself).
 #[cfg(windows)]
-fn opener() -> std::path::PathBuf {
-    std::env::var_os("SystemRoot").map_or_else(
-        || "explorer.exe".into(),
-        |root| std::path::Path::new(&root).join("explorer.exe"),
-    )
+fn opener() -> std::process::Command {
+    std::process::Command::new(system32("explorer.exe"))
+}
+
+/// An address (`https:`, `mailto:`) with its default program. On Windows through the URL
+/// protocol handler (`rundll32 url.dll,FileProtocolHandler`, which hands the whole rest of the
+/// line to the shell's open; inference, not a documented interface), not the Explorer: it
+/// would read commas in the address as its own switches.
+#[cfg(windows)]
+fn address_opener() -> std::process::Command {
+    let mut c = std::process::Command::new(system32("rundll32.exe"));
+    c.arg("url.dll,FileProtocolHandler");
+    c
+}
+
+/// A program of the system folder by its full path (never one found through `PATH`).
+#[cfg(windows)]
+fn system32(program: &str) -> PathBuf {
+    let root =
+        std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    if program == "explorer.exe" {
+        root.join(program)
+    } else {
+        root.join("System32").join(program)
+    }
 }
 
 #[cfg(not(windows))]
-fn opener() -> std::path::PathBuf {
-    "xdg-open".into()
+fn opener() -> std::process::Command {
+    std::process::Command::new("xdg-open")
+}
+
+#[cfg(not(windows))]
+fn address_opener() -> std::process::Command {
+    opener()
 }
 
 /// Opens the system's mail program for this address (`xdg-open mailto:`); only plain addresses
@@ -340,7 +377,7 @@ pub fn send_email(address: &str) {
     if !valid_mail(address) {
         return;
     }
-    let _ = std::process::Command::new(opener())
+    let _ = address_opener()
         .arg(format!("mailto:{address}"))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -372,7 +409,7 @@ pub fn open_browser(url: &str) -> Result<(), String> {
             .map_err(|e| format!("{}: {e}", path.display()))?;
         return writeln!(f, "{url}").map_err(|e| e.to_string());
     }
-    std::process::Command::new(opener())
+    address_opener()
         .arg(url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -391,7 +428,7 @@ pub fn open_recordings() {
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let _ = std::process::Command::new(opener())
+    let _ = opener()
         .arg(&dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -408,7 +445,7 @@ pub fn open_downloads() {
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let _ = std::process::Command::new(opener())
+    let _ = opener()
         .arg(&dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
