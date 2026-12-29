@@ -29,6 +29,7 @@ members = [
     "crates/register",
     "crates/gssapi",
     "crates/kerberos-sspi",
+    "crates/sandbox-win",
     "crates/ocauthws",
     "crates/rdp-view",
     "crates/rdp-share",
