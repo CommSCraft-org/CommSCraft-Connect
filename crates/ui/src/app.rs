@@ -1910,10 +1910,22 @@ impl CommsUi {
         }
     }
 
-    /// Asks the user in a window of its own before the whole desktop of the conversation `key`
-    /// is shared (Windows, SR-112).
+    /// Asks the user in a window of its own before the whole desktop is shared in the
+    /// conversation `key` (Windows, SR-112). While one question waits, another is not asked
+    /// (it would replace the one the user is reading).
     pub fn confirm_desktop_share(&mut self, key: ConvKey) {
-        self.share_confirm = Some(key);
+        if self.share_confirm.is_none() {
+            self.share_confirm = Some(key);
+        }
+    }
+
+    /// Whether the own screen can be shared in the conversation `key`: 1:1, or in a meeting
+    /// through its application sharing MCU, while video calls are possible (signed in).
+    pub(crate) fn can_share_screen(&self, key: ConvKey) -> bool {
+        self.state
+            .conversation(key)
+            .is_some_and(|c| c.peer.is_some() || (c.is_group() && c.session.is_some()))
+            && self.state.capabilities.video_call.usable()
     }
 
     /// The answer in the window that confirms sharing the whole desktop: yes starts the share,
@@ -2360,5 +2372,10 @@ mod share_confirm_tests {
         ));
         app.answer_share_confirm(true);
         assert!(app.take_intents().is_empty(), "an answer counts once");
+
+        // A second request while one waits does not replace it.
+        app.confirm_desktop_share(ConvKey(7));
+        app.confirm_desktop_share(ConvKey(8));
+        assert_eq!(app.share_confirm, Some(ConvKey(7)));
     }
 }

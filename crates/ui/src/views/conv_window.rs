@@ -1584,12 +1584,7 @@ pub fn end_meeting_dialog(app: &mut CommsUi, ctx: &egui::Context) {
 /// dialog picks it); slides, whiteboards and polls are not built.
 fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
     let t = app.t;
-    // 1:1, or in a meeting through its application sharing MCU.
-    let shareable = app
-        .state
-        .conversation(key)
-        .is_some_and(|c| c.peer.is_some() || (c.is_group() && c.session.is_some()));
-    let can_share = shareable && app.state.capabilities.video_call.usable();
+    let can_share = app.can_share_screen(key);
     // A file to the other person (1:1, as the Windows client's paper clip).
     let one_peer = app
         .state
@@ -3027,6 +3022,17 @@ fn share_confirm(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
     let Some(key) = app.share_confirm else {
         return;
     };
+    // The question holds only while the conversation can still be shared (signed in, the peer
+    // or the meeting still there); otherwise it goes and nothing is shared.
+    let Some(to) = app
+        .state
+        .conversation(key)
+        .filter(|_| app.can_share_screen(key))
+        .map(|c| window_title(app, c))
+    else {
+        app.answer_share_confirm(false);
+        return;
+    };
     let t = app.t;
     let question = YesNo {
         id: ViewportId::from_hash_of(("share-confirm", key.0)),
@@ -3037,6 +3043,11 @@ fn share_confirm(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
         no: t.share_confirm_no,
     };
     if let Some(yes) = yes_no_window(ctx, pal, question, |ui| {
+        ui.label(
+            RichText::new(format!("{} {to}", t.share_confirm_to))
+                .family(theme::bold())
+                .color(pal.ink),
+        );
         ui.label(RichText::new(t.share_confirm).color(pal.ink));
     }) {
         app.answer_share_confirm(yes);
