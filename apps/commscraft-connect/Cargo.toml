@@ -43,14 +43,15 @@ commscraft-url = { path = "../../crates/url" }
 commscraft-xml = { path = "../../crates/xml" }
 commscraft-xccos = { path = "../../crates/xccos" }
 zeroize.workspace = true
-# Window and OpenGL rendering (Wayland on Linux, below; Win32 on Windows); no bundled fonts (the system's sans font is
-# loaded at start). `accesskit`: the screen reader bridge (AT-SPI, read by Orca). Its Linux adapter
+# The window (Wayland on Linux, Win32 on Windows) and its renderer (below: OpenGL, or
+# Direct3D 12 on Windows); no bundled fonts (the system's sans font is loaded at start).
+# `accesskit`: the screen reader bridge (AT-SPI, read by Orca; UI Automation on Windows). Its Linux adapter
 # still uses zbus 5, whose `zvariant`, `zvariant_derive` and `zbus_names` RustSec lists as
 # unmaintained (RUSTSEC-2026-0370 … 0372) because their author merged them into zbus 6; those
 # three are ignored in .cargo/audit.toml until the adapter moves to zbus 6 (everything else in
 # CommSCraft uses zbus 6). That zbus 5 is carried in vendor/zbus with the fix of
 # RUSTSEC-2026-0724 (unknown header fields and flags skipped).
-eframe = { version = "=0.38.0", default-features = false, features = ["accesskit", "clipboard", "glow"] }
+eframe = { version = "=0.38.0", default-features = false, features = ["accesskit", "clipboard"] }
 # Decoding the unchanged brand icon (PNG) for the window and the top bar.
 png = "0.18"
 # JPEG contact photos (pure Rust; already in the lock through IronRDP).
@@ -59,6 +60,10 @@ zspell = { version = "=0.5.5", default-features = false, features = ["unstable-s
 
 # Private files and folders (0600/0700, or the protected access list on Windows).
 commscraft-private-file = { path = "../../crates/private-file" }
+
+# Drawing through OpenGL (EGL on Wayland) everywhere but on Windows.
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "=0.38.0", default-features = false, features = ["glow"] }
 
 # The Linux desktop: Wayland, D-Bus (notifications, the notification area, the keyring, idle
 # time, appearance) and the portals (screen, files, camera, global shortcuts).
@@ -95,14 +100,14 @@ commscraft-kerberos-sspi = { path = "../../crates/kerberos-sspi" }
 # The system's file dialog (the shell's Common Item Dialog through windows-sys; MIT); no
 # default features: neither the GTK nor the portal backend of Linux.
 rfd = { version = "=0.18.0", default-features = false }
-# The local UTC offset from the system's time zone (GetDynamicTimeZoneInformation, with the
-# time zone data bundled on Windows; MIT or Unlicense): Windows has no `date +%z`.
 # Drawing through Direct3D 12 (wgpu, the version egui-wgpu uses; MIT or Apache-2.0) instead of
 # OpenGL: Windows' own OpenGL is 1.1 without a graphics driver (virtual machines, remote
-# desktop), while Direct3D 12 has WARP, the system's software adapter, everywhere. Only the
-# Direct3D 12 backend and WGSL.
+# desktop), while Direct3D 12 has WARP, the system's software adapter, everywhere. Without
+# glow, wgpu is eframe's renderer; the wgpu entry only selects its Direct3D 12 backend.
 eframe = { version = "=0.38.0", default-features = false, features = ["wgpu_no_default_features"] }
-wgpu-d3d12 = { package = "wgpu", version = "=30.0.2", default-features = false, features = ["dx12", "wgsl", "std"] }
+wgpu = { version = "=30.0.2", default-features = false, features = ["dx12"] }
+# The local UTC offset from the system's time zone (GetDynamicTimeZoneInformation, with the
+# time zone data bundled on Windows; MIT or Unlicense): Windows has no `date +%z`.
 jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
 
 [dev-dependencies]
