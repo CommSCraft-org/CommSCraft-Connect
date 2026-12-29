@@ -7214,8 +7214,6 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 [[package]]
 name = "user-idle-time"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "657ffe01f35a35308c81110e56aedc4bd83788e5c4ac54679c85b0e0b47e49ca"
 dependencies = [
  "anyhow",
  "windows-sys 0.59.0",
