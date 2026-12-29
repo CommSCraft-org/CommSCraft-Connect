@@ -8,7 +8,7 @@ Clean-room, open-source Linux client for Skype for Business Server.
 |---|---|
 | Version | 2.2.5 |
 | Servers | Skype for Business Server 2015, 2019, Subscription Edition; Lync Server 2013 |
-| Platform | Linux, Wayland; Windows: a preview of the terminal client (video calls, screen sharing); the desktop client builds on Windows, its desktop parts follow |
+| Platform | Linux, Wayland; Windows: a preview ZIP with the terminal client and the desktop client (video calls, screen sharing; some desktop parts follow) |
 | Language | Rust |
 | Crates | 68 + 2 apps (`commscraft-connect`, `commscraft-connect-cli`) |
 | Tests | 1857 |
@@ -121,7 +121,7 @@ cargo build --release
 
 - `commscraft-connect-cli` connects only with `--authorized` (systems you may test).
 - `commscraft-connect-cli` without arguments prints the usage.
-- Installation packages (Flatpak, AppImage, deb, rpm, Arch) and the Windows preview of the terminal client (ZIP): [`docs/releases.md`](docs/releases.md).
+- Installation packages (Flatpak, AppImage, deb, rpm, Arch) and the Windows preview of the terminal and the desktop client (ZIP): [`docs/releases.md`](docs/releases.md).
 
 ## Documentation
 

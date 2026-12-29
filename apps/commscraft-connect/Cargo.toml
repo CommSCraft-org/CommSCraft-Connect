@@ -95,6 +95,9 @@ commscraft-kerberos-sspi = { path = "../../crates/kerberos-sspi" }
 # The system's file dialog (the shell's Common Item Dialog through windows-sys; MIT); no
 # default features: neither the GTK nor the portal backend of Linux.
 rfd = { version = "=0.18.0", default-features = false }
+# The local UTC offset from the system's time zone (GetDynamicTimeZoneInformation, with the
+# time zone data bundled on Windows; MIT or Unlicense): Windows has no `date +%z`.
+jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
 
 [dev-dependencies]
 # A slide's picture in the tests (the version commscraft-odp uses).

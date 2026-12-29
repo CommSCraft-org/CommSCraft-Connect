@@ -1,12 +1,12 @@
-# The Windows preview of a release: the terminal client for x86_64 Windows as one ZIP (the
-# program, FFmpeg's DLLs under the LGPL with the corresponding source, the licences, a note on
-# what the preview can do, and the SBOM of its Rust dependencies), built on the free
-# GitHub-hosted runner windows-latest with the Rust toolchain the CI tests with. The C runtime is
-# linked statically into the program and into every DLL, so nothing needs the Visual C++
-# redistributable. The program is not yet code-signed (Authenticode); its build provenance is
-# attested on tags (job `attest`), and the release's SHA256SUMS.txt and its OpenPGP signature
-# cover the ZIP. Read-only: the ZIP is a workflow artifact the maintainer attaches to the
-# release.
+# The Windows preview of a release: the terminal client and the desktop client for x86_64
+# Windows as one ZIP (the programs, FFmpeg's DLLs under the LGPL with the corresponding source,
+# the licences, a note on what the preview can do, and the SBOMs of their Rust dependencies),
+# built on the free GitHub-hosted runner windows-latest with the Rust toolchain the CI tests
+# with. The C runtime is linked statically into the programs and into every DLL, so nothing
+# needs the Visual C++ redistributable. The programs are not yet code-signed (Authenticode);
+# their build provenance is attested on tags (job `attest`), and the release's SHA256SUMS.txt
+# and its OpenPGP signature cover the ZIP. Read-only: the ZIP is a workflow artifact the
+# maintainer attaches to the release.
 name: windows-preview
 on:
   push:
@@ -26,6 +26,9 @@ env:
   RUST_TOOLCHAIN: "1.100.1"
   RUSTUP_VERSION: "1.29.3"
   RUSTUP_SHA256: 38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db
+  # The desktop client's interface fonts: the same commit as linux-packages.yml and the Flatpak
+  # manifest (checked in the step craft-fonts).
+  CRAFT_FONTS_COMMIT: 26a79230872f9b2acd3dd68500677e294350ab94
 jobs:
   zip:
     runs-on: windows-latest
@@ -57,10 +60,24 @@ jobs:
           version=$(rustc --version)
           echo "$version"
           grep -q " ${RUST_TOOLCHAIN} " <<< "$version"
-      - name: Build the terminal client (static C runtime)
+          {
+            echo "$version"
+            echo "rustup-init ${RUSTUP_VERSION} sha256 ${RUSTUP_SHA256}"
+            echo "craft-fonts ${CRAFT_FONTS_COMMIT}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: craft-fonts
+        run: |
+          # One commit for every release build: Linux packages, Flatpak and this ZIP.
+          grep -q "CRAFT_FONTS_COMMIT: ${CRAFT_FONTS_COMMIT}" .github/workflows/linux-packages.yml
+          grep -q "commit: ${CRAFT_FONTS_COMMIT}" packaging/flatpak/io.github.CommSCraft_org.Connect.yml
+          git clone --filter=blob:none https://github.com/storytold/craft-fonts.git "$RUNNER_TEMP/craft-fonts"
+          git -C "$RUNNER_TEMP/craft-fonts" checkout --detach "$CRAFT_FONTS_COMMIT"
+      - name: Build the terminal and the desktop client (static C runtime)
         env:
           RUSTFLAGS: -C target-feature=+crt-static
-        run: cargo build --release --locked -p commscraft-connect-cli --target x86_64-pc-windows-msvc
+          CRAFT_FONTS_DIR: ${{ runner.temp }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+        run: cargo build --release --locked -p commscraft-connect-cli -p commscraft-connect --target x86_64-pc-windows-msvc
       # The SBOM of the Rust dependencies (CycloneDX), for the Windows target.
       - name: SBOM
         run: |
@@ -70,13 +87,14 @@ jobs:
       - name: ZIP
         run: |
           # Windows' Python ends the line with CR LF: the CR is taken out, and the version checked.
-          v=$(cargo metadata --no-deps --format-version 1 --locked | python -I -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="commscraft-connect-cli"))' | tr -d '\r')
+          v=$(cargo metadata --no-deps --format-version 1 --locked | python -I -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="commscraft-connect"))' | tr -d '\r')
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected version: $v"; exit 1; }
-          d="commscraft-connect-cli-$v-windows-x86_64"
+          d="commscraft-connect-$v-windows-x86_64"
           mkdir -p "out/$d"
-          cp target/x86_64-pc-windows-msvc/release/commscraft-connect-cli.exe LICENSE-MIT LICENSE-APACHE "out/$d/"
+          cp target/x86_64-pc-windows-msvc/release/commscraft-connect-cli.exe target/x86_64-pc-windows-msvc/release/commscraft-connect.exe LICENSE-MIT LICENSE-APACHE "out/$d/"
           cp packaging/windows/README-preview.txt "out/$d/README.txt"
           cp apps/commscraft-connect-cli/sbom.json "out/$d/commscraft-connect-cli.cdx.json"
+          cp apps/commscraft-connect/sbom.json "out/$d/commscraft-connect.cdx.json"
           # FFmpeg, libopus and the OpenH264 stand-in: the DLLs beside the program, their
           # licences, and the tarballs they were built from with the configuration (LGPL: the
           # corresponding source).
@@ -113,9 +131,33 @@ jobs:
             grep -q "not downloaded" <<< "$(cli openh264 status)"
             cmp openh264-8.dll "$OLDPWD/out/$d/openh264-8.dll"
           )
+          # The desktop client starts from the ZIP's folder with only Windows' own directories on
+          # PATH (narrowed by `env` for the program alone, not for coreutils' timeout): its usage
+          # text and exit status 2 for --help show that every DLL it needs is there. It then
+          # draws its demo in a picture, kept as an artifact; no picture is reported only, as a
+          # runner may have no OpenGL beyond Windows' own 1.1.
+          (
+            cd "out/$d"
+            rc=0
+            usage=$(timeout 60 env PATH="/c/Windows/System32:/c/Windows" ./commscraft-connect.exe --help 2>&1) || rc=$?
+            head -3 <<< "$usage"
+            [ "$rc" -eq 2 ] && grep -q -- "--demo" <<< "$usage"
+            rc=0
+            timeout 60 env PATH="/c/Windows/System32:/c/Windows" ./commscraft-connect.exe --demo --screenshot "$RUNNER_TEMP/gui.png" || rc=$?
+            if [ -s "$RUNNER_TEMP/gui.png" ]; then
+              echo "desktop client: demo drawn ($(stat -c %s "$RUNNER_TEMP/gui.png") bytes)"
+            else
+              echo "::warning::desktop client: no picture drawn on this runner (exit status $rc; OpenGL?)"
+            fi
+          )
           ls -lR "out/$d"
           (cd out && 7z a -tzip -mx=9 "$d.zip" "$d" >/dev/null && rm -r "$d")
           ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-preview-demo
+          path: ${{ runner.temp }}/gui.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-preview
