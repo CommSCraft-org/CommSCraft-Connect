@@ -58,8 +58,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Toolchain (nightly, for the sanitizer)
-        run: rustup toolchain install nightly --profile minimal && rustup default nightly
+      # A dated nightly (rustc 69d1f356e, 2026-12-27): the next one fails to build asn1-rs 0.7.2.
+      # Move it on by hand, together with a fuzz run.
+      - name: Toolchain (nightly, pinned, for the sanitizer)
+        run: rustup toolchain install nightly-2026-12-28 --profile minimal && rustup default nightly-2026-12-28
       - name: cargo-fuzz (pinned)
         run: cargo install --locked cargo-fuzz --version 0.13.2
       - name: Fuzz ${{ matrix.target }}
