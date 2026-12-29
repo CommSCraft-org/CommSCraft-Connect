@@ -125,5 +125,12 @@ jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-sy
 # A slide's picture in the tests (the version commscraft-odp uses).
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 
+# The regression tests of RUSTSEC-2026-0724 and 0740 (tests/dbus_hostile.rs): both zbus
+# versions in Cargo.lock as peer-to-peer servers on a socket pair, no bus needed. Only the test
+# build turns `p2p` on; it brings no crate that is not in Cargo.lock already.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "=6.11.0", default-features = false, features = ["p2p"] }
+zbus5 = { package = "zbus", version = "=5.19.2", default-features = false, features = ["async-io", "p2p"] }
+
 [lints]
 workspace = true
