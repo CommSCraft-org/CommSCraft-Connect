@@ -17,7 +17,9 @@ without capabilities. Sending H.264 needs Cisco's codec:
   commscraft-connect-cli openh264 install
   commscraft-connect-cli video-check
 The second command checks, locally, that the confined helper decodes a
-picture. Not yet on Windows: screen sharing and live captions.
+picture. /share shares the whole desktop - every monitor - as video;
+sharing one monitor or window, sharing with control and live captions
+are not yet on Windows.
 
 Administrators can restrict the sign-in methods (for example Kerberos
 only) in C:\Program Files\CommSCraft-Connect\auth-policy.conf. The file

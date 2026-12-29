@@ -1011,6 +1011,11 @@ impl RgbConverter {
         Ok(RgbConverter { ctx: None, to })
     }
 
+    /// The size it converts to.
+    pub fn target(&self) -> (u32, u32) {
+        self.to
+    }
+
     /// One frame (`stride` bytes per row) as I420 of the target size.
     pub fn convert(
         &mut self,

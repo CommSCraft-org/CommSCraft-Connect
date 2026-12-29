@@ -1,4 +1,4 @@
-//! The stand-in on Windows and macOS: the own screen cannot be shared yet. Same signatures as
+//! The stand-in on Windows and macOS: the own screen cannot be shared over RDP yet. Same signatures as
 //! `linux.rs`.
 
 use std::net::IpAddr;
@@ -7,15 +7,22 @@ use std::sync::mpsc::Sender;
 use super::{FromShare, ShareHandle};
 use crate::screen::{Capture, Switch};
 
-/// No capture exists on this platform, so this is never called.
+/// The share ends at once with the reason: sharing over RDP is not there yet on this platform
+/// (`screen::start` refuses it already, so this is not reached).
 pub fn spawn(
-    _: u32,
+    id: u32,
     _: IpAddr,
     _: String,
     _: String,
-    capture: Capture,
+    _: Capture,
     _: Option<Switch>,
-    _: Sender<FromShare>,
+    events: Sender<FromShare>,
 ) -> ShareHandle {
-    match capture {}
+    let _ = events.send(FromShare::Ended(
+        id,
+        "sharing over RDP is not available on this platform yet".into(),
+    ));
+    ShareHandle {
+        tx: std::sync::mpsc::channel().0,
+    }
 }

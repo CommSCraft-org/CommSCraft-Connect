@@ -15,10 +15,12 @@ use commscraft_rtp::feedback;
 use commscraft_sdp as sdp;
 use commscraft_video_ffmpeg as vf;
 
-// The Linux part: the camera portal and the shared screen. Windows has neither yet: its
-// `crate::screen::Capture` has no value, and its camera is opened through DirectShow.
+// The Linux part: the camera portal and the screen cast portal's pictures. Windows opens its
+// camera through DirectShow and captures the desktop through GDI.
 #[cfg(target_os = "linux")]
 mod linux;
+// A shared screen to the encoder, from either platform's source.
+mod screen;
 
 /// What we send: VGA at 30 frames per second, constrained baseline, one base layer.
 pub const WIDTH: u32 = 640;
@@ -701,14 +703,17 @@ fn run(
     let simulcast_ok = Arc::new(AtomicBool::new(codec == vf::VideoCodec::H264));
     let (au_tx, au_rx) = mpsc::sync_channel::<(u8, Vec<u8>, u32)>(8);
     let (dec_tx, dec_rx) = mpsc::sync_channel::<Vec<u8>>(8);
-    #[cfg(windows)]
     if let Some(capture) = share {
-        match capture {}
-    }
-    #[cfg(target_os = "linux")]
-    if let Some(capture) = share {
-        linux::spawn_screen(
-            capture,
+        #[cfg(target_os = "linux")]
+        let source = move || linux::PortalScreen::new(capture);
+        // The whole desktop: the capture token only says the user asked to share it.
+        #[cfg(windows)]
+        let source = {
+            let _ = capture;
+            screen::DesktopScreen::new
+        };
+        screen::spawn_screen(
+            source,
             au_tx.clone(),
             stop.clone(),
             idr.clone(),
