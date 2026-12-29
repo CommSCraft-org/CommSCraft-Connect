@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
-use commscraft_sandbox_win::win::{in_app_container, spawn, spawn_with, Confined, POLICIES};
+use commscraft_sandbox_win::win::{in_app_container, spawn, spawn_with, Confined, Parts, POLICIES};
 
 const PROFILE: &str = "CommSCraft.SandboxTest";
 const MODE: &str = "COMMSCRAFT_SANDBOX_CHILD";
@@ -129,17 +129,73 @@ fn bad_profile_names_are_refused() {
     }
 }
 
-/// Which mitigation policy the helper fails on: none at all, then each alone (printed).
+/// Which part of the confinement the helper fails on: each part left out in turn (printed).
 fn diagnose() {
     let exe = std::env::current_exe().unwrap();
     let args = [OsStr::new("--list")];
-    let mut runs = vec![("none", 0u64)];
-    runs.extend(POLICIES);
-    for (name, policy) in runs {
-        let r = spawn_with(PROFILE, &exe, &args, &[], MEMORY, policy).and_then(|mut c| {
+    let all = Parts::ALL;
+    let mut runs = vec![
+        ("all", all),
+        (
+            "no mitigations",
+            Parts {
+                mitigations: 0,
+                ..all
+            },
+        ),
+        (
+            "no ui limits",
+            Parts {
+                ui_limits: false,
+                ..all
+            },
+        ),
+        (
+            "more processes",
+            Parts {
+                one_process: false,
+                ..all
+            },
+        ),
+        (
+            "hidden console",
+            Parts {
+                detached: false,
+                ..all
+            },
+        ),
+        (
+            "no app container",
+            Parts {
+                app_container: false,
+                ..all
+            },
+        ),
+        (
+            "job only",
+            Parts {
+                mitigations: 0,
+                ui_limits: false,
+                one_process: false,
+                app_container: false,
+                detached: true,
+            },
+        ),
+    ];
+    for (name, policy) in POLICIES {
+        runs.push((
+            name,
+            Parts {
+                mitigations: policy,
+                ..all
+            },
+        ));
+    }
+    for (name, parts) in runs {
+        let r = spawn_with(PROFILE, &exe, &args, &[], MEMORY, parts).and_then(|mut c| {
             let mut out = String::new();
             let _ = c.stdout.take().unwrap().read_to_string(&mut out);
-            c.wait().map(|code| (code, out.len()))
+            c.wait().map(|code| (format!("{code:#x}"), out.len()))
         });
         eprintln!("diagnose {name}: {r:?}");
     }
