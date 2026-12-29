@@ -48,17 +48,20 @@ impl ScreenGrab {
     }
 
     /// The next picture of the desktop (blocks until it is due), as I420 of the size `size`
-    /// picks for the desktop's size; the desktop's size comes back with it.
+    /// picks for the desktop's size; `size` picking none lets the picture go unscaled (`None`,
+    /// one not wanted now).
     pub fn next_picture(
         &mut self,
-        size: impl FnOnce(u32, u32) -> (u32, u32),
-    ) -> Result<((u32, u32), Picture), Error> {
+        size: impl FnOnce(u32, u32) -> Option<(u32, u32)>,
+    ) -> Result<Option<Picture>, Error> {
         let raw = next_frame(&mut self.input, self.stream, &mut self.decoder)?;
         let (width, height) = (raw.width(), raw.height());
         if !screen_size_ok(width, height) {
             return Err(Error::TooLarge);
         }
-        let (to_w, to_h) = size(width, height);
+        let Some((to_w, to_h)) = size(width, height) else {
+            return Ok(None);
+        };
         check_size(to_w, to_h)?;
         let key = (raw.format(), width, height, to_w, to_h);
         if self.scaler.as_ref().is_none_or(|(_, k)| *k != key) {
@@ -77,6 +80,6 @@ impl ScreenGrab {
         if let Some((c, _)) = self.scaler.as_mut() {
             c.run(&raw, &mut yuv)?;
         }
-        Ok(((width, height), from_frame(&yuv)?))
+        from_frame(&yuv).map(Some)
     }
 }

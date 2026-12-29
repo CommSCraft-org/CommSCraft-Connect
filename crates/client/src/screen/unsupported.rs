@@ -1,4 +1,4 @@
-//! The stand-in on Windows and macOS: nothing can be captured yet, so no [`Capture`] exists and a
+//! The stand-in on macOS: nothing can be captured yet, so no [`Capture`] exists and a
 //! share is refused with the reason. Same signatures as `linux.rs`.
 
 /// A capture: none exists on this platform yet.
