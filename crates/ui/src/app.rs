@@ -94,6 +94,12 @@ pub enum UiIntent {
         /// The viewer may ask for control.
         control: bool,
     },
+    /// The user confirmed sharing the whole desktop (Windows: every monitor as one picture,
+    /// SR-112) in the conversation `key`; only then is the desktop captured.
+    ShareDesktopConfirmed {
+        /// The conversation.
+        key: ConvKey,
+    },
     /// The user's answer to the viewer's request for control of our screen.
     AnswerControl {
         /// The call.
@@ -1158,6 +1164,9 @@ pub struct CommsUi {
     pub(crate) expanded_groups: BTreeSet<String>,
     pub(crate) windows: Vec<Win>,
     pub(crate) focus_window: Option<Win>,
+    /// A share of the whole desktop waiting for the user's confirmation in a window of its own
+    /// (Windows, SR-112): the conversation.
+    pub share_confirm: Option<ConvKey>,
     /// Wayland: after the main window came to the front with a notification's activation token,
     /// the conversation windows are left out until this time (egui seconds) and then made anew –
     /// a new window of the active program gets the focus, an existing one cannot be raised.
@@ -1291,6 +1300,7 @@ impl CommsUi {
             expanded_groups: BTreeSet::new(),
             windows: Vec::new(),
             focus_window: None,
+            share_confirm: None,
             raise_conversations_at: None,
             options_page: 0,
             prefs_draft: None,
@@ -1900,6 +1910,16 @@ impl CommsUi {
         }
     }
 
+    /// The answer in the window that confirms sharing the whole desktop: yes starts the share,
+    /// no (or closing the window) shares nothing.
+    pub fn answer_share_confirm(&mut self, yes: bool) {
+        if let Some(key) = self.share_confirm.take() {
+            if yes {
+                self.emit(UiIntent::ShareDesktopConfirmed { key });
+            }
+        }
+    }
+
     /// Queues an intent for the adapter (a meeting's media waits until the lobby lets us in).
     pub fn emit(&mut self, i: UiIntent) {
         // A meeting's media waits until we are let in from its lobby.
@@ -2308,5 +2328,31 @@ impl CommsUi {
         let live: BTreeSet<u32> = self.state.calls.iter().map(|c| c.id).collect();
         self.windows
             .retain(|w| !matches!(w, Win::Call(id) if !live.contains(id)));
+    }
+}
+
+#[cfg(test)]
+mod share_confirm_tests {
+    use super::*;
+
+    /// SR-112: the whole desktop is shared only after a yes in its window; no, or closing the
+    /// window, asks for nothing, and an answer counts once.
+    #[test]
+    fn the_desktop_is_shared_only_after_a_yes() {
+        let mut app = CommsUi::new(Lang::En, 0);
+        app.share_confirm = Some(ConvKey(7));
+        app.answer_share_confirm(false);
+        assert!(app.share_confirm.is_none());
+        assert!(app.take_intents().is_empty(), "no: nothing is shared");
+
+        app.share_confirm = Some(ConvKey(7));
+        app.answer_share_confirm(true);
+        let intents = app.take_intents();
+        assert!(matches!(
+            intents.as_slice(),
+            [UiIntent::ShareDesktopConfirmed { key: ConvKey(7) }]
+        ));
+        app.answer_share_confirm(true);
+        assert!(app.take_intents().is_empty(), "an answer counts once");
     }
 }

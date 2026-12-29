@@ -195,6 +195,7 @@ pub fn show_all(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
     }
     notifications(app, ctx, pal);
     control_requests(app, ctx, pal);
+    share_confirm(app, ctx, pal);
 }
 
 /// A conversation window's title: a group conversation by its size ("Unterhaltung (2
@@ -3046,6 +3047,56 @@ fn control_requests(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
             }
             app.emit(UiIntent::AnswerControl { call: id, yes });
         }
+    }
+}
+
+/// The window that confirms sharing the whole desktop before it is captured (Windows, SR-112):
+/// what is shown, "Share the desktop", "Cancel"; closing it shares nothing.
+fn share_confirm(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
+    let Some(key) = app.share_confirm else {
+        return;
+    };
+    let t = app.t;
+    let builder = ViewportBuilder::default()
+        .with_title(t.share_confirm_title.to_string())
+        .with_inner_size([420.0, 170.0])
+        .with_window_level(egui::WindowLevel::AlwaysOnTop)
+        .with_app_id("commscraft-connect");
+    let title = t.share_confirm_title.to_string();
+    let mut answer = None;
+    let closed = window(
+        ctx,
+        ViewportId::from_hash_of(("share-confirm", key.0)),
+        builder,
+        &title,
+        [420.0, 170.0],
+        [900.0, 260.0],
+        |ui| {
+            theme::apply(ui.ctx(), pal);
+            egui::CentralPanel::default()
+                .frame(
+                    Frame::new()
+                        .fill(pal.surface)
+                        .inner_margin(Margin::same(12)),
+                )
+                .show(ui, |ui| {
+                    ui.label(RichText::new(t.share_confirm).color(pal.ink));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if widgets::primary(ui, t.share_confirm_yes, true, pal).clicked() {
+                            answer = Some(true);
+                        }
+                        if ui.button(t.share_confirm_no).clicked() {
+                            answer = Some(false);
+                        }
+                    });
+                });
+        },
+    );
+    match answer {
+        Some(yes) => app.answer_share_confirm(yes),
+        None if closed => app.answer_share_confirm(false),
+        None => {}
     }
 }
 
