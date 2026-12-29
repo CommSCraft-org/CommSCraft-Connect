@@ -791,6 +791,79 @@ pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
     }
 }
 
+/// `video-check`: runs the helper exactly as a video call's received video does ([`spawn`],
+/// embedded: on Windows in its AppContainer, SR-111; on Linux under Landlock and the system
+/// call filter), feeds it pictures encoded here and waits for a decoded picture back. No
+/// network, no camera.
+pub fn self_check() -> Result<String, String> {
+    const SIZE: (u32, u32) = (320, 240);
+    vf::init().map_err(|e| format!("no FFmpeg: {e:?}"))?;
+    let mut encoder = vf::Encoder::new(vf::EncoderConfig {
+        width: SIZE.0,
+        height: SIZE.1,
+        fps: 15,
+        bitrate: 300_000,
+        idr_interval: 30,
+        hardware: false,
+        screen: false,
+    })
+    .map_err(|e| format!("no H.264 encoder: {e:?}"))?;
+    set_embedded(true);
+    let (units, input) = std::sync::mpsc::sync_channel(64);
+    let (events, results) = std::sync::mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    spawn(input, Arc::clone(&stop), events, 0);
+    for i in 0..30u8 {
+        let picture = vf::Picture::filled(SIZE.0, SIZE.1, 16 + i * 4, 128, 128);
+        for unit in encoder
+            .encode(&picture, i == 0)
+            .map_err(|e| format!("{e:?}"))?
+        {
+            let _ = units.try_send(unit);
+        }
+    }
+    let mut notices = Vec::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let outcome = loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match results.recv_timeout(left) {
+            Ok(FromVideo::Frame(_, w, h, _)) => {
+                crate::backlog::FRAMES.leave();
+                break Ok(format!(
+                    "the confined video helper decoded a picture ({w}x{h}); {}",
+                    notices.join("; ")
+                ));
+            }
+            Ok(FromVideo::Notice(_, n) | FromVideo::Failed(_, n)) => {
+                if notices.len() < MAX_NOTICES {
+                    notices.push(n);
+                }
+            }
+            Ok(_) => {}
+            Err(_) => {
+                break Err(format!(
+                    "no picture from the video helper: {}",
+                    notices.join("; ")
+                ))
+            }
+        }
+    };
+    // Ended as a call ends it: the helper is stopped, and its thread is gone once its events
+    // end (a frame still on the way is let go).
+    stop.store(true, Ordering::Relaxed);
+    drop(units);
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        match results.recv_timeout(left) {
+            Ok(FromVideo::Frame(..)) => crate::backlog::FRAMES.leave(),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    outcome
+}
+
 /// Windows decodes on the CPU for now (the GPU decoder of FFmpeg there is not built yet).
 #[cfg(windows)]
 fn gpu_wanted() -> bool {
