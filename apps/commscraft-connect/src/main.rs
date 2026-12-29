@@ -27,7 +27,8 @@ mod script;
 mod session;
 mod spell;
 mod tray;
-#[cfg_attr(not(target_os = "linux"), path = "vault_none.rs")]
+#[cfg_attr(windows, path = "vault_win.rs")]
+#[cfg_attr(not(any(target_os = "linux", windows)), path = "vault_none.rs")]
 mod vault;
 
 use commscraft_ui::app::{CommsUi, UiIntent};

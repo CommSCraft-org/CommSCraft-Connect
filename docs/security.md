@@ -584,14 +584,18 @@ Checked before the build; measured with `e2ee::the_most_members_meet` (`E2EE_MEA
   first line of a non-terminal stdin) and never stores it. The desktop client keeps it in the
   system keyring only when the user ticks *Remember the password in the keyring*, and only after a successful
   sign-in: one item per sign-in address (Secret Service over D-Bus, or the keyring portal in
-  the Flatpak sandbox, through `oo7`), never in a file of its own. A failed sign-in stores
+  the Flatpak sandbox, through `oo7`; on Windows a generic credential in the Credential Manager
+  with persistence `Local` – this computer only, not roaming with the profile –, encrypted by
+  Windows with the user's logon secret, through `keyring-core`; kept as UTF-8 bytes, a longer
+  secret such as a refresh token in parts of 2560 bytes, at most eight), never in a file of its own. A failed sign-in stores
   nothing. With the field left empty the stored password is read for that address only; a
   missing, locked or refusing keyring only means the password is asked for (a warning says
   that the keyring gave none). Signing out keeps the item so the next sign-in can use it;
   *Remove the stored sign-in data* (Options › Personal) removes it, together with a kept identity provider sign-in. In memory the password and the key
   material derived from it are wiped when dropped and print as `<redacted>`. Tests:
   `register` (`Password(<redacted>)`), `sipae` (`NtlmMic { keys: <redacted> }`), the
-  interface test `a_password_in_the_keyring_lets_the_field_stay_empty`; HTTP credentials:
+  interface test `a_password_in_the_keyring_lets_the_field_stay_empty`, on Windows
+  `a_password_is_kept_locally_and_removed` (the runner's Credential Manager); HTTP credentials:
   next item (issue #354).
 - **Credentials in HTTP requests:** the `Authorization` value is moved, not copied, into a buffer
   wiped when dropped, and so is the request head that carries it (sized up front so it never

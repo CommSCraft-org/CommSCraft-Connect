@@ -1,4 +1,4 @@
-//! No keyring on this platform yet (Windows: the Credential Manager is to come): nothing is
+//! No keyring on this platform yet (macOS: the keychain is to come): nothing is
 //! stored, so the password is asked for at every sign-in; the same functions as `vault`.
 
 use zeroize::Zeroizing;
