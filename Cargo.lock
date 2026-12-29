@@ -1189,6 +1189,7 @@ dependencies = [
  "commscraft-rdp-view",
  "commscraft-register",
  "commscraft-rtp",
+ "commscraft-sandbox-win",
  "commscraft-screen-capture",
  "commscraft-sdp",
  "commscraft-seccomp",

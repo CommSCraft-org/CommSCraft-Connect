@@ -16,19 +16,26 @@
 //! interfaces it does not use. What it reports is treated as untrusted: bounded, printable,
 //! limited in number.
 //!
+//! On Windows (SR-111) there is no window process yet: the helper runs in the embedded mode
+//! only (pictures back to the client), started by `sandbox-win` in an AppContainer without
+//! capabilities, a job and mitigation policies, and checks that it is confined before it reads
+//! anything.
+//!
 //! Fail closed (issue #144): without the system call filter or without the full Landlock (Linux
 //! 6.12 or newer) the helper decodes nothing ([`confinement`]). `COMMSCRAFT_VIDEO_UNCONFINED=1`
 //! in the client's environment allows decoding without them anyway, by the user's explicit
 //! choice.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+#[cfg(target_os = "linux")]
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::Duration;
 
 use commscraft_video_ffmpeg as vf;
+#[cfg(target_os = "linux")]
 use commscraft_video_wayland::Window;
 
 use crate::video_call::FromVideo;
@@ -36,6 +43,7 @@ use crate::video_call::FromVideo;
 /// The command of the helper process.
 pub const COMMAND: &str = "video-window";
 /// What a window needs from the environment.
+#[cfg(target_os = "linux")]
 const ENVIRONMENT: [&str; 2] = ["WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"];
 /// Longest message of the helper that is passed on, and how many of them.
 const MAX_NOTICE: usize = 200;
@@ -44,7 +52,9 @@ const MAX_NOTICES: usize = 16;
 const MAX_RESTARTS: u32 = 2;
 /// The helper's exit code when it refuses to decode without its confinement (not restarted).
 const EXIT_UNCONFINED: i32 = 3;
-/// The variable by which the user allows decoding without confinement.
+/// The variable by which the user allows decoding without confinement (Linux; Windows has no
+/// such switch).
+#[cfg(target_os = "linux")]
 const UNCONFINED: &str = "COMMSCRAFT_VIDEO_UNCONFINED";
 
 /// One access unit on the pipe: its length, then its bytes.
@@ -323,20 +333,25 @@ fn clean_notice(line: &str) -> String {
 
 /// A GPU picture in the window; the window keeps it until the compositor is done with it.
 /// Read-only for the helper: programs, libraries, drivers and system configuration.
+#[cfg(target_os = "linux")]
 const READ_ONLY: [&str; 4] = ["/usr", "/lib", "/lib64", "/etc"];
 /// Of `/proc` only the helper itself and what the C library and decoders read about the system
 /// (issue #207: no other process's files): `/proc/self` is resolved to the helper's own
 /// directory when the rules are made, its threads lie beneath it.
+#[cfg(target_os = "linux")]
 const PROC_READ: [&str; 4] = ["/proc/self", "/proc/sys", "/proc/cpuinfo", "/proc/meminfo"];
 /// What the kernel tells about devices: the GPU drivers of the decoder need it.
+#[cfg(target_os = "linux")]
 const SYS_READ: [&str; 1] = ["/sys"];
 /// Single device files libraries read.
+#[cfg(target_os = "linux")]
 const DEVICE_FILES: [&str; 3] = ["/dev/null", "/dev/zero", "/dev/urandom"];
 
 /// What the helper is started for, which decides how tightly it is confined (issues #207,
 /// #315). In every profile: no socket can be opened or connected, no abstract Unix socket, no
 /// signal outside the sandbox, no program started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(target_os = "linux")]
 pub enum Profile {
     /// Pictures go back over standard output, decoded on the CPU: no window, no GPU, nothing of
     /// the session's runtime directory.
@@ -351,6 +366,7 @@ pub enum Profile {
     Infer,
 }
 
+#[cfg(target_os = "linux")]
 impl Profile {
     /// The system calls this profile may make (issue #315).
     fn calls(self) -> commscraft_seccomp::Calls {
@@ -374,6 +390,7 @@ impl Profile {
 
 /// The device files of the GPU chosen for video (the render node, for NVIDIA also its control
 /// devices); empty without a usable GPU.
+#[cfg(target_os = "linux")]
 fn video_gpu_files() -> Vec<std::path::PathBuf> {
     commscraft_gpu_select::choose(
         &commscraft_gpu_select::list(),
@@ -386,6 +403,7 @@ fn video_gpu_files() -> Vec<std::path::PathBuf> {
 
 /// How far the sandbox could be applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(target_os = "linux")]
 pub enum Sandbox {
     /// Every rule applies.
     Full,
@@ -396,6 +414,7 @@ pub enum Sandbox {
 }
 
 /// The files the helper may read in a profile (paths that do not exist are left out by the rules).
+#[cfg(target_os = "linux")]
 fn readable_paths(profile: Profile) -> Vec<String> {
     let mut readable: Vec<String> = READ_ONLY
         .iter()
@@ -422,6 +441,7 @@ fn readable_paths(profile: Profile) -> Vec<String> {
 /// file access, no TCP, no signals to processes and no abstract Unix sockets outside the
 /// sandbox. A kernel without Landlock leaves the process as it is; rules the kernel does not
 /// know make the sandbox partial (refused: Linux 6.12 or newer is required).
+#[cfg(target_os = "linux")]
 pub fn sandbox(
     profile: Profile,
     devices: &[std::path::PathBuf],
@@ -461,15 +481,18 @@ pub fn sandbox(
 }
 
 /// The helper's filter program(s) for its profile ([`commscraft_seccomp`], issue #315).
+#[cfg(target_os = "linux")]
 fn syscall_programs(profile: Profile, learn: bool) -> Result<Vec<seccompiler::BpfProgram>, String> {
     commscraft_seccomp::programs(profile.calls(), learn)
 }
 
 /// The variable for the learning mode of the system call filter.
+#[cfg(target_os = "linux")]
 const LEARN: &str = commscraft_seccomp::LEARN;
 
 /// Applies [`syscall_programs`] to every thread of this process, for good; the learning mode
 /// only in a debug build whose environment asked for it ([`LEARN`], issue #361).
+#[cfg(target_os = "linux")]
 pub fn syscall_filter(profile: Profile) -> Result<(), String> {
     let learn = commscraft_seccomp::learning();
     for program in syscall_programs(profile, learn)? {
@@ -483,6 +506,7 @@ pub fn syscall_filter(profile: Profile) -> Result<(), String> {
 /// a Landlock the kernel enforces only partly (before Linux 6.12) counts as missing (owner
 /// decision of 2026-12-03, issue #315); `allow_unconfined` (the user's explicit choice) takes
 /// anything.
+#[cfg(target_os = "linux")]
 fn confinement(
     landlock: Result<Sandbox, String>,
     filter: Result<(), String>,
@@ -521,6 +545,7 @@ fn confinement(
 /// The helper process. Messages for the user go to standard output, one per line.
 /// Confines the model helper ([`crate::infer`]) before it reads a model file: `Err` with its
 /// exit code when it may not go on (fail closed, issue #144).
+#[cfg(target_os = "linux")]
 pub fn confine_infer(devices: &[std::path::PathBuf]) -> Result<(), i32> {
     let allow = std::env::var(UNCONFINED).is_ok_and(|v| v.trim() == "1");
     match confinement(
@@ -540,6 +565,7 @@ pub fn confine_infer(devices: &[std::path::PathBuf]) -> Result<(), i32> {
 }
 
 /// The video helper process's main (arguments: id, mode, codec); returns its exit code.
+#[cfg(target_os = "linux")]
 pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
     // The arguments are only strings; the profile follows from the mode (issues #207, #315).
     let id = args.next().unwrap_or_default();
@@ -599,11 +625,13 @@ pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn gpu_wanted() -> bool {
     Window::in_wayland_session()
         && std::env::var("COMMSCRAFT_VIDEO_DECODE").map_or(true, |v| v.trim() != "cpu")
 }
 
+#[cfg(target_os = "linux")]
 fn start(id: u32, mode: &str, codec: vf::VideoCodec) -> std::io::Result<Child> {
     start_with(
         id,
@@ -618,6 +646,7 @@ fn start(id: u32, mode: &str, codec: vf::VideoCodec) -> std::io::Result<Child> {
 
 /// Starts a helper with these standard streams. Only the window (`display`) gets the
 /// environment of the Wayland session; every helper the user's choice about the sandbox.
+#[cfg(target_os = "linux")]
 fn start_with(
     id: u32,
     mode: &str,
@@ -647,9 +676,112 @@ fn start_with(
     command.spawn()
 }
 
+/// The embedded helper (Linux: as every helper, confined by itself).
+#[cfg(target_os = "linux")]
+fn start_embedded(id: u32, mode: &str, codec: vf::VideoCodec) -> std::io::Result<Child> {
+    start(id, mode, codec)
+}
+
+/// The AppContainer the video helper runs in on Windows (SR-111).
+#[cfg(windows)]
+const SANDBOX_PROFILE: &str = "CommSCraft.VideoDecoder";
+/// The memory the helper may take on Windows: a decoder of a few pictures at 1080p with room.
+#[cfg(windows)]
+const HELPER_MEMORY: usize = 1 << 30;
+/// The libraries the program ships beside it that a decoder loads: FFmpeg's, Opus and Cisco's
+/// OpenH264 (`packaging/windows/ffmpeg-lgpl.sh`), by the start of their names.
+#[cfg(windows)]
+const CODEC_LIBRARIES: [&str; 10] = [
+    "avcodec-",
+    "avdevice-",
+    "avfilter-",
+    "avformat-",
+    "avutil-",
+    "swresample-",
+    "swscale-",
+    "postproc-",
+    "opus",
+    "openh264-",
+];
+
+/// The embedded helper on Windows: started confined by `sandbox-win` (an AppContainer without
+/// capabilities, a job, mitigation policies, SR-111); with only the codec libraries beside the
+/// program made readable to it. No other way to start it exists.
+#[cfg(windows)]
+fn start_embedded(
+    id: u32,
+    mode: &str,
+    codec: vf::VideoCodec,
+) -> std::io::Result<commscraft_sandbox_win::win::Confined> {
+    use std::ffi::OsStr;
+    let exe = std::env::current_exe()?;
+    let folder = exe
+        .parent()
+        .ok_or_else(|| std::io::Error::other("the program has no folder"))?;
+    let mut libraries = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if name.ends_with(".dll") && CODEC_LIBRARIES.iter().any(|p| name.starts_with(p)) {
+            libraries.push(path);
+        }
+    }
+    let libraries: Vec<&std::path::Path> = libraries.iter().map(|p| p.as_path()).collect();
+    let id = id.to_string();
+    let args = [
+        OsStr::new(COMMAND),
+        OsStr::new(&id),
+        OsStr::new(mode),
+        OsStr::new(codec.arg()),
+    ];
+    commscraft_sandbox_win::win::spawn(SANDBOX_PROFILE, &exe, &libraries, &args, &[], HELPER_MEMORY)
+}
+
+/// The video helper process's main on Windows (arguments: id, mode, codec): only the
+/// embedded modes. Before it reads anything it checks that it runs in its AppContainer, and
+/// decodes nothing otherwise (fail closed); there is no switch to decode unconfined.
+#[cfg(windows)]
+pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
+    let _id = args.next();
+    let mode = args.next().unwrap_or_default();
+    let codec = vf::VideoCodec::from_arg(&args.next().unwrap_or_default());
+    match commscraft_sandbox_win::win::in_app_container() {
+        Ok(true) => {}
+        Ok(false) => {
+            println!("video helper: not confined, received video is not decoded");
+            return EXIT_UNCONFINED;
+        }
+        Err(e) => {
+            println!(
+                "video helper: its confinement cannot be checked ({})",
+                clean_notice(&e.to_string())
+            );
+            return EXIT_UNCONFINED;
+        }
+    }
+    match mode.as_str() {
+        "embed-raw" => embed_main(true, codec),
+        "embed" => embed_main(false, codec),
+        _ => {
+            println!("video helper: this mode is not available on Windows");
+            2
+        }
+    }
+}
+
+/// Windows decodes on the CPU for now (the GPU decoder of FFmpeg there is not built yet).
+#[cfg(not(target_os = "linux"))]
+fn gpu_wanted() -> bool {
+    false
+}
+
 /// Passes the lines of a helper's standard error on (the decoder's messages).
-fn forward_stderr(child: &mut Child, events: &Sender<FromVideo>, id: u32) {
-    let Some(stderr) = child.stderr.take() else {
+fn forward_stderr(stderr: Option<impl Read + Send + 'static>, events: &Sender<FromVideo>, id: u32) {
+    let Some(stderr) = stderr else {
         return;
     };
     let events = events.clone();
@@ -673,8 +805,12 @@ fn forward_stderr(child: &mut Child, events: &Sender<FromVideo>, id: u32) {
 }
 
 /// Passes the helper's messages on.
-fn forward_notices(child: &mut Child, events: &Sender<FromVideo>, id: u32) {
-    let Some(stdout) = child.stdout.take() else {
+fn forward_notices(
+    stdout: Option<impl Read + Send + 'static>,
+    events: &Sender<FromVideo>,
+    id: u32,
+) {
+    let Some(stdout) = stdout else {
         return;
     };
     let events = events.clone();
@@ -731,7 +867,7 @@ fn forward_notices(child: &mut Child, events: &Sender<FromVideo>, id: u32) {
 /// Hands access units to the helper until it or the stream ends. Returns the input, and whether the
 /// stream has ended.
 fn feed(
-    mut stdin: ChildStdin,
+    mut stdin: impl Write,
     input: Receiver<Vec<u8>>,
     stop: &AtomicBool,
 ) -> (Receiver<Vec<u8>>, bool) {
@@ -798,11 +934,15 @@ fn spawn_mode(
             let Some(units) = input.take() else {
                 return;
             };
+            // Windows has no window process of its own yet: pictures go back to the client.
+            #[cfg(target_os = "linux")]
             let run = if EMBEDDED.load(Ordering::Relaxed) {
                 run_embedded(id, raw, codec, units, &stop, &events)
             } else {
                 run_split(id, raw, gpu, codec, units, &stop, &events)
             };
+            #[cfg(not(target_os = "linux"))]
+            let run = run_embedded(id, raw, codec, units, &stop, &events);
             let Some((units, ended, status)) = run else {
                 return;
             };
@@ -833,20 +973,65 @@ fn spawn_mode(
 
 /// What one run of the helpers gives back: the input, whether the stream ended, and how the
 /// helper(s) ended (`None`: unknown).
-type Run = Option<(Receiver<Vec<u8>>, bool, Option<std::process::ExitStatus>)>;
+type Run = Option<(Receiver<Vec<u8>>, bool, Option<Ended>)>;
+
+/// How a helper ended: its exit code (none when a signal ended it).
+#[derive(Debug, Clone, Copy)]
+struct Ended(Option<i32>);
+
+impl Ended {
+    fn success(self) -> bool {
+        self.0 == Some(0)
+    }
+
+    fn code(self) -> Option<i32> {
+        self.0
+    }
+}
+
+/// A started helper process, as [`wait_all`] watches it.
+trait Process {
+    /// How it ended, once it has.
+    fn ended(&mut self) -> std::io::Result<Option<Ended>>;
+    /// Ends it and waits for it.
+    fn end(&mut self);
+}
+
+#[cfg(target_os = "linux")]
+impl Process for Child {
+    fn ended(&mut self) -> std::io::Result<Option<Ended>> {
+        Ok(self.try_wait()?.map(|s| Ended(s.code())))
+    }
+
+    fn end(&mut self) {
+        let _ = self.kill();
+        let _ = self.wait();
+    }
+}
+
+#[cfg(windows)]
+impl Process for commscraft_sandbox_win::win::Confined {
+    fn ended(&mut self) -> std::io::Result<Option<Ended>> {
+        // Windows exit codes are 32-bit; NTSTATUS values keep their bits.
+        Ok(self.try_wait()?.map(|c| Ended(Some(c as i32))))
+    }
+
+    fn end(&mut self) {
+        let _ = self.kill();
+        let _ = self.wait();
+    }
+}
 
 /// Waits until the helpers end (or are stopped); the first that fails ends the others. A window
 /// the user closed (success) ends the decoder too.
-fn wait_all(children: &mut [Child], stop: &AtomicBool) -> Option<std::process::ExitStatus> {
+fn wait_all<P: Process>(children: &mut [P], stop: &AtomicBool) -> Option<Ended> {
     loop {
         if stop.load(Ordering::Relaxed) {
-            for c in children.iter_mut() {
-                let _ = c.kill();
-            }
+            children.iter_mut().for_each(P::end);
         }
         let mut ended = None;
         for c in children.iter_mut() {
-            match c.try_wait() {
+            match c.ended() {
                 Ok(Some(s)) => {
                     ended = Some(Some(s));
                     break;
@@ -859,10 +1044,7 @@ fn wait_all(children: &mut [Child], stop: &AtomicBool) -> Option<std::process::E
             }
         }
         if let Some(status) = ended {
-            for c in children.iter_mut() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
+            children.iter_mut().for_each(P::end);
             return status;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -878,17 +1060,17 @@ fn run_embedded(
     stop: &Arc<AtomicBool>,
     events: &Sender<FromVideo>,
 ) -> Run {
-    let mut child = match start(id, if raw { "embed-raw" } else { "embed" }, codec) {
+    let mut child = match start_embedded(id, if raw { "embed-raw" } else { "embed" }, codec) {
         Ok(c) => c,
         Err(e) => {
             let _ = events.send(FromVideo::Notice(id, format!("no video process: {e}")));
             return None;
         }
     };
-    forward_notices(&mut child, events, id);
+    forward_notices(child.stdout.take(), events, id);
+    forward_stderr(child.stderr.take(), events, id);
     let Some(stdin) = child.stdin.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
+        child.end();
         return None;
     };
     let feeder = {
@@ -902,6 +1084,7 @@ fn run_embedded(
 
 /// The decoder and the window as two processes (issue #315); a shared screen goes to a window
 /// directly.
+#[cfg(target_os = "linux")]
 fn run_split(
     id: u32,
     raw: bool,
@@ -937,7 +1120,7 @@ fn run_split(
             return None;
         }
     };
-    forward_notices(&mut window, events, id);
+    forward_notices(window.stdout.take(), events, id);
     let mut children = vec![window];
     // What the client sends, and to whom.
     let (channel, raw_pictures) = if raw {
@@ -962,7 +1145,7 @@ fn run_split(
             false,
         ) {
             Ok(mut d) => {
-                forward_stderr(&mut d, events, id);
+                forward_stderr(d.stderr.take(), events, id);
                 children.push(d);
             }
             Err(e) => {
@@ -1021,7 +1204,7 @@ fn feed_with(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     #[test]
     fn an_i420_picture_becomes_bounded_rgba() {
@@ -1451,5 +1634,42 @@ mod tests {
             assert!(!infer.contains(&home));
         }
         assert!(!readable_paths(Profile::Present).iter().any(|p| p == "/sys"));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    /// Outside its AppContainer the helper decodes nothing (fail closed, SR-111), whatever the
+    /// mode; the client does not start it again then.
+    #[test]
+    fn the_windows_helper_refuses_to_run_unconfined() {
+        for mode in ["embed", "embed-raw", "present", ""] {
+            let args = ["7", mode, "h264"].map(String::from).into_iter();
+            assert_eq!(helper_main(args), EXIT_UNCONFINED, "{mode}");
+        }
+    }
+
+    /// Only the codec libraries the program ships are named for the helper.
+    #[test]
+    fn codec_libraries_are_ffmpegs_opus_and_openh264() {
+        for name in [
+            "avcodec-62.dll",
+            "swscale-9.dll",
+            "openh264-8.dll",
+            "opus.dll",
+        ] {
+            assert!(
+                CODEC_LIBRARIES.iter().any(|p| name.starts_with(p)),
+                "{name}"
+            );
+        }
+        for name in ["evil.dll", "user32.dll", "commscraft.dll"] {
+            assert!(
+                !CODEC_LIBRARIES.iter().any(|p| name.starts_with(p)),
+                "{name}"
+            );
+        }
     }
 }

@@ -46,7 +46,7 @@ pub mod ucwa;
 pub mod video_call;
 #[cfg(target_os = "linux")]
 pub mod video_split;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod video_window;
 pub mod voice;
 pub mod web_token;

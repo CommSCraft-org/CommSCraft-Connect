@@ -4475,6 +4475,14 @@ fn main() {
             std::process::exit(infer::helper_main());
         }
     }
+    // The video helper on Windows, confined by the AppContainer it is started in.
+    #[cfg(windows)]
+    {
+        use commscraft_client::video_window;
+        if std::env::args().nth(1).as_deref() == Some(video_window::COMMAND) {
+            std::process::exit(video_window::helper_main(std::env::args().skip(2)));
+        }
+    }
     if std::env::args().nth(1).as_deref() == Some("models") {
         let args: Vec<String> = std::env::args().skip(2).collect();
         std::process::exit(match models_command(&args) {
