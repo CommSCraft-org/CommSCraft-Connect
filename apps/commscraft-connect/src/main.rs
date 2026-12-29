@@ -214,13 +214,23 @@ fn system_lang() -> Lang {
     Lang::En
 }
 
-/// The local UTC offset in seconds, from `date +%z` (no time zone database in the program).
+/// The local UTC offset in seconds: on Linux from `date +%z` (no time zone database in the
+/// program), on Windows from the system's time zone (`jiff`).
+#[cfg(windows)]
+fn utc_offset() -> i64 {
+    jiff::tz::TimeZone::try_system()
+        .map(|tz| i64::from(tz.to_offset(jiff::Timestamp::now()).seconds()))
+        .unwrap_or(0)
+}
+
+#[cfg(not(windows))]
 fn utc_offset() -> i64 {
     let out = std::process::Command::new("date").arg("+%z").output();
     let Ok(out) = out else { return 0 };
     parse_offset(String::from_utf8_lossy(&out.stdout).trim()).unwrap_or(0)
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn parse_offset(v: &str) -> Option<i64> {
     let (sign, rest) = match v.as_bytes().first()? {
         b'+' => (1, v.get(1..)?),
@@ -1782,6 +1792,26 @@ impl eframe::App for DesktopApp {
     }
 }
 
+/// Ends the program at start with this message: on standard error, and on Windows also in a
+/// message box when there is no standard error (a window program started from Explorer has no
+/// console, so the message would otherwise be lost).
+fn fatal(message: &str, code: i32) -> ! {
+    eprintln!("{message}");
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        if std::io::stderr().as_raw_handle().is_null() {
+            let _ = rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("CommSCraft Connect")
+                .set_description(message)
+                .set_buttons(rfd::MessageButtons::Ok)
+                .show();
+        }
+    }
+    std::process::exit(code)
+}
+
 fn main() {
     // The sandboxed video window process (function 28, function 43) runs from this binary.
     if std::env::args().nth(1).as_deref() == Some(commscraft_client::video_window::COMMAND) {
@@ -1807,10 +1837,7 @@ fn main() {
     commscraft_client::video_window::set_embedded(true);
     let args = match parse_args() {
         Ok(a) => a,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(2);
-        }
+        Err(e) => fatal(&e, 2),
     };
     // The command line, then the language chosen in the options, then the system's.
     let lang = args
@@ -1824,20 +1851,14 @@ fn main() {
     let ca = match &args.ca_file {
         Some(p) => match std::fs::read(p) {
             Ok(b) => Some(b),
-            Err(e) => {
-                eprintln!("commscraft-connect: {}: {e}", p.display());
-                std::process::exit(2);
-            }
+            Err(e) => fatal(&format!("commscraft-connect: {}: {e}", p.display()), 2),
         },
         None => None,
     };
     let offset = utc_offset();
     let fonts = match fonts::system_fonts() {
         Ok(f) => f,
-        Err(e) => {
-            eprintln!("commscraft-connect: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fatal(&format!("commscraft-connect: {e}"), 1),
     };
     // The size the window had when it was last changed (issue I-13), unless one is given or
     // the run takes screenshots.
@@ -2045,8 +2066,7 @@ fn main() {
             }),
         );
         if let Err(e) = result {
-            eprintln!("commscraft-connect: {e}");
-            std::process::exit(1);
+            fatal(&format!("commscraft-connect: {e}"), 1);
         }
         let mut slot = shared.borrow_mut();
         let Some(app) = slot.as_mut() else { break };

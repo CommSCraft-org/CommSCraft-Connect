@@ -37,6 +37,14 @@ const FALLBACK: &[&str] = &[
     r"C:\Windows\Fonts\arial.ttf",
 ];
 
+/// The font file fontconfig picks; not on Windows, which has no fontconfig (and no program
+/// found through `PATH` is started there).
+#[cfg(windows)]
+fn fc_match(_pattern: &str, _style: &str) -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
 fn fc_match(pattern: &str, style: &str) -> Option<String> {
     let out = std::process::Command::new("fc-match")
         .args(["--format=%{file}", &format!("{pattern}:style={style}")])
