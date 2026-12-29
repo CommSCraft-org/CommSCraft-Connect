@@ -539,7 +539,10 @@ Checked before the build; measured with `e2ee::the_most_members_meet` (`E2EE_MEA
   (issue #320), the autostart entry lives in the desktop's autostart folder. On Windows starting
   at logon is a value under the user's own `HKCU\…\CurrentVersion\Run` key, written only when
   the user turns it on: the program's path in double quotes (a path with a quote or a control
-  character is refused), so no part of a path with spaces is started as another program.
+  character is refused), so no part of a path with spaces is started as another program. The
+  option shows on only when the value starts this very program and the entry is not turned off
+  in Settings' *Startup apps* (`…\Explorer\StartupApproved\Run`, first byte odd – inference,
+  not documented by Microsoft); turning it on clears that switch.
 - **Transcript consent:** a transcript runs only while every present participant agreed. In the
   chat only the words the request asks for count ("ja TAG"/"yes TAG" with the request's random
   tag, "nein"/"no", "stopp"/"stop"; no "ok" or single letters, issue #383; the tag and

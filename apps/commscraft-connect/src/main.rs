@@ -10,6 +10,8 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod appearance;
+#[cfg_attr(windows, path = "autostart_win.rs")]
+mod autostart;
 mod desktop;
 mod e2ee_content;
 mod emoticon_images;
@@ -1103,10 +1105,10 @@ impl DesktopApp {
                 apply_video_effect(&self.ui.prefs);
                 commscraft_client::captions::set_enabled(self.ui.prefs.captions);
                 commscraft_client::captions::set_translation(translate_to(&self.ui.prefs));
-                if self.ui.prefs.autostart != desktop::autostart_enabled() {
-                    if let Err(e) = desktop::set_autostart(self.ui.prefs.autostart) {
+                if self.ui.prefs.autostart != autostart::autostart_enabled() {
+                    if let Err(e) = autostart::set_autostart(self.ui.prefs.autostart) {
                         eprintln!("autostart not changed: {e}");
-                        self.ui.prefs.autostart = desktop::autostart_enabled();
+                        self.ui.prefs.autostart = autostart::autostart_enabled();
                     }
                 }
                 self.lang = self.ui.prefs.lang;

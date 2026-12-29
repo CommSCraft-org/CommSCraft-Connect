@@ -1,15 +1,9 @@
-//! The desktop's own places: starting with the session (XDG Autostart: a desktop entry in
-//! `$XDG_CONFIG_HOME/autostart`, Desktop Application Autostart Specification 0.5; on Windows a
-//! value under the user's `…\CurrentVersion\Run` key) and the
-//! sound devices: PipeWire's, by the names the desktop shows (`audio-devices`), else those ALSA
-//! names (`/proc/asound/pcm`).
+//! The desktop's own places: the sound devices – PipeWire's, by the names the desktop shows
+//! (`audio-devices`), else those ALSA names (`/proc/asound/pcm`) –, the file chooser and the
+//! openers (starting with the session is in `autostart`).
 //!
-//! Security by design: the autostart entry is written only when the user turns it on, with
-//! the path of this program quoted per the Desktop Entry Specification (1.5, "The Exec key");
-//! a path that cannot be quoted safely is refused (on Windows the path in double quotes, so
-//! no part of it is taken for another program; a path with a quote or a control character is
-//! refused). The device list is bounded and only
-//! numbers from it become device names.
+//! Security by design: the device list is bounded and only numbers from it become device
+//! names.
 
 use commscraft_ui::app::AudioDevice;
 use commscraft_ui::model::{AppEvent, NoticeKind};
@@ -18,122 +12,6 @@ use std::path::PathBuf;
 /// Most sound devices listed (design).
 #[cfg(target_os = "linux")]
 const MAX_DEVICES: usize = 64;
-
-/// The XDG autostart entry.
-#[cfg(not(windows))]
-fn autostart_file() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("autostart").join("commscraft.desktop"))
-}
-
-/// Whether CommSCraft starts with the desktop session.
-#[cfg(not(windows))]
-pub fn autostart_enabled() -> bool {
-    autostart_file().is_some_and(|p| p.is_file())
-}
-
-/// The user's Run key (the user's own, writable by the user alone) and the value naming us.
-#[cfg(windows)]
-const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-#[cfg(windows)]
-const RUN_VALUE: &str = "CommSCraft Connect";
-
-/// Whether CommSCraft starts when the user logs on (a value under the Run key).
-#[cfg(windows)]
-pub fn autostart_enabled() -> bool {
-    run_value_set(RUN_VALUE)
-}
-
-#[cfg(windows)]
-fn run_value_set(name: &str) -> bool {
-    windows_registry::CURRENT_USER
-        .open(RUN_KEY)
-        .and_then(|k| k.get_string(name))
-        .is_ok_and(|v| !v.is_empty())
-}
-
-/// Turns starting at logon on or off: this program's path in double quotes under the Run key.
-#[cfg(windows)]
-pub fn set_autostart(on: bool) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    set_run_value(RUN_VALUE, on, &exe.to_string_lossy())
-}
-
-#[cfg(windows)]
-fn set_run_value(name: &str, on: bool, exe: &str) -> Result<(), String> {
-    let key = windows_registry::CURRENT_USER
-        .create(RUN_KEY)
-        .map_err(|e| e.to_string())?;
-    if !on {
-        // Removing a value that is not there is fine (ERROR_FILE_NOT_FOUND).
-        return match key.remove_value(name) {
-            Err(e) if e.code().0 != 0x8007_0002_u32 as i32 => Err(e.to_string()),
-            _ => Ok(()),
-        };
-    }
-    if exe.is_empty() || exe.chars().any(|c| c == '"' || c.is_control()) {
-        return Err("the program's path cannot be quoted".into());
-    }
-    key.set_string(name, format!("\"{exe}\""))
-        .map_err(|e| e.to_string())
-}
-
-/// Quotes a path for the Exec key: double quotes, with `"`, `` ` ``, `$` and `\` escaped; a
-/// path with control characters or a `%` (field codes) is refused.
-#[cfg(not(windows))]
-fn exec_quoted(path: &str) -> Option<String> {
-    if path.chars().any(|c| c.is_control() || c == '%') {
-        return None;
-    }
-    let mut q = String::from("\"");
-    for c in path.chars() {
-        if matches!(c, '"' | '`' | '$' | '\\') {
-            q.push('\\');
-        }
-        q.push(c);
-    }
-    q.push('"');
-    Some(q)
-}
-
-/// The desktop entry that starts this program.
-#[cfg(not(windows))]
-fn entry(exe: &str) -> Option<String> {
-    Some(format!(
-        "[Desktop Entry]\nType=Application\nName=CommSCraft\nComment=Skype for Business client\nExec={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
-        exec_quoted(exe)?
-    ))
-}
-
-/// Turns starting with the session on or off.
-#[cfg(not(windows))]
-pub fn set_autostart(on: bool) -> Result<(), String> {
-    let file = autostart_file().ok_or("no configuration directory")?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    // In its own AppImage the `.AppImage` file: the running binary lies in a mount that goes
-    // away when the program ends.
-    let program = commscraft_client::openh264::appimage().unwrap_or(exe);
-    set_autostart_at(&file, on, &program.to_string_lossy())
-}
-
-#[cfg(not(windows))]
-fn set_autostart_at(file: &std::path::Path, on: bool, exe: &str) -> Result<(), String> {
-    if !on {
-        return match std::fs::remove_file(file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-            _ => Ok(()),
-        };
-    }
-    let text = entry(exe).ok_or("the program's path cannot be quoted")?;
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    // A new file renamed into place, never written through a symbolic link (issue #387).
-    commscraft_client::setup::replace_private(file, text.as_bytes()).map_err(|e| e.to_string())
-}
 
 /// The sound devices read again every [`DEVICES_EVERY`] seconds in a thread of its own; a
 /// changed list goes through the channel (the thread ends with its receiver). On Windows the
@@ -616,67 +494,6 @@ mod tests {
             .validate()
             .is_ok());
         }
-    }
-
-    /// The runner's own Run key, under a value of the test's own: written quoted, read, removed
-    /// (twice is fine); a path with a quote is refused.
-    #[test]
-    #[cfg(windows)]
-    fn the_run_value_is_written_and_removed() {
-        let name = format!("CommSCraft Connect test {}", std::process::id());
-        let exe = r"C:\Program Files\CommSCraft Connect\commscraft-connect.exe";
-        set_run_value(&name, true, exe).unwrap();
-        assert!(run_value_set(&name));
-        let value = windows_registry::CURRENT_USER
-            .open(RUN_KEY)
-            .and_then(|k| k.get_string(&name))
-            .unwrap();
-        assert_eq!(value, format!("\"{exe}\""));
-        set_run_value(&name, false, exe).unwrap();
-        assert!(!run_value_set(&name));
-        set_run_value(&name, false, exe).unwrap();
-        assert!(set_run_value(&name, true, "C:\\a\" b.exe").is_err());
-        assert!(!run_value_set(&name));
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn the_autostart_entry_is_written_and_removed() {
-        let dir = std::env::temp_dir().join(format!("commscraft-autostart-{}", std::process::id()));
-        let file = dir.join("autostart").join("commscraft.desktop");
-        set_autostart_at(&file, true, "/usr/bin/commscraft-connect").unwrap();
-        assert!(std::fs::read_to_string(&file)
-            .unwrap()
-            .starts_with("[Desktop Entry]"));
-        set_autostart_at(&file, false, "/usr/bin/commscraft-connect").unwrap();
-        assert!(!file.exists());
-        // Off when already off is fine; a path that cannot be quoted is refused.
-        set_autostart_at(&file, false, "").unwrap();
-        assert!(set_autostart_at(&file, true, "/tmp/%u").is_err());
-        // A symbolic link where the entry goes is replaced, its target untouched (issue #387).
-        let target = dir.join("other-file");
-        std::fs::write(&target, "keep").unwrap();
-        std::os::unix::fs::symlink(&target, &file).unwrap();
-        set_autostart_at(&file, true, "/usr/bin/commscraft-connect").unwrap();
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
-        assert!(!std::fs::symlink_metadata(&file)
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_exec_key_is_quoted_or_refused() {
-        assert_eq!(
-            exec_quoted("/opt/Comm S$craft/bin").as_deref(),
-            Some("\"/opt/Comm S\\$craft/bin\"")
-        );
-        assert!(exec_quoted("/tmp/%f").is_none());
-        assert!(exec_quoted("/tmp/a\nb").is_none());
-        assert!(entry("/usr/bin/commscraft-connect")
-            .unwrap()
-            .contains("Exec=\"/usr/bin/commscraft-connect\""));
     }
 
     #[test]
