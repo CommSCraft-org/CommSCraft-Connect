@@ -1,5 +1,5 @@
 //! Video adapter through the system's FFmpeg (function 28): camera capture over
-//! V4L2 (libavdevice), H.264 encoding for H.264 UC (libx264 in constrained baseline, no B frames,
+//! V4L2 on Linux and DirectShow on Windows (libavdevice), H.264 encoding for H.264 UC (libx264 in constrained baseline, no B frames,
 //! SPS/PPS before every IDR, IDR on request) and H.264 decoding, all frames as planar YUV 4:2:0.
 //!
 //! The protocol side (RTP payload, PACSI, stream layout) is `commscraft-h264uc`; this crate only
@@ -30,6 +30,9 @@ mod no_hw;
 #[cfg(not(target_os = "linux"))]
 use no_hw as hw;
 pub mod opus;
+// Cameras on Windows (DirectShow); its name checks are tested everywhere.
+#[cfg(any(windows, test))]
+mod dshow;
 pub use hw::set_device as set_vaapi_device;
 
 /// Largest access unit handed to the decoder (as `commscraft-h264uc`).
@@ -797,7 +800,8 @@ impl Decoder {
     }
 }
 
-/// A camera opened over V4L2 (libavdevice), delivering I420 pictures.
+/// A camera opened over V4L2 (Linux) or DirectShow (Windows) through libavdevice, delivering
+/// I420 pictures.
 pub struct Camera {
     input: ff::format::context::Input,
     stream: usize,
@@ -808,24 +812,25 @@ pub struct Camera {
 }
 
 impl Camera {
-    /// Opens `device` (e.g. `/dev/video0`) with the given size and rate in its uncompressed
-    /// YUYV format (no JPEG decoding of untrusted camera data needed).
+    /// Opens `device` (the `path` of a [`CameraDevice`]: `/dev/videoN` on Linux, the camera's
+    /// name on Windows) with the given size and rate in its uncompressed YUYV format (no JPEG
+    /// decoding of untrusted camera data needed).
     pub fn open(device: &str, width: u32, height: u32, fps: u32) -> Result<Camera, Error> {
         check_size(width, height)?;
         if !(5..=60).contains(&fps) {
             return Err(Error::BadParameter("fps"));
         }
-        if !device.starts_with("/dev/video") || device.contains("..") {
-            return Err(Error::BadParameter("camera device"));
-        }
-        let format = ff::device::input::video()
-            .find(|f| f.name() == "video4linux2,v4l2")
-            .ok_or(Error::NoCamera("FFmpeg has no V4L2 input".into()))?;
         let mut opts = ff::Dictionary::new();
         opts.set("video_size", &format!("{width}x{height}"));
         opts.set("framerate", &fps.to_string());
-        opts.set("input_format", "yuyv422");
-        let input = match ff::format::open_with(&device, &format, opts) {
+        #[cfg(windows)]
+        let (url, input_name) = dshow::input(device, &mut opts)?;
+        #[cfg(not(windows))]
+        let (url, input_name) = v4l2_input(device, &mut opts)?;
+        let format = ff::device::input::video()
+            .find(|f| f.name() == input_name)
+            .ok_or_else(|| Error::NoCamera(format!("FFmpeg has no {input_name} input")))?;
+        let input = match ff::format::open_with(&url, &format, opts) {
             Ok(ff::format::context::Context::Input(i)) => i,
             Ok(_) => return Err(Error::NoCamera("not an input".into())),
             Err(e) => return Err(Error::NoCamera(e.to_string())),
@@ -885,6 +890,17 @@ impl Camera {
             return from_frame(&yuv);
         }
     }
+}
+
+/// The V4L2 input for `device` (`/dev/videoN`): its URL and FFmpeg's name of the input; the
+/// camera is asked for YUYV through `opts`.
+#[cfg(not(windows))]
+fn v4l2_input(device: &str, opts: &mut ff::Dictionary) -> Result<(String, &'static str), Error> {
+    if !device.starts_with("/dev/video") || device.contains("..") {
+        return Err(Error::BadParameter("camera device"));
+    }
+    opts.set("input_format", "yuyv422");
+    Ok((device.to_string(), "video4linux2,v4l2"))
 }
 
 /// Scales I420 pictures to another size (swscale), e.g. to what a video source request allows.
@@ -1024,10 +1040,10 @@ impl RgbConverter {
 #[cfg(test)]
 mod tests;
 
-/// A camera of the computer: its V4L2 device and the name its maker gave it.
+/// A camera of the computer: what opens it and the name its maker gave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameraDevice {
-    /// `/dev/videoN`.
+    /// What [`Camera::open`] takes: `/dev/videoN` on Linux, the camera's name on Windows.
     pub path: String,
     /// The USB interface's name (as the Windows client shows it, e.g. "… RGB Camera"), else the
     /// product, else the V4L2 name.
@@ -1042,8 +1058,12 @@ const MAX_CAMERA_LABEL: usize = 80;
 /// The cameras the kernel lists (`/sys/class/video4linux`), one entry per camera: only the
 /// first node of a device (`index` 0) delivers pictures, the others carry metadata. Infrared
 /// cameras (face recognition; grey pictures only, no YUYV) are left out – recognised by the word
-/// "IR" or "Infrared" in the name (inference: the kernel names no kind).
+/// "IR" or "Infrared" in the name (inference: the kernel names no kind). On Windows the cameras
+/// Windows lists (`dshow`).
 pub fn cameras() -> Vec<CameraDevice> {
+    #[cfg(windows)]
+    return dshow::cameras();
+    #[cfg(not(windows))]
     cameras_in(std::path::Path::new("/sys/class/video4linux"))
 }
 
@@ -1054,6 +1074,7 @@ fn infrared(label: &str) -> bool {
         .any(|w| w == "IR" || w.eq_ignore_ascii_case("infrared"))
 }
 
+#[cfg(any(not(windows), test))]
 fn cameras_in(root: &std::path::Path) -> Vec<CameraDevice> {
     let read = |p: std::path::PathBuf| -> Option<String> {
         let text = std::fs::read_to_string(p).ok()?;

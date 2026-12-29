@@ -1817,6 +1817,7 @@ dependencies = [
  "commscraft-h264uc",
  "commscraft-video-payload",
  "ffmpeg-next",
+ "windows",
 ]
 
 [[package]]

@@ -708,6 +708,82 @@ fn cameras_from_sysfs() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// SR-110: a camera name reaches DirectShow only as `video=NAME`; names that could change that
+/// form (also bidi and format characters, which could make it pass for another camera) are refused
+/// and not listed, infrared cameras and repeated names are left out.
+#[test]
+fn dshow_camera_names_are_checked() {
+    let mut opts = ff::Dictionary::new();
+    assert_eq!(
+        dshow::input("HD Pro Webcam C920", &mut opts).unwrap(),
+        ("video=HD Pro Webcam C920".to_string(), "dshow")
+    );
+    assert_eq!(opts.get("pixel_format"), Some("yuyv422"));
+    for bad in [
+        "",
+        " Cam",
+        "Cam ",
+        "Cam:audio=Mic",
+        "Cam\"x",
+        "Cam\u{1b}",
+        "Cam\u{202E}lanretnI",
+        "Cam\u{200B}",
+        "Cam\u{2066}x",
+        &"x".repeat(129),
+    ] {
+        assert_eq!(
+            dshow::input(bad, &mut opts),
+            Err(Error::BadParameter("camera device")),
+            "{bad:?}"
+        );
+    }
+    let list = dshow::listed(
+        [
+            "Integrated Camera",
+            "Integrated IR Camera",
+            "Cam:audio=Mic",
+            "Integrated Camera",
+            "USB Video Device",
+        ]
+        .map(String::from),
+    );
+    let got: Vec<(&str, &str)> = list
+        .iter()
+        .map(|c| (c.path.as_str(), c.label.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("Integrated Camera", "Integrated Camera"),
+            ("USB Video Device", "USB Video Device")
+        ]
+    );
+    assert_eq!(
+        dshow::listed((0..40).map(|n| format!("Cam {n}"))).len(),
+        MAX_CAMERAS
+    );
+}
+
+/// SR-110: FFmpeg has its DirectShow input; a camera that is not there fails with an error (the
+/// CI runner has no camera), and Windows' list holds only names DirectShow may be given.
+#[cfg(windows)]
+#[test]
+fn dshow_camera_absent_is_an_error() {
+    init().unwrap();
+    assert!(ff::device::input::video().any(|f| f.name() == "dshow"));
+    assert!(matches!(
+        Camera::open("CommSCraft absent camera", 640, 480, 30),
+        Err(Error::NoCamera(_))
+    ));
+    assert_eq!(
+        Camera::open("Cam:audio=Mic", 640, 480, 30).err(),
+        Some(Error::BadParameter("camera device"))
+    );
+    for c in cameras() {
+        assert!(dshow::name_ok(&c.path), "{c:?}");
+    }
+}
+
 /// Opus through the system's FFmpeg: a tone survives encode → decode at 48 kHz, frames are
 /// 20 ms, wrong sizes and oversized or empty payloads are refused.
 #[test]
