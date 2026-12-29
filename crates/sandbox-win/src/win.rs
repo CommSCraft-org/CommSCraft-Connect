@@ -76,6 +76,19 @@ const MITIGATIONS: u64 = HEAP_TERMINATE
     | FONT_DISABLE
     | IMAGE_LOAD_NO_REMOTE
     | IMAGE_LOAD_NO_LOW_LABEL;
+/// Each policy of [`MITIGATIONS`] by name (diagnosis).
+#[doc(hidden)]
+pub const POLICIES: [(&str, u64); 9] = [
+    ("heap-terminate", HEAP_TERMINATE),
+    ("bottom-up-aslr", BOTTOM_UP_ASLR),
+    ("high-entropy-aslr", HIGH_ENTROPY_ASLR),
+    ("strict-handles", STRICT_HANDLE_CHECKS),
+    ("extension-points", EXTENSION_POINT_DISABLE),
+    ("dynamic-code", PROHIBIT_DYNAMIC_CODE),
+    ("fonts", FONT_DISABLE),
+    ("no-remote-images", IMAGE_LOAD_NO_REMOTE),
+    ("no-low-label-images", IMAGE_LOAD_NO_LOW_LABEL),
+];
 const HEAP_TERMINATE: u64 = 1 << 12;
 const BOTTOM_UP_ASLR: u64 = 1 << 16;
 const HIGH_ENTROPY_ASLR: u64 = 1 << 20;
@@ -216,6 +229,19 @@ pub fn spawn(
     env: &[(&str, &OsStr)],
     memory: usize,
 ) -> io::Result<Confined> {
+    spawn_with(profile, program, args, env, memory, MITIGATIONS)
+}
+
+/// [`spawn`] with other mitigation policies (diagnosis only: which policy a helper fails on).
+#[doc(hidden)]
+pub fn spawn_with(
+    profile: &str,
+    program: &Path,
+    args: &[&OsStr],
+    env: &[(&str, &OsStr)],
+    memory: usize,
+    mitigations: u64,
+) -> io::Result<Confined> {
     let wide = |s: &OsStr| s.encode_wide().collect::<Vec<u16>>();
     let args: Vec<Vec<u16>> = args.iter().map(|a| wide(a)).collect();
     let mut application = wide(program.as_os_str());
@@ -278,7 +304,6 @@ pub fn spawn(
         Reserved: 0,
     };
     let child_policy = CHILD_PROCESS_RESTRICTED;
-    let mitigations = MITIGATIONS;
     let list = AttributeList::new()?;
     list.set(
         PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,

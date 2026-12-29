@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
-use commscraft_sandbox_win::win::{in_app_container, spawn, Confined};
+use commscraft_sandbox_win::win::{in_app_container, spawn, spawn_with, Confined, POLICIES};
 
 const PROFILE: &str = "CommSCraft.SandboxTest";
 const MODE: &str = "COMMSCRAFT_SANDBOX_CHILD";
@@ -99,7 +99,10 @@ fn a_confined_helper_reaches_nothing() {
     let _ = std::fs::remove_file(&secret);
     let mut err = String::new();
     let _ = child.stderr.take().unwrap().read_to_string(&mut err);
-    assert!(out.contains("echo:hello"), "{out}\n{err}");
+    if !out.contains("echo:hello") {
+        diagnose();
+    }
+    assert!(out.contains("echo:hello"), "exit {code:#x}\n{out}\n{err}");
     assert!(out.contains("child: all ok"), "{out}\n{err}");
     assert_eq!(code, 0, "{out}\n{err}");
     assert!(!secret.with_extension("written").exists());
@@ -123,5 +126,21 @@ fn bad_profile_names_are_refused() {
     let exe = std::env::current_exe().unwrap();
     for name in ["", "a b", "a\\b", &"x".repeat(65)] {
         assert!(spawn(name, &exe, &[], &[], MEMORY).is_err(), "{name}");
+    }
+}
+
+/// Which mitigation policy the helper fails on: none at all, then each alone (printed).
+fn diagnose() {
+    let exe = std::env::current_exe().unwrap();
+    let args = [OsStr::new("--list")];
+    let mut runs = vec![("none", 0u64)];
+    runs.extend(POLICIES);
+    for (name, policy) in runs {
+        let r = spawn_with(PROFILE, &exe, &args, &[], MEMORY, policy).and_then(|mut c| {
+            let mut out = String::new();
+            let _ = c.stdout.take().unwrap().read_to_string(&mut out);
+            c.wait().map(|code| (code, out.len()))
+        });
+        eprintln!("diagnose {name}: {r:?}");
     }
 }
