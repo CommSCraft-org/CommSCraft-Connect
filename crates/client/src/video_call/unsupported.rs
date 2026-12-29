@@ -43,6 +43,11 @@ pub fn spawn_sharing(
     match capture {}
 }
 
+/// No camera is used here yet.
+pub fn default_camera() -> String {
+    String::new()
+}
+
 /// A preview that reports at once that there is no video.
 pub fn start_preview(_: &str) -> Preview {
     let (_, frames) = mpsc::sync_channel(1);

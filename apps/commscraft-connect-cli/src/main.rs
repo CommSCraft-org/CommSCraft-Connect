@@ -614,7 +614,8 @@ fn interactive(
     // The screen video stream of each conversation being viewed, and the sharer's source.
     let mut viewing_screen: BTreeMap<u32, u32> = BTreeMap::new();
     let mut screen_source: BTreeMap<u32, u32> = BTreeMap::new();
-    let camera = std::env::var("COMMSCRAFT_CAMERA").unwrap_or_else(|_| "/dev/video0".into());
+    let camera = std::env::var("COMMSCRAFT_CAMERA")
+        .unwrap_or_else(|_| commscraft_client::video_call::default_camera());
     // Ringing, notification sound and music on hold (issues #82–#84).
     let mut meeting_calls: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     let (mut cues, notices) = cues::Cues::from_env();
