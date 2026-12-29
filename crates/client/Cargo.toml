@@ -66,6 +66,10 @@ libc = "0.2"
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 commscraft-video-ffmpeg = { path = "../video-ffmpeg" }
 
+# The video helper confined on Windows (AppContainer, job, mitigation policies).
+[target.'cfg(windows)'.dependencies]
+commscraft-sandbox-win = { path = "../sandbox-win" }
+
 # Video, screen sharing, live captions and the sandboxed helper processes: Linux
 # only for now (Windows and macOS are being ported).
 [target.'cfg(target_os = "linux")'.dependencies]
