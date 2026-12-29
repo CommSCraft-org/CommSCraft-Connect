@@ -23,35 +23,20 @@ pub struct Idle(Arc<AtomicU64>);
 impl Idle {
     pub fn start() -> Idle {
         let idle = Idle(Arc::new(AtomicU64::new(UNKNOWN)));
-        /// Seconds between two questions.
-        #[cfg(any(target_os = "linux", windows))]
-        const EVERY: u64 = 10;
-        #[cfg(windows)]
-        {
-            let shared = idle.0.clone();
-            let _ = std::thread::Builder::new()
-                .name("idle".into())
-                .spawn(move || loop {
-                    let secs = user_idle_time::get_idle_time().map_or(UNKNOWN, |d| d.as_secs());
-                    shared.store(secs, Ordering::Relaxed);
-                    std::thread::sleep(std::time::Duration::from_secs(EVERY));
-                });
-        }
         // Elsewhere than on Linux and Windows the idle time is not known yet: the automation
         // stays off.
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         {
+            /// Seconds between two questions.
+            const EVERY: u64 = 10;
             let shared = idle.0.clone();
             let _ = std::thread::Builder::new()
                 .name("idle".into())
                 .spawn(move || {
-                    let conn = futures_lite::future::block_on(zbus::Connection::session()).ok();
+                    // Built in the thread (on Linux its D-Bus connection lives there).
+                    let mut ask = asker();
                     loop {
-                        let secs = conn
-                            .as_ref()
-                            .and_then(|c| futures_lite::future::block_on(idle_ms(c)))
-                            .map_or(UNKNOWN, |ms| ms / 1000);
-                        shared.store(secs, Ordering::Relaxed);
+                        shared.store(ask().unwrap_or(UNKNOWN), Ordering::Relaxed);
                         std::thread::sleep(std::time::Duration::from_secs(EVERY));
                     }
                 });
@@ -63,6 +48,23 @@ impl Idle {
     pub fn seconds(&self) -> Option<u64> {
         Some(self.0.load(Ordering::Relaxed)).filter(|s| *s != UNKNOWN)
     }
+}
+
+/// The question for the idle seconds: the session bus's idle monitor.
+#[cfg(target_os = "linux")]
+fn asker() -> impl FnMut() -> Option<u64> {
+    let conn = futures_lite::future::block_on(zbus::Connection::session()).ok();
+    move || {
+        conn.as_ref()
+            .and_then(|c| futures_lite::future::block_on(idle_ms(c)))
+            .map(|ms| ms / 1000)
+    }
+}
+
+/// The question for the idle seconds: the session's last input.
+#[cfg(windows)]
+fn asker() -> impl FnMut() -> Option<u64> {
+    || user_idle_time::get_idle_time().ok().map(|d| d.as_secs())
 }
 
 #[cfg(target_os = "linux")]
