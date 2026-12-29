@@ -555,8 +555,11 @@ mod tests {
 
     #[test]
     fn idle_limits_are_bounded() {
-        let p = parse("inactive_minutes=99999\naway_minutes=-3\naudio_device=hw;reboot\n");
+        // A name no platform takes (a tab; Windows names devices as shown, so `;` passes there).
+        let p = parse("inactive_minutes=99999\naway_minutes=-3\naudio_device=hw\treboot\n");
         assert!(p.audio_device.is_empty());
+        #[cfg(target_os = "linux")]
+        assert!(parse("audio_device=hw;reboot\n").audio_device.is_empty());
         assert_eq!(p.inactive_minutes, MAX_IDLE_MINUTES);
         assert_eq!(p.away_minutes, 5);
     }
