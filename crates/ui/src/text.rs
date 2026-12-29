@@ -660,6 +660,11 @@ texts! {
     control_attendees: "Teilnehmer", "Attendees";
     in_control: "hat die Steuerung", "is in control";
     control_request_title: "Steuerungsanfrage", "Request for control";
+    share_confirm_title: "Desktop freigeben?", "Share your desktop?";
+    share_confirm: "Alle Monitore werden als ein Bild gezeigt: Die anderen sehen alles, was darauf zu sehen ist, bis Sie die Freigabe beenden.", "Every monitor is shown as one picture: the others see everything on them until you stop sharing.";
+    share_confirm_to: "Sichtbar für:", "Shown to:";
+    share_confirm_yes: "Desktop freigeben", "Share the desktop";
+    share_confirm_no: "Abbrechen", "Cancel";
     control_request: "möchte die Steuerung über Ihren Bildschirm (Maus und Tastatur).", "asks for control of your screen (mouse and keyboard).";
     control_yes: "Ja", "Yes";
     control_no: "Nein", "No";

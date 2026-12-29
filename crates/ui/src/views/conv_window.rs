@@ -195,6 +195,7 @@ pub fn show_all(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
     }
     notifications(app, ctx, pal);
     control_requests(app, ctx, pal);
+    share_confirm(app, ctx, pal);
 }
 
 /// A conversation window's title: a group conversation by its size ("Unterhaltung (2
@@ -1583,12 +1584,7 @@ pub fn end_meeting_dialog(app: &mut CommsUi, ctx: &egui::Context) {
 /// dialog picks it); slides, whiteboards and polls are not built.
 fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
     let t = app.t;
-    // 1:1, or in a meeting through its application sharing MCU.
-    let shareable = app
-        .state
-        .conversation(key)
-        .is_some_and(|c| c.peer.is_some() || (c.is_group() && c.session.is_some()));
-    let can_share = shareable && app.state.capabilities.video_call.usable();
+    let can_share = app.can_share_screen(key);
     // A file to the other person (1:1, as the Windows client's paper clip).
     let one_peer = app
         .state
@@ -2999,47 +2995,18 @@ fn control_requests(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
         .map(|c| (c.id, app.state.name_of(&c.peer)))
         .collect();
     for (id, name) in asking {
-        let builder = ViewportBuilder::default()
-            .with_title(t.control_request_title.to_string())
-            .with_inner_size([380.0, 150.0])
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_app_id("commscraft-connect");
-        let title = t.control_request_title.to_string();
-        let mut answer = None;
-        let closed = window(
-            ctx,
-            ViewportId::from_hash_of(("control-request", id)),
-            builder,
-            &title,
-            [380.0, 150.0],
-            [900.0, 200.0],
-            |ui| {
-                theme::apply(ui.ctx(), pal);
-                egui::CentralPanel::default()
-                    .frame(
-                        Frame::new()
-                            .fill(pal.surface)
-                            .inner_margin(Margin::same(12)),
-                    )
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(&name).family(theme::bold()).color(pal.ink));
-                        ui.label(RichText::new(t.control_request).color(pal.ink));
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            if widgets::primary(ui, t.control_yes, true, pal).clicked() {
-                                answer = Some(true);
-                            }
-                            if ui.button(t.control_no).clicked() {
-                                answer = Some(false);
-                            }
-                        });
-                    });
-            },
-        );
-        // Closing the window is a no, as is the Windows client's "No".
-        if closed && answer.is_none() {
-            answer = Some(false);
-        }
+        let question = YesNo {
+            id: ViewportId::from_hash_of(("control-request", id)),
+            title: t.control_request_title,
+            size: [380.0, 150.0],
+            max: [900.0, 200.0],
+            yes: t.control_yes,
+            no: t.control_no,
+        };
+        let answer = yes_no_window(ctx, pal, question, |ui| {
+            ui.label(RichText::new(&name).family(theme::bold()).color(pal.ink));
+            ui.label(RichText::new(t.control_request).color(pal.ink));
+        });
         if let Some(yes) = answer {
             if let Some(sc) = app.state.share_control.get_mut(&id) {
                 sc.requested = false;
@@ -3047,6 +3014,92 @@ fn control_requests(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
             app.emit(UiIntent::AnswerControl { call: id, yes });
         }
     }
+}
+
+/// The window that confirms sharing the whole desktop before it is captured (Windows, SR-112):
+/// what is shown, "Share the desktop", "Cancel"; closing it shares nothing.
+fn share_confirm(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
+    let Some(key) = app.share_confirm else {
+        return;
+    };
+    // The question holds only while the conversation can still be shared (signed in, the peer
+    // or the meeting still there); otherwise it goes and nothing is shared.
+    let Some(to) = app
+        .state
+        .conversation(key)
+        .filter(|_| app.can_share_screen(key))
+        .map(|c| window_title(app, c))
+    else {
+        app.answer_share_confirm(false);
+        return;
+    };
+    let t = app.t;
+    let question = YesNo {
+        id: ViewportId::from_hash_of(("share-confirm", key.0)),
+        title: t.share_confirm_title,
+        size: [420.0, 170.0],
+        max: [900.0, 260.0],
+        yes: t.share_confirm_yes,
+        no: t.share_confirm_no,
+    };
+    if let Some(yes) = yes_no_window(ctx, pal, question, |ui| {
+        ui.label(
+            RichText::new(format!("{} {to}", t.share_confirm_to))
+                .family(theme::bold())
+                .color(pal.ink),
+        );
+        ui.label(RichText::new(t.share_confirm).color(pal.ink));
+    }) {
+        app.answer_share_confirm(yes);
+    }
+}
+
+/// A question in a window of its own, always on top.
+struct YesNo {
+    id: ViewportId,
+    title: &'static str,
+    size: [f32; 2],
+    max: [f32; 2],
+    yes: &'static str,
+    no: &'static str,
+}
+
+/// Shows the question with its body and the two buttons; the answer, closing the window being
+/// a no (as the Windows client's "No"), `None` while it waits.
+fn yes_no_window(
+    ctx: &egui::Context,
+    pal: &Palette,
+    q: YesNo,
+    body: impl FnOnce(&mut Ui),
+) -> Option<bool> {
+    let builder = ViewportBuilder::default()
+        .with_title(q.title)
+        .with_inner_size(q.size)
+        .with_window_level(egui::WindowLevel::AlwaysOnTop)
+        .with_app_id("commscraft-connect");
+    let mut answer = None;
+    let closed = window(ctx, q.id, builder, q.title, q.size, q.max, |ui| {
+        theme::apply(ui.ctx(), pal);
+        egui::CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(pal.surface)
+                    .inner_margin(Margin::same(12)),
+            )
+            .show(ui, |ui| {
+                body(ui);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if widgets::primary(ui, q.yes, true, pal).clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button(q.no).clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+    });
+    answer.or(closed.then_some(false))
 }
 
 /// A round button of the stage: filled circle, white symbol; `None` colour: the theme's.

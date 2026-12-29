@@ -894,7 +894,17 @@ impl DesktopApp {
                 windows,
                 control,
             } => {
-                self.share_screen(key, windows, control);
+                // SR-112: on Windows the whole desktop is shared only after the user confirmed
+                // it in a window of its own.
+                if cfg!(windows) && !windows && !control {
+                    self.ui.confirm_desktop_share(key);
+                } else {
+                    self.share_screen(key, windows, control);
+                }
+                return;
+            }
+            UiIntent::ShareDesktopConfirmed { key } => {
+                self.share_screen(key, false, false);
                 return;
             }
             UiIntent::AnswerControl { call, yes } => Some(ToWorker::AnswerControl { call, yes }),
@@ -2770,22 +2780,19 @@ fn remote_input(e: commscraft_ui::model::RemoteInput) -> commscraft_client::rdp_
 }
 
 /// The capture for a share as video: the ScreenCast portal on Linux (a screen or a `windows`
-/// window, the user picks it in the desktop's dialog); refused on Windows until the desktop
-/// client confirms the whole desktop's scope first (SR-112).
+/// window, the user picks it in the desktop's dialog); on Windows the whole desktop, every
+/// monitor, once the user confirmed it in its window (SR-112).
 fn screen_capture(windows: bool) -> Result<commscraft_client::screen::Capture, String> {
     #[cfg(target_os = "linux")]
     return commscraft_screen_capture::start_portal(windows).map_err(|e| e.to_string());
-    // SR-112: the whole desktop is shared only after the user has seen that it is; the desktop
-    // client has no such confirmation window on Windows yet, so it refuses (the terminal
-    // client names the scope before it shares).
+    // Windows: the whole desktop, after the user confirmed it (SR-112, `ShareDesktopConfirmed`);
+    // no single window yet.
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = windows;
-        Err(format!(
-            "not yet in the desktop client on Windows (it must first confirm {}); the terminal \
-             client shares with /share",
-            commscraft_client::screen::SCOPE
-        ))
+        if windows {
+            return Err("sharing a single window is not available on Windows yet".into());
+        }
+        commscraft_client::screen::start(false)
     }
 }
 
