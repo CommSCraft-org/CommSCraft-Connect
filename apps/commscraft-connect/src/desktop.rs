@@ -1,11 +1,14 @@
 //! The desktop's own places: starting with the session (XDG Autostart: a desktop entry in
-//! `$XDG_CONFIG_HOME/autostart`, Desktop Application Autostart Specification 0.5) and the
+//! `$XDG_CONFIG_HOME/autostart`, Desktop Application Autostart Specification 0.5; on Windows a
+//! value under the user's `…\CurrentVersion\Run` key) and the
 //! sound devices: PipeWire's, by the names the desktop shows (`audio-devices`), else those ALSA
 //! names (`/proc/asound/pcm`).
 //!
 //! Security by design: the autostart entry is written only when the user turns it on, with
 //! the path of this program quoted per the Desktop Entry Specification (1.5, "The Exec key");
-//! a path that cannot be quoted safely is refused. The device list is bounded and only
+//! a path that cannot be quoted safely is refused (on Windows the path in double quotes, so
+//! no part of it is taken for another program; a path with a quote or a control character is
+//! refused). The device list is bounded and only
 //! numbers from it become device names.
 
 use commscraft_ui::app::AudioDevice;
@@ -16,12 +19,9 @@ use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 const MAX_DEVICES: usize = 64;
 
-/// The XDG autostart entry; none on Windows (its Startup folder is to come), so the option
-/// shows off there and turning it on says why it cannot.
+/// The XDG autostart entry.
+#[cfg(not(windows))]
 fn autostart_file() -> Option<PathBuf> {
-    if cfg!(windows) {
-        return None;
-    }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -30,12 +30,60 @@ fn autostart_file() -> Option<PathBuf> {
 }
 
 /// Whether CommSCraft starts with the desktop session.
+#[cfg(not(windows))]
 pub fn autostart_enabled() -> bool {
     autostart_file().is_some_and(|p| p.is_file())
 }
 
+/// The user's Run key (the user's own, writable by the user alone) and the value naming us.
+#[cfg(windows)]
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const RUN_VALUE: &str = "CommSCraft Connect";
+
+/// Whether CommSCraft starts when the user logs on (a value under the Run key).
+#[cfg(windows)]
+pub fn autostart_enabled() -> bool {
+    run_value_set(RUN_VALUE)
+}
+
+#[cfg(windows)]
+fn run_value_set(name: &str) -> bool {
+    windows_registry::CURRENT_USER
+        .open(RUN_KEY)
+        .and_then(|k| k.get_string(name))
+        .is_ok_and(|v| !v.is_empty())
+}
+
+/// Turns starting at logon on or off: this program's path in double quotes under the Run key.
+#[cfg(windows)]
+pub fn set_autostart(on: bool) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    set_run_value(RUN_VALUE, on, &exe.to_string_lossy())
+}
+
+#[cfg(windows)]
+fn set_run_value(name: &str, on: bool, exe: &str) -> Result<(), String> {
+    let key = windows_registry::CURRENT_USER
+        .create(RUN_KEY)
+        .map_err(|e| e.to_string())?;
+    if !on {
+        // Removing a value that is not there is fine (ERROR_FILE_NOT_FOUND).
+        return match key.remove_value(name) {
+            Err(e) if e.code().0 != 0x8007_0002_u32 as i32 => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    if exe.is_empty() || exe.chars().any(|c| c == '"' || c.is_control()) {
+        return Err("the program's path cannot be quoted".into());
+    }
+    key.set_string(name, format!("\"{exe}\""))
+        .map_err(|e| e.to_string())
+}
+
 /// Quotes a path for the Exec key: double quotes, with `"`, `` ` ``, `$` and `\` escaped; a
 /// path with control characters or a `%` (field codes) is refused.
+#[cfg(not(windows))]
 fn exec_quoted(path: &str) -> Option<String> {
     if path.chars().any(|c| c.is_control() || c == '%') {
         return None;
@@ -52,6 +100,7 @@ fn exec_quoted(path: &str) -> Option<String> {
 }
 
 /// The desktop entry that starts this program.
+#[cfg(not(windows))]
 fn entry(exe: &str) -> Option<String> {
     Some(format!(
         "[Desktop Entry]\nType=Application\nName=CommSCraft\nComment=Skype for Business client\nExec={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
@@ -60,10 +109,8 @@ fn entry(exe: &str) -> Option<String> {
 }
 
 /// Turns starting with the session on or off.
+#[cfg(not(windows))]
 pub fn set_autostart(on: bool) -> Result<(), String> {
-    if cfg!(windows) {
-        return Err("starting with the session is not available on Windows yet".into());
-    }
     let file = autostart_file().ok_or("no configuration directory")?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     // In its own AppImage the `.AppImage` file: the running binary lies in a mount that goes
@@ -72,6 +119,7 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
     set_autostart_at(&file, on, &program.to_string_lossy())
 }
 
+#[cfg(not(windows))]
 fn set_autostart_at(file: &std::path::Path, on: bool, exe: &str) -> Result<(), String> {
     if !on {
         return match std::fs::remove_file(file) {
@@ -568,6 +616,27 @@ mod tests {
             .validate()
             .is_ok());
         }
+    }
+
+    /// The runner's own Run key, under a value of the test's own: written quoted, read, removed
+    /// (twice is fine); a path with a quote is refused.
+    #[test]
+    #[cfg(windows)]
+    fn the_run_value_is_written_and_removed() {
+        let name = format!("CommSCraft Connect test {}", std::process::id());
+        let exe = r"C:\Program Files\CommSCraft Connect\commscraft-connect.exe";
+        set_run_value(&name, true, exe).unwrap();
+        assert!(run_value_set(&name));
+        let value = windows_registry::CURRENT_USER
+            .open(RUN_KEY)
+            .and_then(|k| k.get_string(&name))
+            .unwrap();
+        assert_eq!(value, format!("\"{exe}\""));
+        set_run_value(&name, false, exe).unwrap();
+        assert!(!run_value_set(&name));
+        set_run_value(&name, false, exe).unwrap();
+        assert!(set_run_value(&name, true, "C:\\a\" b.exe").is_err());
+        assert!(!run_value_set(&name));
     }
 
     #[test]

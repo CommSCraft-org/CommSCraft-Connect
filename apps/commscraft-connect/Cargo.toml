@@ -105,6 +105,9 @@ rfd = { version = "=0.18.0", default-features = false }
 keyring-core = "=1.1.1"
 # No default features: its `search` (regex) is not used.
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }
+# Starting at logon: a value under the user's Run key (Microsoft's windows-rs; MIT or
+# Apache-2.0).
+windows-registry = "=0.101.0"
 # Drawing through Direct3D 12 (wgpu, the version egui-wgpu uses; MIT or Apache-2.0) instead of
 # OpenGL: Windows' own OpenGL is 1.1 without a graphics driver (virtual machines, remote
 # desktop), while Direct3D 12 has WARP, the system's software adapter, everywhere. Without
