@@ -17,16 +17,16 @@ use super::{check_size, ff, from_frame, next_frame, open_device, screen_size_ok,
 /// Pictures a second the desktop is captured at, at least and at most (design).
 const FPS: std::ops::RangeInclusive<u32> = 1..=30;
 
+/// What a scaler was made for: the source's format and size, the target size.
+type ScalerKey = (ff::format::Pixel, u32, u32, u32, u32);
+
 /// The desktop opened through `gdigrab`.
 pub struct ScreenGrab {
     input: ff::format::context::Input,
     stream: usize,
     decoder: ff::decoder::Video,
-    /// The scaler and what it was made for: source format and size, target size.
-    scaler: Option<(
-        ff::software::scaling::Context,
-        (ff::format::Pixel, u32, u32, u32, u32),
-    )>,
+    /// The scaler and what it was made for.
+    scaler: Option<(ff::software::scaling::Context, ScalerKey)>,
 }
 
 impl ScreenGrab {
