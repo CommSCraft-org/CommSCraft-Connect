@@ -32,8 +32,8 @@ use windows_sys::Win32::Security::Isolation::{
 use windows_sys::Win32::Security::{
     CreateWellKnownSid, EqualSid, FreeSid, GetAce, GetTokenInformation, TokenIsAppContainer,
     WinBuiltinAnyPackageSid, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION,
-    INHERIT_ONLY_ACE, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
-    SECURITY_MAX_SID_SIZE, SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_QUERY,
+    INHERIT_ONLY_ACE, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+    SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, TOKEN_QUERY,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::JobObjects::{
@@ -90,6 +90,9 @@ const IMAGE_LOAD_NO_LOW_LABEL: u64 = 1 << 56;
 const ATTRIBUTES: u32 = 4;
 
 /// `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`: the profile was made by an earlier start.
+/// Starts one at a time (see [`spawn`]).
+static START: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 const PROFILE_EXISTS: i32 = (0x8007_0000 | ERROR_ALREADY_EXISTS) as i32;
 
 /// The longest AppContainer name (Microsoft Learn, CreateAppContainerProfile: up to 64
@@ -146,7 +149,12 @@ impl Confined {
         }
         // SAFETY: our open process handle, owned by `self`.
         if unsafe { TerminateProcess(self.process.as_raw_handle() as HANDLE, 1) } == 0 {
-            return Err(io::Error::last_os_error());
+            let e = io::Error::last_os_error();
+            // It ended in between: access is denied to a process that has ended.
+            if e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) && self.try_wait()?.is_some() {
+                return Ok(());
+            }
+            return Err(e);
         }
         Ok(())
     }
@@ -183,8 +191,9 @@ pub fn in_app_container() -> io::Result<bool> {
 /// Starts `program` with `args` confined: in the AppContainer `profile` (made on first use,
 /// without any capability), in a job with at most `memory` bytes, the mitigation policies,
 /// and only the environment given (plus `SystemRoot`, which system libraries need). Its
-/// working directory is the program's folder, which the AppContainer is allowed to read and
-/// execute ([`grant_folder`]).
+/// working directory is the system folder; the program and the libraries beside it are made
+/// readable and executable for the AppContainer ([`grant_files`]). Arguments and environment
+/// are checked before anything is changed.
 pub fn spawn(
     profile: &str,
     program: &Path,
@@ -192,12 +201,6 @@ pub fn spawn(
     env: &[(&str, &OsStr)],
     memory: usize,
 ) -> io::Result<Confined> {
-    let sid = profile_sid(profile)?;
-    let folder = program
-        .parent()
-        .ok_or_else(|| io::Error::other("the helper has no folder"))?;
-    grant_folder(sid.0, folder)?;
-
     let wide = |s: &OsStr| s.encode_wide().collect::<Vec<u16>>();
     let args: Vec<Vec<u16>> = args.iter().map(|a| wide(a)).collect();
     let mut line = command_line(&wide(program.as_os_str()), &args).map_err(refused)?;
@@ -216,12 +219,28 @@ pub fn spawn(
     let block = environment_block(&vars).map_err(refused)?;
     let mut application = wide(program.as_os_str());
     application.push(0);
-    let mut cwd = wide(folder.as_os_str());
+    // The system folder, which every AppContainer may read: the program's folder need not be
+    // listable for it.
+    let system = std::env::var_os("SystemRoot")
+        .map(|root| Path::new(&root).join("System32"))
+        .ok_or_else(|| io::Error::other("no SystemRoot"))?;
+    let mut cwd = wide(system.as_os_str());
     cwd.push(0);
 
+    // One start at a time: our own starts never see each other's inheritable ends, and a grant
+    // is complete before the next start checks it.
+    let _one = START
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let sid = profile_sid(profile)?;
+    grant_files(sid.0, program)?;
+
     let job = job(memory)?;
-    // The client's ends stay here; the helper's ends are inheritable only through the handle
-    // list and closed here right after the start.
+    // The client's ends stay here. The helper's ends are inheritable from here until they are
+    // closed right after the start; the handle list gives them to the helper alone. A process
+    // that other code starts in another thread within that moment (std's own lock is not
+    // reachable) could inherit them too and keep a pipe open: the client never relies on the
+    // end of a pipe alone, it watches the helper's process.
     let (child_in, parent_in) = pipe()?;
     let (parent_out, child_out) = pipe()?;
     let (parent_err, child_err) = pipe()?;
@@ -533,13 +552,36 @@ impl Drop for Local {
 /// What the helper needs of its program folder.
 const READ_EXECUTE: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 
-/// Lets the AppContainer read and execute the program folder (the portable ZIP lies in a user
-/// folder, which AppContainers may not read): an inherited allowing entry for its SID, added
-/// only when neither it nor ALL APPLICATION PACKAGES may already read and execute the folder
-/// (Program Files allows that already). A folder the user may not change is left as it is;
-/// the helper then fails to start, closed.
-fn grant_folder(sid: PSID, folder: &Path) -> io::Result<()> {
-    let mut path: Vec<u16> = folder.as_os_str().encode_wide().collect();
+/// Lets the AppContainer read and execute the program and the libraries beside it (the
+/// portable ZIP lies in a user folder, which AppContainers may not read): an allowing entry
+/// for its SID on each of these files, not inherited by anything, added only to a file that
+/// neither it nor ALL APPLICATION PACKAGES may already read and execute (Program Files allows
+/// that already). Nothing else in the folder is touched, the folder itself not either, so a
+/// program left in Downloads opens nothing else there to the helper. A file the user may not
+/// change is left as it is; the helper then fails to start, closed.
+fn grant_files(sid: PSID, program: &Path) -> io::Result<()> {
+    let folder = program
+        .parent()
+        .ok_or_else(|| io::Error::other("the helper has no folder"))?;
+    let mut files = vec![program.to_path_buf()];
+    for entry in std::fs::read_dir(folder)? {
+        let path = entry?.path();
+        let dll = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("dll"));
+        if dll && path.is_file() {
+            files.push(path);
+        }
+    }
+    for file in files {
+        grant_file(sid, &file)?;
+    }
+    Ok(())
+}
+
+/// One file of [`grant_files`].
+fn grant_file(sid: PSID, file: &Path) -> io::Result<()> {
+    let mut path: Vec<u16> = file.as_os_str().encode_wide().collect();
     path.push(0);
     let mut dacl: *mut ACL = null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
@@ -584,7 +626,7 @@ fn grant_folder(sid: PSID, folder: &Path) -> io::Result<()> {
     let access = EXPLICIT_ACCESS_W {
         grfAccessPermissions: READ_EXECUTE,
         grfAccessMode: GRANT_ACCESS,
-        grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+        grfInheritance: NO_INHERITANCE,
         Trustee: TRUSTEE_W {
             pMultipleTrustee: null_mut(),
             MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
@@ -618,7 +660,7 @@ fn grant_folder(sid: PSID, folder: &Path) -> io::Result<()> {
     }
 }
 
-/// Whether the list has an allowing entry for `sid` that applies to the folder itself and
+/// Whether the list has an allowing entry for `sid` that applies to the file itself and
 /// grants reading and executing.
 fn allows(dacl: *mut ACL, sid: PSID) -> io::Result<bool> {
     // SAFETY: `dacl` is a valid list from GetNamedSecurityInfoW (its header is readable).
