@@ -14,7 +14,7 @@ ironrdp-session = { version = "0.13", default-features = false }
 ironrdp-graphics = "0.11"
 ironrdp-svc = "0.10"
 # The dynamic channels and the graphics pipeline (MS-RDPEGFX) the Windows sharer draws with.
-ironrdp-dvc = "0.10"
+ironrdp-dvc = "0.11"
 ironrdp-egfx = "0.5"
 
 [lints]
