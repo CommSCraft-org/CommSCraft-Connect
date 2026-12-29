@@ -9,7 +9,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
-use commscraft_sandbox_win::win::{in_app_container, spawn, spawn_with, Confined, Parts, POLICIES};
+use commscraft_sandbox_win::win::{in_app_container, spawn, Confined};
 
 const PROFILE: &str = "CommSCraft.SandboxTest";
 const MODE: &str = "COMMSCRAFT_SANDBOX_CHILD";
@@ -99,9 +99,6 @@ fn a_confined_helper_reaches_nothing() {
     let _ = std::fs::remove_file(&secret);
     let mut err = String::new();
     let _ = child.stderr.take().unwrap().read_to_string(&mut err);
-    if !out.contains("echo:hello") {
-        diagnose();
-    }
     assert!(out.contains("echo:hello"), "exit {code:#x}\n{out}\n{err}");
     assert!(out.contains("child: all ok"), "{out}\n{err}");
     assert_eq!(code, 0, "{out}\n{err}");
@@ -126,77 +123,5 @@ fn bad_profile_names_are_refused() {
     let exe = std::env::current_exe().unwrap();
     for name in ["", "a b", "a\\b", &"x".repeat(65)] {
         assert!(spawn(name, &exe, &[], &[], MEMORY).is_err(), "{name}");
-    }
-}
-
-/// Which part of the confinement the helper fails on: each part left out in turn (printed).
-fn diagnose() {
-    let exe = std::env::current_exe().unwrap();
-    let args = [OsStr::new("--list")];
-    let all = Parts::ALL;
-    let mut runs = vec![
-        ("all", all),
-        (
-            "no mitigations",
-            Parts {
-                mitigations: 0,
-                ..all
-            },
-        ),
-        (
-            "no ui limits",
-            Parts {
-                ui_limits: false,
-                ..all
-            },
-        ),
-        (
-            "more processes",
-            Parts {
-                one_process: false,
-                ..all
-            },
-        ),
-        (
-            "hidden console",
-            Parts {
-                detached: false,
-                ..all
-            },
-        ),
-        (
-            "no app container",
-            Parts {
-                app_container: false,
-                ..all
-            },
-        ),
-        (
-            "job only",
-            Parts {
-                mitigations: 0,
-                ui_limits: false,
-                one_process: false,
-                app_container: false,
-                detached: true,
-            },
-        ),
-    ];
-    for (name, policy) in POLICIES {
-        runs.push((
-            name,
-            Parts {
-                mitigations: policy,
-                ..all
-            },
-        ));
-    }
-    for (name, parts) in runs {
-        let r = spawn_with(PROFILE, &exe, &args, &[], MEMORY, parts).and_then(|mut c| {
-            let mut out = String::new();
-            let _ = c.stdout.take().unwrap().read_to_string(&mut out);
-            c.wait().map(|code| (format!("{code:#x}"), out.len()))
-        });
-        eprintln!("diagnose {name}: {r:?}");
     }
 }

@@ -48,9 +48,9 @@ use windows_sys::Win32::System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, JOB_OB
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
     InitializeProcThreadAttributeList, OpenProcessToken, ResumeThread, TerminateProcess,
-    UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED,
-    CREATE_UNICODE_ENVIRONMENT, DETACHED_PROCESS, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
+    UpdateProcThreadAttribute, WaitForSingleObject, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
+    DETACHED_PROCESS, EXTENDED_STARTUPINFO_PRESENT, INFINITE, LPPROC_THREAD_ATTRIBUTE_LIST,
+    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
@@ -76,19 +76,6 @@ const MITIGATIONS: u64 = HEAP_TERMINATE
     | FONT_DISABLE
     | IMAGE_LOAD_NO_REMOTE
     | IMAGE_LOAD_NO_LOW_LABEL;
-/// Each policy of [`MITIGATIONS`] by name (diagnosis).
-#[doc(hidden)]
-pub const POLICIES: [(&str, u64); 9] = [
-    ("heap-terminate", HEAP_TERMINATE),
-    ("bottom-up-aslr", BOTTOM_UP_ASLR),
-    ("high-entropy-aslr", HIGH_ENTROPY_ASLR),
-    ("strict-handles", STRICT_HANDLE_CHECKS),
-    ("extension-points", EXTENSION_POINT_DISABLE),
-    ("dynamic-code", PROHIBIT_DYNAMIC_CODE),
-    ("fonts", FONT_DISABLE),
-    ("no-remote-images", IMAGE_LOAD_NO_REMOTE),
-    ("no-low-label-images", IMAGE_LOAD_NO_LOW_LABEL),
-];
 const HEAP_TERMINATE: u64 = 1 << 12;
 const BOTTOM_UP_ASLR: u64 = 1 << 16;
 const HIGH_ENTROPY_ASLR: u64 = 1 << 20;
@@ -229,47 +216,6 @@ pub fn spawn(
     env: &[(&str, &OsStr)],
     memory: usize,
 ) -> io::Result<Confined> {
-    spawn_with(profile, program, args, env, memory, Parts::ALL)
-}
-
-/// The parts of the confinement, all of them for [`spawn`]; fewer only to find out which part
-/// a helper fails on (diagnosis in the tests).
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy)]
-pub struct Parts {
-    /// The mitigation policies.
-    pub mitigations: u64,
-    /// The job's UI restrictions.
-    pub ui_limits: bool,
-    /// One process in the job, and the child process policy.
-    pub one_process: bool,
-    /// The AppContainer.
-    pub app_container: bool,
-    /// No console (`DETACHED_PROCESS`) rather than a hidden one (`CREATE_NO_WINDOW`).
-    pub detached: bool,
-}
-
-impl Parts {
-    /// The whole confinement.
-    pub const ALL: Parts = Parts {
-        mitigations: MITIGATIONS,
-        ui_limits: true,
-        one_process: true,
-        app_container: true,
-        detached: true,
-    };
-}
-
-/// [`spawn`] with only some parts of the confinement (diagnosis only).
-#[doc(hidden)]
-pub fn spawn_with(
-    profile: &str,
-    program: &Path,
-    args: &[&OsStr],
-    env: &[(&str, &OsStr)],
-    memory: usize,
-    parts: Parts,
-) -> io::Result<Confined> {
     let wide = |s: &OsStr| s.encode_wide().collect::<Vec<u16>>();
     let args: Vec<Vec<u16>> = args.iter().map(|a| wide(a)).collect();
     let mut application = wide(program.as_os_str());
@@ -304,7 +250,7 @@ pub fn spawn_with(
     let sid = profile_sid(profile)?;
     grant_files(sid.0, program)?;
 
-    let job = job(memory, parts)?;
+    let job = job(memory)?;
     // The client's ends stay here. The helper's ends are inheritable from here until they are
     // closed right after the start; the handle list gives them to the helper alone. A process
     // that other code starts in another thread within that moment (std's own lock is not
@@ -332,33 +278,32 @@ pub fn spawn_with(
         Reserved: 0,
     };
     let child_policy = CHILD_PROCESS_RESTRICTED;
-    let mitigations = parts.mitigations;
+    let mitigations = MITIGATIONS;
     let list = AttributeList::new()?;
-    if parts.app_container {
-        list.set(
-            PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-            (&raw mut caps).cast::<c_void>(),
-            std::mem::size_of::<SECURITY_CAPABILITIES>(),
-        )?;
-    }
+    list.set(
+        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+        (&raw mut caps).cast::<c_void>(),
+        std::mem::size_of::<SECURITY_CAPABILITIES>(),
+    )?;
     list.set(
         PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
         handles.as_ptr().cast_mut().cast::<c_void>(),
         std::mem::size_of_val(&handles),
     )?;
-    if parts.one_process {
-        list.set(
-            PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
-            (&raw const child_policy).cast_mut().cast::<c_void>(),
-            std::mem::size_of::<u32>(),
-        )?;
-    }
+    list.set(
+        PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
+        (&raw const child_policy).cast_mut().cast::<c_void>(),
+        std::mem::size_of::<u32>(),
+    )?;
     list.set(
         PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
         (&raw const mitigations).cast_mut().cast::<c_void>(),
         std::mem::size_of::<u64>(),
     )?;
 
+    // No console (DETACHED_PROCESS): a hidden one would need conhost in the job, which the
+    // one-process limit refuses (the helper then failed with STATUS_DLL_INIT_FAILED,
+    // measured on windows-latest); the standard streams are the pipes.
     // SAFETY: STARTUPINFOEXW is plain data (integers and pointers); all zero is its documented
     // empty state, the fields used are set below.
     let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
@@ -384,11 +329,7 @@ pub fn spawn_with(
             EXTENDED_STARTUPINFO_PRESENT
                 | CREATE_SUSPENDED
                 | CREATE_UNICODE_ENVIRONMENT
-                | if parts.detached {
-                    DETACHED_PROCESS
-                } else {
-                    CREATE_NO_WINDOW
-                },
+                | DETACHED_PROCESS,
             block.as_ptr().cast::<c_void>(),
             cwd.as_ptr(),
             &startup.StartupInfo,
@@ -467,7 +408,7 @@ fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
 /// A job for one helper: it ends with its last handle (the client's), one process only, the
 /// memory bound, no error dialog on a crash, and no access to the desktop, the clipboard,
 /// global atoms, display settings or other windows (all UI restrictions).
-fn job(memory: usize, parts: Parts) -> io::Result<OwnedHandle> {
+fn job(memory: usize) -> io::Result<OwnedHandle> {
     // SAFETY: no attributes, no name: an unnamed job of our own.
     let h = unsafe { CreateJobObjectW(null(), null()) };
     if h.is_null() {
@@ -478,11 +419,9 @@ fn job(memory: usize, parts: Parts) -> io::Result<OwnedHandle> {
     // SAFETY: plain data; all zero means no limits, the ones used are set below.
     let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
         | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
         | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-    if parts.one_process {
-        limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
-    }
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
     limits.ProcessMemoryLimit = memory;
     // SAFETY: the structure the class names, with its size; the job handle is ours.
@@ -496,9 +435,6 @@ fn job(memory: usize, parts: Parts) -> io::Result<OwnedHandle> {
     } == 0
     {
         return Err(os("SetInformationJobObject"));
-    }
-    if !parts.ui_limits {
-        return Ok(job);
     }
     let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
         UIRestrictionsClass: JOB_OBJECT_UILIMIT_ALL,
