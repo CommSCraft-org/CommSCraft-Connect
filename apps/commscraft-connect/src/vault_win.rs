@@ -19,23 +19,24 @@ use zeroize::Zeroizing;
 
 const PREFIX: &str = "CommSCraft Connect";
 
-fn entry(kind: &str, account: &str) -> Result<keyring_core::Entry, String> {
+fn entry(kind: &'static str, account: &str) -> Result<keyring_core::Entry, String> {
     let target = format!("{PREFIX}/{kind}/{account}");
     let store: Arc<windows_native_keyring_store::Store> =
         windows_native_keyring_store::Store::new().map_err(|e| e.to_string())?;
     let mods = HashMap::from([("target", target.as_str()), ("persistence", "Local")]);
+    // The target names the credential; service and user are not used when a target is given.
     store
         .build(PREFIX, account, Some(&mods))
         .map_err(|e| e.to_string())
 }
 
-fn put(kind: &str, account: &str, secret: &str) -> Result<(), String> {
+fn put(kind: &'static str, account: &str, secret: &str) -> Result<(), String> {
     entry(kind, account)?
         .set_password(secret)
         .map_err(|e| e.to_string())
 }
 
-fn get(kind: &str, account: &str) -> Option<Zeroizing<String>> {
+fn get(kind: &'static str, account: &str) -> Option<Zeroizing<String>> {
     entry(kind, account)
         .ok()?
         .get_password()
@@ -43,11 +44,11 @@ fn get(kind: &str, account: &str) -> Option<Zeroizing<String>> {
         .map(Zeroizing::new)
 }
 
-fn exists(kind: &str, account: &str) -> bool {
+fn exists(kind: &'static str, account: &str) -> bool {
     entry(kind, account).is_ok_and(|e| e.get_attributes().is_ok())
 }
 
-fn remove(kind: &str, account: &str) -> Result<(), String> {
+fn remove(kind: &'static str, account: &str) -> Result<(), String> {
     match entry(kind, account)?.delete_credential() {
         Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
         Err(e) => Err(e.to_string()),

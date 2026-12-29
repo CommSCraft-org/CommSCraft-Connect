@@ -103,7 +103,8 @@ rfd = { version = "=0.18.0", default-features = false }
 # The password in the Credential Manager on request (generic credentials, persistence Local;
 # MIT or Apache-2.0; the Windows calls through windows-sys).
 keyring-core = "=1.1.1"
-windows-native-keyring-store = "=1.1.0"
+# No default features: its `search` (regex) is not used.
+windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 # Drawing through Direct3D 12 (wgpu, the version egui-wgpu uses; MIT or Apache-2.0) instead of
 # OpenGL: Windows' own OpenGL is 1.1 without a graphics driver (virtual machines, remote
 # desktop), while Direct3D 12 has WARP, the system's software adapter, everywhere. Without
