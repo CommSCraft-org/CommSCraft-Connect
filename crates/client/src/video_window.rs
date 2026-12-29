@@ -791,6 +791,89 @@ pub fn helper_main(mut args: impl Iterator<Item = String>) -> i32 {
     }
 }
 
+/// `video-check` on Windows: starts the helper as a video call does (confined, SR-111), feeds
+/// it a few pictures encoded here and waits for a decoded picture back. Shows that the helper
+/// runs in its AppContainer, finds its codec libraries and decodes – no network, no camera.
+#[cfg(windows)]
+pub fn self_check() -> Result<String, String> {
+    use std::sync::mpsc;
+    const SIZE: (u32, u32) = (320, 240);
+    vf::init().map_err(|e| format!("no FFmpeg: {e:?}"))?;
+    let mut encoder = vf::Encoder::new(vf::EncoderConfig {
+        width: SIZE.0,
+        height: SIZE.1,
+        fps: 15,
+        bitrate: 300_000,
+        idr_interval: 30,
+        hardware: false,
+        screen: false,
+    })
+    .map_err(|e| format!("no H.264 encoder: {e:?}"))?;
+    let mut child = start_embedded(0, "embed", vf::VideoCodec::H264)
+        .map_err(|e| format!("the helper was not started: {e}"))?;
+    let result = (|| {
+        let (tx, rx) = mpsc::channel::<Result<String, String>>();
+        // Its notices (standard output, until the first picture) and FFmpeg's (standard error).
+        let reader = |input: Option<std::fs::File>, tx: mpsc::Sender<Result<String, String>>| {
+            std::thread::spawn(move || {
+                let Some(input) = input else { return };
+                for line in BufReader::new(input).lines().take(MAX_NOTICES * 4) {
+                    let Ok(line) = line else { return };
+                    let message = if line.starts_with(FRAME_TAG) {
+                        Ok(clean_notice(&line))
+                    } else {
+                        Err(clean_notice(&line))
+                    };
+                    let picture = message.is_ok();
+                    if tx.send(message).is_err() || picture {
+                        return;
+                    }
+                }
+            });
+        };
+        reader(child.stdout.take(), tx.clone());
+        reader(child.stderr.take(), tx);
+        let mut stdin = child.stdin.take().ok_or("no channel to the helper")?;
+        // A helper that ended takes nothing more; what it said is reported below.
+        'feed: for i in 0..30u8 {
+            let picture = vf::Picture::filled(SIZE.0, SIZE.1, 16 + i * 4, 128, 128);
+            for unit in encoder
+                .encode(&picture, i == 0)
+                .map_err(|e| format!("{e:?}"))?
+            {
+                if write_unit(&mut stdin, &unit).is_err() {
+                    break 'feed;
+                }
+            }
+        }
+        let mut notices = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(Ok(frame)) => {
+                    return Ok(format!(
+                        "the confined video helper decoded a picture ({}); {}",
+                        frame.trim_start_matches(FRAME_TAG),
+                        notices.join("; ")
+                    ))
+                }
+                Ok(Err(notice)) if notices.len() < MAX_NOTICES => notices.push(notice),
+                Ok(Err(_)) => {}
+                Err(_) => {
+                    let code = child.ended().ok().flatten().flatten();
+                    return Err(format!(
+                        "no picture from the video helper (exit code {code:?}): {}",
+                        notices.join("; ")
+                    ));
+                }
+            }
+        }
+    })();
+    child.end();
+    result
+}
+
 /// Windows decodes on the CPU for now (the GPU decoder of FFmpeg there is not built yet).
 #[cfg(windows)]
 fn gpu_wanted() -> bool {

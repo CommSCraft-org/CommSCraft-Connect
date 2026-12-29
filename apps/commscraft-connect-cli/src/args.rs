@@ -8,6 +8,7 @@ pub(crate) const USAGE: &str =
 [--set-status online|busy|dnd|away] [--max-contacts N] [--to sip:URI --text TEXT [--wait S]] --authorized
        commscraft-connect-cli audio-check [--device ALSA_DEVICE] [--codec g722|pcma]   (local, no network)
        commscraft-connect-cli openh264 [status|install|remove]   (AppImage, Windows: Cisco's H.264 codec)
+       commscraft-connect-cli video-check   (Windows: the confined video helper decodes a picture; local)
 
 sign-in   signs in once, fetches provisioning, prints a summary and signs out.
 presence  signs in, reads the contact list, queries the presence of up to N contacts (default 50)

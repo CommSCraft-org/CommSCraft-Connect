@@ -4503,6 +4503,20 @@ fn main() {
             }
         });
     }
+    // The video helper on Windows, confined as in a call: it must decode a picture.
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("video-check") {
+        std::process::exit(match commscraft_client::video_window::self_check() {
+            Ok(report) => {
+                println!("{report}");
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                2
+            }
+        });
+    }
     if std::env::args().nth(1).as_deref() == Some("audio-check") {
         let code = match audio_check() {
             Ok(()) => 0,
