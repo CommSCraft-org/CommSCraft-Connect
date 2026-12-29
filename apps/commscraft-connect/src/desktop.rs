@@ -124,8 +124,7 @@ const DEVICES_EVERY: u64 = 5;
 /// What the desktop's file chooser gave: a file, or `Ok(None)` when the user cancelled.
 pub type Chosen = Result<Option<PathBuf>, String>;
 
-/// A file chosen in the desktop's dialog with this title: the portal on Linux; on Windows there
-/// is no chooser yet, which the caller shows as a notice.
+/// What is to be chosen.
 #[derive(Clone, Copy)]
 pub enum Choose {
     Picture,
@@ -133,7 +132,27 @@ pub enum Choose {
     Presentation,
 }
 
+/// A file chosen in the desktop's dialog with this title: the portal on Linux, the system's
+/// file dialog on Windows (`rfd`: the shell's Common Item Dialog, in the calling thread), with
+/// equivalent filters (MIME types there, extensions here); elsewhere there is no chooser
+/// yet, which the caller shows as a notice.
+///
+/// One chooser at a time: a second request while one is open is refused with a notice (the
+/// dialogs run in threads of their own and have no owner window, so two could otherwise be
+/// open at once). On Windows a dialog that fails cannot be told from one the user cancelled
+/// (`rfd`'s blocking call answers `None` for both); both end quietly.
 pub fn choose(kind: Choose, title: &str) -> Chosen {
+    static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering;
+    if OPEN.swap(true, Ordering::AcqRel) {
+        return Err("a file dialog is already open".into());
+    }
+    let chosen = choose_now(kind, title);
+    OPEN.store(false, Ordering::Release);
+    chosen
+}
+
+fn choose_now(kind: Choose, title: &str) -> Chosen {
     #[cfg(target_os = "linux")]
     {
         use commscraft_screen_capture as portal;
@@ -143,10 +162,21 @@ pub fn choose(kind: Choose, title: &str) -> Chosen {
             Choose::Presentation => portal::choose_presentation(title),
         })
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let dialog = rfd::FileDialog::new().set_title(title);
+        Ok(match kind {
+            Choose::Picture => dialog.add_filter("PNG/JPEG", &["png", "jpg", "jpeg"]),
+            Choose::File => dialog,
+            // ODF 1.4 Part 2 §3.3: `.odp`, `.otp`; a flat `.fodp`.
+            Choose::Presentation => dialog.add_filter("OpenDocument", &["odp", "otp", "fodp"]),
+        }
+        .pick_file())
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (kind, title);
-        Err("choosing a file is not available on Windows yet".into())
+        Err("choosing a file is not available on this platform yet".into())
     }
 }
 

@@ -92,6 +92,9 @@ ashpd = { version = "=0.14.3", default-features = false, features = ["async-io",
 # Windows: Kerberos through SSPI (as in the terminal client).
 [target.'cfg(windows)'.dependencies]
 commscraft-kerberos-sspi = { path = "../../crates/kerberos-sspi" }
+# The system's file dialog (the shell's Common Item Dialog through windows-sys; MIT); no
+# default features: neither the GTK nor the portal backend of Linux.
+rfd = { version = "=0.18.0", default-features = false }
 
 [dev-dependencies]
 # A slide's picture in the tests (the version commscraft-odp uses).
