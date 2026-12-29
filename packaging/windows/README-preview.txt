@@ -15,7 +15,7 @@ window of its own; Kerberos without a password uses the Windows account
 you are signed in with; a password you ask it to remember is kept in
 Windows' Credential Manager on this computer only. Not there yet: the notification area icon (closing
 the window quits), Windows' own notifications (the client shows its own
-window), global shortcuts, the idle time for the automatic status, the list of sound
+window), global shortcuts, the list of sound
 devices (Windows' default devices are used),
 sharing one window and sharing with control. It draws through Direct3D 12
 (without a graphics driver, as in a virtual machine, with Windows' own
