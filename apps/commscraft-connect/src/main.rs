@@ -11,6 +11,9 @@ mod desktop;
 mod e2ee_content;
 mod emoticon_images;
 mod fonts;
+// The desktop's global shortcuts and keyring: the portal and the Secret Service on Linux, none
+// yet elsewhere.
+#[cfg_attr(not(target_os = "linux"), path = "global_keys_none.rs")]
 mod global_keys;
 mod idle;
 mod notify;
@@ -21,6 +24,7 @@ mod script;
 mod session;
 mod spell;
 mod tray;
+#[cfg_attr(not(target_os = "linux"), path = "vault_none.rs")]
 mod vault;
 
 use commscraft_ui::app::{CommsUi, UiIntent};
@@ -497,6 +501,9 @@ impl DesktopApp {
     /// at once (xdg-activation on Wayland). Here the conversation windows then open anew in
     /// front of it.
     fn activate_from_notification(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        #[cfg(not(target_os = "linux"))]
+        let _ = frame;
+        #[cfg(target_os = "linux")]
         commscraft_wayland_activation::global().track(frame);
         let Some(Some(n)) = &self.notifier else {
             return;
@@ -714,12 +721,19 @@ impl DesktopApp {
                     self.background_pick.0.clone(),
                     self.ui.t.opt_background_choose,
                 );
+                let notices = self.audio_test.0.clone();
                 let repaint = self.repaint();
                 std::thread::spawn(move || {
-                    if let Some(p) = commscraft_screen_capture::choose_picture(title) {
-                        let _ = tx.send(p);
-                        repaint();
+                    match desktop::choose(desktop::Choose::Picture, title) {
+                        Ok(Some(p)) => {
+                            let _ = tx.send(p);
+                        }
+                        Ok(None) => return,
+                        Err(e) => {
+                            let _ = notices.send(AppEvent::Notice(NoticeKind::Warning, e, now()));
+                        }
                     }
+                    repaint();
                 });
                 return;
             }
@@ -1273,14 +1287,19 @@ impl DesktopApp {
         let _ = std::thread::Builder::new()
             .name("file-portal".into())
             .spawn(move || {
-                if let Some(path) = commscraft_screen_capture::choose_file(title) {
-                    if let Err(e) = tx.try_send(ToWorker::SendFile { to: peer, path }) {
-                        let _ = notices.send(AppEvent::Notice(
-                            NoticeKind::Warning,
-                            format!("{failed}: {e}"),
-                            now(),
-                        ));
-                    }
+                let sent = match desktop::choose(desktop::Choose::File, title) {
+                    Ok(Some(path)) => tx
+                        .try_send(ToWorker::SendFile { to: peer, path })
+                        .map_err(|e| e.to_string()),
+                    Ok(None) => Ok(()),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = sent {
+                    let _ = notices.send(AppEvent::Notice(
+                        NoticeKind::Warning,
+                        format!("{failed}: {e}"),
+                        now(),
+                    ));
                 }
             });
     }
@@ -1303,11 +1322,17 @@ impl DesktopApp {
         let _ = std::thread::Builder::new()
             .name("presentation".into())
             .spawn(move || {
-                let Some(path) = commscraft_screen_capture::choose_presentation(title) else {
-                    return;
-                };
                 let notice = |kind, text| {
                     let _ = notices.send(AppEvent::Notice(kind, text, now()));
+                };
+                let path = match desktop::choose(desktop::Choose::Presentation, title) {
+                    Ok(Some(p)) => p,
+                    Ok(None) => return,
+                    Err(e) => {
+                        notice(NoticeKind::Warning, format!("{failed}: {e}"));
+                        repaint();
+                        return;
+                    }
                 };
                 let sent = read_presentation(&path, session).and_then(|(m, counts)| {
                     tx.send(m).map_err(|e| e.to_string())?;
@@ -1375,16 +1400,14 @@ impl DesktopApp {
                     }
                     return;
                 }
-                let result = commscraft_screen_capture::start_portal(windows)
+                let result = screen_capture(windows).and_then(|capture| {
+                    tx.try_send(ToWorker::ShareScreen {
+                        to: peer,
+                        conference,
+                        capture: session::ScreenCapture(capture),
+                    })
                     .map_err(|e| e.to_string())
-                    .and_then(|capture| {
-                        tx.try_send(ToWorker::ShareScreen {
-                            to: peer,
-                            conference,
-                            capture: session::ScreenCapture(capture),
-                        })
-                        .map_err(|e| e.to_string())
-                    });
+                });
                 if let Err(e) = result {
                     let _ = notices.send(AppEvent::Notice(
                         NoticeKind::Warning,
@@ -1754,10 +1777,12 @@ fn main() {
         ));
     }
     // The sandboxed process of the local models (captions, translation).
+    #[cfg(target_os = "linux")]
     if std::env::args().nth(1).as_deref() == Some(commscraft_client::infer::COMMAND) {
         std::process::exit(commscraft_client::infer::helper_main());
     }
     // Wayland only (owner decision of 2026-12-03): X11 is not supported.
+    #[cfg(target_os = "linux")]
     if std::env::var_os("WAYLAND_DISPLAY").is_none_or(|d| d.is_empty()) {
         eprintln!(
             "commscraft-connect: CommSCraft needs a Wayland session (WAYLAND_DISPLAY is not set)"
@@ -2046,6 +2071,7 @@ impl eframe::App for Shell {
     /// The window goes (closed into the notification area, or the end): no activation may use
     /// its surface any more.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(target_os = "linux")]
         commscraft_wayland_activation::global().forget();
         // A size changed just before closing is kept too.
         if let Some(app) = self.0.borrow_mut().as_mut() {
@@ -2743,11 +2769,38 @@ fn remote_input(e: commscraft_ui::model::RemoteInput) -> commscraft_client::rdp_
     }
 }
 
+/// The capture for a share as video: the ScreenCast portal on Linux (a screen or a `windows`
+/// window, the user picks it in the desktop's dialog); refused on Windows until the desktop
+/// client confirms the whole desktop's scope first (SR-112).
+fn screen_capture(windows: bool) -> Result<commscraft_client::screen::Capture, String> {
+    #[cfg(target_os = "linux")]
+    return commscraft_screen_capture::start_portal(windows).map_err(|e| e.to_string());
+    // SR-112: the whole desktop is shared only after the user has seen that it is; the desktop
+    // client has no such confirmation window on Windows yet, so it refuses (the terminal
+    // client names the scope before it shares).
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = windows;
+        Err(format!(
+            "not yet in the desktop client on Windows (it must first confirm {}); the terminal \
+             client shares with /share",
+            commscraft_client::screen::SCOPE
+        ))
+    }
+}
+
+/// Sharing with control (RDP) is not available on Windows yet.
+#[cfg(not(target_os = "linux"))]
+fn rdp_capture(_: bool) -> Result<commscraft_client::screen::Capture, String> {
+    commscraft_client::screen::start(true)
+}
+
 /// The capture for a share the viewer may control: the RemoteDesktop portal (one dialog for the
 /// screen and for keyboard and pointer). A PipeWire node in `COMMSCRAFT_SCREEN_NODE` skips the
 /// dialog (tests with a video test source; no input then, the viewer only watches), as in the
 /// command line client.
-fn rdp_capture(windows: bool) -> Result<commscraft_screen_capture::Capture, String> {
+#[cfg(target_os = "linux")]
+fn rdp_capture(windows: bool) -> Result<commscraft_client::screen::Capture, String> {
     match std::env::var("COMMSCRAFT_SCREEN_NODE")
         .ok()
         .and_then(|n| n.trim().parse::<u32>().ok())

@@ -473,14 +473,9 @@ fn read(path: &std::path::Path) -> Option<String> {
 /// Written to a new private file that is renamed into place, never through a symbolic link
 /// (issue #382).
 pub fn save(p: &Prefs) -> Result<(), String> {
-    use std::os::unix::fs::DirBuilderExt;
     let path = path().ok_or("no HOME")?;
     if let Some(dir) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(|e| e.to_string())?;
+        commscraft_private_file::make_dirs(dir).map_err(|e| e.to_string())?;
     }
     commscraft_client::setup::replace_private(&path, format(p).as_bytes())
         .map_err(|e| e.to_string())
@@ -491,6 +486,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)]
     fn the_file_is_read_only_as_a_bounded_regular_file() {
         // Issue #388: no symbolic link, nothing larger than the limit.
         let dir = std::env::temp_dir().join(format!("commscraft-prefs-{}", std::process::id()));
@@ -559,8 +555,11 @@ mod tests {
 
     #[test]
     fn idle_limits_are_bounded() {
-        let p = parse("inactive_minutes=99999\naway_minutes=-3\naudio_device=hw;reboot\n");
+        // A name no platform takes (a tab; Windows names devices as shown, so `;` passes there).
+        let p = parse("inactive_minutes=99999\naway_minutes=-3\naudio_device=hw\treboot\n");
         assert!(p.audio_device.is_empty());
+        #[cfg(target_os = "linux")]
+        assert!(parse("audio_device=hw;reboot\n").audio_device.is_empty());
         assert_eq!(p.inactive_minutes, MAX_IDLE_MINUTES);
         assert_eq!(p.away_minutes, 5);
     }

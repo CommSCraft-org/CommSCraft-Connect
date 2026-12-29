@@ -32,6 +32,9 @@ const FALLBACK: &[&str] = &[
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    // Windows (without fontconfig): Segoe UI, then Arial.
+    r"C:\Windows\Fonts\segoeui.ttf",
+    r"C:\Windows\Fonts\arial.ttf",
 ];
 
 fn fc_match(pattern: &str, style: &str) -> Option<String> {

@@ -1007,7 +1007,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod kept_tests {
     use super::*;
 

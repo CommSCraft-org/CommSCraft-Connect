@@ -140,7 +140,7 @@ queues (commands 256, events 4096) and never waits for the network in a frame.
   (attended: the consultation call is replaced); after a connected call a bar asks for a rating
   of one to five stars when the server names a quality service (sent as the rating report)., attended transfer in the interface.
 - **Contact menu as in the Windows client:** besides IM, calls, groups and favourites: *Send an
-  e-mail message* (the system's mail program through `xdg-open mailto:`, plain addresses only),
+  e-mail message* (the system's mail program through `xdg-open mailto:`, on Windows through the Explorer; plain addresses only),
   *Copy* (name and address), *Find previous conversations* (the Exchange history filtered by the
   contact), *Tag for status change alerts* (a notice when a tagged contact becomes available,
   kept in the preferences) and the privacy relationships with a description each.

@@ -14,9 +14,14 @@
 //! `rooms`, `offline` (messages by mail), `trust` (questions to the user) and `convert` the
 //! translations between the engine's and the interface's terms.
 
+// Kerberos: GSS-API on Linux, SSPI on Windows (as in the terminal client).
 use commscraft_client::{
     calls, cues, file_call, meeting_content, rdp_call, rdp_share_call, setup, video_call,
 };
+#[cfg(target_os = "linux")]
+use commscraft_gssapi as kerberos_adapter;
+#[cfg(windows)]
+use commscraft_kerberos_sspi as kerberos_adapter;
 use commscraft_net::{OsRandom, SipConnection, TlsClient};
 use commscraft_presence as pres;
 use commscraft_register::{Config as RegConfig, Password, Registrar};
@@ -44,7 +49,7 @@ pub use convert::*;
 use offline::OfflineIm;
 
 /// A running screen capture handed to the worker (the portal's dialog ran in the interface).
-pub struct ScreenCapture(pub commscraft_screen_capture::Capture);
+pub struct ScreenCapture(pub commscraft_client::screen::Capture);
 
 impl std::fmt::Debug for ScreenCapture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1294,6 +1299,18 @@ fn run(
         form.domain.trim().to_string()
     };
     let password_given = !password.reveal().is_empty();
+    // Windows: Kerberos without a password is the signed-in user's own (single sign-on through
+    // the logon session, SSPI), as the terminal client's `--signed-in-user`; that sign-in is
+    // Kerberos only, so no empty password ever goes to NTLM.
+    let signed_in_user = cfg!(windows) && form.kerberos && !password_given;
+    let auth = if signed_in_user {
+        auth.narrow(commscraft_register::AuthPolicy {
+            sip: commscraft_register::Mechanisms::KERBEROS_ONLY,
+            web: commscraft_register::Mechanisms::KERBEROS_ONLY,
+        })
+    } else {
+        auth
+    };
     let cfg = RegConfig {
         aor: aor.clone(),
         registrar_uri: format!("sip:{user_domain}"),
@@ -1319,16 +1336,16 @@ fn run(
     // ticket for it, else the password.
     // A policy without NTLM needs Kerberos: it is used then even if not chosen in the form.
     let kerberos = (form.kerberos || (!auth.sip.ntlm && auth.sip.kerberos)).then(|| {
-        Box::new(commscraft_gssapi::Kerberos::new(
-            commscraft_register::principal::Credentials::Password {
-                principal: commscraft_register::principal::user_principal(
-                    &user,
-                    &form.domain,
-                    &user_domain,
-                ),
+        use commscraft_register::principal::{user_principal, Credentials};
+        let credentials = if signed_in_user {
+            Credentials::SignedInUser
+        } else {
+            Credentials::Password {
+                principal: user_principal(&user, &form.domain, &user_domain),
                 password: zeroize::Zeroizing::new(password.reveal().to_string()),
-            },
-        ))
+            }
+        };
+        Box::new(kerberos_adapter::Kerberos::new(credentials))
     });
     // The registration of a later connection (make-before-break) is built from the same.
     let reg_template = cfg.clone();

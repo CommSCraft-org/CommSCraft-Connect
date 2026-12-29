@@ -3,16 +3,13 @@
 //! `org.freedesktop.appearance` (GNOME, KDE and others; 0 no preference, 1 dark, 2 light).
 //! winit reports no theme on Wayland, so the window system alone does not know it.
 //!
-//! Security by design: a thread of its own asks every [`EVERY`] seconds over the session bus
+//! Security by design: a thread of its own asks every 3 seconds over the session bus
 //! and keeps one number; nothing is sent anywhere else. Without the portal the value stays
 //! unknown and the window system's answer is used.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
-/// Seconds between two questions (a change in the desktop settings shows within them).
-const EVERY: u64 = 3;
 /// Not known (no portal, no answer).
 const UNKNOWN: u8 = u8::MAX;
 
@@ -21,22 +18,29 @@ const UNKNOWN: u8 = u8::MAX;
 pub struct Appearance(Arc<AtomicU8>);
 
 impl Appearance {
+    /// Elsewhere than on Linux the value stays unknown: the window system tells the theme
+    /// (winit reports it on Windows).
     pub fn start() -> Appearance {
         let shared = Arc::new(AtomicU8::new(UNKNOWN));
-        let store = shared.clone();
-        let _ = std::thread::Builder::new()
-            .name("appearance".into())
-            .spawn(move || {
-                let conn = futures_lite::future::block_on(zbus::Connection::session()).ok();
-                let Some(conn) = conn else {
-                    return;
-                };
-                loop {
-                    let v = futures_lite::future::block_on(colour_scheme(&conn));
-                    store.store(v.map_or(UNKNOWN, |v| v.min(2) as u8), Ordering::Relaxed);
-                    std::thread::sleep(Duration::from_secs(EVERY));
-                }
-            });
+        #[cfg(target_os = "linux")]
+        {
+            /// Seconds between two questions (a change in the desktop settings shows within them).
+            const EVERY: u64 = 3;
+            let store = shared.clone();
+            let _ = std::thread::Builder::new()
+                .name("appearance".into())
+                .spawn(move || {
+                    let conn = futures_lite::future::block_on(zbus::Connection::session()).ok();
+                    let Some(conn) = conn else {
+                        return;
+                    };
+                    loop {
+                        let v = futures_lite::future::block_on(colour_scheme(&conn));
+                        store.store(v.map_or(UNKNOWN, |v| v.min(2) as u8), Ordering::Relaxed);
+                        std::thread::sleep(std::time::Duration::from_secs(EVERY));
+                    }
+                });
+        }
         Appearance(shared)
     }
 
@@ -57,6 +61,7 @@ fn dark_of(v: u8) -> Option<bool> {
 
 /// The portal's `color-scheme`: `ReadOne` (portal version 2), else the older `Read`, whose
 /// answer is wrapped in one more variant.
+#[cfg(target_os = "linux")]
 async fn colour_scheme(c: &zbus::Connection) -> Option<u32> {
     let call = |method: &'static str| {
         c.call_method(
@@ -76,6 +81,7 @@ async fn colour_scheme(c: &zbus::Connection) -> Option<u32> {
 }
 
 /// A `u32`, possibly inside one or two variants.
+#[cfg(target_os = "linux")]
 fn number(v: &zbus::Variant<'_>) -> Option<u32> {
     match v {
         zbus::Variant::U32(n) => Some(*n),
@@ -94,10 +100,11 @@ fn number(v: &zbus::Variant<'_>) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zbus::Variant;
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn the_portal_answer_is_read_in_both_forms() {
+        use zbus::Variant;
         assert_eq!(number(&Variant::U32(1)), Some(1));
         assert_eq!(
             number(&Variant::Variant(Box::new(Variant::U32(2)))),
@@ -110,6 +117,10 @@ mod tests {
             Some(1)
         );
         assert_eq!(number(&Variant::Str("dark".into())), None);
+    }
+
+    #[test]
+    fn the_scheme_number_means_dark_or_light() {
         assert_eq!(dark_of(1), Some(true));
         assert_eq!(dark_of(0), Some(false), "no preference: light");
         assert_eq!(dark_of(2), Some(false));
