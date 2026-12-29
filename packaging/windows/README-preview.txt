@@ -12,10 +12,10 @@ used on Windows as widely as on Linux. Please report problems as issues.
 The desktop client on Windows, compared with Linux: sharing the screen
 shares the whole desktop - every monitor - after you confirm it in a
 window of its own; Kerberos without a password uses the Windows account
-you are signed in with. Not there yet: the notification area icon (closing
+you are signed in with; a password you ask it to remember is kept in
+Windows' Credential Manager on this computer only. Not there yet: the notification area icon (closing
 the window quits), Windows' own notifications (the client shows its own
-window), keeping the password (it is asked for at every sign-in), global
-shortcuts, the idle time for the automatic status, the list of sound
+window), global shortcuts, the idle time for the automatic status, the list of sound
 devices (Windows' default devices are used), starting with Windows,
 sharing one window and sharing with control. It draws through Direct3D 12
 (without a graphics driver, as in a virtual machine, with Windows' own
