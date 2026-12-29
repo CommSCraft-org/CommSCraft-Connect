@@ -289,12 +289,26 @@ fn lookup_srv_at(
     let start = Instant::now();
     let end = start.checked_add(timeout.min(MAX_LOOKUP)).unwrap_or(start);
     let (tx, rx) = std::sync::mpsc::channel();
+    // Which servers are done (answered or failed), and an empty answer kept back while a server
+    // before it in the order may still name records (split DNS: the internal server first).
+    let mut done = vec![false; servers.len()];
+    let mut empty: Option<usize> = None;
     let (mut asked, mut failed) = (0, 0);
     let mut next = start;
     let mut last = bad("no name server");
     loop {
         let now = Instant::now();
+        let finished = done.iter().filter(|d| **d).count();
+        // An empty answer counts once every server before it is done.
+        if let Some(at) = empty {
+            if done.get(..at).is_some_and(|d| d.iter().all(|d| *d)) || finished == servers.len() {
+                return Ok(Vec::new());
+            }
+        }
         if now >= end {
+            if empty.is_some() {
+                return Ok(Vec::new());
+            }
             // A server's own error says more than the deadline.
             return Err(if failed > 0 {
                 last
@@ -302,32 +316,45 @@ fn lookup_srv_at(
                 bad("no answer in time")
             });
         }
-        // Ask the next server once the last one failed or had its share.
+        // Ask the next server once the ones before are done or the last had its share.
         if let Some(&addr) = servers
             .get(asked)
-            .filter(|_| now >= next || failed == asked)
+            .filter(|_| now >= next || finished == asked)
         {
-            let (query, tx) = (query.clone(), tx.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(ask(addr, &query, end));
-            });
+            let (query, tx, n) = (query.clone(), tx.clone(), asked);
+            let spawned = std::thread::Builder::new()
+                .name("dns".into())
+                .spawn(move || {
+                    let _ = tx.send((n, ask(addr, &query, end)));
+                });
+            if let Some(d) = done.get_mut(asked).filter(|_| spawned.is_err()) {
+                *d = true;
+                failed += 1;
+                last = bad("no thread for the lookup");
+            }
             asked += 1;
             let rest = u32::try_from(servers.len() - asked + 1).unwrap_or(u32::MAX);
             let share = (end.saturating_duration_since(now) / rest).max(MIN_SHARE);
             next = now.checked_add(share).map_or(end, |n| n.min(end));
             continue;
         }
-        if failed == asked {
+        if finished == asked && asked == servers.len() {
             return Err(last); // every server failed (or there is none)
         }
         let until = if asked < servers.len() { next } else { end };
-        match rx.recv_timeout(until.saturating_duration_since(now)) {
-            Ok(Ok(r)) => return Ok(r),
-            Ok(Err(e)) => {
-                failed += 1;
-                last = e;
+        // A timeout only means it is time to look again.
+        if let Ok((n, result)) = rx.recv_timeout(until.saturating_duration_since(now)) {
+            if let Some(d) = done.get_mut(n) {
+                *d = true;
             }
-            Err(_) => {}
+            match result {
+                Ok(r) if !r.is_empty() => return Ok(r),
+                Ok(_) => empty = Some(empty.map_or(n, |e| e.min(n))),
+                Err(e) => {
+                    failed += 1;
+                    last = e;
+                }
+            }
         }
     }
 }
@@ -346,11 +373,16 @@ fn ask(addr: SocketAddr, query: &[u8], stop: Instant) -> Result<Vec<Srv>, NetErr
 /// not is a stray or forged datagram.
 fn responds_to(query: &[u8], p: &[u8]) -> bool {
     let question = query.get(12..).unwrap_or_default();
+    let echoed = p
+        .get(12..12 + question.len())
+        .is_some_and(|q| q.eq_ignore_ascii_case(question));
+    // An error answer often comes without the question (REFUSED, FORMERR): it still is the
+    // server's answer.
+    let bare_error = p.get(3).is_some_and(|f| f & 0x0f != 0) && p.get(4..6) == Some(&[0, 0][..]);
     p.len() >= 12
         && p.get(..2) == query.get(..2)
         && p.get(2).is_some_and(|f| f & 0x80 != 0)
-        && p.get(12..12 + question.len())
-            .is_some_and(|q| q.eq_ignore_ascii_case(question))
+        && (echoed || bare_error)
 }
 
 /// What is left until `stop`, or an error once it has passed.
@@ -601,8 +633,9 @@ mod tests {
         );
     }
 
-    /// A server's own error answer (REFUSED) hands on to the next server at once; a slow first
-    /// server that answers after its share still counts while the next one is asked as well.
+    /// A server's own error answer (REFUSED, also without the question) hands on to the next server
+    /// at once; a slow first server that answers after its share still counts while the next one is
+    /// asked as well, and a later server's empty answer does not win over its records (split DNS).
     #[test]
     fn errors_move_on_and_late_answers_count() {
         // A server answering after `delay` with `flags` and the given target.
@@ -633,6 +666,50 @@ mod tests {
             t.elapsed() < Duration::from_millis(500),
             "{:?}",
             t.elapsed()
+        );
+
+        // REFUSED without the question section (a bare header) hands on at once as well.
+        let bare = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let bare_at = bare.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (_, from) = bare.recv_from(&mut buf).unwrap();
+            let mut header = [0u8; 12];
+            header[..2].copy_from_slice(&buf[..2]);
+            header[2..4].copy_from_slice(&0x8185u16.to_be_bytes());
+            bare.send_to(&header, from).unwrap();
+        });
+        let good = server(0, 0x8180, "pool1.contoso.test");
+        let t = Instant::now();
+        let r = lookup_srv_at(
+            &[bare_at, good],
+            "_sip._tls.contoso.test",
+            2,
+            Duration::from_secs(4),
+        );
+        assert_eq!(r.unwrap()[0].target, "pool1.contoso.test");
+        assert!(
+            t.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            t.elapsed()
+        );
+
+        // Split DNS: the second server's NXDOMAIN does not win over the slower first server's
+        // records.
+        let internal = server(2000, 0x8180, "pool1.contoso.test");
+        let public = server(0, 0x8183, "ignored.contoso.test");
+        let r = lookup_srv_at(
+            &[internal, public],
+            "_sip._tls.contoso.test",
+            1,
+            Duration::from_secs(3),
+        );
+        assert_eq!(r.unwrap()[0].target, "pool1.contoso.test");
+        // Only empty answers: empty, not an error.
+        let (a, b) = (server(0, 0x8183, "x.test"), server(0, 0x8183, "y.test"));
+        assert_eq!(
+            lookup_srv_at(&[a, b], "_sip._tls.contoso.test", 0, Duration::from_secs(3)).unwrap(),
+            vec![]
         );
 
         let slow = server(2000, 0x8180, "slow.contoso.test");
