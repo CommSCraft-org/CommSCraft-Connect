@@ -460,7 +460,7 @@ pub fn load() -> Prefs {
     };
     let mut p = parse(&text);
     // Whether the autostart entry is there is the truth, not a copy in this file.
-    p.autostart = crate::desktop::autostart_enabled();
+    p.autostart = crate::autostart::autostart_enabled();
     p
 }
 
