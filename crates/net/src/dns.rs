@@ -9,13 +9,15 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::NetError;
 
 const TYPE_SRV: u16 = 33;
 const CLASS_IN: u16 = 1;
 const MAX_ANSWERS: usize = 64;
+/// The least time a name server is given within a lookup (design).
+const MIN_SHARE: Duration = Duration::from_secs(1);
 
 /// One SRV answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,19 +254,52 @@ pub fn parse_answer(query: &[u8], p: &[u8]) -> Result<Option<Vec<Srv>>, NetError
 }
 
 /// Looks up SRV records of `name` at the given name servers. `id` comes from the CSPRNG.
+///
+/// `timeout` bounds the whole lookup, not each server: every server gets an equal share of it (at
+/// least [`MIN_SHARE`]), so a server that does not answer – say of a VPN adapter that is up but
+/// unreachable – costs only its share before the next one is asked, and the lookup ends by the
+/// deadline whatever the servers do.
 pub fn lookup_srv(
     servers: &[IpAddr],
     name: &str,
     id: u16,
     timeout: Duration,
 ) -> Result<Vec<Srv>, NetError> {
+    let at: Vec<SocketAddr> = servers.iter().map(|ip| SocketAddr::new(*ip, 53)).collect();
+    lookup_srv_at(&at, name, id, timeout)
+}
+
+fn lookup_srv_at(
+    servers: &[SocketAddr],
+    name: &str,
+    id: u16,
+    timeout: Duration,
+) -> Result<Vec<Srv>, NetError> {
     let query = build_query(id, name)?;
+    let start = Instant::now();
+    let count = u32::try_from(servers.len().max(1)).unwrap_or(u32::MAX);
+    let share = (timeout / count).max(MIN_SHARE);
+    // What is left of the server's share, and of the whole lookup; `None` once it is used up.
+    let left = |since: Instant| {
+        let wait = share
+            .saturating_sub(since.elapsed())
+            .min(timeout.saturating_sub(start.elapsed()));
+        (!wait.is_zero()).then_some(wait)
+    };
     let mut last = bad("no name server");
-    for ip in servers {
-        let addr = SocketAddr::new(*ip, 53);
-        match udp(addr, &query, timeout).and_then(|a| parse_answer(&query, &a)) {
+    for &addr in servers {
+        let since = Instant::now();
+        let Some(wait) = left(since) else {
+            last = bad("no answer in time");
+            break;
+        };
+        match udp(addr, &query, wait).and_then(|a| parse_answer(&query, &a)) {
             Ok(Some(r)) => return Ok(r),
-            Ok(None) => match tcp(addr, &query, timeout).and_then(|a| parse_answer(&query, &a)) {
+            Ok(None) => match left(since)
+                .ok_or_else(|| bad("no answer in time"))
+                .and_then(|wait| tcp(addr, &query, wait))
+                .and_then(|a| parse_answer(&query, &a))
+            {
                 Ok(Some(r)) => return Ok(r),
                 Ok(None) => last = bad("truncated over TCP"),
                 Err(e) => last = e,
@@ -372,6 +407,56 @@ mod tests {
                 "::1".parse::<IpAddr>().unwrap(),
             ]
         );
+    }
+
+    /// A server that does not answer costs only its share of the lookup's time: the next one is
+    /// asked and answers in time; with silent servers only, the lookup ends by its deadline.
+    #[test]
+    fn a_silent_server_costs_only_its_share() {
+        let silent = || UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (dead1, dead2) = (silent(), silent());
+        let good = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let good_at = good.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (n, from) = good.recv_from(&mut buf).unwrap();
+            let reply = answer(&buf[..n], &[(0, 0, 5061, "pool1.contoso.test")], 0x8180);
+            good.send_to(&reply, from).unwrap();
+        });
+        let servers = [dead1.local_addr().unwrap(), good_at];
+        let t = Instant::now();
+        let r = lookup_srv_at(
+            &servers,
+            "_sip._tls.contoso.test",
+            7,
+            Duration::from_secs(4),
+        );
+        assert_eq!(r.unwrap()[0].target, "pool1.contoso.test");
+        let took = t.elapsed();
+        assert!(
+            took >= Duration::from_secs(2) && took < Duration::from_secs(3),
+            "{took:?}"
+        );
+
+        let servers = [dead1.local_addr().unwrap(), dead2.local_addr().unwrap()];
+        let t = Instant::now();
+        assert!(lookup_srv_at(
+            &servers,
+            "_sip._tls.contoso.test",
+            8,
+            Duration::from_secs(2)
+        )
+        .is_err());
+        let took = t.elapsed();
+        assert!(took < Duration::from_millis(2500), "{took:?}");
+        // Fewer seconds than servers: each still gets a second, the deadline ends it.
+        let three = [servers[0], servers[1], servers[0]];
+        let t = Instant::now();
+        assert!(
+            lookup_srv_at(&three, "_sip._tls.contoso.test", 9, Duration::from_secs(2)).is_err()
+        );
+        let took = t.elapsed();
+        assert!(took < Duration::from_millis(2500), "{took:?}");
     }
 
     /// The Windows socket addresses and which name servers are asked.
