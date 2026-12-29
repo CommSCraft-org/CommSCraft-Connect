@@ -124,9 +124,7 @@ const DEVICES_EVERY: u64 = 5;
 /// What the desktop's file chooser gave: a file, or `Ok(None)` when the user cancelled.
 pub type Chosen = Result<Option<PathBuf>, String>;
 
-/// A file chosen in the desktop's dialog with this title: the portal on Linux, the system's
-/// file dialog on Windows (`rfd`: the shell's Common Item Dialog, in the calling thread), with
-/// the same filters; elsewhere there is no chooser yet, which the caller shows as a notice.
+/// What is to be chosen.
 #[derive(Clone, Copy)]
 pub enum Choose {
     Picture,
@@ -134,6 +132,10 @@ pub enum Choose {
     Presentation,
 }
 
+/// A file chosen in the desktop's dialog with this title: the portal on Linux, the system's
+/// file dialog on Windows (`rfd`: the shell's Common Item Dialog, in the calling thread), with
+/// equivalent filters (MIME types there, extensions here); elsewhere there is no chooser
+/// yet, which the caller shows as a notice.
 pub fn choose(kind: Choose, title: &str) -> Chosen {
     #[cfg(target_os = "linux")]
     {
