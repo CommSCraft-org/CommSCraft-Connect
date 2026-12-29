@@ -79,11 +79,15 @@ fn set_autostart_at(file: &std::path::Path, on: bool, exe: &str) -> Result<(), S
     commscraft_client::setup::replace_private(file, text.as_bytes()).map_err(|e| e.to_string())
 }
 
-/// The sound devices for the options: PipeWire's devices by the names the desktop shows, each
-/// reached as `pipewire:NODE=…` (only CommSCraft's stream goes there); without PipeWire the
-/// devices ALSA names.
 /// The sound devices read again every [`DEVICES_EVERY`] seconds in a thread of its own; a
-/// changed list goes through the channel (the thread ends with its receiver).
+/// changed list goes through the channel (the thread ends with its receiver). On Windows the
+/// list does not change yet (none is listed), so nothing is watched.
+#[cfg(not(target_os = "linux"))]
+pub fn watch_sound_devices(_: Repaint) -> std::sync::mpsc::Receiver<Vec<AudioDevice>> {
+    std::sync::mpsc::channel().1
+}
+
+#[cfg(target_os = "linux")]
 pub fn watch_sound_devices(repaint: Repaint) -> std::sync::mpsc::Receiver<Vec<AudioDevice>> {
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = std::thread::Builder::new()
@@ -106,6 +110,7 @@ pub fn watch_sound_devices(repaint: Repaint) -> std::sync::mpsc::Receiver<Vec<Au
 }
 
 /// Seconds between two readings of the sound devices.
+#[cfg(target_os = "linux")]
 const DEVICES_EVERY: u64 = 5;
 
 /// The desktop's file chooser (the portal on Linux); none on Windows yet, so nothing is
@@ -114,18 +119,23 @@ const DEVICES_EVERY: u64 = 5;
 pub use commscraft_screen_capture::{choose_file, choose_picture, choose_presentation};
 
 #[cfg(not(target_os = "linux"))]
-pub fn choose_picture(_: &str) -> Option<std::path::PathBuf> {
-    None
-}
+pub use no_chooser::*;
 
 #[cfg(not(target_os = "linux"))]
-pub fn choose_file(_: &str) -> Option<std::path::PathBuf> {
-    None
-}
+mod no_chooser {
+    use std::path::PathBuf;
 
-#[cfg(not(target_os = "linux"))]
-pub fn choose_presentation(_: &str) -> Option<std::path::PathBuf> {
-    None
+    pub fn choose_picture(_: &str) -> Option<PathBuf> {
+        None
+    }
+
+    pub fn choose_file(_: &str) -> Option<PathBuf> {
+        None
+    }
+
+    pub fn choose_presentation(_: &str) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// The sound devices by name: none listed on Windows yet (the system's default devices are
@@ -135,6 +145,9 @@ pub fn sound_devices() -> Vec<AudioDevice> {
     Vec::new()
 }
 
+/// The sound devices for the options: PipeWire's devices by the names the desktop shows, each
+/// reached as `pipewire:NODE=…` (only CommSCraft's stream goes there); without PipeWire the
+/// devices ALSA names.
 #[cfg(target_os = "linux")]
 pub fn sound_devices() -> Vec<AudioDevice> {
     use commscraft_audio_devices::Kind;
@@ -308,16 +321,17 @@ pub type Repaint = std::sync::Arc<dyn Fn() + Send + Sync>;
 /// What opens an address or a folder with the user's chosen program: `xdg-open` (the OpenURI
 /// portal inside the sandbox); on Windows the Explorer of the system folder (an address opens
 /// with its default program, a folder in itself).
+#[cfg(windows)]
 fn opener() -> std::path::PathBuf {
-    #[cfg(windows)]
-    if let Some(root) = std::env::var_os("SystemRoot") {
-        return std::path::Path::new(&root).join("explorer.exe");
-    }
-    std::path::PathBuf::from(if cfg!(windows) {
-        "explorer.exe"
-    } else {
-        "xdg-open"
-    })
+    std::env::var_os("SystemRoot").map_or_else(
+        || "explorer.exe".into(),
+        |root| std::path::Path::new(&root).join("explorer.exe"),
+    )
+}
+
+#[cfg(not(windows))]
+fn opener() -> std::path::PathBuf {
+    "xdg-open".into()
 }
 
 /// Opens the system's mail program for this address (`xdg-open mailto:`); only plain addresses

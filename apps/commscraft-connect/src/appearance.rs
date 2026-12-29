@@ -3,18 +3,13 @@
 //! `org.freedesktop.appearance` (GNOME, KDE and others; 0 no preference, 1 dark, 2 light).
 //! winit reports no theme on Wayland, so the window system alone does not know it.
 //!
-//! Security by design: a thread of its own asks every [`EVERY`] seconds over the session bus
+//! Security by design: a thread of its own asks every 3 seconds over the session bus
 //! and keeps one number; nothing is sent anywhere else. Without the portal the value stays
 //! unknown and the window system's answer is used.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
-#[cfg(target_os = "linux")]
-use std::time::Duration;
 
-/// Seconds between two questions (a change in the desktop settings shows within them).
-#[cfg(target_os = "linux")]
-const EVERY: u64 = 3;
 /// Not known (no portal, no answer).
 const UNKNOWN: u8 = u8::MAX;
 
@@ -29,6 +24,8 @@ impl Appearance {
         let shared = Arc::new(AtomicU8::new(UNKNOWN));
         #[cfg(target_os = "linux")]
         {
+            /// Seconds between two questions (a change in the desktop settings shows within them).
+            const EVERY: u64 = 3;
             let store = shared.clone();
             let _ = std::thread::Builder::new()
                 .name("appearance".into())
@@ -40,7 +37,7 @@ impl Appearance {
                     loop {
                         let v = futures_lite::future::block_on(colour_scheme(&conn));
                         store.store(v.map_or(UNKNOWN, |v| v.min(2) as u8), Ordering::Relaxed);
-                        std::thread::sleep(Duration::from_secs(EVERY));
+                        std::thread::sleep(std::time::Duration::from_secs(EVERY));
                     }
                 });
         }
