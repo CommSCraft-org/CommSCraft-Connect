@@ -74,7 +74,7 @@ fn helper(mode: &str, extra: &[(&str, &OsStr)]) -> Confined {
         OsStr::new("--nocapture"),
         OsStr::new("--test-threads=1"),
     ];
-    spawn(PROFILE, &exe, &args, &env, MEMORY).unwrap()
+    spawn(PROFILE, &exe, &[], &args, &env, MEMORY).unwrap()
 }
 
 #[test]
@@ -122,6 +122,17 @@ fn a_helper_can_be_ended() {
 fn bad_profile_names_are_refused() {
     let exe = std::env::current_exe().unwrap();
     for name in ["", "a b", "a\\b", &"x".repeat(65)] {
-        assert!(spawn(name, &exe, &[], &[], MEMORY).is_err(), "{name}");
+        assert!(spawn(name, &exe, &[], &[], &[], MEMORY).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn libraries_must_be_dlls_beside_the_helper() {
+    let exe = std::env::current_exe().unwrap();
+    let elsewhere = std::env::temp_dir().join("x.dll");
+    let not_a_dll = exe.with_extension("txt");
+    for library in [elsewhere.as_path(), not_a_dll.as_path()] {
+        let e = spawn(PROFILE, &exe, &[library], &[], &[], MEMORY).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{library:?}");
     }
 }

@@ -22,9 +22,8 @@ use windows_sys::Win32::Foundation::{
     GENERIC_ALL, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
-    GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW, EXPLICIT_ACCESS_W,
-    GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN,
-    TRUSTEE_W,
+    GetSecurityInfo, SetEntriesInAclW, SetSecurityInfo, EXPLICIT_ACCESS_W, GRANT_ACCESS,
+    NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
@@ -35,7 +34,10 @@ use windows_sys::Win32::Security::{
     INHERIT_ONLY_ACE, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
     SECURITY_CAPABILITIES, SECURITY_MAX_SID_SIZE, TOKEN_QUERY,
 };
-use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
+use windows_sys::Win32::Storage::FileSystem::{
+    GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, READ_CONTROL, WRITE_DAC,
+};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicUIRestrictions,
     JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_BASIC_UI_RESTRICTIONS,
@@ -90,7 +92,8 @@ const IMAGE_LOAD_NO_LOW_LABEL: u64 = 1 << 56;
 const ATTRIBUTES: u32 = 4;
 
 /// The system's variables a helper gets from the client unless given: folders only, no
-/// `PATH` and nothing of the user's beyond the names of their folders. Without them
+/// `PATH`. The profile folders carry the Windows user name, which the helper thus learns
+/// (nothing else of the user's). Without them
 /// CreateProcessW fails for an AppContainer with ERROR_ENVVAR_NOT_FOUND (measured on
 /// `windows-latest`; which of them it reads is not documented).
 const SYSTEM_VARIABLES: [&str; 8] = [
@@ -206,12 +209,13 @@ pub fn in_app_container() -> io::Result<bool> {
 /// Starts `program` with `args` confined: in the AppContainer `profile` (made on first use,
 /// without any capability), in a job with at most `memory` bytes, the mitigation policies,
 /// and only the environment given (plus [`SYSTEM_VARIABLES`], which the system needs). Its
-/// working directory is the system folder; the program and the libraries beside it are made
-/// readable and executable for the AppContainer ([`grant_files`]). Arguments and environment
+/// working directory is the system folder; the program and `libraries` (DLLs beside it that
+/// it loads) are made readable and executable for the AppContainer ([`grant_files`]). Arguments and environment
 /// are checked before anything is changed.
 pub fn spawn(
     profile: &str,
     program: &Path,
+    libraries: &[&Path],
     args: &[&OsStr],
     env: &[(&str, &OsStr)],
     memory: usize,
@@ -248,7 +252,7 @@ pub fn spawn(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let sid = profile_sid(profile)?;
-    grant_files(sid.0, program)?;
+    grant_files(sid.0, program, libraries)?;
 
     let job = job(memory)?;
     // The client's ends stay here. The helper's ends are inheritable from here until they are
@@ -582,26 +586,31 @@ impl Drop for Local {
 /// What the helper needs of its program folder.
 const READ_EXECUTE: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 
-/// Lets the AppContainer read and execute the program and the libraries beside it (the
+/// Lets the AppContainer read and execute the program and the libraries it names (the
 /// portable ZIP lies in a user folder, which AppContainers may not read): an allowing entry
 /// for its SID on each of these files, not inherited by anything, added only to a file that
 /// neither it nor ALL APPLICATION PACKAGES may already read and execute (Program Files allows
-/// that already). Nothing else in the folder is touched, the folder itself not either, so a
-/// program left in Downloads opens nothing else there to the helper. A file the user may not
-/// change is left as it is; the helper then fails to start, closed.
-fn grant_files(sid: PSID, program: &Path) -> io::Result<()> {
+/// that already). Nothing else is touched – no other file of the folder, not the folder – so a
+/// program left in Downloads opens nothing else there to the helper. A library must lie beside
+/// the program. A file the user may not change is left as it is; the helper then fails to
+/// start, closed.
+fn grant_files(sid: PSID, program: &Path, libraries: &[&Path]) -> io::Result<()> {
     let folder = program
         .parent()
         .ok_or_else(|| io::Error::other("the helper has no folder"))?;
-    let mut files = vec![program.to_path_buf()];
-    for entry in std::fs::read_dir(folder)? {
-        let path = entry?.path();
-        let dll = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("dll"));
-        if dll && path.is_file() {
-            files.push(path);
+    let mut files = vec![program];
+    for library in libraries {
+        let beside = library.parent() == Some(folder)
+            && library
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("dll"));
+        if !beside {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a library of the helper must be a DLL beside it",
+            ));
         }
+        files.push(library);
     }
     // ALL APPLICATION PACKAGES.
     let mut any = [0u32; SECURITY_MAX_SID_SIZE as usize / 4];
@@ -619,21 +628,48 @@ fn grant_files(sid: PSID, program: &Path) -> io::Result<()> {
         return Err(os("CreateWellKnownSid"));
     }
     for file in files {
-        grant_file(sid, any.as_mut_ptr().cast(), &file)?;
+        grant_file(sid, any.as_mut_ptr().cast(), file)?;
     }
     Ok(())
 }
 
-/// One file of [`grant_files`].
+/// One file of [`grant_files`], through a handle of its own: opened without following a link,
+/// refused if it is a link or has further names (hard links), so the entry cannot land on
+/// another file; read and changed through that handle, so the name cannot be swapped between.
 fn grant_file(sid: PSID, any: PSID, file: &Path) -> io::Result<()> {
-    let mut path: Vec<u16> = file.as_os_str().encode_wide().collect();
-    path.push(0);
+    use std::os::windows::fs::OpenOptionsExt;
+    let open = |access: u32| {
+        std::fs::OpenOptions::new()
+            .access_mode(access)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(file)
+    };
+    // Changing needs WRITE_DAC, which a file under Program Files does not give the user: it is
+    // then only read (and ALL APPLICATION PACKAGES may read it there already).
+    let (handle, writable) = match open(READ_CONTROL | WRITE_DAC) {
+        Ok(f) => (f, true),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => (open(READ_CONTROL)?, false),
+        Err(e) => return Err(e),
+    };
+    let h = handle.as_raw_handle() as HANDLE;
+    // SAFETY: plain data the call fills in.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: our open file handle; `info` is writable.
+    if unsafe { GetFileInformationByHandle(h, &mut info) } == 0 {
+        return Err(os("GetFileInformationByHandle"));
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 || info.nNumberOfLinks != 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a file of the helper is a link or has further names",
+        ));
+    }
     let mut dacl: *mut ACL = null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
-    // SAFETY: a NUL-terminated path; `dacl` points into `descriptor`, freed by `Local`.
+    // SAFETY: our open file handle; `dacl` points into `descriptor`, freed by `Local`.
     let rc = unsafe {
-        GetNamedSecurityInfoW(
-            path.as_ptr(),
+        GetSecurityInfo(
+            h,
             SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION,
             null_mut(),
@@ -651,7 +687,7 @@ fn grant_file(sid: PSID, any: PSID, file: &Path) -> io::Result<()> {
     if dacl.is_null() {
         return Ok(());
     }
-    if allows(dacl, sid)? || allows(dacl, any)? {
+    if allows(dacl, sid)? || allows(dacl, any)? || !writable {
         return Ok(());
     }
     let access = EXPLICIT_ACCESS_W {
@@ -673,10 +709,10 @@ fn grant_file(sid: PSID, any: PSID, file: &Path) -> io::Result<()> {
         return Err(io::Error::from_raw_os_error(rc as i32));
     }
     let _new = Local(new.cast());
-    // SAFETY: a NUL-terminated path and a valid list; the call copies it.
+    // SAFETY: our file handle opened with WRITE_DAC and a valid list; the call copies it.
     let rc = unsafe {
-        SetNamedSecurityInfoW(
-            path.as_ptr(),
+        SetSecurityInfo(
+            h,
             SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION,
             null_mut(),
@@ -685,10 +721,10 @@ fn grant_file(sid: PSID, any: PSID, file: &Path) -> io::Result<()> {
             null(),
         )
     };
-    match rc {
-        ERROR_SUCCESS | ERROR_ACCESS_DENIED => Ok(()),
-        rc => Err(io::Error::from_raw_os_error(rc as i32)),
+    if rc != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(rc as i32));
     }
+    Ok(())
 }
 
 /// Whether the list has an allowing entry for `sid` that applies to the file itself and
@@ -697,7 +733,7 @@ fn allows(dacl: *mut ACL, sid: PSID) -> io::Result<bool> {
     if dacl.is_null() || sid.is_null() {
         return Ok(false);
     }
-    // SAFETY: `dacl` is a valid list from GetNamedSecurityInfoW (its header is readable).
+    // SAFETY: `dacl` is a valid list from GetSecurityInfo (its header is readable).
     let count = unsafe { (*dacl).AceCount };
     for i in 0..u32::from(count) {
         let mut raw: *mut c_void = null_mut();
