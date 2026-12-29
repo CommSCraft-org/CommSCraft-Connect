@@ -1,6 +1,6 @@
 # Releases
 
-> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-28 · **Change:** minor (Windows: Opus in the terminal client through the FFmpeg it ships, the DLLs with their licences and sources in the preview ZIP; Windows preview ZIP of the terminal client; OpenPGP signature of SHA256SUMS.txt; MIT Kerberos 1.22.5 in the Flatpak)
+> **Last reviewed:** 2026-11-21 · **Last updated:** 2026-12-29 · **Change:** minor (which security advisories apply to the native libraries of each package format; review dates for ignored RustSec notices; Windows: Opus in the terminal client through the FFmpeg it ships, the DLLs with their licences and sources in the preview ZIP; Windows preview ZIP of the terminal client; OpenPGP signature of SHA256SUMS.txt; MIT Kerberos 1.22.5 in the Flatpak)
 
 ## Version scheme
 The version says how much of the Windows client's function set CommSCraft covers, measured from
@@ -18,7 +18,9 @@ the function table of [`target-app-parity.md`](target-app-parity.md) by
 
 ## Procedure (after changes land on `main`)
 1. Set the workspace version in `Cargo.toml` (and the release entry of
-   `packaging/flatpak/io.github.CommSCraft_org.Connect.metainfo.xml`) in a pull request.
+   `packaging/flatpak/io.github.CommSCraft_org.Connect.metainfo.xml`, the version in
+   `README.md` and `ROADMAP.md` – `scripts/check_versions.py` in the docs job fails otherwise) in a
+   pull request.
 2. Tag `v‹version›` on `main`; the `flatpak` workflow (read-only, free runner) builds
    `CommSCraft-Connect.flatpak` as an artifact.
 3. The `linux-packages` workflow (read-only, the free `ubuntu-latest` runner with the
@@ -99,6 +101,29 @@ other. OpenPGP signatures are not post-quantum yet: when GnuPG ships the post-qu
 signatures of the OpenPGP working group, the key is replaced; until then the Sigstore
 attestation and the SHA-256 checksums (SHA-256 keeps 128-bit strength against Grover's
 algorithm) stand beside it.
+
+## Security advisories of the native libraries, per format
+The SBOMs list the Rust crates; `cargo audit` checks them against RustSec in every CI run and
+release. The native libraries are not in that check. Which advisories apply to them depends on
+who ships them:
+
+| Format | Native libraries | Whose advisories apply | Where the shipped version is listed |
+|---|---|---|---|
+| `.deb`, `.rpm`, Arch package | none carried: FFmpeg, ALSA, PipeWire, Kerberos, FreeType, Fontconfig and the rest are the distribution's | the distribution's (Debian DSA, Ubuntu USN, Fedora updates, openSUSE and Arch advisories); they reach the user through the system's updates | the package's dependencies (`dpkg -s`, `rpm -qR`, `pacman -Qi`) |
+| Flatpak | the runtime `org.freedesktop.Platform` 25.08 and the extension `ffmpeg-full` (Flathub); MIT Kerberos 1.22.5 carried | the Freedesktop SDK's for the runtime and the extension (`flatpak update` installs them); MIT's (`MITKRB5-SA`) for Kerberos | `components.txt` of each release (exact runtime and extension builds), the manifest for Kerberos |
+| AppImage | carried: FFmpeg, SVT-AV1 and noopenh264 built from their releases, and the libraries `….AppImage.libraries.txt` names (Ubuntu 24.04 packages); from the system: C runtime, drivers, Wayland, ALSA, PipeWire, Kerberos and the rest listed above | FFmpeg's security page and CVEs for the carried FFmpeg version, SVT-AV1's and Ubuntu's USN for the carried packages; the system's for what comes from the system | `….AppImage.libraries.txt` (package and version of every carried library), `ffmpeg-‹version›-configuration.txt` |
+| Windows preview ZIP | carried: FFmpeg, libopus and noopenh264 built from their releases with MSVC; Cisco's OpenH264 when the user installs it | FFmpeg's and libopus's for the carried versions; Cisco's for OpenH264 | `README-preview.txt`, `sources/` and `licenses/` in the ZIP |
+
+For the carried libraries the project is the one that ships the fix:
+- The weekly `native-components` workflow fails when FFmpeg (in the AppImage's series), SVT-AV1,
+  noopenh264, libopus, MIT Kerberos or Cisco OpenH264 has a newer release than the pinned one –
+  security fixes come as such point releases. That check compares versions; it does not read
+  advisories.
+- So before each release the security pages of these projects are read for the pinned versions
+  (FFmpeg <https://ffmpeg.org/security.html>, MIT Kerberos <https://web.mit.edu/kerberos/advisories/>,
+  libopus <https://opus-codec.org/>, OpenH264 <https://github.com/cisco/openh264/releases>) and the
+  carried packages of the AppImage against Ubuntu's USN for 24.04. An advisory that applies is fixed
+  by moving the pin and released under the next version, with the advisory named in the notes.
 
 ## Native packages (x86_64)
 Each is built in the distribution's own container against its own libraries, because the binaries

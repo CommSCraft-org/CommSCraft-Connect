@@ -147,6 +147,10 @@ jobs:
         run: python3 -I scripts/check_flatpak_permissions.py
       - name: Every security rule is mapped to existing tests (docs/security-tests.md)
         run: python3 -I scripts/check_security_tests.py
+      - name: Every ignored RustSec advisory has a review date ahead (.cargo/audit.toml)
+        run: python3 -I scripts/check_advisory_reviews.py
+      - name: README and ROADMAP name the workspace's version
+        run: python3 -I scripts/check_versions.py
       - name: No specification documents or captures committed
         run: |
           if git ls-files | grep -i -E '\.(pdf|pcap|pcapng|etl|docx?)$'; then

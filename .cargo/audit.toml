@@ -1,10 +1,13 @@
 # cargo audit (CI job "advisories", run with --deny warnings).
+# Every ignored advisory has a date by which it is looked at again (`# review by`, at most a
+# year ahead); scripts/check_advisory_reviews.py fails once it has passed.
 [advisories]
 # The screen reader bridge (accesskit_unix, through eframe's `accesskit` feature) still uses
 # zbus 5. Its author merged zvariant, zvariant_derive and zbus_names into zbus 6 and therefore
 # marked the zbus 5 versions as unmaintained; these are notices, not vulnerabilities. AccessKit
 # ignores the same three. Remove these entries when accesskit_unix moves to zbus 6 (Dependabot
 # proposes the update). Any other advisory for these crates still fails the build.
+# review by 2027-03-31
 ignore = [
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0371",
@@ -14,5 +17,6 @@ ignore = [
     # all of them dependencies under `cfg(hax)`, the formal-verification build of libcrux; a
     # normal build never compiles them (`cargo tree -i proc-macro-error2 -e all` prints nothing).
     # Remove this entry when hax-lib-macros drops the crate. Any other advisory still fails.
+    # review by 2027-03-31
     "RUSTSEC-2026-0173",
 ]
