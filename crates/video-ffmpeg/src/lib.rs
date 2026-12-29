@@ -1,5 +1,5 @@
 //! Video adapter through the system's FFmpeg (function 28): camera capture over
-//! V4L2 on Linux and DirectShow on Windows (libavdevice), H.264 encoding for H.264 UC (libx264 in constrained baseline, no B frames,
+//! V4L2 on Linux and DirectShow on Windows (libavdevice), the desktop through GDI on Windows, H.264 encoding for H.264 UC (libx264 in constrained baseline, no B frames,
 //! SPS/PPS before every IDR, IDR on request) and H.264 decoding, all frames as planar YUV 4:2:0.
 //!
 //! The protocol side (RTP payload, PACSI, stream layout) is `commscraft-h264uc`; this crate only
@@ -33,6 +33,11 @@ pub mod opus;
 // Cameras on Windows (DirectShow); its name checks are tested everywhere.
 #[cfg(any(windows, test))]
 mod dshow;
+// The desktop on Windows (GDI).
+#[cfg(windows)]
+mod gdigrab;
+#[cfg(windows)]
+pub use gdigrab::ScreenGrab;
 pub use hw::set_device as set_vaapi_device;
 
 /// Largest access unit handed to the decoder (as `commscraft-h264uc`).
@@ -827,22 +832,7 @@ impl Camera {
         let (url, input_name) = dshow::input(device, &mut opts)?;
         #[cfg(not(windows))]
         let (url, input_name) = v4l2_input(device, &mut opts)?;
-        let format = ff::device::input::video()
-            .find(|f| f.name() == input_name)
-            .ok_or_else(|| Error::NoCamera(format!("FFmpeg has no {input_name} input")))?;
-        let input = match ff::format::open_with(&url, &format, opts) {
-            Ok(ff::format::context::Context::Input(i)) => i,
-            Ok(_) => return Err(Error::NoCamera("not an input".into())),
-            Err(e) => return Err(Error::NoCamera(e.to_string())),
-        };
-        let stream = input
-            .streams()
-            .best(ff::media::Type::Video)
-            .ok_or(Error::NoCamera("no video stream".into()))?;
-        let index = stream.index();
-        let decoder = ff::codec::context::Context::from_parameters(stream.parameters())?
-            .decoder()
-            .video()?;
+        let (input, index, decoder) = open_device(input_name, &url, opts, Error::NoCamera)?;
         Ok(Camera {
             input,
             stream: index,
@@ -855,41 +845,87 @@ impl Camera {
 
     /// The next picture from the camera (blocks until the device delivers one).
     pub fn next_picture(&mut self) -> Result<Picture, Error> {
-        loop {
-            let mut packet = ff::Packet::empty();
-            packet.read(&mut self.input)?;
-            if packet.stream() != self.stream {
-                continue;
-            }
-            self.decoder.send_packet(&packet)?;
-            let mut raw = ff::frame::Video::empty();
-            if self.decoder.receive_frame(&mut raw).is_err() {
-                continue;
-            }
-            if raw.width() != self.width || raw.height() != self.height {
-                return Err(Error::NoCamera(format!(
-                    "the camera delivers {}x{}",
-                    raw.width(),
-                    raw.height()
-                )));
-            }
-            let scaler = match &mut self.scaler {
-                Some(s) => s,
-                None => self.scaler.insert(ff::software::scaling::Context::get(
-                    raw.format(),
-                    self.width,
-                    self.height,
-                    ff::format::Pixel::YUV420P,
-                    self.width,
-                    self.height,
-                    ff::software::scaling::Flags::BILINEAR,
-                )?),
-            };
-            let mut yuv = ff::frame::Video::empty();
-            scaler.run(&raw, &mut yuv)?;
-            return from_frame(&yuv);
+        let raw = next_frame(&mut self.input, self.stream, &mut self.decoder)?;
+        if raw.width() != self.width || raw.height() != self.height {
+            return Err(Error::NoCamera(format!(
+                "the camera delivers {}x{}",
+                raw.width(),
+                raw.height()
+            )));
+        }
+        let scaler = match &mut self.scaler {
+            Some(s) => s,
+            None => self.scaler.insert(ff::software::scaling::Context::get(
+                raw.format(),
+                self.width,
+                self.height,
+                ff::format::Pixel::YUV420P,
+                self.width,
+                self.height,
+                ff::software::scaling::Flags::BILINEAR,
+            )?),
+        };
+        let mut yuv = ff::frame::Video::empty();
+        scaler.run(&raw, &mut yuv)?;
+        from_frame(&yuv)
+    }
+}
+
+/// Opens the libavdevice input `input_name` at `url` with `opts`: the input, its video
+/// stream's index and that stream's decoder; `fail` names what could not be opened.
+fn open_device(
+    input_name: &str,
+    url: &str,
+    opts: ff::Dictionary,
+    fail: fn(String) -> Error,
+) -> Result<(ff::format::context::Input, usize, ff::decoder::Video), Error> {
+    let format = ff::device::input::video()
+        .find(|f| f.name() == input_name)
+        .ok_or_else(|| fail(format!("FFmpeg has no {input_name} input")))?;
+    let input = match ff::format::open_with(&url, &format, opts) {
+        Ok(ff::format::context::Context::Input(i)) => i,
+        Ok(_) => return Err(fail("not an input".into())),
+        Err(e) => return Err(fail(e.to_string())),
+    };
+    let stream = input
+        .streams()
+        .best(ff::media::Type::Video)
+        .ok_or_else(|| fail("no video stream".into()))?;
+    let index = stream.index();
+    let decoder = ff::codec::context::Context::from_parameters(stream.parameters())?
+        .decoder()
+        .video()?;
+    Ok((input, index, decoder))
+}
+
+/// The next decoded picture of a device's video stream (blocks until it delivers one). Only
+/// "more input needed" reads on; any other decoder error is returned, so a device whose data
+/// the decoder never takes ends with an error instead of reading for ever.
+fn next_frame(
+    input: &mut ff::format::context::Input,
+    stream: usize,
+    decoder: &mut ff::decoder::Video,
+) -> Result<ff::frame::Video, Error> {
+    loop {
+        let mut packet = ff::Packet::empty();
+        packet.read(input)?;
+        if packet.stream() != stream {
+            continue;
+        }
+        decoder.send_packet(&packet)?;
+        let mut raw = ff::frame::Video::empty();
+        match decoder.receive_frame(&mut raw) {
+            Ok(()) => return Ok(raw),
+            Err(ff::Error::Other { errno }) if errno == ff::util::error::EAGAIN => {}
+            Err(e) => return Err(e.into()),
         }
     }
+}
+
+/// Whether a screen picture of `width` × `height` may be taken (a shared screen or window, the
+/// desktop on Windows): up to four times [`MAX_WIDTH`] × [`MAX_HEIGHT`] (7680 × 4352).
+pub fn screen_size_ok(width: u32, height: u32) -> bool {
+    width > 0 && height > 0 && width <= MAX_WIDTH * 4 && height <= MAX_HEIGHT * 4
 }
 
 /// The V4L2 input for `device` (`/dev/videoN`): its URL and FFmpeg's name of the input; the
@@ -984,10 +1020,7 @@ impl RgbConverter {
         layout: Rgb4,
         data: &[u8],
     ) -> Result<Picture, Error> {
-        if width == 0
-            || height == 0
-            || width > MAX_WIDTH * 4
-            || height > MAX_HEIGHT * 4
+        if !screen_size_ok(width, height)
             || (stride as usize) < (width as usize) * layout.bytes()
             || data.len() < (stride as usize) * (height as usize)
             || (layout == Rgb4::Yuyv && !width.is_multiple_of(2))

@@ -942,3 +942,33 @@ fn vp9_and_av1_round_trip() {
         );
     }
 }
+
+/// The screen bound (a shared screen, the desktop on Windows): up to 7680 × 4352, nothing
+/// empty.
+#[test]
+fn screen_pictures_are_bounded() {
+    assert!(screen_size_ok(1920, 1080) && screen_size_ok(7680, 4352));
+    assert!(!screen_size_ok(0, 1080) && !screen_size_ok(1920, 0));
+    assert!(!screen_size_ok(7681, 1080) && !screen_size_ok(1920, 4353));
+}
+
+/// SR-112: FFmpeg has its GDI input on Windows and captures the desktop within the bound as I420
+/// of the size asked for; a rate outside the bounds and a target beyond the encoder's are
+/// refused.
+#[cfg(windows)]
+#[test]
+fn the_desktop_is_captured() {
+    init().unwrap();
+    assert!(matches!(ScreenGrab::open(0), Err(Error::BadParameter(_))));
+    assert!(matches!(ScreenGrab::open(31), Err(Error::BadParameter(_))));
+    let mut grab = ScreenGrab::open(5).unwrap();
+    let ((w, h), p) = grab.next_picture(|_, _| (320, 180)).unwrap();
+    assert!(screen_size_ok(w, h), "{w}x{h}");
+    assert_eq!((p.width, p.height), (320, 180));
+    assert_eq!(p.data.len(), Picture::i420_len(320, 180));
+    // A target the encoder cannot take is refused.
+    assert!(matches!(
+        grab.next_picture(|_, _| (3840, 2160)),
+        Err(Error::BadParameter(_))
+    ));
+}
