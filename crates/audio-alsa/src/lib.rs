@@ -105,7 +105,7 @@ impl Config {
 
 /// Whether `d` may name a device. ALSA names are plain (`hw:1,0`, `plughw:CARD=USB`); Windows
 /// and macOS name devices as shown to the user ("Microphone (USB Audio)").
-fn name_ok(d: &str) -> bool {
+pub(crate) fn name_ok(d: &str) -> bool {
     d.len() <= 128
         && d.chars().all(|c| {
             if cfg!(target_os = "linux") {
@@ -121,44 +121,8 @@ fn name_ok(d: &str) -> bool {
         })
 }
 
-/// Most sound devices [`devices`] lists (design).
+/// Most sound devices listed (design; Linux: in the desktop client).
 pub const MAX_DEVICES: usize = 64;
-
-/// A sound device the system lists, by the name it is opened with ([`Config::device`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Device {
-    /// The name as the system shows it.
-    pub name: String,
-    /// A speaker (output).
-    pub playback: bool,
-    /// A microphone (input).
-    pub capture: bool,
-}
-
-/// The listed devices of the (name, playback) pairs the system gave, in its order: names
-/// [`Config::validate`] would refuse, empty ones and `default` (that is the system's choice)
-/// are left out, a name that is both an output and an input is one device with both, and at
-/// most [`MAX_DEVICES`] are kept.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
-fn listed(names: impl IntoIterator<Item = (String, bool)>) -> Vec<Device> {
-    let mut out: Vec<Device> = Vec::new();
-    for (name, playback) in names {
-        if name.is_empty() || name == "default" || name.trim() != name || !name_ok(&name) {
-            continue;
-        }
-        if let Some(d) = out.iter_mut().find(|d| d.name == name) {
-            d.playback |= playback;
-            d.capture |= !playback;
-        } else if out.len() < MAX_DEVICES {
-            out.push(Device {
-                name,
-                playback,
-                capture: !playback,
-            });
-        }
-    }
-    out
-}
 
 /// Samples in a frame of `ms` milliseconds at `rate` Hz (mono).
 fn frame_samples(rate: u32, ms: u32) -> usize {
@@ -179,65 +143,11 @@ pub use alsa_io::{Capture, Playback};
 #[cfg(not(target_os = "linux"))]
 mod cpal_io;
 #[cfg(not(target_os = "linux"))]
-pub use cpal_io::{devices, Capture, Playback};
+pub use cpal_io::{devices, Capture, Device, Playback};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn listed_devices_are_checked_merged_and_bounded() {
-        let names = [
-            ("Speakers (USB Audio)", true),
-            ("Microphone (USB Audio)", false),
-            ("Headset (Bluetooth)", true),
-            ("Headset (Bluetooth)", false),
-            ("Speakers (USB Audio)", true),
-            ("default", true),
-            ("", false),
-            (" padded", true),
-            ("Mic\u{202E}evil", false),
-            ("Line\nbreak", true),
-        ];
-        let got = listed(names.iter().map(|(n, p)| (n.to_string(), *p)));
-        let want = |name: &str, playback, capture| Device {
-            name: name.into(),
-            playback,
-            capture,
-        };
-        if cfg!(target_os = "linux") {
-            // ALSA names have no spaces or brackets: none of these is one.
-            assert!(got.is_empty(), "{got:?}");
-        } else {
-            assert_eq!(
-                got,
-                [
-                    want("Speakers (USB Audio)", true, false),
-                    want("Microphone (USB Audio)", false, true),
-                    want("Headset (Bluetooth)", true, true),
-                ]
-            );
-        }
-        let many = (0..200).map(|i| (format!("dev{i}"), i % 2 == 0));
-        assert_eq!(listed(many).len(), MAX_DEVICES);
-    }
-
-    /// The system's own list (on the CI runner often empty): every device has a name the
-    /// adapter takes and is an output or an input.
-    #[cfg(not(target_os = "linux"))]
-    #[test]
-    fn the_system_devices_are_listed_by_names_the_adapter_takes() {
-        let list = devices();
-        assert!(list.len() <= MAX_DEVICES);
-        for d in &list {
-            let cfg = Config {
-                device: d.name.clone(),
-                ..Config::default()
-            };
-            assert_eq!(cfg.validate(), Ok(()), "{d:?}");
-            assert!(d.playback || d.capture, "{d:?}");
-        }
-    }
 
     #[test]
     fn configuration_is_checked() {

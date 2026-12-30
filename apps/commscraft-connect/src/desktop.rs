@@ -1,18 +1,14 @@
 //! The desktop's own places: the sound devices – PipeWire's, by the names the desktop shows
 //! (`audio-devices`), else those ALSA names (`/proc/asound/pcm`); on Windows the system's,
-//! through the audio adapter –, the file chooser and the
-//! openers (starting with the session is in `autostart`).
+//! through the audio adapter –, the file chooser and the openers (starting with the session
+//! is in `autostart`).
 //!
-//! Security by design: the device list is bounded and only numbers from it become device
-//! names.
+//! Security by design: the device list is bounded; on Linux only numbers from it become
+//! device names, on Windows only names the audio adapter's check takes are listed.
 
 use commscraft_ui::app::AudioDevice;
 use commscraft_ui::model::{AppEvent, NoticeKind};
 use std::path::PathBuf;
-
-/// Most sound devices listed (design).
-#[cfg(target_os = "linux")]
-const MAX_DEVICES: usize = 64;
 
 /// The sound devices read again every [`DEVICES_EVERY`] seconds in a thread of its own; a
 /// changed list goes through the channel (the thread ends with its receiver).
@@ -171,7 +167,7 @@ fn parse_pcm(text: &str) -> Vec<(String, String)> {
                 format!("{name} ({})", kinds.join(", ")),
             ))
         })
-        .take(MAX_DEVICES)
+        .take(commscraft_audio_alsa::MAX_DEVICES)
         .collect()
 }
 
