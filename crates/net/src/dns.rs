@@ -477,6 +477,18 @@ fn read_by(s: &mut TcpStream, buf: &mut [u8], stop: Instant) -> Result<(), NetEr
 mod tests {
     use super::*;
 
+    /// A UDP and a TCP socket on the same local port. Windows may refuse TCP on a port UDP got
+    /// (a range it reserves for itself: WSAEACCES), so ports are tried until one takes both.
+    fn udp_and_tcp_on_one_port() -> (UdpSocket, std::net::TcpListener) {
+        for _ in 0..50 {
+            let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+            if let Ok(tcp) = std::net::TcpListener::bind(udp.local_addr().unwrap()) {
+                return (udp, tcp);
+            }
+        }
+        panic!("no local port took both UDP and TCP");
+    }
+
     /// An answer as a server would build it: the question, then SRV records whose owner name is a
     /// compression pointer to the question (0xc00c).
     fn answer(query: &[u8], records: &[(u16, u16, u16, &str)], flags: u16) -> Vec<u8> {
@@ -612,9 +624,8 @@ mod tests {
         assert_eq!(r.unwrap()[0].target, "pool1.contoso.test");
 
         // TCP: a truncated UDP answer, then one byte every 300 ms over TCP.
-        let udp_srv = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (udp_srv, tcp_srv) = udp_and_tcp_on_one_port();
         let at = udp_srv.local_addr().unwrap();
-        let tcp_srv = std::net::TcpListener::bind(at).unwrap();
         std::thread::spawn(move || {
             let mut buf = [0u8; 512];
             let (n, from) = udp_srv.recv_from(&mut buf).unwrap();
