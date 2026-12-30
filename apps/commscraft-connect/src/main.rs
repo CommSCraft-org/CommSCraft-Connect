@@ -1481,7 +1481,7 @@ impl DesktopApp {
         let tray = self
             .tray
             .get_or_insert_with(|| {
-                tray::Tray::start(shown.clone(), decode_png(ICON)).map(std::sync::Arc::new)
+                tray::Tray::start(shown.clone(), decode_png(ICON)).map(tray::Shared::new)
             })
             .clone();
         let Some(tray) = tray else { return };
@@ -1499,6 +1499,12 @@ impl DesktopApp {
         if self.tray_control.open.swap(false, Ordering::Relaxed) {
             match ctx {
                 Some(c) => {
+                    // On Windows the window may be hidden behind the icon.
+                    #[cfg(windows)]
+                    {
+                        self.background = false;
+                        c.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    }
                     c.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     c.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
@@ -1716,8 +1722,23 @@ impl eframe::App for DesktopApp {
         self.devices_tick();
         self.tray_tick(Some(&ctx));
         if ctx.input(|i| i.viewport().close_requested()) && self.closes_to_tray() {
-            // The window goes; main() keeps the session running behind the icon.
+            // The window goes; main() keeps the session running behind the icon. On Windows it
+            // is hidden instead: the icon's window is served by the message loop that runs
+            // with the window, which main() would end.
+            #[cfg(windows)]
+            {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
             self.background = true;
+        }
+        // Hidden behind the icon (Windows): a notification or a call brings the window back.
+        #[cfg(windows)]
+        if self.background && self.wants_window {
+            self.background = false;
+            self.wants_window = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         if self.worker_done {
             self.worker_done = false;

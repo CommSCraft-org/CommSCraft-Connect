@@ -8,7 +8,8 @@ use futures_lite::StreamExt;
 use zbus::object_server::SignalEmitter;
 use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant as Value};
 
-use super::{Shown, TrayEvent, STATUSES};
+use super::picture::{dot, marked, Icon};
+use super::{Entry as Choice, Shown, TrayEvent, STATUSES};
 
 const ITEM_PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/MenuBar";
@@ -57,36 +58,13 @@ pub(super) fn start(
     Some((events, updates))
 }
 
-/// The brand icon as RGBA.
-#[derive(Clone)]
-struct Icon {
-    w: u32,
-    h: u32,
-    rgba: Vec<u8>,
-}
-
-/// The colour of the status dot (RGB): green available, red busy, yellow away, grey otherwise.
-fn dot_colour(p: Presence) -> [u8; 3] {
-    match p {
-        Presence::Available => [0x6b, 0xb7, 0x00],
-        Presence::Busy | Presence::InACall | Presence::DoNotDisturb => [0xc4, 0x31, 0x4b],
-        Presence::BeRightBack | Presence::Inactive | Presence::Away | Presence::OffWork => {
-            [0xf8, 0xc4, 0x00]
-        }
-        Presence::Offline | Presence::Unknown => [0x8a, 0x88, 0x86],
-    }
-}
-
 /// The icon in the sizes hosts ask for, as `IconPixmap` wants it: ARGB32 in network byte
 /// order, with the status dot at the lower right (none while signed out).
 fn pixmaps(base: &Icon, presence: Option<Presence>) -> Vec<(i32, i32, Vec<u8>)> {
     [22u32, 32, 48, 64]
         .iter()
         .filter_map(|&size| {
-            let mut rgba = scale(base, size)?;
-            if let Some(p) = presence {
-                dot(&mut rgba, size, dot_colour(p), p == Presence::DoNotDisturb);
-            }
+            let rgba = marked(base, size, presence)?;
             let argb: Vec<u8> = rgba
                 .as_chunks::<4>()
                 .0
@@ -105,7 +83,7 @@ fn dots(p: Presence) -> Vec<Pixmap> {
         .iter()
         .filter_map(|&size| {
             let mut rgba = vec![0u8; (size * size * 4) as usize];
-            dot(&mut rgba, size, dot_colour(p), p == Presence::DoNotDisturb);
+            dot(&mut rgba, size, p);
             let argb: Vec<u8> = rgba
                 .as_chunks::<4>()
                 .0
@@ -116,79 +94,6 @@ fn dots(p: Presence) -> Vec<Pixmap> {
             Some((s, s, argb))
         })
         .collect()
-}
-
-/// Box-filtered downscale of the square brand icon to `size` × `size`.
-fn scale(base: &Icon, size: u32) -> Option<Vec<u8>> {
-    if base.w == 0 || base.h == 0 || size == 0 || base.rgba.len() != (base.w * base.h * 4) as usize
-    {
-        return None;
-    }
-    let mut out = vec![0u8; (size * size * 4) as usize];
-    for y in 0..size {
-        for x in 0..size {
-            let (x0, x1) = (
-                x * base.w / size,
-                ((x + 1) * base.w / size).max(x * base.w / size + 1),
-            );
-            let (y0, y1) = (
-                y * base.h / size,
-                ((y + 1) * base.h / size).max(y * base.h / size + 1),
-            );
-            let mut acc = [0u32; 4];
-            let mut n = 0u32;
-            for sy in y0..y1.min(base.h) {
-                for sx in x0..x1.min(base.w) {
-                    let i = ((sy * base.w + sx) * 4) as usize;
-                    let a = u32::from(*base.rgba.get(i + 3)?);
-                    for (c, v) in acc.iter_mut().take(3).enumerate() {
-                        *v += u32::from(*base.rgba.get(i + c)?) * a;
-                    }
-                    acc[3] += a;
-                    n += 1;
-                }
-            }
-            let o = ((y * size + x) * 4) as usize;
-            let [r, g, b, a] = acc;
-            let channel = |v: u32| {
-                v.checked_div(a)
-                    .and_then(|c| u8::try_from(c).ok())
-                    .unwrap_or(0)
-            };
-            let alpha = u8::try_from(a / n.max(1)).unwrap_or(255);
-            out.get_mut(o..o + 4)?
-                .copy_from_slice(&[channel(r), channel(g), channel(b), alpha]);
-        }
-    }
-    Some(out)
-}
-
-/// A filled dot with a white ring at the lower right; Do Not Disturb gets a white bar.
-fn dot(rgba: &mut [u8], size: u32, rgb: [u8; 3], bar: bool) {
-    let r = size as f32 * 0.22;
-    let (cx, cy) = (size as f32 - r - 0.5, size as f32 - r - 0.5);
-    for y in 0..size {
-        for x in 0..size {
-            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-            let d = (dx * dx + dy * dy).sqrt();
-            let colour = if d <= r - 1.2 {
-                if bar && dy.abs() <= r * 0.18 && dx.abs() <= r * 0.55 {
-                    [255, 255, 255]
-                } else {
-                    rgb
-                }
-            } else if d <= r {
-                [255, 255, 255]
-            } else {
-                continue;
-            };
-            let o = ((y * size + x) * 4) as usize;
-            if let Some(px) = rgba.get_mut(o..o + 4) {
-                let [r, g, b] = colour;
-                px.copy_from_slice(&[r, g, b, 255]);
-            }
-        }
-    }
 }
 
 /// A pixmap of `IconPixmap`: width, height, ARGB32 bytes.
@@ -349,18 +254,13 @@ fn entries(s: &Shown) -> Vec<Entry> {
 
 /// What a click on a menu entry means.
 fn chosen(id: i32, s: &Shown) -> Option<TrayEvent> {
-    match id {
-        ID_OPEN => Some(TrayEvent::Open),
-        ID_MUTE => Some(TrayEvent::Mute(!s.muted)),
-        ID_QUIT => Some(TrayEvent::Quit),
-        _ => {
-            let i = usize::try_from(id.checked_sub(ID_STATUS)?).ok()?;
-            STATUSES
-                .get(i)
-                .filter(|_| s.signed_in)
-                .map(|p| TrayEvent::Presence(*p))
-        }
-    }
+    let entry = match id {
+        ID_OPEN => Choice::Open,
+        ID_MUTE => Choice::Mute,
+        ID_QUIT => Choice::Quit,
+        _ => Choice::Status(usize::try_from(id.checked_sub(ID_STATUS)?).ok()?),
+    };
+    entry.chosen(s)
 }
 
 struct Menu {
