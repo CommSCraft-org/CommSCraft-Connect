@@ -25,7 +25,15 @@ use super::{infrared, CameraDevice, Error, MAX_CAMERAS, MAX_CAMERA_LABEL};
 /// ended the test process with an access violation in about a third of the runs; one at a time,
 /// never. Reading pictures is not serialized.
 #[cfg(windows)]
-pub(crate) static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Taken by [`crate::Camera::open`] around FFmpeg's open of a DirectShow input (see [`OPENING`]).
+#[cfg(windows)]
+pub(crate) fn open_guard() -> std::sync::MutexGuard<'static, ()> {
+    OPENING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Longest camera name passed to DirectShow (design: longer names are not listed).
 const MAX_NAME: usize = 128;
@@ -71,24 +79,23 @@ pub fn cameras() -> Vec<CameraDevice> {
     let spawned = std::thread::Builder::new()
         .name("camera-list".into())
         .spawn(move || {
-            let names: Vec<String> =
-                DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::VideoCapture)
-                    .and_then(|op| op.join())
-                    .map(|list| {
+            let list = DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::VideoCapture)
+                .and_then(|op| op.join())
+                .map(|list| {
+                    listed(
                         list.into_iter()
                             .filter(|d| d.IsEnabled().unwrap_or(false))
-                            .filter_map(|d| d.Name().ok().map(|n| n.to_string_lossy()))
-                            .take(4 * MAX_CAMERAS)
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                            .filter_map(|d| d.Name().ok().map(|n| n.to_string_lossy())),
+                    )
+                })
+                .unwrap_or_default();
             // The receiver may have stopped waiting.
-            let _ = tx.send(names);
+            let _ = tx.send(list);
         });
-    match spawned {
-        Ok(_) => rx.recv_timeout(LIST_WAIT).map(listed).unwrap_or_default(),
-        Err(_) => Vec::new(),
-    }
+    spawned
+        .ok()
+        .and_then(|_| rx.recv_timeout(LIST_WAIT).ok())
+        .unwrap_or_default()
 }
 
 /// How long [`cameras`] waits for Windows' list (design).

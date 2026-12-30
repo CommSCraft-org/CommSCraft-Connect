@@ -832,11 +832,8 @@ impl Camera {
         let (url, input_name) = dshow::input(device, &mut opts)?;
         #[cfg(not(windows))]
         let (url, input_name) = v4l2_input(device, &mut opts)?;
-        // FFmpeg's DirectShow input is opened by one thread at a time (two at once can crash).
         #[cfg(windows)]
-        let _one = dshow::OPENING
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = dshow::open_guard();
         let (input, index, decoder) = open_device(input_name, &url, opts, Error::NoCamera)?;
         Ok(Camera {
             input,
