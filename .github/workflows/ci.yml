@@ -95,14 +95,23 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - name: Clippy
         run: read -ra P <<< "$PORTABLE" && cargo clippy --all-targets --locked "${P[@]}" -- -D warnings
-      - name: Diagnose (video tests, one at a time and in parallel)
+      - name: Diagnose (which test crashes next to the DirectShow one)
         if: runner.os == 'Windows'
         run: |
-          for mode in "--test-threads=1" "--test-threads=1" "--test-threads=1" "--test-threads=1" "" "" "" "" "" ""; do
-            echo "=== mode: ${mode:-parallel}"
-            cargo test --locked -p commscraft-video-ffmpeg --lib -- $mode 2>&1 | grep -vE '^\[(h264|libopenh264)' | grep -E '^test |test result|dshow|error|exit' || true
-            echo "=== status ${PIPESTATUS[0]}"
+          cargo test --locked -p commscraft-video-ffmpeg --lib --no-run
+          names=$(cargo test --locked -p commscraft-video-ffmpeg --lib -- --list 2>/dev/null | sed -n 's/: test$//p' | grep -v dshow_camera_absent_is_an_error)
+          for t in $names; do
+            crashes=0
+            for i in $(seq 12); do
+              cargo test -q --locked -p commscraft-video-ffmpeg --lib -- --exact tests::dshow_camera_absent_is_an_error "$t" --test-threads=2 >/dev/null 2>&1 || crashes=$((crashes+1))
+            done
+            echo "=== pair with $t: $crashes of 12 failed"
           done
+          crashes=0
+          for i in $(seq 12); do
+            cargo test -q --locked -p commscraft-video-ffmpeg --lib -- --skip dshow_camera_absent_is_an_error >/dev/null 2>&1 || crashes=$((crashes+1))
+          done
+          echo "=== all but the DirectShow test: $crashes of 12 failed"
       - name: Tests
         run: read -ra P <<< "$PORTABLE" && cargo test --locked "${P[@]}"
 
