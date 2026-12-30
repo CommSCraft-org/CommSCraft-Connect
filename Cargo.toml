@@ -140,3 +140,6 @@ eframe = { path = "vendor/eframe" }
 # egui-winit 0.38.0 with one change: the screen reader bridge without winit's X11 backend.
 # See vendor/egui-winit/PATCH.md.
 egui-winit = { path = "vendor/egui-winit" }
+# user-idle-time 0.7.0 (the desktop client's idle time on Windows) with one change: the idle
+# time right across the 49.7-day wrap of the tick count. See vendor/user-idle-time/PATCH.md.
+user-idle-time = { path = "vendor/user-idle-time" }

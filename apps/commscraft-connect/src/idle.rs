@@ -2,8 +2,10 @@
 //! automation (inactive, then away – [MS-PRES] §2.2.2.7.1: the client watches keyboard and mouse
 //! for its machine state). Asked over D-Bus of the session: GNOME's
 //! `org.gnome.Mutter.IdleMonitor.GetIdletime`, else `org.freedesktop.ScreenSaver.
-//! GetSessionIdleTime` (KDE and others); both answer milliseconds. Without either the
-//! automation stays off (nothing is guessed).
+//! GetSessionIdleTime` (KDE and others); both answer milliseconds. On Windows the session's
+//! last input (`GetLastInputInfo` through `user-idle-time`, milliseconds since the last key or
+//! mouse event of the session). Without an answer the automation stays off (nothing is
+//! guessed).
 //!
 //! Security by design: a thread of its own asks every 10 seconds and keeps only a
 //! number; nothing is sent anywhere else.
@@ -21,8 +23,9 @@ pub struct Idle(Arc<AtomicU64>);
 impl Idle {
     pub fn start() -> Idle {
         let idle = Idle(Arc::new(AtomicU64::new(UNKNOWN)));
-        // Elsewhere than on Linux the idle time is not known yet: the automation stays off.
-        #[cfg(target_os = "linux")]
+        // Elsewhere than on Linux and Windows the idle time is not known yet: the automation
+        // stays off.
+        #[cfg(any(target_os = "linux", windows))]
         {
             /// Seconds between two questions.
             const EVERY: u64 = 10;
@@ -30,13 +33,10 @@ impl Idle {
             let _ = std::thread::Builder::new()
                 .name("idle".into())
                 .spawn(move || {
-                    let conn = futures_lite::future::block_on(zbus::Connection::session()).ok();
+                    // Built in the thread (on Linux its D-Bus connection lives there).
+                    let mut ask = asker();
                     loop {
-                        let secs = conn
-                            .as_ref()
-                            .and_then(|c| futures_lite::future::block_on(idle_ms(c)))
-                            .map_or(UNKNOWN, |ms| ms / 1000);
-                        shared.store(secs, Ordering::Relaxed);
+                        shared.store(ask().unwrap_or(UNKNOWN), Ordering::Relaxed);
                         std::thread::sleep(std::time::Duration::from_secs(EVERY));
                     }
                 });
@@ -48,6 +48,23 @@ impl Idle {
     pub fn seconds(&self) -> Option<u64> {
         Some(self.0.load(Ordering::Relaxed)).filter(|s| *s != UNKNOWN)
     }
+}
+
+/// The question for the idle seconds: the session bus's idle monitor.
+#[cfg(target_os = "linux")]
+fn asker() -> impl FnMut() -> Option<u64> {
+    let conn = futures_lite::future::block_on(zbus::Connection::session()).ok();
+    move || {
+        conn.as_ref()
+            .and_then(|c| futures_lite::future::block_on(idle_ms(c)))
+            .map(|ms| ms / 1000)
+    }
+}
+
+/// The question for the idle seconds: the session's last input.
+#[cfg(windows)]
+fn asker() -> impl FnMut() -> Option<u64> {
+    || user_idle_time::get_idle_time().ok().map(|d| d.as_secs())
 }
 
 #[cfg(target_os = "linux")]
@@ -114,5 +131,17 @@ mod tests {
         // Off: never idle; no away step: idle stays idle.
         assert_eq!(activity(Some(10_000), 0, 5), A::Active);
         assert_eq!(activity(Some(10_000), 5, 0), A::Idle);
+    }
+
+    /// The session's idle time is known on Windows soon after the start (the runner's session).
+    #[test]
+    #[cfg(windows)]
+    fn the_idle_time_is_known_on_windows() {
+        let idle = Idle::start();
+        let t0 = std::time::Instant::now();
+        while idle.seconds().is_none() && t0.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(idle.seconds().is_some(), "GetLastInputInfo answered");
     }
 }
