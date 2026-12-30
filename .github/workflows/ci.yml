@@ -95,6 +95,14 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - name: Clippy
         run: read -ra P <<< "$PORTABLE" && cargo clippy --all-targets --locked "${P[@]}" -- -D warnings
+      - name: Diagnose (video tests, one at a time and in parallel)
+        if: runner.os == 'Windows'
+        run: |
+          for mode in "--test-threads=1" "--test-threads=1" "--test-threads=1" "--test-threads=1" "" "" "" "" "" ""; do
+            echo "=== mode: ${mode:-parallel}"
+            cargo test --locked -p commscraft-video-ffmpeg --lib -- $mode 2>&1 | grep -vE '^\[(h264|libopenh264)' | grep -E '^test |test result|dshow|error|exit' || true
+            echo "=== status ${PIPESTATUS[0]}"
+          done
       - name: Tests
         run: read -ra P <<< "$PORTABLE" && cargo test --locked "${P[@]}"
 
