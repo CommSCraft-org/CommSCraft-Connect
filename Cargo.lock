@@ -1280,6 +1280,7 @@ dependencies = [
  "tray-icon",
  "user-idle-time",
  "wgpu 30.0.2",
+ "windows",
  "windows-native-keyring-store",
  "windows-registry",
  "windows-result",

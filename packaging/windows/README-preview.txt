@@ -19,9 +19,11 @@ only (Windows' default devices stay as they are). While you are signed
 in, closing the window keeps the client running behind its icon in the
 notification area (Windows may first put the icon under the arrow);
 the icon's menu opens the window, sets your status, turns notifications
-off and quits. Not there yet: Windows' own notifications (the client
-shows its own window), global shortcuts, sharing one window and sharing
-with control. It draws through Direct3D 12 (without a graphics driver,
+off and quits. Incoming calls, invitations and new messages show as
+Windows notifications (answer or decline a call there; a click opens
+the conversation); where notifications are off for the client, it shows
+its own window. Not there yet: global shortcuts, sharing one window and
+sharing with control. It draws through Direct3D 12 (without a graphics driver,
 as in a virtual machine, with Windows' own software rendering); if it
 cannot start, it says why in a message box.
 
