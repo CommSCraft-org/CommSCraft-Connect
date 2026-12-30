@@ -784,6 +784,27 @@ fn dshow_camera_absent_is_an_error() {
     }
 }
 
+/// Cameras opened from several threads at once do not crash the process (FFmpeg's DirectShow
+/// input crashed when two threads opened it together); each open of an absent camera fails.
+#[cfg(windows)]
+#[test]
+fn dshow_opens_from_several_threads() {
+    init().unwrap();
+    let threads: Vec<_> = (0..4)
+        .map(|n| {
+            std::thread::spawn(move || {
+                for i in 0..5 {
+                    let name = format!("CommSCraft absent camera {n} {i}");
+                    assert!(Camera::open(&name, 640, 480, 30).is_err());
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+}
+
 /// Opus through the system's FFmpeg: a tone survives encode → decode at 48 kHz, frames are
 /// 20 ms, wrong sizes and oversized or empty payloads are refused.
 #[test]

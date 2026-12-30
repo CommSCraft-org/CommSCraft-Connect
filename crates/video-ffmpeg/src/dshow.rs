@@ -20,6 +20,12 @@ use windows::Devices::Enumeration::{DeviceClass, DeviceInformation};
 
 use super::{infrared, CameraDevice, Error, MAX_CAMERAS, MAX_CAMERA_LABEL};
 
+/// Held while FFmpeg opens a DirectShow input. Inference from a repeatable crash: two opens at
+/// once (each enumerating the capture devices through COM inside FFmpeg) end the process with
+/// an access violation; one at a time they do not. Reading pictures is not serialized.
+#[cfg(windows)]
+pub(crate) static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Longest camera name passed to DirectShow (design: longer names are not listed).
 const MAX_NAME: usize = 128;
 
