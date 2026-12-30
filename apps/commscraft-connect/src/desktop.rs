@@ -95,15 +95,15 @@ fn choose_now(kind: Choose, title: &str) -> Chosen {
     }
 }
 
-/// The sound devices for the options on Windows (WASAPI's endpoints) and macOS: by the names
-/// the system shows, which the audio adapter opens them by (only CommSCraft's stream goes
+/// The sound devices for the options on Windows (WASAPI's endpoints) and macOS: shown by the
+/// names the system shows, kept and opened by their stable IDs (only CommSCraft's stream goes
 /// there; the system's default devices stay as they are).
 #[cfg(not(target_os = "linux"))]
 pub fn sound_devices() -> Vec<AudioDevice> {
     commscraft_audio_alsa::devices()
         .into_iter()
         .map(|d| AudioDevice {
-            label: d.name.clone(),
+            label: d.label,
             name: d.name,
             playback: d.playback,
             capture: d.capture,
