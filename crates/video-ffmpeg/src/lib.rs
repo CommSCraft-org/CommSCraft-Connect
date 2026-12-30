@@ -808,7 +808,8 @@ impl Decoder {
 /// A camera opened over V4L2 (Linux) or DirectShow (Windows) through libavdevice, delivering
 /// I420 pictures.
 pub struct Camera {
-    input: ff::format::context::Input,
+    /// Always `Some` until dropped (taken there, so that it is closed under the DirectShow lock).
+    input: Option<ff::format::context::Input>,
     stream: usize,
     decoder: ff::decoder::Video,
     scaler: Option<ff::software::scaling::Context>,
@@ -832,9 +833,12 @@ impl Camera {
         let (url, input_name) = dshow::input(device, &mut opts)?;
         #[cfg(not(windows))]
         let (url, input_name) = v4l2_input(device, &mut opts)?;
+        #[cfg(windows)]
+        let _one = dshow::open_guard()
+            .ok_or_else(|| Error::NoCamera("another camera is still being opened".into()))?;
         let (input, index, decoder) = open_device(input_name, &url, opts, Error::NoCamera)?;
         Ok(Camera {
-            input,
+            input: Some(input),
             stream: index,
             decoder,
             scaler: None,
@@ -845,7 +849,11 @@ impl Camera {
 
     /// The next picture from the camera (blocks until the device delivers one).
     pub fn next_picture(&mut self) -> Result<Picture, Error> {
-        let raw = next_frame(&mut self.input, self.stream, &mut self.decoder)?;
+        let input = self
+            .input
+            .as_mut()
+            .ok_or_else(|| Error::NoCamera("closed".into()))?;
+        let raw = next_frame(input, self.stream, &mut self.decoder)?;
         if raw.width() != self.width || raw.height() != self.height {
             return Err(Error::NoCamera(format!(
                 "the camera delivers {}x{}",
@@ -868,6 +876,17 @@ impl Camera {
         let mut yuv = ff::frame::Video::empty();
         scaler.run(&raw, &mut yuv)?;
         from_frame(&yuv)
+    }
+}
+
+impl Drop for Camera {
+    /// FFmpeg's DirectShow input is closed under the same lock as it is opened (closing tears
+    /// down its COM objects); if the lock does not come in time it is closed anyway, so a drop
+    /// never hangs.
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        let _one = dshow::open_guard();
+        drop(self.input.take());
     }
 }
 

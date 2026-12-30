@@ -784,6 +784,71 @@ fn dshow_camera_absent_is_an_error() {
     }
 }
 
+/// Cameras opened from several threads at once do not crash the process (FFmpeg's DirectShow
+/// input crashed when two threads opened it together); each open of an absent camera fails.
+#[cfg(windows)]
+#[test]
+fn dshow_opens_from_several_threads() {
+    init().unwrap();
+    let threads: Vec<_> = (0..4)
+        .map(|n| {
+            std::thread::spawn(move || {
+                for i in 0..5 {
+                    let name = format!("CommSCraft absent camera {n} {i}");
+                    assert!(Camera::open(&name, 640, 480, 30).is_err());
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+}
+
+/// An open that cannot get the DirectShow lock (another open or close stuck in a driver) gives
+/// up after the bound instead of waiting for ever.
+#[cfg(windows)]
+#[test]
+fn a_stuck_directshow_open_does_not_block_others_for_good() {
+    init().unwrap();
+    let held = dshow::open_guard().unwrap();
+    let started = std::time::Instant::now();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        tx.send(Camera::open("CommSCraft absent camera", 640, 480, 30).err())
+            .unwrap();
+    });
+    let got = rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap();
+    drop(held);
+    assert_eq!(
+        got,
+        Some(Error::NoCamera(
+            "another camera is still being opened".into()
+        ))
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_secs(9));
+}
+
+/// The camera list comes back on a thread that opened a camera through DirectShow (it once
+/// waited there for ever; it is now bounded, whatever Windows does).
+#[cfg(windows)]
+#[test]
+fn the_camera_list_returns_after_a_directshow_open() {
+    init().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for i in 0..10 {
+            let _ = Camera::open(&format!("CommSCraft absent camera {i}"), 640, 480, 30);
+            let _ = cameras();
+        }
+        tx.send(()).unwrap();
+    });
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_secs(120)).is_ok(),
+        "the camera list did not return"
+    );
+}
+
 /// Opus through the system's FFmpeg: a tone survives encode → decode at 48 kHz, frames are
 /// 20 ms, wrong sizes and oversized or empty payloads are refused.
 #[test]
