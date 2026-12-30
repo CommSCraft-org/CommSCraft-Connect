@@ -20,9 +20,10 @@ use windows::Devices::Enumeration::{DeviceClass, DeviceInformation};
 
 use super::{infrared, CameraDevice, Error, MAX_CAMERAS, MAX_CAMERA_LABEL};
 
-/// Held while FFmpeg opens a DirectShow input. Inference from a repeatable crash: two opens at
-/// once (each enumerating the capture devices through COM inside FFmpeg) end the process with
-/// an access violation; one at a time they do not. Reading pictures is not serialized.
+/// Held while FFmpeg opens a DirectShow input. Inference from a repeatable crash: opens from
+/// several threads at once (each enumerating the capture devices through COM inside FFmpeg)
+/// ended the test process with an access violation in about a third of the runs; one at a time,
+/// never. Reading pictures is not serialized.
 #[cfg(windows)]
 pub(crate) static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -59,19 +60,40 @@ pub(crate) fn input(
 /// The cameras Windows lists as video capture devices, enabled ones only, in Windows' order.
 /// Infrared cameras (Windows Hello) and names DirectShow could not be given are left out; of
 /// cameras with the same name only the first is listed (DirectShow opens the first by that name).
+///
+/// The enumeration runs on a thread of its own and is waited for at most [`LIST_WAIT`] (none
+/// listed after that), so the caller – the window's thread among them – is never blocked for
+/// good. Open: the cause of a hang seen once in about 200 test runs, where the asynchronous
+/// enumeration never completed on a thread that had just opened a camera through DirectShow.
 #[cfg(windows)]
 pub fn cameras() -> Vec<CameraDevice> {
-    DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::VideoCapture)
-        .and_then(|op| op.join())
-        .map(|list| {
-            listed(
-                list.into_iter()
-                    .filter(|d| d.IsEnabled().unwrap_or(false))
-                    .filter_map(|d| d.Name().ok().map(|n| n.to_string_lossy())),
-            )
-        })
-        .unwrap_or_default()
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("camera-list".into())
+        .spawn(move || {
+            let names: Vec<String> =
+                DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::VideoCapture)
+                    .and_then(|op| op.join())
+                    .map(|list| {
+                        list.into_iter()
+                            .filter(|d| d.IsEnabled().unwrap_or(false))
+                            .filter_map(|d| d.Name().ok().map(|n| n.to_string_lossy()))
+                            .take(4 * MAX_CAMERAS)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+            // The receiver may have stopped waiting.
+            let _ = tx.send(names);
+        });
+    match spawned {
+        Ok(_) => rx.recv_timeout(LIST_WAIT).map(listed).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
 }
+
+/// How long [`cameras`] waits for Windows' list (design).
+#[cfg(windows)]
+const LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The listed cameras of the names Windows gave (in its order).
 pub(crate) fn listed(names: impl IntoIterator<Item = String>) -> Vec<CameraDevice> {

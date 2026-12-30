@@ -805,6 +805,26 @@ fn dshow_opens_from_several_threads() {
     }
 }
 
+/// The camera list comes back on a thread that opened a camera through DirectShow (it once
+/// waited there for ever; it is now bounded, whatever Windows does).
+#[cfg(windows)]
+#[test]
+fn the_camera_list_returns_after_a_directshow_open() {
+    init().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for i in 0..10 {
+            let _ = Camera::open(&format!("CommSCraft absent camera {i}"), 640, 480, 30);
+            let _ = cameras();
+        }
+        tx.send(()).unwrap();
+    });
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_secs(120)).is_ok(),
+        "the camera list did not return"
+    );
+}
+
 /// Opus through the system's FFmpeg: a tone survives encode → decode at 48 kHz, frames are
 /// 20 ms, wrong sizes and oversized or empty payloads are refused.
 #[test]
