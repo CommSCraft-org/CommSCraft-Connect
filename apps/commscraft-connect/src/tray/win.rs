@@ -8,6 +8,7 @@
 //! the menu and the tool tip carry no contact data (the tool tip shows the own status only), and
 //! the tool tip is cut to what the shell's field holds with its terminating NUL.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
@@ -34,9 +35,9 @@ fn entry(id: &str) -> Option<Entry> {
         ID_OPEN => Some(Entry::Open),
         ID_MUTE => Some(Entry::Mute),
         ID_QUIT => Some(Entry::Quit),
-        _ => id
-            .strip_prefix(ID_STATUS)
-            .and_then(|i| i.parse().ok())
+        // Exactly the IDs `start` gave the statuses (no `+4`, no `004`).
+        _ => (0..STATUSES.len())
+            .find(|i| id == format!("{ID_STATUS}{i}"))
             .map(Entry::Status),
     }
 }
@@ -72,6 +73,8 @@ pub(super) struct Icon {
     base: Option<Picture>,
     /// What the menu shows, read by the click handler (another thread may call it).
     shown: Arc<Mutex<Shown>>,
+    /// A click toggled a mark (muda checks and unchecks on its own): set them again.
+    stale: Arc<AtomicBool>,
 }
 
 /// Adds the icon and its menu; `None` if the shell refuses them.
@@ -80,18 +83,13 @@ pub(super) fn start(
     icon: Option<(u32, u32, Vec<u8>)>,
 ) -> Option<(Receiver<TrayEvent>, Icon)> {
     let base = icon.map(|(w, h, rgba)| Picture { w, h, rgba });
-    let open = MenuItem::with_id(ID_OPEN, &shown.open, true, None);
-    let statuses: Vec<CheckMenuItem> = STATUSES
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let label = shown.statuses.get(i).map_or("", String::as_str);
-            let on = shown.signed_in && *p == shown.presence;
-            CheckMenuItem::with_id(format!("{ID_STATUS}{i}"), label, shown.signed_in, on, None)
-        })
+    // Labels, marks, the tool tip and the picture come from `show` below.
+    let open = MenuItem::with_id(ID_OPEN, "", true, None);
+    let statuses: Vec<CheckMenuItem> = (0..STATUSES.len())
+        .map(|i| CheckMenuItem::with_id(format!("{ID_STATUS}{i}"), "", false, false, None))
         .collect();
-    let mute = CheckMenuItem::with_id(ID_MUTE, &shown.mute, true, shown.muted, None);
-    let quit = MenuItem::with_id(ID_QUIT, &shown.quit, true, None);
+    let mute = CheckMenuItem::with_id(ID_MUTE, "", true, false, None);
+    let quit = MenuItem::with_id(ID_QUIT, "", true, None);
     let menu = Menu::new();
     menu.append(&open).ok()?;
     menu.append(&PredefinedMenuItem::separator()).ok()?;
@@ -102,20 +100,20 @@ pub(super) fn start(
     menu.append(&mute).ok()?;
     menu.append(&PredefinedMenuItem::separator()).ok()?;
     menu.append(&quit).ok()?;
-    let mut builder = TrayIconBuilder::new()
+    let tray = TrayIconBuilder::new()
         .with_id("commscraft-connect")
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
-        .with_tooltip(tip(&shown));
-    if let Some(p) = picture(base.as_ref(), &shown) {
-        builder = builder.with_icon(p);
-    }
-    let tray = builder.build().ok()?;
+        .build()
+        .ok()?;
 
     let (tx, events) = mpsc::channel();
-    let shared = Arc::new(Mutex::new(shown));
-    let (menu_tx, menu_shown) = (tx.clone(), shared.clone());
+    let shared = Arc::new(Mutex::new(shown.clone()));
+    let shown_now = shown;
+    let stale = Arc::new(AtomicBool::new(false));
+    let (menu_tx, menu_shown, menu_stale) = (tx.clone(), shared.clone(), stale.clone());
     MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
+        menu_stale.store(true, Ordering::Relaxed);
         let chosen = menu_shown
             .lock()
             .ok()
@@ -140,21 +138,30 @@ pub(super) fn start(
             let _ = tx.send(TrayEvent::Open);
         }
     }));
-    Some((
-        events,
-        Icon {
-            tray,
-            open,
-            statuses,
-            mute,
-            quit,
-            base,
-            shown: shared,
-        },
-    ))
+    let icon = Icon {
+        tray,
+        open,
+        statuses,
+        mute,
+        quit,
+        base,
+        shown: shared,
+        stale,
+    };
+    icon.show(shown_now);
+    Some((events, icon))
 }
 
 impl Icon {
+    /// After a click: the marks as [`Shown`] has them, whatever the click toggled.
+    pub(super) fn refresh(&self) {
+        if self.stale.swap(false, Ordering::Relaxed) {
+            if let Some(s) = self.shown.lock().ok().map(|s| s.clone()) {
+                self.show(s);
+            }
+        }
+    }
+
     /// Brings the icon, its tool tip and its menu in line with `s`.
     pub(super) fn show(&self, s: Shown) {
         self.open.set_text(&s.open);
@@ -209,6 +216,9 @@ mod tests {
             "status-",
             "status--1",
             "status-x",
+            "status-+4",
+            "status-004",
+            "status-06",
             "Open",
             "quit ",
             "1001",

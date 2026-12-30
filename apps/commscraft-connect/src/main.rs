@@ -419,7 +419,7 @@ pub(crate) struct DesktopApp {
     spell_lang: Option<Lang>,
     /// The notification area icon, asked for once (`None` inside: no host); not for demos and
     /// screenshots.
-    tray: Option<Option<tray::Shared>>,
+    tray: Option<Option<tray::Tray>>,
     /// What the icon shows now.
     tray_shown: Option<tray::Shown>,
     /// The main window was closed into the notification area: the session goes on.
@@ -1478,17 +1478,17 @@ impl DesktopApp {
                     .to_string()
             },
         };
-        let tray = self
+        let started = self
             .tray
-            .get_or_insert_with(|| {
-                tray::Tray::start(shown.clone(), decode_png(ICON)).map(tray::Shared::new)
-            })
-            .clone();
-        let Some(tray) = tray else { return };
+            .get_or_insert_with(|| tray::Tray::start(shown.clone(), decode_png(ICON)));
+        let Some(tray) = started.as_mut() else {
+            return;
+        };
         if self.tray_shown.as_ref() != Some(&shown) {
             tray.show(shown.clone());
             self.tray_shown = Some(shown);
         }
+        tray.refresh();
         if let Some(rx) = tray.take_events() {
             spawn_tray_actions(rx, self.tray_control.clone());
         }
@@ -1501,10 +1501,7 @@ impl DesktopApp {
                 Some(c) => {
                     // On Windows the window may be hidden behind the icon.
                     #[cfg(windows)]
-                    {
-                        self.background = false;
-                        c.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    }
+                    self.unhide(c);
                     c.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     c.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
@@ -1517,6 +1514,14 @@ impl DesktopApp {
                 c.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
+    }
+
+    /// Shows the window hidden behind the icon again (Windows).
+    #[cfg(windows)]
+    fn unhide(&mut self, ctx: &egui::Context) {
+        self.background = false;
+        self.wants_window = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
     }
 
     /// The window is gone: no context, and the textures of its painter are dropped.
@@ -1561,12 +1566,36 @@ impl DesktopApp {
 
     /// One step without a window: the session's events, notifications, the icon.
     fn background_tick(&mut self) {
+        self.background_step(None);
+    }
+
+    /// One step while the window is hidden behind the icon (Windows): eframe runs only the
+    /// logic then. As in the background on Linux, plus: what the notification window would
+    /// show brings the window back, since there are no system notifications here yet.
+    #[cfg(windows)]
+    fn hidden_tick(&mut self, ctx: &egui::Context) {
+        if !self.background {
+            return;
+        }
+        self.background_step(Some(ctx));
+        if !self.ui.system_notifications && self.ui.wants_attention(true) {
+            self.wants_window = true;
+        }
+        if self.background && self.wants_window {
+            self.unhide(ctx);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        ctx.request_repaint_after(Duration::from_millis(200));
+    }
+
+    /// The steps of [`Self::background_tick`]; `ctx`: the hidden window's (Windows).
+    fn background_step(&mut self, ctx: Option<&egui::Context>) {
         self.pump_session();
         self.notes_tick_seen(false);
         self.idle_tick();
         self.keys_tick();
         self.devices_tick();
-        self.tray_tick(None);
+        self.tray_tick(ctx);
         if self.worker_done {
             self.worker_done = false;
             self.worker = None;
@@ -1659,6 +1688,13 @@ impl DesktopApp {
 
 impl eframe::App for DesktopApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // Hidden behind the icon (Windows): nothing is drawn, so the conversation and call
+        // windows go with the main window (and come back with it); `hidden_tick` runs the
+        // session.
+        #[cfg(windows)]
+        if self.background {
+            return;
+        }
         let ctx = ui.ctx().clone();
         self.keep_window_size(&ctx);
         if !self.transcripts.is_empty() {
@@ -1731,14 +1767,6 @@ impl eframe::App for DesktopApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             }
             self.background = true;
-        }
-        // Hidden behind the icon (Windows): a notification or a call brings the window back.
-        #[cfg(windows)]
-        if self.background && self.wants_window {
-            self.background = false;
-            self.wants_window = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         if self.worker_done {
             self.worker_done = false;
@@ -2096,7 +2124,9 @@ fn main() {
         }
         let mut slot = shared.borrow_mut();
         let Some(app) = slot.as_mut() else { break };
-        if !app.background || app.quit {
+        // On Windows the window hides behind the icon instead of closing; its end is the end
+        // (the icon's window needs the message loop that ended with it).
+        if !app.background || app.quit || cfg!(windows) {
             break;
         }
         app.detach();
@@ -2124,6 +2154,14 @@ impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         if let Some(app) = self.0.borrow_mut().as_mut() {
             eframe::App::ui(app, ui, frame);
+        }
+    }
+
+    /// Hidden behind the icon (Windows), eframe runs only this: the session goes on.
+    #[cfg(windows)]
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(app) = self.0.borrow_mut().as_mut() {
+            app.hidden_tick(ctx);
         }
     }
 

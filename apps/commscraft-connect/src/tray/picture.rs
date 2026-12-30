@@ -12,7 +12,7 @@ pub(super) struct Icon {
 }
 
 /// The colour of the status dot (RGB): green available, red busy, yellow away, grey otherwise.
-pub(super) fn dot_colour(p: Presence) -> [u8; 3] {
+fn dot_colour(p: Presence) -> [u8; 3] {
     match p {
         Presence::Available => [0x6b, 0xb7, 0x00],
         Presence::Busy | Presence::InACall | Presence::DoNotDisturb => [0xc4, 0x31, 0x4b],
@@ -33,7 +33,7 @@ pub(super) fn marked(base: &Icon, size: u32, presence: Option<Presence>) -> Opti
 }
 
 /// Box-filtered downscale of the square brand icon to `size` × `size`.
-pub(super) fn scale(base: &Icon, size: u32) -> Option<Vec<u8>> {
+fn scale(base: &Icon, size: u32) -> Option<Vec<u8>> {
     if base.w == 0 || base.h == 0 || size == 0 || base.rgba.len() != (base.w * base.h * 4) as usize
     {
         return None;

@@ -17,9 +17,8 @@
 //! contact data (the tool tip shows the own status only).
 
 use std::sync::mpsc::Receiver;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 use std::sync::mpsc::Sender;
-use std::sync::Mutex;
 
 use commscraft_ui::model::Presence;
 
@@ -99,10 +98,10 @@ pub struct Shown {
 /// A running icon: what the user chose, and updates of what it shows.
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub struct Tray {
-    events: Mutex<Option<Receiver<TrayEvent>>>,
+    events: Option<Receiver<TrayEvent>>,
     /// The icon's own thread takes the updates (Linux).
-    #[cfg(not(windows))]
-    updates: Mutex<Sender<Shown>>,
+    #[cfg(target_os = "linux")]
+    updates: Sender<Shown>,
     /// The icon itself, on the main thread whose message loop serves it (Windows).
     #[cfg(windows)]
     icon: win::Icon,
@@ -114,8 +113,8 @@ impl Tray {
     pub fn start(shown: Shown, icon: Option<(u32, u32, Vec<u8>)>) -> Option<Tray> {
         let (events, updates) = sni::start(shown, icon)?;
         Some(Tray {
-            events: Mutex::new(Some(events)),
-            updates: Mutex::new(updates),
+            events: Some(events),
+            updates,
         })
     }
 
@@ -125,7 +124,7 @@ impl Tray {
     pub fn start(shown: Shown, icon: Option<(u32, u32, Vec<u8>)>) -> Option<Tray> {
         let (events, icon) = win::start(shown, icon)?;
         Some(Tray {
-            events: Mutex::new(Some(events)),
+            events: Some(events),
             icon,
         })
     }
@@ -138,29 +137,26 @@ impl Tray {
 
     /// What the user chooses, for a thread of its own (the window may draw no frames while it
     /// is covered or closed); `None` after the first call.
-    pub fn take_events(&self) -> Option<Receiver<TrayEvent>> {
-        let mut slot = self.events.lock().ok()?;
-        slot.take()
+    pub fn take_events(&mut self) -> Option<Receiver<TrayEvent>> {
+        self.events.take()
     }
 
-    #[cfg(not(windows))]
-    pub fn show(&self, s: Shown) {
-        if let Ok(tx) = self.updates.lock() {
-            let _ = tx.send(s);
-        }
+    /// Sets the menu's marks again after a click toggled one (Windows); elsewhere nothing.
+    pub fn refresh(&self) {
+        #[cfg(windows)]
+        self.icon.refresh();
     }
 
-    #[cfg(windows)]
+    /// Brings the icon and its menu in line with `s`.
     pub fn show(&self, s: Shown) {
+        #[cfg(target_os = "linux")]
+        let _ = self.updates.send(s);
+        #[cfg(windows)]
         self.icon.show(s);
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let _ = s;
     }
 }
-
-/// The icon as the app keeps it; on Windows it stays on the main thread.
-#[cfg(not(windows))]
-pub type Shared = std::sync::Arc<Tray>;
-#[cfg(windows)]
-pub type Shared = std::rc::Rc<Tray>;
 
 #[cfg(test)]
 mod tests {

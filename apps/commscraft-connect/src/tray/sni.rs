@@ -65,15 +65,19 @@ fn pixmaps(base: &Icon, presence: Option<Presence>) -> Vec<(i32, i32, Vec<u8>)> 
         .iter()
         .filter_map(|&size| {
             let rgba = marked(base, size, presence)?;
-            let argb: Vec<u8> = rgba
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|&[r, g, b, a]| [a, r, g, b])
-                .collect();
+            let argb = argb(&rgba);
             let s = i32::try_from(size).ok()?;
             Some((s, s, argb))
         })
+        .collect()
+}
+
+/// RGBA as `IconPixmap` wants it: ARGB32 in network byte order.
+fn argb(rgba: &[u8]) -> Vec<u8> {
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, a]| [a, r, g, b])
         .collect()
 }
 
@@ -84,12 +88,7 @@ fn dots(p: Presence) -> Vec<Pixmap> {
         .filter_map(|&size| {
             let mut rgba = vec![0u8; (size * size * 4) as usize];
             dot(&mut rgba, size, p);
-            let argb: Vec<u8> = rgba
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|&[r, g, b, a]| [a, r, g, b])
-                .collect();
+            let argb = argb(&rgba);
             let s = i32::try_from(size).ok()?;
             Some((s, s, argb))
         })
