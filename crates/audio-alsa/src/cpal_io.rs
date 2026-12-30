@@ -17,7 +17,68 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Data, SampleFormat, StreamConfig, SupportedStreamConfig};
 
 use crate::resample::Resampler;
-use crate::{dev, frame_samples, Config, Error};
+use crate::{dev, frame_samples, name_ok, Config, Error, MAX_DEVICES};
+
+/// The sound devices the system lists (outputs, then inputs), each by its stable ID (cpal's
+/// `DeviceId`, `wasapi:{…}` on Windows), which [`open_device`] opens it by, with the name the
+/// system shows; two devices of the same name thus stay apart. A device whose ID or name
+/// cannot be read is left out, and none when the system cannot list them. Each list is read
+/// up to a bound, so a system with very many devices cannot make it long.
+pub fn devices() -> Vec<Device> {
+    let host = cpal::default_host();
+    let seen = |d: cpal::Device, playback: bool| {
+        let id = d.id().ok()?.to_string();
+        let label = d.description().ok()?.name().to_string();
+        Some((id, label, playback))
+    };
+    let outputs = host.output_devices().into_iter().flatten();
+    let inputs = host.input_devices().into_iter().flatten();
+    listed(
+        outputs
+            .take(2 * MAX_DEVICES)
+            .filter_map(|d| seen(d, true))
+            .chain(inputs.take(2 * MAX_DEVICES).filter_map(|d| seen(d, false))),
+    )
+}
+
+/// A sound device the system lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// What it is opened by ([`Config::device`]): its stable ID.
+    pub name: String,
+    /// The name the system shows.
+    pub label: String,
+    /// A speaker (output).
+    pub playback: bool,
+    /// A microphone (input).
+    pub capture: bool,
+}
+
+/// The listed devices of the (ID, shown name, playback) the system gave, in its order: IDs or
+/// names [`Config::validate`] would refuse, empty ones and `default` (that is the system's
+/// choice) are left out, an ID that is both an output and an input is one device with both,
+/// and at most [`MAX_DEVICES`] are kept.
+pub(crate) fn listed(found: impl IntoIterator<Item = (String, String, bool)>) -> Vec<Device> {
+    let ok = |s: &str| !s.is_empty() && s != "default" && s.trim() == s && name_ok(s);
+    let mut out: Vec<Device> = Vec::new();
+    for (name, label, playback) in found {
+        if !ok(&name) || !ok(&label) {
+            continue;
+        }
+        if let Some(d) = out.iter_mut().find(|d| d.name == name) {
+            d.playback |= playback;
+            d.capture |= !playback;
+        } else if out.len() < MAX_DEVICES {
+            out.push(Device {
+                name,
+                label,
+                playback,
+                capture: !playback,
+            });
+        }
+    }
+    out
+}
 
 /// The queue holds this many frames (as ALSA's buffer does on Linux).
 const FRAMES: usize = 4;
@@ -109,11 +170,25 @@ fn open_device(name: &str, input: bool) -> Result<(cpal::Device, SupportedStream
         }
         .ok_or_else(|| Error::Device("no audio device".into()))?
     } else {
+        // A listed device by its stable ID; else by the name the system shows (the terminal
+        // client, a name typed in).
+        let by_id = name
+            .parse::<cpal::DeviceId>()
+            .ok()
+            .filter(|id| id.host() == host.id())
+            .and_then(|id| host.device_by_id(&id))
+            .filter(|d| {
+                if input {
+                    d.supports_input()
+                } else {
+                    d.supports_output()
+                }
+            });
         let named = |d: &cpal::Device| d.description().is_ok_and(|x| x.name() == name);
-        if input {
-            host.input_devices().map_err(dev)?.find(named)
-        } else {
-            host.output_devices().map_err(dev)?.find(named)
+        match by_id {
+            Some(d) => Some(d),
+            None if input => host.input_devices().map_err(dev)?.find(named),
+            None => host.output_devices().map_err(dev)?.find(named),
         }
         .ok_or_else(|| Error::Device(format!("no audio device {name:?}")))?
     };
@@ -406,5 +481,67 @@ impl Playback {
         drop(self.shared.wait(|q| q.samples.is_empty())?);
         std::thread::sleep(self.latency);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listed_devices_are_checked_merged_and_bounded() {
+        let found = [
+            ("wasapi:{1}", "Speakers (USB Audio)", true),
+            ("wasapi:{2}", "Microphone (USB Audio)", false),
+            ("wasapi:{3}", "Headset (Bluetooth)", true),
+            ("wasapi:{3}", "Headset (Bluetooth)", false),
+            ("wasapi:{1}", "Speakers (USB Audio)", true),
+            // Two devices of the same name stay apart.
+            ("wasapi:{4}", "Speakers (USB Audio)", true),
+            ("default", "Default", true),
+            ("wasapi:{5}", "", false),
+            ("", "Nameless", false),
+            ("wasapi:{6}", " padded", true),
+            ("wasapi:{7}", "Mic\u{202E}evil", false),
+            ("wasapi:{8}\n", "Line", true),
+        ];
+        let got = listed(
+            found
+                .iter()
+                .map(|(n, l, p)| (n.to_string(), l.to_string(), *p)),
+        );
+        let want = |name: &str, label: &str, playback, capture| Device {
+            name: name.into(),
+            label: label.into(),
+            playback,
+            capture,
+        };
+        assert_eq!(
+            got,
+            [
+                want("wasapi:{1}", "Speakers (USB Audio)", true, false),
+                want("wasapi:{2}", "Microphone (USB Audio)", false, true),
+                want("wasapi:{3}", "Headset (Bluetooth)", true, true),
+                want("wasapi:{4}", "Speakers (USB Audio)", true, false),
+            ]
+        );
+        let many = (0..200).map(|i| (format!("wasapi:{i}"), format!("dev{i}"), i % 2 == 0));
+        assert_eq!(listed(many).len(), MAX_DEVICES);
+    }
+
+    /// The system's own list (on the CI runner often empty): every device has a name the
+    /// adapter takes and is an output or an input.
+    #[test]
+    fn the_system_devices_are_listed_by_names_the_adapter_takes() {
+        let list = devices();
+        assert!(list.len() <= MAX_DEVICES);
+        for d in &list {
+            let cfg = Config {
+                device: d.name.clone(),
+                ..Config::default()
+            };
+            assert_eq!(cfg.validate(), Ok(()), "{d:?}");
+            assert!(d.playback || d.capture, "{d:?}");
+        }
     }
 }

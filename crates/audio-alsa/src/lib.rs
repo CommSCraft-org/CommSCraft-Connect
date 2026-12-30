@@ -74,24 +74,8 @@ impl Config {
     /// Checks the device names, the rate (8000, 16000, 44100 or 48000 Hz) and the frame length
     /// (10, 20, 30, 40 or 60 ms).
     pub fn validate(&self) -> Result<(), Error> {
-        // ALSA names are plain (`hw:1,0`, `plughw:CARD=USB`); Windows and macOS name devices
-        // as shown to the user ("Microphone (USB Audio)").
-        let name = |d: &str| {
-            d.len() <= 128
-                && d.chars().all(|c| {
-                    if cfg!(target_os = "linux") {
-                        c.is_ascii_alphanumeric() || ":,._-=".contains(c)
-                    } else {
-                        // No control, format or bidi characters (they would reorder or hide
-                        // what the name shows), no whitespace but the space.
-                        !c.is_control()
-                            && (c == ' ' || !c.is_whitespace())
-                            && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
-                                | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
-                    }
-                })
-        };
-        let name_ok = !self.device.is_empty() && name(&self.device) && name(&self.capture_device);
+        let name_ok =
+            !self.device.is_empty() && name_ok(&self.device) && name_ok(&self.capture_device);
         if !name_ok {
             return Err(Error::BadConfig("device name"));
         }
@@ -119,6 +103,27 @@ impl Config {
     }
 }
 
+/// Whether `d` may name a device. ALSA names are plain (`hw:1,0`, `plughw:CARD=USB`); Windows
+/// and macOS name devices as shown to the user ("Microphone (USB Audio)").
+pub(crate) fn name_ok(d: &str) -> bool {
+    d.len() <= 128
+        && d.chars().all(|c| {
+            if cfg!(target_os = "linux") {
+                c.is_ascii_alphanumeric() || ":,._-=".contains(c)
+            } else {
+                // No control, format or bidi characters (they would reorder or hide what the
+                // name shows), no whitespace but the space.
+                !c.is_control()
+                    && (c == ' ' || !c.is_whitespace())
+                    && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+                        | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+            }
+        })
+}
+
+/// Most sound devices listed (design; Linux: in the desktop client).
+pub const MAX_DEVICES: usize = 64;
+
 /// Samples in a frame of `ms` milliseconds at `rate` Hz (mono).
 fn frame_samples(rate: u32, ms: u32) -> usize {
     usize::try_from(rate / 1000 * ms).unwrap_or(0)
@@ -138,7 +143,7 @@ pub use alsa_io::{Capture, Playback};
 #[cfg(not(target_os = "linux"))]
 mod cpal_io;
 #[cfg(not(target_os = "linux"))]
-pub use cpal_io::{Capture, Playback};
+pub use cpal_io::{devices, Capture, Device, Playback};
 
 #[cfg(test)]
 mod tests {

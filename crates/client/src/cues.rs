@@ -115,21 +115,31 @@ fn read_wav(path: &str) -> Result<tones::Pcm, String> {
     tones::parse_wav(&data).map_err(|e| e.to_string())
 }
 
-/// A playback stream for an alert on `device` (empty: the system's default): at the masters'
-/// rate if the device has it.
+/// The devices an alert tries, in order: the chosen one (empty: none chosen), then the
+/// system's default – a chosen device that is gone (a headset switched off) must not silence
+/// the ringing.
+fn alert_devices(device: &str) -> Vec<String> {
+    let default = alsa::Config::default().device;
+    if device.is_empty() || device == default {
+        vec![default]
+    } else {
+        vec![device.to_string(), default]
+    }
+}
+
+/// A playback stream for an alert on `device` (empty: the system's default; the default too
+/// when `device` cannot be opened): at the masters' rate if the device has it.
 fn open_alert(device: &str) -> Option<(alsa::Playback, u32)> {
-    ALERT_RATES.iter().find_map(|&rate| {
-        alsa::Playback::open(&alsa::Config {
-            rate,
-            device: if device.is_empty() {
-                alsa::Config::default().device
-            } else {
-                device.to_string()
-            },
-            ..alsa::Config::default()
+    alert_devices(device).into_iter().find_map(|device| {
+        ALERT_RATES.iter().find_map(|&rate| {
+            alsa::Playback::open(&alsa::Config {
+                rate,
+                device: device.clone(),
+                ..alsa::Config::default()
+            })
+            .ok()
+            .map(|p| (p, rate))
         })
-        .ok()
-        .map(|p| (p, rate))
     })
 }
 
@@ -302,6 +312,18 @@ impl HoldMedia {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chosen device that is gone still rings: the system's default is tried after it.
+    #[test]
+    fn an_alert_falls_back_to_the_default_device() {
+        let default = alsa::Config::default().device;
+        assert_eq!(alert_devices(""), std::slice::from_ref(&default));
+        assert_eq!(alert_devices(&default), std::slice::from_ref(&default));
+        assert_eq!(
+            alert_devices("wasapi:{gone}"),
+            ["wasapi:{gone}".to_string(), default]
+        );
+    }
 
     fn test_sound(own_file: bool, volume: u32) -> Sound {
         Sound {
