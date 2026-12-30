@@ -14,8 +14,9 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
+use std::time::Duration;
 
 use windows::core::{IInspectable, Interface, Ref, HSTRING};
 
@@ -37,6 +38,8 @@ const APP_ID_KEY: &str = r"Software\Classes\AppUserModelId\CommSCraft.Connect";
 const MAX_KEPT: usize = 64;
 /// Most buttons on a toast (the toast schema allows five).
 const MAX_ACTIONS: usize = 5;
+/// How often the notification setting is read again at the latest (design).
+const SETTING_EVERY: Duration = Duration::from_secs(1);
 /// The group of our toasts in the notification centre.
 const GROUP: &str = "commscraft";
 
@@ -115,43 +118,46 @@ fn requests(
 ) {
     // Our toasts by tag, with whether they ring (a call: never pushed out by others).
     let mut kept: BTreeMap<u64, (ToastNotification, bool)> = BTreeMap::new();
+    // Ringing calls that came while the toasts were off: shown once they are on again, unless
+    // closed meanwhile (the interface showed them in its own window).
+    let mut held: BTreeMap<u64, Show> = BTreeMap::new();
     let history = ToastNotificationManager::History().ok();
     // Toasts of an earlier run: nothing would answer their buttons any more (and their tags
     // would meet ours).
     if let Some(h) = &history {
         let _ = h.ClearWithId(&HSTRING::from(APP_ID));
     }
-    while let Ok(r) = rx.recv() {
+    loop {
+        // The setting is read again at least every `SETTING_EVERY`, so the interface's
+        // choice between the toasts and its own window follows it.
+        let r = match rx.recv_timeout(SETTING_EVERY) {
+            Ok(r) => Some(r),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let was_off = off.load(Ordering::Relaxed);
+        let now_off = switched_off(notifier);
+        off.store(now_off, Ordering::Relaxed);
+        if was_off && !now_off {
+            for (_, s) in std::mem::take(&mut held) {
+                show(notifier, &mut kept, s, replies, activated);
+            }
+        }
         match r {
-            Request::Show(s) => {
-                // Switched off while running: the interface shows its own window again (and
-                // back to toasts once they are on).
-                let now_off = switched_off(notifier);
-                off.store(now_off, Ordering::Relaxed);
-                if now_off {
+            // Messages and invitations held back would come late, after the interface's own
+            // window showed them; a ringing call is still open until its toast is closed.
+            Some(Request::Show(s)) if now_off => {
+                if !s.urgent {
                     continue;
                 }
-                if let Some(toast) = toast(&s, replies, activated) {
-                    let shown = notifier.Show(&toast);
-                    verbose(&format!(
-                        "notification {}: shown {:?}",
-                        s.tag,
-                        shown.as_ref().map_err(|e| e.code())
-                    ));
-                    if shown.is_ok() {
-                        kept.insert(s.tag, (toast, s.urgent));
-                        while kept.len() > MAX_KEPT {
-                            let Some(old) =
-                                kept.iter().find(|(_, (_, ring))| !ring).map(|(t, _)| *t)
-                            else {
-                                break;
-                            };
-                            kept.remove(&old);
-                        }
-                    }
+                held.insert(s.tag, s);
+                while held.len() > MAX_KEPT {
+                    held.pop_first();
                 }
             }
-            Request::Close(tag) => {
+            Some(Request::Show(s)) => show(notifier, &mut kept, s, replies, activated),
+            Some(Request::Close(tag)) => {
+                held.remove(&tag);
                 if let Some((toast, _)) = kept.remove(&tag) {
                     let _ = notifier.Hide(&toast);
                 }
@@ -164,6 +170,37 @@ fn requests(
                     );
                 }
             }
+            None => {}
+        }
+    }
+}
+
+/// Shows one toast and keeps it for closing; calls are never pushed out by others.
+fn show(
+    notifier: &ToastNotifier,
+    kept: &mut BTreeMap<u64, (ToastNotification, bool)>,
+    s: Show,
+    replies: &Sender<Reply>,
+    activated: &Arc<AtomicBool>,
+) {
+    let Some(toast) = toast(&s, replies, activated) else {
+        return;
+    };
+    let shown = notifier.Show(&toast);
+    if crate::session::verbose() {
+        eprintln!(
+            "notification {}: shown {:?}",
+            s.tag,
+            shown.as_ref().map_err(|e| e.code())
+        );
+    }
+    if shown.is_ok() {
+        kept.insert(s.tag, (toast, s.urgent));
+        while kept.len() > MAX_KEPT {
+            let Some(old) = kept.iter().find(|(_, (_, ring))| !ring).map(|(t, _)| *t) else {
+                break;
+            };
+            kept.remove(&old);
         }
     }
 }
@@ -190,7 +227,9 @@ fn toast(
                     .and_then(|a| a.Arguments().ok())
                     .map(|a| a.to_string_lossy())
                     .unwrap_or_else(|| DEFAULT_ACTION.to_string());
-                verbose(&format!("notification {tag}: {action}"));
+                if crate::session::verbose() {
+                    eprintln!("notification {tag}: {action}");
+                }
                 // The interface brings its window to the front (`take_activated`).
                 flag.store(true, Ordering::Relaxed);
                 let _ = tx.send((tag, action));
@@ -206,9 +245,9 @@ fn toast(
                     .as_ref()
                     .and_then(|a| a.Reason().ok())
                     .is_some_and(|r| r == ToastDismissalReason::UserCanceled);
-                verbose(&format!(
-                    "notification {tag}: dismissed (by the user: {by_user})"
-                ));
+                if crate::session::verbose() {
+                    eprintln!("notification {tag}: dismissed (by the user: {by_user})");
+                }
                 if by_user {
                     let _ = tx.send((tag, "closed".into()));
                 }
@@ -245,13 +284,6 @@ fn toast_xml(s: &Show) -> String {
     }
     x.push_str("</toast>");
     x
-}
-
-/// Diagnostics with `COMMSCRAFT_VERBOSE` (tags and action IDs only, no text).
-fn verbose(m: &str) {
-    if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
-        eprintln!("{m}");
-    }
 }
 
 #[cfg(test)]
