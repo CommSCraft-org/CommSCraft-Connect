@@ -15,12 +15,15 @@ window of its own; Kerberos without a password uses the Windows account
 you are signed in with; a password you ask it to remember is kept in
 Windows' Credential Manager on this computer only; the options list
 Windows' sound devices, and the one you choose is used by the client
-only (Windows' default devices stay as they are). Not there yet: the
-notification area icon (closing the window quits), Windows' own
-notifications (the client shows its own window), global shortcuts,
-sharing one window and sharing with control. It draws through Direct3D 12 (without a
-graphics driver, as in a virtual machine, with Windows' own software
-rendering); if it cannot start, it says why in a message box.
+only (Windows' default devices stay as they are). While you are signed
+in, closing the window keeps the client running behind its icon in the
+notification area (Windows may first put the icon under the arrow);
+the icon's menu opens the window, sets your status, turns notifications
+off and quits. Not there yet: Windows' own notifications (the client
+shows its own window), global shortcuts, sharing one window and sharing
+with control. It draws through Direct3D 12 (without a graphics driver,
+as in a virtual machine, with Windows' own software rendering); if it
+cannot start, it says why in a message box.
 
 Calls offer Opus besides G.722 and G.711, as on Linux (through FFmpeg,
 whose DLLs are in this folder), and video: the camera through DirectShow
