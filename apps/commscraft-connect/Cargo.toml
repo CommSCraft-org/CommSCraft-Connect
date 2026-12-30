@@ -118,6 +118,9 @@ user-idle-time = { version = "=0.7.0", default-features = false }
 # Win32 (tauri-apps, MIT or Apache-2.0; no default features: no GTK); the icon's window is
 # served by winit's message loop on the main thread.
 tray-icon = { version = "=0.29.0", default-features = false }
+# The system's toast notifications (WinRT Windows.UI.Notifications through Microsoft's
+# windows-rs, MIT or Apache-2.0; its safe projections, no unsafe here).
+windows = { workspace = true, features = ["std", "Data_Xml_Dom", "Foundation", "UI_Notifications"] }
 # Drawing through Direct3D 12 (wgpu, the version egui-wgpu uses; MIT or Apache-2.0) instead of
 # OpenGL: Windows' own OpenGL is 1.1 without a graphics driver (virtual machines, remote
 # desktop), while Direct3D 12 has WARP, the system's software adapter, everywhere. Without

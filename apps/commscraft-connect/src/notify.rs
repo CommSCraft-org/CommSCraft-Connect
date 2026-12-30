@@ -1,9 +1,9 @@
-//! Desktop notifications over the session bus (Linux; on Windows the interface shows its own
-//! window until the system's notifications follow): the Desktop Notifications Specification 1.2
+//! Desktop notifications. Linux: over the session bus, the Desktop Notifications Specification 1.2
 //! (`org.freedesktop.Notifications`: `Notify`, `CloseNotification`, the signals `ActionInvoked`,
 //! `ActivationToken` and `NotificationClosed`) – the standard notification service of Linux desktops, which a
 //! Flatpak reaches with `--talk-name=org.freedesktop.Notifications`. Next to the notification
-//! area icon (`tray`).
+//! area icon (`tray`). Windows: the system's toast notifications (`win`); elsewhere the
+//! interface shows its own window.
 //!
 //! Security by design: two threads of their own; only the title, a short text and fixed action
 //! IDs leave the process (the text is the start of the newest message, as the toast of the
@@ -22,11 +22,11 @@ const DEST: &str = "org.freedesktop.Notifications";
 #[cfg(target_os = "linux")]
 const PATH: &str = "/org/freedesktop/Notifications";
 /// The text of a message notification is cut to this many characters (design).
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 const MAX_BODY: usize = 200;
 
 /// A notification to show.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub struct Show {
     pub tag: u64,
     pub summary: String,
@@ -36,7 +36,7 @@ pub struct Show {
     pub urgent: bool,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 enum Request {
     Show(Show),
     Close(u64),
@@ -45,14 +45,22 @@ enum Request {
 /// What happened to a notification: an action (or `default`), or `closed` by the user.
 pub type Reply = (u64, String);
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub struct Notifier {
     tx: Mutex<Sender<Request>>,
     replies: Mutex<Receiver<Reply>>,
     /// Set when an action on one of our notifications brought the window to the front with
     /// its activation token (signal `ActivationToken`, sent before `ActionInvoked`).
     activated: Arc<std::sync::atomic::AtomicBool>,
+    /// Set while the system has the notifications off for CommSCraft (Windows, read before
+    /// each toast): the interface then shows its own window.
+    off: Arc<std::sync::atomic::AtomicBool>,
 }
+
+// The system's toast notifications (Windows).
+#[cfg(windows)]
+#[path = "notify_win.rs"]
+mod win;
 
 /// The service's IDs of our notifications, and ours for them.
 #[cfg(target_os = "linux")]
@@ -90,11 +98,29 @@ impl Notifier {
             tx: Mutex::new(tx),
             replies: Mutex::new(replies),
             activated,
+            off: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 
-    /// No notification service on Windows yet: the interface shows its own window.
-    #[cfg(not(target_os = "linux"))]
+    /// The system's toast notifications; `None` when they are off for CommSCraft (the
+    /// interface then shows its own window).
+    #[cfg(windows)]
+    pub fn start() -> Option<Notifier> {
+        let (tx, rx) = std::sync::mpsc::channel::<Request>();
+        let (reply_tx, replies) = std::sync::mpsc::channel::<Reply>();
+        let activated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let off = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        win::start(rx, reply_tx, activated.clone(), off.clone())?;
+        Some(Notifier {
+            tx: Mutex::new(tx),
+            replies: Mutex::new(replies),
+            activated,
+            off,
+        })
+    }
+
+    /// No notification service here: the interface shows its own window.
+    #[cfg(not(any(target_os = "linux", windows)))]
     pub fn start() -> Option<Notifier> {
         None
     }
@@ -109,6 +135,11 @@ impl Notifier {
         if let Ok(tx) = self.tx.lock() {
             let _ = tx.send(Request::Close(tag));
         }
+    }
+
+    /// Whether the system shows our notifications (false while they are off for CommSCraft).
+    pub fn shows(&self) -> bool {
+        !self.off.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether a notification brought the window to the front since the last call.
