@@ -52,6 +52,9 @@ pub struct Notifier {
     /// Set when an action on one of our notifications brought the window to the front with
     /// its activation token (signal `ActivationToken`, sent before `ActionInvoked`).
     activated: Arc<std::sync::atomic::AtomicBool>,
+    /// Set while the system has the notifications off for CommSCraft (Windows, read before
+    /// each toast): the interface then shows its own window.
+    off: Arc<std::sync::atomic::AtomicBool>,
 }
 
 // The system's toast notifications (Windows).
@@ -95,6 +98,7 @@ impl Notifier {
             tx: Mutex::new(tx),
             replies: Mutex::new(replies),
             activated,
+            off: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 
@@ -105,11 +109,13 @@ impl Notifier {
         let (tx, rx) = std::sync::mpsc::channel::<Request>();
         let (reply_tx, replies) = std::sync::mpsc::channel::<Reply>();
         let activated = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        win::start(rx, reply_tx, activated.clone())?;
+        let off = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        win::start(rx, reply_tx, activated.clone(), off.clone())?;
         Some(Notifier {
             tx: Mutex::new(tx),
             replies: Mutex::new(replies),
             activated,
+            off,
         })
     }
 
@@ -129,6 +135,11 @@ impl Notifier {
         if let Ok(tx) = self.tx.lock() {
             let _ = tx.send(Request::Close(tag));
         }
+    }
+
+    /// Whether the system shows our notifications (false while they are off for CommSCraft).
+    pub fn shows(&self) -> bool {
+        !self.off.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether a notification brought the window to the front since the last call.

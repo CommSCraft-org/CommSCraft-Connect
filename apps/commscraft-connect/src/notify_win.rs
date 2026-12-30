@@ -12,11 +12,14 @@
 //! events are matched to the toasts this thread made, by the tag it gave them.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 
-use windows::core::{Interface, HSTRING};
+use windows::core::{IInspectable, Interface, Ref, HSTRING};
+
+use commscraft_xml::escape;
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{
@@ -34,6 +37,8 @@ const APP_ID_KEY: &str = r"Software\Classes\AppUserModelId\CommSCraft.Connect";
 const MAX_KEPT: usize = 64;
 /// Most buttons on a toast (the toast schema allows five).
 const MAX_ACTIONS: usize = 5;
+/// The group of our toasts in the notification centre.
+const GROUP: &str = "commscraft";
 
 /// Registers the ID, creates the notifier and starts the thread; `None` when the system has no
 /// toast notifications for us (switched off for CommSCraft or for all programs, or no WinRT):
@@ -42,6 +47,7 @@ pub(super) fn start(
     rx: Receiver<Request>,
     replies: Sender<Reply>,
     activated: Arc<AtomicBool>,
+    off: Arc<AtomicBool>,
 ) -> Option<()> {
     register();
     // The notifier lives on the thread that uses it: it is bound to its creator's apartment
@@ -55,7 +61,7 @@ pub(super) fn start(
                 return;
             };
             let _ = ready_tx.send(true);
-            requests(&notifier, &rx, &replies, &activated);
+            requests(&notifier, &rx, &replies, &activated, &off);
         })
         .ok()?;
     ready.recv().ok()?.then_some(())
@@ -67,13 +73,18 @@ fn notifier() -> Option<ToastNotifier> {
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID)).ok()?;
     // Only a setting read as off counts: for a program without a package the call may fail
     // (the setting is then not known; the toasts show).
-    if notifier
-        .Setting()
-        .is_ok_and(|s| s != NotificationSetting::Enabled)
-    {
+    if switched_off(&notifier) {
         return None;
     }
     Some(notifier)
+}
+
+/// Whether the toasts are read as off for CommSCraft (by the user, by policy, for all
+/// programs).
+fn switched_off(notifier: &ToastNotifier) -> bool {
+    notifier
+        .Setting()
+        .is_ok_and(|s| s != NotificationSetting::Enabled)
 }
 
 /// The ID's display name and icon (the brand icon, written to the local data folder).
@@ -82,18 +93,21 @@ fn register() {
         return;
     };
     let _ = key.set_string("DisplayName", "CommSCraft Connect");
-    let icon = commscraft_client::xdg::dir(commscraft_client::xdg::Kind::Data)
-        .map(|d| d.join("notification-icon.png"));
-    if let Some(icon) = icon {
-        let written = icon
-            .parent()
-            .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-            && (std::fs::read(&icon).is_ok_and(|b| b == crate::ICON)
-                || std::fs::write(&icon, crate::ICON).is_ok());
-        if written {
-            let _ = key.set_string("IconUri", icon.to_string_lossy().as_ref());
-        }
+    if let Some(icon) = icon_file() {
+        let _ = key.set_string("IconUri", &icon);
     }
+}
+
+/// Writes the brand icon to the local data folder (once, or when it changed); its path, or
+/// `None` if it cannot.
+fn icon_file() -> Option<String> {
+    let dir = commscraft_client::xdg::dir(commscraft_client::xdg::Kind::Data)?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = dir.join("notification-icon.png");
+    if std::fs::read(&file).ok().as_deref() != Some(crate::ICON) {
+        std::fs::write(&file, crate::ICON).ok()?;
+    }
+    file.to_str().map(str::to_string)
 }
 
 fn requests(
@@ -101,24 +115,51 @@ fn requests(
     rx: &Receiver<Request>,
     replies: &Sender<Reply>,
     activated: &Arc<AtomicBool>,
+    off: &AtomicBool,
 ) {
-    let mut kept: BTreeMap<u64, ToastNotification> = BTreeMap::new();
+    // Our toasts by tag, with whether they ring (a call: never pushed out by others).
+    let mut kept: BTreeMap<u64, (ToastNotification, bool)> = BTreeMap::new();
+    let history = ToastNotificationManager::History().ok();
+    // Toasts of an earlier run: nothing would answer their buttons any more (and their tags
+    // would meet ours).
+    if let Some(h) = &history {
+        let _ = h.ClearWithId(&HSTRING::from(APP_ID));
+    }
     while let Ok(r) = rx.recv() {
         match r {
             Request::Show(s) => {
-                let tag = s.tag;
+                // Switched off while running: the interface shows its own window again (and
+                // back to toasts once they are on).
+                let now_off = switched_off(notifier);
+                off.store(now_off, Ordering::Relaxed);
+                if now_off {
+                    continue;
+                }
                 if let Some(toast) = toast(&s, replies, activated) {
                     if notifier.Show(&toast).is_ok() {
-                        kept.insert(tag, toast);
+                        kept.insert(s.tag, (toast, s.urgent));
                         while kept.len() > MAX_KEPT {
-                            kept.pop_first();
+                            let Some(old) =
+                                kept.iter().find(|(_, (_, ring))| !ring).map(|(t, _)| *t)
+                            else {
+                                break;
+                            };
+                            kept.remove(&old);
                         }
                     }
                 }
             }
             Request::Close(tag) => {
-                if let Some(toast) = kept.remove(&tag) {
+                if let Some((toast, _)) = kept.remove(&tag) {
                     let _ = notifier.Hide(&toast);
+                }
+                // A toast that went to the notification centre stays there after `Hide`.
+                if let Some(h) = &history {
+                    let _ = h.RemoveGroupedTagWithId(
+                        &HSTRING::from(tag.to_string()),
+                        &HSTRING::from(GROUP),
+                        &HSTRING::from(APP_ID),
+                    );
                 }
             }
         }
@@ -135,17 +176,19 @@ fn toast(
     doc.LoadXml(&HSTRING::from(toast_xml(s))).ok()?;
     let toast = ToastNotification::CreateToastNotification(&doc).ok()?;
     let tag = s.tag;
+    toast.SetTag(&HSTRING::from(tag.to_string())).ok()?;
+    toast.SetGroup(&HSTRING::from(GROUP)).ok()?;
     let (tx, flag) = (replies.clone(), activated.clone());
     toast
         .Activated(&TypedEventHandler::new(
-            move |_, args: windows::core::Ref<windows::core::IInspectable>| {
+            move |_, args: Ref<IInspectable>| {
                 let action = args
                     .as_ref()
                     .and_then(|a| a.cast::<ToastActivatedEventArgs>().ok())
                     .and_then(|a| a.Arguments().ok())
                     .map(|a| a.to_string_lossy())
                     .unwrap_or_else(|| DEFAULT_ACTION.to_string());
-                // The system lets the activated program come to the front.
+                // The interface brings its window to the front (`take_activated`).
                 flag.store(true, Ordering::Relaxed);
                 let _ = tx.send((tag, action));
                 Ok(())
@@ -155,7 +198,7 @@ fn toast(
     let tx = replies.clone();
     toast
         .Dismissed(&TypedEventHandler::new(
-            move |_, args: windows::core::Ref<ToastDismissedEventArgs>| {
+            move |_, args: Ref<ToastDismissedEventArgs>| {
                 let by_user = args
                     .as_ref()
                     .and_then(|a| a.Reason().ok())
@@ -185,34 +228,17 @@ fn toast_xml(s: &Show) -> String {
     if !s.actions.is_empty() {
         x.push_str("<actions>");
         for (id, label) in s.actions.iter().take(MAX_ACTIONS) {
-            x.push_str(&format!(
+            let _ = write!(
+                x,
                 "<action content=\"{}\" arguments=\"{}\" activationType=\"foreground\"/>",
                 escape(label),
                 escape(id)
-            ));
+            );
         }
         x.push_str("</actions>");
     }
     x.push_str("</toast>");
     x
-}
-
-/// Text for XML content and attributes; characters XML 1.0 does not allow are left out.
-fn escape(t: &str) -> String {
-    let mut out = String::with_capacity(t.len());
-    for c in t.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            '\t' | '\n' | '\r' => out.push(c),
-            c if (c as u32) < 0x20 || c == '\u{fffe}' || c == '\u{ffff}' => {}
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

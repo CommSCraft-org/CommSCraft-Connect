@@ -525,6 +525,13 @@ impl DesktopApp {
             return;
         };
         if n.take_activated() {
+            // Windows: a click on a toast lets the program come to the front; the window
+            // itself is brought there here (on Linux the activation token did it).
+            #[cfg(windows)]
+            {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
             self.ui.raise_conversations_at = Some(ctx.input(|i| i.time) + 0.3);
             ctx.request_repaint();
         }
@@ -536,7 +543,8 @@ impl DesktopApp {
         let available = self
             .notifier
             .get_or_insert_with(|| notify::Notifier::start().map(std::sync::Arc::new))
-            .is_some();
+            .as_ref()
+            .is_some_and(|n| n.shows());
         self.ui.system_notifications = available;
         if seen {
             self.notes_ui
