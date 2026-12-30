@@ -805,6 +805,30 @@ fn dshow_opens_from_several_threads() {
     }
 }
 
+/// An open that cannot get the DirectShow lock (another open or close stuck in a driver) gives
+/// up after the bound instead of waiting for ever.
+#[cfg(windows)]
+#[test]
+fn a_stuck_directshow_open_does_not_block_others_for_good() {
+    init().unwrap();
+    let held = dshow::open_guard().unwrap();
+    let started = std::time::Instant::now();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        tx.send(Camera::open("CommSCraft absent camera", 640, 480, 30).err())
+            .unwrap();
+    });
+    let got = rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap();
+    drop(held);
+    assert_eq!(
+        got,
+        Some(Error::NoCamera(
+            "another camera is still being opened".into()
+        ))
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_secs(9));
+}
+
 /// The camera list comes back on a thread that opened a camera through DirectShow (it once
 /// waited there for ever; it is now bounded, whatever Windows does).
 #[cfg(windows)]
