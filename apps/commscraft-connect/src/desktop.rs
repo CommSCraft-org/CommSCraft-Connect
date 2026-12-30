@@ -1,5 +1,6 @@
 //! The desktop's own places: the sound devices – PipeWire's, by the names the desktop shows
-//! (`audio-devices`), else those ALSA names (`/proc/asound/pcm`) –, the file chooser and the
+//! (`audio-devices`), else those ALSA names (`/proc/asound/pcm`); on Windows the system's,
+//! through the audio adapter –, the file chooser and the
 //! openers (starting with the session is in `autostart`).
 //!
 //! Security by design: the device list is bounded and only numbers from it become device
@@ -14,14 +15,7 @@ use std::path::PathBuf;
 const MAX_DEVICES: usize = 64;
 
 /// The sound devices read again every [`DEVICES_EVERY`] seconds in a thread of its own; a
-/// changed list goes through the channel (the thread ends with its receiver). On Windows the
-/// list does not change yet (none is listed), so nothing is watched.
-#[cfg(not(target_os = "linux"))]
-pub fn watch_sound_devices(_: Repaint) -> std::sync::mpsc::Receiver<Vec<AudioDevice>> {
-    std::sync::mpsc::channel().1
-}
-
-#[cfg(target_os = "linux")]
+/// changed list goes through the channel (the thread ends with its receiver).
 pub fn watch_sound_devices(repaint: Repaint) -> std::sync::mpsc::Receiver<Vec<AudioDevice>> {
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = std::thread::Builder::new()
@@ -44,7 +38,6 @@ pub fn watch_sound_devices(repaint: Repaint) -> std::sync::mpsc::Receiver<Vec<Au
 }
 
 /// Seconds between two readings of the sound devices.
-#[cfg(target_os = "linux")]
 const DEVICES_EVERY: u64 = 5;
 
 /// What the desktop's file chooser gave: a file, or `Ok(None)` when the user cancelled.
@@ -106,11 +99,20 @@ fn choose_now(kind: Choose, title: &str) -> Chosen {
     }
 }
 
-/// The sound devices by name: none listed on Windows yet (the system's default devices are
-/// used).
+/// The sound devices for the options on Windows (WASAPI's endpoints) and macOS: by the names
+/// the system shows, which the audio adapter opens them by (only CommSCraft's stream goes
+/// there; the system's default devices stay as they are).
 #[cfg(not(target_os = "linux"))]
 pub fn sound_devices() -> Vec<AudioDevice> {
-    Vec::new()
+    commscraft_audio_alsa::devices()
+        .into_iter()
+        .map(|d| AudioDevice {
+            label: d.name.clone(),
+            name: d.name,
+            playback: d.playback,
+            capture: d.capture,
+        })
+        .collect()
 }
 
 /// The sound devices for the options: PipeWire's devices by the names the desktop shows, each

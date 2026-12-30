@@ -17,7 +17,31 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Data, SampleFormat, StreamConfig, SupportedStreamConfig};
 
 use crate::resample::Resampler;
-use crate::{dev, frame_samples, Config, Error};
+use crate::{dev, frame_samples, listed, Config, Device, Error, MAX_DEVICES};
+
+/// The sound devices the system lists (outputs, then inputs), by the names [`open_device`]
+/// finds them by; a device whose name cannot be read is left out, and none when the system
+/// cannot list them. Each list is read up to a bound, so a system with very many devices
+/// cannot make it long.
+pub fn devices() -> Vec<Device> {
+    let host = cpal::default_host();
+    let outputs: Vec<cpal::Device> = host
+        .output_devices()
+        .map(|it| it.take(2 * MAX_DEVICES).collect())
+        .unwrap_or_default();
+    let inputs: Vec<cpal::Device> = host
+        .input_devices()
+        .map(|it| it.take(2 * MAX_DEVICES).collect())
+        .unwrap_or_default();
+    let names = |list: Vec<cpal::Device>, playback: bool| {
+        list.into_iter().filter_map(move |d| {
+            d.description()
+                .ok()
+                .map(|x| (x.name().to_string(), playback))
+        })
+    };
+    listed(names(outputs, true).chain(names(inputs, false)))
+}
 
 /// The queue holds this many frames (as ALSA's buffer does on Linux).
 const FRAMES: usize = 4;
