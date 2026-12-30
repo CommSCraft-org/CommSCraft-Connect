@@ -13,11 +13,12 @@ The desktop client on Windows, compared with Linux: sharing the screen
 shares the whole desktop - every monitor - after you confirm it in a
 window of its own; Kerberos without a password uses the Windows account
 you are signed in with; a password you ask it to remember is kept in
-Windows' Credential Manager on this computer only. Not there yet: the
+Windows' Credential Manager on this computer only; the options list
+Windows' sound devices, and the one you choose is used by the client
+only (Windows' default devices stay as they are). Not there yet: the
 notification area icon (closing the window quits), Windows' own
-notifications (the client shows its own window), global shortcuts, the
-list of sound devices (Windows' default devices are used), sharing one
-window and sharing with control. It draws through Direct3D 12 (without a
+notifications (the client shows its own window), global shortcuts,
+sharing one window and sharing with control. It draws through Direct3D 12 (without a
 graphics driver, as in a virtual machine, with Windows' own software
 rendering); if it cannot start, it says why in a message box.
 
