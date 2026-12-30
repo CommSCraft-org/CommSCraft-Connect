@@ -40,9 +40,9 @@ const MAX_ACTIONS: usize = 5;
 /// The group of our toasts in the notification centre.
 const GROUP: &str = "commscraft";
 
-/// Registers the ID, creates the notifier and starts the thread; `None` when the system has no
-/// toast notifications for us (switched off for CommSCraft or for all programs, or no WinRT):
-/// the interface then shows its own window.
+/// Registers the ID, creates the notifier and starts the thread; `None` without the system's
+/// toast notifications. While they are off for CommSCraft, `off` is set and the interface shows
+/// its own window.
 pub(super) fn start(
     rx: Receiver<Request>,
     replies: Sender<Reply>,
@@ -60,6 +60,8 @@ pub(super) fn start(
                 let _ = ready_tx.send(false);
                 return;
             };
+            // Off at the start too is only a state: switched on later, the toasts follow.
+            off.store(switched_off(&notifier), Ordering::Relaxed);
             let _ = ready_tx.send(true);
             requests(&notifier, &rx, &replies, &activated, &off);
         })
@@ -67,20 +69,14 @@ pub(super) fn start(
     ready.recv().ok()?.then_some(())
 }
 
-/// The notifier for our ID; `None` when the toasts are off for CommSCraft.
+/// The notifier for our ID; `None` without WinRT's toast notifications.
 fn notifier() -> Option<ToastNotifier> {
-    let notifier =
-        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID)).ok()?;
-    // Only a setting read as off counts: for a program without a package the call may fail
-    // (the setting is then not known; the toasts show).
-    if switched_off(&notifier) {
-        return None;
-    }
-    Some(notifier)
+    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID)).ok()
 }
 
 /// Whether the toasts are read as off for CommSCraft (by the user, by policy, for all
-/// programs).
+/// programs). Only a setting read as off counts: for a program without a package the call may
+/// fail (the setting is then not known; the toasts show).
 fn switched_off(notifier: &ToastNotifier) -> bool {
     notifier
         .Setting()
@@ -136,7 +132,13 @@ fn requests(
                     continue;
                 }
                 if let Some(toast) = toast(&s, replies, activated) {
-                    if notifier.Show(&toast).is_ok() {
+                    let shown = notifier.Show(&toast);
+                    verbose(&format!(
+                        "notification {}: shown {:?}",
+                        s.tag,
+                        shown.as_ref().map_err(|e| e.code())
+                    ));
+                    if shown.is_ok() {
                         kept.insert(s.tag, (toast, s.urgent));
                         while kept.len() > MAX_KEPT {
                             let Some(old) =
@@ -188,6 +190,7 @@ fn toast(
                     .and_then(|a| a.Arguments().ok())
                     .map(|a| a.to_string_lossy())
                     .unwrap_or_else(|| DEFAULT_ACTION.to_string());
+                verbose(&format!("notification {tag}: {action}"));
                 // The interface brings its window to the front (`take_activated`).
                 flag.store(true, Ordering::Relaxed);
                 let _ = tx.send((tag, action));
@@ -203,6 +206,9 @@ fn toast(
                     .as_ref()
                     .and_then(|a| a.Reason().ok())
                     .is_some_and(|r| r == ToastDismissalReason::UserCanceled);
+                verbose(&format!(
+                    "notification {tag}: dismissed (by the user: {by_user})"
+                ));
                 if by_user {
                     let _ = tx.send((tag, "closed".into()));
                 }
@@ -239,6 +245,13 @@ fn toast_xml(s: &Show) -> String {
     }
     x.push_str("</toast>");
     x
+}
+
+/// Diagnostics with `COMMSCRAFT_VERBOSE` (tags and action IDs only, no text).
+fn verbose(m: &str) {
+    if std::env::var_os("COMMSCRAFT_VERBOSE").is_some() {
+        eprintln!("{m}");
+    }
 }
 
 #[cfg(test)]
