@@ -74,6 +74,8 @@ fn local() -> Local {
                 related: None,
             }],
             ice2: false,
+            lite: false,
+            ipv6_in_candidate: false,
         }),
         direction: Direction::SendRecv,
         remote_candidates: Vec::new(),
@@ -1737,6 +1739,82 @@ fn ice2_option_is_written_and_read() {
     // Not a token of its own: no.
     let wrong = plain.replacen("t=0 0\r\n", "t=0 0\r\na=ice-options:ice2x\r\n", 1);
     assert!(!offer_ice(wrong.as_bytes()).unwrap().ice2);
+}
+
+/// A local description with an IPv6 relay candidate beside the IPv4 host one.
+fn local_with_ipv6(ice2: bool) -> Local {
+    let mut l = local();
+    if let Some(ice) = l.ice.as_mut() {
+        ice.ice2 = ice2;
+        ice.candidates.push(Candidate {
+            foundation: "2".into(),
+            component: 1,
+            transport: Transport::Udp,
+            priority: 16515327,
+            address: "2001:db8::40".parse().unwrap(),
+            port: 50000,
+            kind: CandidateType::Relay,
+            related: Some(("2001:db8::40".parse().unwrap(), 50000)),
+        });
+    }
+    l
+}
+
+/// RFC 8839 §5.1: an answer to an offer that carries `ice2`, from a side that announces it
+/// too, puts IPv6 candidates into `a=candidate`; an offer never does (it may reach a Skype for
+/// Business peer, SD-42), and neither does an answer to an offer without `ice2`.
+#[test]
+fn ipv6_in_a_candidate_only_in_answers_between_rfc8445_agents() {
+    const V6: &str = "2 1 UDP 16515327 2001:db8::40 50000 typ relay";
+    let ours = local_with_ipv6(true);
+    let o = offer(&ours, Encryption::Required);
+    assert!(o.contains(&format!("a=x-candidate-ipv6:{V6}")), "{o}");
+    assert!(!o.contains(&format!("a=candidate:{V6}")), "{o}");
+    // The peer's offer with ice2: our answer names IPv6 in a=candidate, and it reads back.
+    let their = offer(&local_with_ipv6(true), Encryption::Required);
+    let (a, _) = answer(
+        their.as_bytes(),
+        &ours,
+        Key::new(9, [3; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(a.contains(&format!("a=candidate:{V6}")), "{a}");
+    assert!(!a.contains("x-candidate-ipv6"), "{a}");
+    let back = offer_ice(a.as_bytes()).unwrap();
+    assert!(back.candidates.iter().any(|c| c.address.is_ipv6()));
+    // An offer without ice2 (a Skype for Business peer): the extension attribute.
+    let sfb = offer(&local(), Encryption::Required);
+    let (a, _) = answer(
+        sfb.as_bytes(),
+        &ours,
+        Key::new(9, [3; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(a.contains(&format!("a=x-candidate-ipv6:{V6}")), "{a}");
+    // We do not announce ice2 (signed in at a Skype for Business Server): the extension too.
+    let (a, _) = answer(
+        their.as_bytes(),
+        &local_with_ipv6(false),
+        Key::new(9, [3; 30]),
+        Encryption::Required,
+    )
+    .unwrap();
+    assert!(a.contains(&format!("a=x-candidate-ipv6:{V6}")), "{a}");
+}
+
+/// RFC 8839 §5.3: `a=ice-lite` is read at session level only; we never write it.
+#[test]
+fn ice_lite_is_read_at_session_level() {
+    let plain = offer(&local(), Encryption::Required);
+    assert!(!plain.contains("ice-lite"));
+    assert!(!offer_ice(plain.as_bytes()).unwrap().lite);
+    let lite = plain.replacen("t=0 0\r\n", "t=0 0\r\na=ice-lite\r\n", 1);
+    assert!(offer_ice(lite.as_bytes()).unwrap().lite);
+    // At media level it is no flag of the session (RFC 8839 §5.3: session level).
+    let media = plain.replacen("a=ice-ufrag:", "a=ice-lite\r\na=ice-ufrag:", 1);
+    assert!(!offer_ice(media.as_bytes()).unwrap().lite);
 }
 
 /// The forwarding unit's terms: the offer carries our attribute, `a=cryptex` (RFC 9335 §4)

@@ -1162,6 +1162,8 @@ impl CallMedia {
                 pwd: self.pwd.clone(),
                 candidates: cands.iter().map(to_sdp).collect(),
                 ice2: self.ice2,
+                lite: false,
+                ipv6_in_candidate: false,
             }),
             direction: sdp::Direction::SendRecv,
             remote_candidates: Vec::new(),
@@ -1677,6 +1679,12 @@ impl CallMedia {
         self.direct = None;
         match remote_ice {
             Some(remote) => {
+                // RFC 8445 §6.1.1: facing an ice-lite peer (RFC 8839 §5.3), the full agent
+                // takes the controlling role whatever the offer/answer order; a lite agent
+                // sends no checks and nominates nothing. Only with ICE after RFC 8445 on both
+                // sides (MS-ICE2 has no lite agents).
+                let rfc8445 = self.ice2 && remote.ice2;
+                let controlling = controlling || (rfc8445 && remote.lite);
                 let mut agent = Agent::new(
                     controlling,
                     self.ufrag.clone(),
@@ -1684,7 +1692,7 @@ impl CallMedia {
                     Box::new(os_random),
                 );
                 agent.set_this_host(std::sync::Arc::new(on_this_host));
-                if self.ice2 && remote.ice2 {
+                if rfc8445 {
                     agent.set_rfc8445();
                 }
                 self.candidate_socket.clear();

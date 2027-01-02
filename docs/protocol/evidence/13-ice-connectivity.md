@@ -95,9 +95,16 @@ Sources: [RFC 8445] (July 2018) §6.1.2.3, §7.2.5.1, §7.3.1.1, §10, §14.3; [
   ice-19 §7.2.1.1 has the same rule, so it applies in both modes.
 - RFC 8445 mode sends RFC 5389 STUN only, without IMPLEMENTATION-VERSION and
   CANDIDATE-IDENTIFIER (MS-ICE2 attributes), and discards 2007-format requests.
-- **Open**: ice-lite peers (RFC 8445 §2.5, RFC 8839 §5.3) and IPv6 candidates in `a=candidate`
-  instead of `a=x-candidate-ipv6` follow with the conference server (a selective forwarding
-  unit).
+- **Documented** (RFC 8445 §2.5, §6.1.1; RFC 8839 §5.3): an ice-lite agent announces
+  `a=ice-lite` at session level, answers checks but sends none; a full agent facing it takes
+  the controlling role. Implemented for RFC 8445 mode (`sdp::Ice::lite`, `call-media`): as the
+  answerer of a lite offer we are controlling, checking and nominating; MS-ICE2 has no lite
+  agents and ignores the flag. Without an updated offer from the answerer (inference: RFC 8445
+  with regular nomination needs none; the final offer of IC-07 stays with the caller).
+- **Documented** (RFC 8839 §5.1): `a=candidate` carries IPv4 or IPv6 addresses. We put IPv6
+  candidates into `a=candidate` only in an answer to an offer that carries `ice2` while we
+  announce it too (`sdp::answer_local`); an offer keeps `a=x-candidate-ipv6` (SD-42), since it
+  may reach a Skype for Business peer that wants IPv4 there. Both forms are read.
 
 [RFC 8445]: https://www.rfc-editor.org/rfc/rfc8445
 [RFC 8839]: https://www.rfc-editor.org/rfc/rfc8839
