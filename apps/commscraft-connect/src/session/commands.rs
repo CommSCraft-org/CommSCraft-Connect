@@ -440,14 +440,14 @@ impl Session {
                 }
                 Vec::new()
             }
-            // Sharing with control over RDP is refused before it gets here on Windows
+            // Sharing with control over RDP is refused before it gets here on macOS
             // (`rdp_capture`).
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", windows)))]
             ToWorker::ShareRdp { to, capture } => {
                 drop((to, capture));
                 Vec::new()
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             ToWorker::ShareRdp { to, capture } => {
                 // As the Windows client shares a desktop: the screen as video, an RDP session
                 // beside it for the request for control, RDP alone once the viewer has control.

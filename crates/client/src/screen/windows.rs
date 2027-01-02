@@ -3,16 +3,26 @@
 //! content, as the desktop window manager composes it); the pictures are taken in the share's
 //! own thread (`video_call`). The monitors and the windows to choose from are listed through
 //! `xcap` (Apache-2.0; its Win32 calls are inside it, none here). Sharing with control (over
-//! RDP) is not there yet and is refused with the reason.
+//! RDP) takes the main monitor only: the viewer's pointer is placed through `SendInput`, whose
+//! absolute coordinates span the main monitor (`rdp_share_call`).
 //!
 //! Security by design: only what the user picked is captured – a monitor by its place on the
 //! desktop, a window by its handle; a window that goes away ends the share instead of falling
 //! back to anything else. Window titles are shown only in the client's own picker, never logged.
 //! The client's own windows are not offered.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 /// What a share on Windows shows, said before it starts (SR-112).
 pub const SCOPE: &str =
     "sharing the whole desktop (every monitor) as one picture – /hangup N ends the share";
+/// What a share with control on Windows shows and allows, said before it starts (SR-112).
+pub const SCOPE_CONTROL: &str = "sharing the main monitor; a viewer given control uses its \
+    mouse and keyboard at your rights – /hangup N ends the share";
+
+/// Why a share with control on Windows is refused for anything but the main monitor.
+pub(crate) const ONLY_MAIN: &str = "on Windows, sharing with control takes the main monitor";
 
 /// Most windows offered in the picker (design: a long list helps no one).
 const MAX_WINDOWS: usize = 64;
@@ -78,18 +88,67 @@ pub struct Choice {
 pub struct Capture {
     /// What the user picked.
     pub source: Source,
+    /// Beside a share over RDP ([`Capture::split`]): set once the picture goes over RDP, and
+    /// from then on the video takes no more pictures.
+    pub(crate) to_rdp: Option<Arc<AtomicBool>>,
 }
 
-/// The switch of a split capture: none exists on Windows yet (no sharing over RDP).
-pub enum Switch {}
+impl Capture {
+    /// The capture for a share with control beside a video share (as the Windows client shares
+    /// a desktop): one for the RDP session, one for the video, and the switch that moves the
+    /// picture from the video to RDP. Each side takes its own pictures, the video only until
+    /// the switch.
+    pub fn split(self) -> (Capture, Capture, Switch) {
+        let flag = Arc::new(AtomicBool::new(false));
+        let for_rdp = Capture {
+            source: self.source.clone(),
+            to_rdp: None,
+        };
+        let for_video = Capture {
+            source: self.source,
+            to_rdp: Some(flag.clone()),
+        };
+        (for_rdp, for_video, Switch(flag))
+    }
+}
+
+/// The switch of a split capture ([`Capture::split`]).
+pub struct Switch(Arc<AtomicBool>);
+
+impl Switch {
+    /// The picture goes over RDP from now on: the video stops taking pictures.
+    pub fn to_first(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
 
 /// Checks that the desktop can be captured (opened once and closed again), so that a share that
-/// cannot work is refused at once; `remote` (sharing with control over RDP) is refused.
+/// cannot work is refused at once; with `remote` (sharing with control over RDP) the main
+/// monitor ([`start_control`]).
 pub fn start(remote: bool) -> Result<Capture, String> {
     if remote {
-        return Err("sharing with control (over RDP) is not available on Windows yet".into());
+        return start_control(main_monitor().ok_or("there is no main monitor")?);
     }
     start_source(Source::Desktop)
+}
+
+/// As [`start_source`] for a share the viewer may control: only the main monitor, where the
+/// viewer's pointer can be placed.
+pub fn start_control(source: Source) -> Result<Capture, String> {
+    if main_monitor().as_ref() != Some(&source) {
+        return Err(ONLY_MAIN.into());
+    }
+    start_source(source)
+}
+
+/// The main monitor, as a source.
+pub fn main_monitor() -> Option<Source> {
+    xcap::Monitor::all()
+        .unwrap_or_default()
+        .iter()
+        .filter(|m| m.is_primary().unwrap_or(false))
+        .find_map(monitor_choice)
+        .map(|c| c.source)
 }
 
 /// As [`start`] for the source the user picked: a monitor is opened once, a window must still
@@ -102,7 +161,10 @@ pub fn start_source(source: Source) -> Result<Capture, String> {
             .and_then(|()| commscraft_video_ffmpeg::ScreenGrab::open_with(1, source.area()))
             .map_err(|e| format!("the screen cannot be captured: {e:?}"))?;
     }
-    Ok(Capture { source })
+    Ok(Capture {
+        source,
+        to_rdp: None,
+    })
 }
 
 /// The sources to pick from: the whole desktop, each monitor (the main one first), then the
@@ -202,8 +264,13 @@ fn clean(s: &str) -> String {
 }
 
 /// Whether a monitor still takes the area `(x, y, width, height)` of the desktop.
-pub(crate) fn monitor_there((x, y, width, height): (i32, i32, u32, u32)) -> bool {
-    xcap::Monitor::all().unwrap_or_default().iter().any(|m| {
+pub(crate) fn monitor_there(area: (i32, i32, u32, u32)) -> bool {
+    monitor_at(area).is_some()
+}
+
+/// The monitor that takes the area `(x, y, width, height)` of the desktop, if one does.
+pub(crate) fn monitor_at((x, y, width, height): (i32, i32, u32, u32)) -> Option<xcap::Monitor> {
+    xcap::Monitor::all().ok()?.into_iter().find(|m| {
         m.x().is_ok_and(|v| v == x)
             && m.y().is_ok_and(|v| v == y)
             && m.width().is_ok_and(|v| v == width)
@@ -254,10 +321,28 @@ mod tests {
         }
     }
 
-    /// Sharing with control is refused on Windows; a window that is not there is refused.
+    /// Sharing with control takes the main monitor only; a window that is not there is
+    /// refused.
     #[test]
     fn what_cannot_be_shared_is_refused() {
-        assert!(start(true).is_err());
+        assert!(start_control(Source::Desktop).is_err());
+        assert!(start_control(Source::Window { id: 1, pid: 1 }).is_err());
         assert!(start_source(Source::Window { id: 0, pid: 0 }).is_err());
+    }
+
+    /// The video beside an RDP share stops with the switch; the RDP side has none.
+    #[test]
+    fn the_switch_moves_the_picture_to_rdp() {
+        let c = Capture {
+            source: Source::Desktop,
+            to_rdp: None,
+        };
+        let (rdp, video, switch) = c.split();
+        assert!(rdp.to_rdp.is_none());
+        let flag = video.to_rdp.clone();
+        assert!(flag.as_ref().is_some_and(|f| !f.load(Ordering::Relaxed)));
+        switch.to_first();
+        assert!(flag.is_some_and(|f| f.load(Ordering::Relaxed)));
+        assert_eq!(video.source, Source::Desktop);
     }
 }

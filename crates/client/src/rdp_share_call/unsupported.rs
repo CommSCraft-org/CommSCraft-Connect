@@ -1,5 +1,5 @@
-//! The stand-in on Windows and macOS: the own screen cannot be shared over RDP yet. Same signatures as
-//! `linux.rs`.
+//! The stand-in on macOS: the own screen cannot be shared over RDP yet. Same signatures as
+//! `session.rs`.
 
 use std::net::IpAddr;
 use std::sync::mpsc::Sender;

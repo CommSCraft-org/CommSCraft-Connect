@@ -106,6 +106,29 @@ pub fn evdev_key(scancode: u8, extended: bool) -> Option<i32> {
         .then_some(i32::from(scancode))
 }
 
+/// The set-1 scan code of an evdev code and whether it takes the E0 prefix: the way back of
+/// [`evdev_key`], for a desktop that takes scan codes (Windows' `SendInput`).
+pub fn scancode(code: i32) -> Option<(u8, bool)> {
+    if let Some((s, _)) = EXTENDED.iter().find(|(_, k)| *k == code) {
+        return Some((*s, true));
+    }
+    u8::try_from(code)
+        .ok()
+        .filter(|s| (1..=MAX_PLAIN).contains(s))
+        .map(|s| (s, false))
+}
+
+/// The character of a keysym made by [`keysym`], the way back.
+pub fn char_of(sym: i32) -> Option<char> {
+    let sym = u32::try_from(sym).ok()?;
+    let cp = if (0x20..=0x7e).contains(&sym) || (0xa0..=0xff).contains(&sym) {
+        sym
+    } else {
+        sym.checked_sub(0x0100_0000)?
+    };
+    char::from_u32(cp)
+}
+
 /// The keysym of a character.
 pub fn keysym(c: char) -> i32 {
     let cp = u32::from(c);
@@ -273,6 +296,34 @@ mod tests {
         assert_eq!(evdev_key(0x48, true), Some(103)); // Up
         assert_eq!(evdev_key(0x5b, true), Some(125)); // Windows
         assert_eq!(evdev_key(0x01, true), None);
+    }
+
+    #[test]
+    fn evdev_codes_go_back_to_scan_codes() {
+        for ext in [false, true] {
+            for s in 0..=0xffu8 {
+                if let Some(code) = evdev_key(s, ext) {
+                    assert_eq!(scancode(code), Some((s, ext)), "{s:#x} {ext}");
+                }
+            }
+        }
+        assert_eq!(scancode(1), Some((0x01, false))); // Esc
+        assert_eq!(scancode(103), Some((0x48, true))); // Up, not keypad 8
+        assert_eq!(scancode(0), None);
+        assert_eq!(scancode(89), None);
+        assert_eq!(scancode(0x110), None); // a button
+        assert_eq!(scancode(-1), None);
+    }
+
+    #[test]
+    fn keysyms_go_back_to_characters() {
+        for c in ['a', '~', 'ä', 'ÿ', '€', '😀', '\u{a0}'] {
+            assert_eq!(char_of(keysym(c)), Some(c));
+        }
+        assert_eq!(char_of(0x1f), None);
+        assert_eq!(char_of(0xff0d), None); // an X11 function keysym (Return)
+        assert_eq!(char_of(-1), None);
+        assert_eq!(char_of(0x0100_d800), None); // a surrogate
     }
 
     #[test]

@@ -65,6 +65,8 @@ libc = "0.2"
 # one the program ships (packaging/windows/ffmpeg-lgpl.sh).
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 commscraft-video-ffmpeg = { path = "../video-ffmpeg" }
+# The RDP sharer for sharing with control.
+commscraft-rdp-share = { path = "../rdp-share" }
 
 # The video helper confined on Windows (AppContainer, job, mitigation policies).
 [target.'cfg(windows)'.dependencies]
@@ -73,11 +75,14 @@ commscraft-sandbox-win = { path = "../sandbox-win" }
 # (PrintWindow with the full content); Apache-2.0, its Win32 calls inside it. Without its
 # optional features (no PNG encoding, no Windows.Graphics.Capture).
 xcap = { version = "=0.11.0", default-features = false }
+# The viewer's input onto the main monitor while it has control (SendInput: scan codes,
+# Unicode characters, the absolute pointer, buttons, the wheel); MIT, its Win32 calls inside
+# it. Without its optional features (no X11, libei or serde).
+enigo = { version = "=0.6.1", default-features = false }
 
 # Video, screen sharing, live captions and the sandboxed helper processes: Linux
 # only for now (Windows and macOS are being ported).
 [target.'cfg(target_os = "linux")'.dependencies]
-commscraft-rdp-share = { path = "../rdp-share" }
 commscraft-gpu-select = { path = "../gpu-select" }
 commscraft-captions = { path = "../captions" }
 commscraft-translate = { path = "../translate" }
