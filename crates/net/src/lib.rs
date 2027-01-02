@@ -921,23 +921,18 @@ impl commscraft_register::Random for OsRandom {
 
 /// The TLS crypto provider: rustls on aws-lc-rs with hybrid post-quantum key exchange first.
 ///
-/// Groups in order of preference: the hybrids SecP384r1MLKEM1024 and SecP256r1MLKEM768, which
-/// [BSI TR-02102-2] 2026-01 p. 13 announces for TLS, then X25519MLKEM768 (the hybrid most servers
-/// offer), then the classical groups as before. Skype for Business Server, Exchange and their
-/// reverse proxies negotiate a classical group, so nothing changes there; a server that offers a
-/// hybrid (the CommSCraft Core) gets one, which protects recorded traffic against a future
-/// quantum computer ("harvest now, decrypt later").
+/// Groups in order of preference: the hybrid SecP384r1MLKEM1024 ([BSI TR-02102-2] 2026-01 p. 13),
+/// then classical P-384 – nothing on a curve below 384 bits. NIST's transition timelines
+/// (2026-12) deprecate elliptic curves below 384 bits (P-256, Ed25519) now and disallow them for
+/// new key establishment after 2027-12-31; the hybrids on P-256 and X25519 go with them. Skype for
+/// Business Server, its Edge and reverse proxy, and Exchange take P-384 (TLS 1.2 and 1.3, measured
+/// against a test deployment); a CommSCraft Core gets the hybrid, which protects recorded traffic
+/// against a future quantum computer ("harvest now, decrypt later"). A server that offers only
+/// smaller curves fails the handshake (fail closed).
 pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
     use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
     rustls::crypto::CryptoProvider {
-        kx_groups: vec![
-            kx_group::SECP384R1MLKEM1024,
-            kx_group::SECP256R1MLKEM768,
-            kx_group::X25519MLKEM768,
-            kx_group::X25519,
-            kx_group::SECP256R1,
-            kx_group::SECP384R1,
-        ],
+        kx_groups: vec![kx_group::SECP384R1MLKEM1024, kx_group::SECP384R1],
         ..default_provider()
     }
 }

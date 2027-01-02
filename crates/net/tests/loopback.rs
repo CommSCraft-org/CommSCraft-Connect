@@ -558,7 +558,8 @@ fn websocket_without_the_sip_subprotocol_is_refused() {
 }
 
 /// A server offering a hybrid post-quantum group gets it; one with classical groups only (as
-/// Skype for Business Server) gets a classical one, without a failed handshake.
+/// Skype for Business Server) gets P-384, without a failed handshake. A server with nothing but
+/// curves below 384 bits gets no connection (SR-97, fail closed).
 #[test]
 fn hybrid_post_quantum_key_exchange_when_the_server_offers_it() {
     use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
@@ -572,10 +573,11 @@ fn hybrid_post_quantum_key_exchange_when_the_server_offers_it() {
             vec![kx_group::SECP384R1MLKEM1024, kx_group::SECP384R1],
             "secp384r1MLKEM1024",
         ),
-        (vec![kx_group::SECP256R1MLKEM768], "secp256r1MLKEM768"),
-        (vec![kx_group::X25519MLKEM768], "X25519MLKEM768"),
+        (
+            vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
+            "secp384r1",
+        ),
         (vec![kx_group::SECP384R1], "secp384r1"),
-        (vec![kx_group::SECP256R1], "secp256r1"),
     ] {
         let provider = rustls::crypto::CryptoProvider {
             kx_groups: groups,
@@ -586,6 +588,20 @@ fn hybrid_post_quantum_key_exchange_when_the_server_offers_it() {
             .connect_addr(addr, NAME, Duration::from_secs(5))
             .unwrap();
         assert_eq!(conn.key_exchange_group().as_deref(), Some(want));
+    }
+    for small in [
+        vec![kx_group::SECP256R1MLKEM768],
+        vec![kx_group::X25519MLKEM768],
+        vec![kx_group::X25519, kx_group::SECP256R1],
+    ] {
+        let provider = rustls::crypto::CryptoProvider {
+            kx_groups: small,
+            ..default_provider()
+        };
+        let (addr, _h) = server_with(&dir, provider);
+        assert!(client
+            .connect_addr(addr, NAME, Duration::from_secs(5))
+            .is_err());
     }
 }
 
