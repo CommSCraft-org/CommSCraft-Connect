@@ -1620,7 +1620,7 @@ impl<R: Random> Registrar<R> {
                 self.registered(msg, now)
             }
             403 => match tls_dsk.flatten() {
-                Some(sts_uri) => self.renew_refused_certificate(sts_uri),
+                Some(sts_uri) => self.start_over_after_refusal(sts_uri),
                 None => self.fail(Failure::AuthenticationRejected),
             },
             401 | 407 => self.fail(Failure::AuthenticationRejected),
@@ -1632,7 +1632,7 @@ impl<R: Random> Registrar<R> {
     /// 20250520 §3.3.5.2 step 9: the principal may not use the address, e.g. the certificate was
     /// revoked). Once per registrar the certificate is forgotten and a new one asked for from the
     /// service of the challenge; a second refusal ends the sign-in.
-    fn renew_refused_certificate(&mut self, sts_uri: String) -> Vec<Event> {
+    fn start_over_after_refusal(&mut self, sts_uri: String) -> Vec<Event> {
         let Some(provider) = self.tls_dsk.as_mut().filter(|_| !self.tls_dsk_renewed) else {
             return self.fail(Failure::AuthenticationRejected);
         };
