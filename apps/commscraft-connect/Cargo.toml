@@ -118,6 +118,10 @@ user-idle-time = { version = "=0.7.0", default-features = false }
 # Win32 (tauri-apps, MIT or Apache-2.0; no default features: no GTK); the icon's window is
 # served by winit's message loop on the main thread.
 tray-icon = { version = "=0.29.0", default-features = false }
+# The global shortcuts for mute and push-to-talk: the system's hot keys (`RegisterHotKey`, the
+# release polled; tauri-apps, MIT or Apache-2.0; its Win32 calls stay inside it), served by
+# winit's message loop on the main thread. No default features (no serde, no tracing).
+global-hotkey = { version = "=0.11.0", default-features = false }
 # The system's toast notifications (WinRT Windows.UI.Notifications through Microsoft's
 # windows-rs, MIT or Apache-2.0; its safe projections, no unsafe here).
 windows = { workspace = true, features = ["std", "Data_Xml_Dom", "Foundation", "UI_Notifications"] }

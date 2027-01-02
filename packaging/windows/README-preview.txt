@@ -23,8 +23,9 @@ off and quits. Incoming calls, invitations and new messages show as
 Windows notifications (answer or decline a call there; a click opens
 the conversation); while notifications are off for the client, it shows
 its own window, and a call still ringing when they are switched on again
-shows as a notification. Not there yet: global shortcuts and sharing with
-control. It draws through Direct3D 12 (without a graphics driver,
+shows as a notification. Turned on in the options, Ctrl+Shift+M (mute)
+and Ctrl+Shift+Space (push-to-talk) work also outside the window. Not
+there yet: sharing with control. It draws through Direct3D 12 (without a graphics driver,
 as in a virtual machine, with Windows' own software rendering); if it
 cannot start, it says why in a message box.
 
