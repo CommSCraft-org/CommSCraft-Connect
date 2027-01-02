@@ -97,7 +97,7 @@ indexing_slicing = "deny"
 
 [workspace.dependencies]
 # Microsoft's Windows bindings, one pin for the Windows-only modules (features per crate).
-windows-sys = "=0.61.2"
+windows-sys = "=0.101.0"
 # The Windows Runtime (safe Rust projections), e.g. the camera list.
 windows = { version = "=0.62.2", default-features = false }
 md4 = "0.11.0"
