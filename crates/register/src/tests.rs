@@ -1051,6 +1051,8 @@ impl TlsDskHandshake for FakeTls {
 struct FakeTlsProvider {
     certificate: bool,
     fail_at: Option<u8>,
+    /// How often the registrar discarded the certificate (SR-113).
+    discarded: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl TlsDskProvider for FakeTlsProvider {
@@ -1064,6 +1066,11 @@ impl TlsDskProvider for FakeTlsProvider {
         } else {
             TlsDskStart::NeedCertificate
         })
+    }
+
+    fn discard(&mut self) {
+        self.discarded
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -1106,6 +1113,7 @@ fn tls_dsk_sign_in() {
     let mut reg = registrar().with_tls_dsk(Box::new(FakeTlsProvider {
         certificate: true,
         fail_at: None,
+        discarded: Default::default(),
     }));
     let r1 = reg.start(NOW);
     let e = reg.on_message(&tls_challenge(&r1, None), NOW);
@@ -1181,12 +1189,53 @@ fn tls_dsk_sign_in() {
     );
 }
 
+/// Client hello, the client's flight and the signed REGISTER of the third round trip (the
+/// steps of `tls_dsk_sign_in`).
+fn tls_dsk_to_final(reg: &mut Registrar<Counter>) -> Message {
+    let r1 = reg.start(NOW);
+    let r2 = send_of(&reg.on_message(&tls_challenge(&r1, None), NOW));
+    let r3 = send_of(&reg.on_message(&tls_challenge(&r2, Some(b"server_hello..done")), NOW));
+    send_of(&reg.on_message(&tls_challenge(&r3, Some(b"ccs+finished")), NOW))
+}
+
+/// SR-113: a 403 to the signed REGISTER after a complete handshake (the certificate refused,
+/// e.g. revoked) discards the certificate and asks for a new one at the first challenge's
+/// sts-uri – once; a second refusal ends the sign-in. A 403 to another scheme does not.
+#[test]
+fn a_refused_certificate_is_replaced_once() {
+    let discarded = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut reg = registrar().with_tls_dsk(Box::new(FakeTlsProvider {
+        certificate: true,
+        fail_at: None,
+        discarded: discarded.clone(),
+    }));
+    let r4 = tls_dsk_to_final(&mut reg);
+    let e = reg.on_message(&Server::reply(&r4, 403, "Forbidden"), NOW);
+    assert!(
+        matches!(e.as_slice(), [Event::CertificateNeeded { sts_uri }] if sts_uri == &format!("https://{TARGET}/CertProv/CertProvisioningService.svc")),
+        "{e:?}"
+    );
+    assert_eq!(discarded.load(std::sync::atomic::Ordering::Relaxed), 1);
+    // The new certificate is refused as well: the sign-in ends.
+    let r4 = tls_dsk_to_final(&mut reg);
+    let e = reg.on_message(&Server::reply(&r4, 403, "Forbidden"), NOW);
+    assert!(
+        matches!(
+            e.as_slice(),
+            [Event::Failed(Failure::AuthenticationRejected)]
+        ),
+        "{e:?}"
+    );
+    assert_eq!(discarded.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
 /// Without a certificate the registrar asks for one at the challenge's sts-uri and stops.
 #[test]
 fn tls_dsk_needs_a_certificate() {
     let mut reg = registrar().with_tls_dsk(Box::new(FakeTlsProvider {
         certificate: false,
         fail_at: None,
+        discarded: Default::default(),
     }));
     let r1 = reg.start(NOW);
     let e = reg.on_message(&tls_challenge(&r1, None), NOW);
@@ -1203,6 +1252,7 @@ fn tls_dsk_failure_falls_back() {
     server.version = 4;
     let mut reg = registrar().with_tls_dsk(Box::new(FakeTlsProvider {
         certificate: true,
+        discarded: Default::default(),
         fail_at: Some(1),
     }));
     let r1 = reg.start(NOW);
