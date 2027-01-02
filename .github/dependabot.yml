@@ -8,7 +8,8 @@
 # the workspace's versions; an update proposed from fuzz/ edits the workspace manifest without
 # its lock file. Crates that only work in step are grouped, so they come as one proposal:
 # the RustCrypto hashes and ciphers (shared `digest`/`cipher` traits) and the egui stack
-# (egui, eframe, egui_kittest and the wgpu/winit versions eframe is built on).
+# (egui, eframe, egui_kittest and the wgpu/winit versions eframe is built on), and IronRDP (its
+# crates name each other's types in their public interfaces: one bumped alone does not build).
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -22,6 +23,8 @@ updates:
         patterns: ["sha1", "sha2", "md4", "md-5", "hmac", "aes", "digest", "cipher", "ctr", "pbkdf2"]
       egui:
         patterns: ["egui", "egui_*", "eframe", "emath", "epaint", "ecolor", "wgpu", "wgpu-*", "winit"]
+      ironrdp:
+        patterns: ["ironrdp-*"]
       cargo-minor-and-patch:
         update-types: [minor, patch]
     ignore:

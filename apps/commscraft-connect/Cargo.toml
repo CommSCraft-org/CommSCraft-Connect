@@ -49,8 +49,8 @@ zeroize.workspace = true
 # still uses zbus 5, whose `zvariant`, `zvariant_derive` and `zbus_names` RustSec lists as
 # unmaintained (RUSTSEC-2026-0370 … 0372) because their author merged them into zbus 6; those
 # three are ignored in .cargo/audit.toml until the adapter moves to zbus 6 (everything else in
-# CommSCraft uses zbus 6). That zbus 5 is the published 5.19.2 (fixed for RUSTSEC-2026-0724
-# and 0740), held by Cargo.lock and the advisories job.
+# CommSCraft uses zbus 6). That zbus 5 is the published 5.19.3 (fixed for RUSTSEC-2026-0724,
+# 0740 and 0752), held by Cargo.lock and the advisories job.
 eframe = { version = "=0.38.0", default-features = false, features = ["accesskit", "clipboard"] }
 # Decoding the unchanged brand icon (PNG) for the window and the top bar.
 png = "0.18"
@@ -89,7 +89,7 @@ oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "
 # The session's idle time over D-Bus (status automation): the zbus 6 that oo7 already brings;
 # fixed for RUSTSEC-2026-0724 from 6.9.0 (unknown header fields) and for RUSTSEC-2026-0740 from
 # 6.10.0 (one message could end the connection or use up memory).
-zbus = { version = "=6.11.0", default-features = false }
+zbus = { version = "=6.12.0", default-features = false }
 futures-lite = "2"
 # The desktop's global shortcuts (portal) for mute and push-to-talk: the ashpd the screen
 # capture already uses.
@@ -139,8 +139,8 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 # versions in Cargo.lock as peer-to-peer servers on a socket pair, no bus needed. Only the test
 # build turns `p2p` on; it brings no crate that is not in Cargo.lock already.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = { version = "=6.11.0", default-features = false, features = ["p2p"] }
-zbus5 = { package = "zbus", version = "=5.19.2", default-features = false, features = ["async-io", "p2p"] }
+zbus = { version = "=6.12.0", default-features = false, features = ["p2p"] }
+zbus5 = { package = "zbus", version = "=5.19.3", default-features = false, features = ["async-io", "p2p"] }
 
 [lints]
 workspace = true
