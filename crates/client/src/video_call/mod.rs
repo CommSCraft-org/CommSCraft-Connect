@@ -73,6 +73,9 @@ pub enum FromVideo {
     SelfFrame(u32, u32, u32, Vec<u8>),
     /// The video failed (the reason).
     Failed(u32, String),
+    /// Our shared screen cannot go on (the shared window was closed, the encoder failed; the
+    /// reason): the share ends rather than leaving the viewer with a still picture.
+    ShareEnded(u32, String),
 }
 
 /// The handle of a video thread.

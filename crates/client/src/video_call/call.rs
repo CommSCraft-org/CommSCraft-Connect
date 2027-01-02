@@ -706,12 +706,9 @@ fn run(
     if let Some(capture) = share {
         #[cfg(target_os = "linux")]
         let source = move || linux::PortalScreen::new(capture);
-        // The whole desktop: the capture token only says the user asked to share it.
+        // What the user picked: the whole desktop or a monitor through GDI, or one window.
         #[cfg(windows)]
-        let source = {
-            let _ = capture;
-            screen::DesktopScreen::open
-        };
+        let source = move || screen::PickedScreen::open(capture.source);
         screen::spawn_screen(
             source,
             au_tx.clone(),

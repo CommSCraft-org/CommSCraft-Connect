@@ -1017,6 +1017,34 @@ fn screen_pictures_are_bounded() {
     assert!(!screen_size_ok(7681, 1080) && !screen_size_ok(1920, 4353));
 }
 
+/// SR-112: one area of the desktop (a monitor) is captured at its own size; an area beyond the
+/// bound or outside the desktop is refused.
+#[cfg(windows)]
+#[test]
+fn an_area_of_the_desktop_is_captured() {
+    init().unwrap();
+    assert!(matches!(
+        ScreenGrab::open_with(5, Some((0, 0, 0, 100))),
+        Err(Error::BadParameter(_))
+    ));
+    assert!(matches!(
+        ScreenGrab::open_with(5, Some((0, 0, 100_000, 100))),
+        Err(Error::BadParameter(_))
+    ));
+    assert!(ScreenGrab::open_with(5, Some((1_000_000, 0, 64, 64))).is_err());
+    let mut grab = ScreenGrab::open_with(5, Some((0, 0, 200, 100))).unwrap();
+    let mut area = (0, 0);
+    let p = grab
+        .next_picture(|w, h| {
+            area = (w, h);
+            Some((160, 80))
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(area, (200, 100));
+    assert_eq!((p.width, p.height), (160, 80));
+}
+
 /// SR-112: FFmpeg has its GDI input on Windows and captures the desktop within the bound as I420
 /// of the size asked for; a rate outside the bounds and a target beyond the encoder's are
 /// refused.

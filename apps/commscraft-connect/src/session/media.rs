@@ -666,6 +666,14 @@ impl Session {
                 Some(call) => self.engine.command(C::RequestPictureUpdate { call }, t),
                 None => Vec::new(),
             },
+            // Our shared screen cannot go on: its call ends, as when the user stops sharing.
+            V::ShareEnded(vid, why) => {
+                out.notice(NoticeKind::Warning, format!("screen sharing ended: {why}"));
+                match self.call_of_video(vid) {
+                    Some(call) => self.engine.command(C::Hangup { call }, t),
+                    None => Vec::new(),
+                }
+            }
             V::Failed(vid, why) => {
                 self.v.handles.remove(&vid);
                 self.v.ready_video.remove(&vid);

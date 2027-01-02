@@ -1,13 +1,15 @@
-//! The screen on Windows: the whole desktop (every monitor) captured through FFmpeg's GDI input
-//! (`gdigrab`, libavdevice), turned at once into I420 pictures of the size the caller picks.
+//! The screen on Windows: the whole desktop (every monitor) or one area of it (one monitor)
+//! captured through FFmpeg's GDI input (`gdigrab`, libavdevice), turned at once into I420
+//! pictures of the size the caller picks.
 //!
 //! Security by design: the only thing handed to FFmpeg is the fixed source `desktop` with a
-//! frame rate in the bounds below; no window title of the user's. A desktop beyond
-//! [`super::screen_size_ok`] is refused, not cut, before it is scaled, and so is a target
-//! size beyond the encoder's. Capturing needs no `unsafe` here: FFmpeg reads the screen.
+//! frame rate in the bounds below and, for an area, its position and size as numbers; no window
+//! title of the user's. A desktop or area beyond [`super::screen_size_ok`] is refused, not cut,
+//! before it is scaled, and so is a target size beyond the encoder's; an area outside the
+//! desktop is refused by FFmpeg. Capturing needs no `unsafe` here: FFmpeg reads the screen.
 //!
-//! The whole desktop is one picture: every monitor is shared (choosing one monitor or window is
-//! open); the call side says so before it shares.
+//! The whole desktop is one picture: every monitor is shared; one monitor is its area of the
+//! desktop (the user picks it before the share starts).
 //!
 //! Inference (open): GDI sees what the desktop window manager composes; protected content
 //! (DRM video) is black, as with any GDI capture.
@@ -32,12 +34,27 @@ pub struct ScreenGrab {
 impl ScreenGrab {
     /// Opens the desktop at `fps` pictures a second, the pointer drawn in.
     pub fn open(fps: u32) -> Result<ScreenGrab, Error> {
+        Self::open_with(fps, None)
+    }
+
+    /// As [`ScreenGrab::open`], or with `area` `(x, y, width, height)` only that area of the
+    /// desktop (virtual desktop coordinates, in pixels; a monitor left of or above the main one
+    /// has negative ones); an area beyond the screen bound is refused.
+    pub fn open_with(fps: u32, area: Option<(i32, i32, u32, u32)>) -> Result<ScreenGrab, Error> {
         if !FPS.contains(&fps) {
             return Err(Error::BadParameter("fps"));
+        }
+        if area.is_some_and(|(_, _, w, h)| !screen_size_ok(w, h)) {
+            return Err(Error::BadParameter("area"));
         }
         let mut opts = ff::Dictionary::new();
         opts.set("framerate", &fps.to_string());
         opts.set("draw_mouse", "1");
+        if let Some((x, y, width, height)) = area {
+            opts.set("offset_x", &x.to_string());
+            opts.set("offset_y", &y.to_string());
+            opts.set("video_size", &format!("{width}x{height}"));
+        }
         let (input, stream, decoder) = open_device("gdigrab", "desktop", opts, Error::NoDisplay)?;
         Ok(ScreenGrab {
             input,

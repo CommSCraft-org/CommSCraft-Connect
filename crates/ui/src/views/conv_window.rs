@@ -2,7 +2,7 @@
 //! bottom), a call (state, video, controls), the notifications of incoming calls, invitations and
 //! messages, the contact card and the about box.
 
-use crate::app::{AddressFor, CommsUi, NewChat, UiIntent, Win};
+use crate::app::{AddressFor, CommsUi, NewChat, ShareAsk, ShareKind, UiIntent, Win};
 use crate::model::{
     Call, CallKind, CallState, ConfCommand, ConvKey, ConvState, Conversation, Gate, MeetingAccess,
     MeetingE2ee, Participant, Presenters, VideoState,
@@ -3025,10 +3025,11 @@ fn control_requests(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
     }
 }
 
-/// The window that confirms sharing the whole desktop before it is captured (Windows, SR-112):
-/// what is shown, "Share the desktop", "Cancel"; closing it shares nothing.
+/// The window that asks what to share before anything is captured (Windows, SR-112): the whole
+/// desktop, each monitor, the windows of other programs; what the picked entry shows, "Share",
+/// "Cancel"; closing it shares nothing.
 fn share_confirm(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
-    let Some(key) = app.share_confirm else {
+    let Some(key) = app.share_confirm.as_ref().map(|a| a.key) else {
         return;
     };
     // The question holds only while the conversation can still be shared (signed in, the peer
@@ -3046,10 +3047,13 @@ fn share_confirm(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
     let question = YesNo {
         id: ViewportId::from_hash_of(("share-confirm", key.0)),
         title: t.share_confirm_title,
-        size: [420.0, 170.0],
-        max: [900.0, 260.0],
+        size: [480.0, 420.0],
+        max: [900.0, 800.0],
         yes: t.share_confirm_yes,
         no: t.share_confirm_no,
+    };
+    let Some(ask) = app.share_confirm.as_mut() else {
+        return;
     };
     if let Some(yes) = yes_no_window(ctx, pal, question, |ui| {
         ui.label(
@@ -3057,9 +3061,68 @@ fn share_confirm(app: &mut CommsUi, ctx: &egui::Context, pal: &Palette) {
                 .family(theme::bold())
                 .color(pal.ink),
         );
-        ui.label(RichText::new(t.share_confirm).color(pal.ink));
+        ui.add_space(4.0);
+        egui::ScrollArea::vertical()
+            .max_height(ui.available_height() - 90.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| share_choices(ui, t, pal, ask));
+        ui.add_space(4.0);
+        let what = match ask.picked.and_then(|i| ask.choices.get(i)).map(|c| &c.kind) {
+            Some(ShareKind::Desktop) => t.share_confirm,
+            Some(ShareKind::Monitor { .. }) => t.share_confirm_monitor,
+            Some(ShareKind::Window) => t.share_confirm_window,
+            None => t.share_pick_none,
+        };
+        ui.label(RichText::new(what).color(pal.ink));
     }) {
         app.answer_share_confirm(yes);
+    }
+}
+
+/// The picker's entries, under their headings: the desktop, the monitors, the windows.
+fn share_choices(ui: &mut Ui, t: &crate::text::Texts, pal: &Palette, ask: &mut ShareAsk) {
+    let mut heading = None;
+    let mut monitor = 0;
+    for (i, c) in ask.choices.iter().enumerate() {
+        let (group, label) = match &c.kind {
+            ShareKind::Desktop => (None, t.share_pick_desktop.to_string()),
+            ShareKind::Monitor {
+                width,
+                height,
+                primary,
+            } => {
+                monitor += 1;
+                let mut l = format!("{} {monitor} · {width} × {height}", t.share_pick_monitor);
+                for part in [
+                    (!c.name.is_empty()).then_some(c.name.as_str()),
+                    primary.then_some(t.share_pick_main),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    l.push_str(" · ");
+                    l.push_str(part);
+                }
+                (Some(t.share_pick_monitors), l)
+            }
+            ShareKind::Window => {
+                // The program only where the title does not name it already.
+                let named = c.program.is_empty()
+                    || c.name.to_lowercase().contains(&c.program.to_lowercase());
+                let label = if named {
+                    c.name.clone()
+                } else {
+                    format!("{} – {}", c.name, c.program)
+                };
+                (Some(t.share_pick_windows), label)
+            }
+        };
+        if let Some(g) = group.filter(|g| heading != Some(*g)) {
+            heading = Some(g);
+            ui.add_space(6.0);
+            ui.label(RichText::new(g).family(theme::bold()).color(pal.muted));
+        }
+        ui.radio_value(&mut ask.picked, Some(i), label);
     }
 }
 
