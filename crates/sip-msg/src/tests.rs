@@ -263,6 +263,25 @@ fn serializer_refuses_injection() {
     assert_eq!(m.to_bytes(), Err(Error::InvalidValue));
     let m = Message::response(200, "OK\r\n");
     assert_eq!(m.to_bytes(), Err(Error::InvalidValue));
+    // Each check of the start line on its own.
+    for uri in [
+        "",
+        "sip:bob@example.com x",
+        "sip:bob@example.com\tx",
+        "sip:bob\u{7}@example.com",
+    ] {
+        let m = Message::request("MESSAGE", uri);
+        assert_eq!(m.to_bytes(), Err(Error::InvalidValue), "{uri:?}");
+    }
+    for code in [99, 700] {
+        assert_eq!(
+            Message::response(code, "X").to_bytes(),
+            Err(Error::InvalidValue)
+        );
+    }
+    let mut m = Message::request("MESSAGE", "sip:bob@example.com");
+    m.push_header("Subject", "bell\u{7}");
+    assert_eq!(m.to_bytes(), Err(Error::InvalidValue));
     // A forged Content-Length is replaced by the real length.
     let mut m = Message::request("MESSAGE", "sip:bob@example.com");
     m.push_header("Content-Length", "0");
@@ -289,6 +308,179 @@ fn decoder_is_poisoned_after_an_error() {
     assert_eq!(d.next_message(), Err(Error::TooLarge));
     let mut d = StreamDecoder::new(small);
     assert_eq!(d.push(&[b'a'; 129]), Err(Error::TooLarge));
+}
+
+/// SR-01: every limit holds exactly at its boundary – a message, a line, a folded line and
+/// the header count of exactly the limit are taken, one more is refused, by the parser and by
+/// the stream decoder (which refuses a body that would pass the limit before it arrives).
+#[test]
+fn limits_hold_exactly_at_the_boundary() {
+    let msg = wire(&["OPTIONS sip:a@example.test SIP/2.0", "Content-Length: 4"]);
+    let mut full = msg.clone();
+    full.extend_from_slice(b"abcd");
+    let at = |n: usize| Limits {
+        max_message_len: n,
+        ..Limits::default()
+    };
+    assert_eq!(parse(&full, &at(full.len())).unwrap().body, b"abcd");
+    assert_eq!(parse(&full, &at(full.len() - 1)), Err(Error::TooLarge));
+    // The decoder: exactly the limit is one message; one byte less fails as soon as the head
+    // is there, without waiting for the body.
+    let mut d = StreamDecoder::new(at(full.len()));
+    d.push(&full).unwrap();
+    assert_eq!(d.next_message().unwrap().unwrap().body, b"abcd");
+    let mut d = StreamDecoder::new(at(full.len() - 1));
+    d.push(&msg).unwrap();
+    assert_eq!(d.next_message(), Err(Error::TooLarge));
+    // Without a complete head: up to the limit is waited for, one byte more fails; the buffer
+    // takes twice the limit (leading CRLFs) and not a byte more.
+    let mut d = StreamDecoder::new(at(8));
+    d.push(b"OPTIONS ").unwrap();
+    assert_eq!(d.next_message(), Ok(None));
+    d.push(b"s").unwrap();
+    assert_eq!(d.next_message(), Err(Error::TooLarge));
+    let mut d = StreamDecoder::new(at(8));
+    d.push(&[b'a'; 16]).unwrap();
+    let mut d = StreamDecoder::new(at(8));
+    assert_eq!(d.push(&[b'a'; 17]), Err(Error::TooLarge));
+    // A head of exactly the limit with an empty body.
+    let head = wire(&["OPTIONS sip:a@example.test SIP/2.0", "l: 0"]);
+    let mut d = StreamDecoder::new(at(head.len()));
+    d.push(&head).unwrap();
+    assert!(d.next_message().unwrap().is_some());
+    assert!(parse(&head, &at(head.len())).is_ok());
+
+    let lines = |n: usize| Limits {
+        max_line_len: n,
+        ..Limits::default()
+    };
+    let start = "OPTIONS sip:a@example.test SIP/2.0";
+    let one = wire(&[start, "l: 0"]);
+    assert!(parse(&one, &lines(start.len())).is_ok());
+    assert_eq!(
+        parse(&one, &lines(start.len() - 1)),
+        Err(Error::LineTooLong)
+    );
+    let header = "Subject: 0123456789012345678901";
+    let two = wire(&["A sip:a@b SIP/2.0", header, "l: 0"]);
+    assert!(parse(&two, &lines(header.len())).is_ok());
+    assert_eq!(
+        parse(&two, &lines(header.len() - 1)),
+        Err(Error::LineTooLong)
+    );
+    // Folded: the unfolded value counts, "01234" + SP + 20 characters = 26.
+    let folded = wire(&[
+        "A sip:a@b SIP/2.0",
+        "Subject: 01234",
+        "  abcdefghijklmnopqrst",
+        "l: 0",
+    ]);
+    assert_eq!(
+        parse(&folded, &lines(26))
+            .unwrap()
+            .headers
+            .first()
+            .unwrap()
+            .value,
+        "01234 abcdefghijklmnopqrst"
+    );
+    assert_eq!(parse(&folded, &lines(25)), Err(Error::LineTooLong));
+
+    let count = |n: usize| Limits {
+        max_header_count: n,
+        ..Limits::default()
+    };
+    let three = wire(&[
+        "OPTIONS sip:a@b SIP/2.0",
+        "Subject: x",
+        "Supported: y",
+        "l: 0",
+    ]);
+    assert!(parse(&three, &count(3)).is_ok());
+    assert_eq!(parse(&three, &count(2)), Err(Error::TooManyHeaders));
+
+    // Content-Length: ten digits are the longest value taken.
+    let ten = wire(&["OPTIONS sip:a@b SIP/2.0", "l: 0000000000"]);
+    assert_eq!(parse(&ten, &limits()).unwrap().body, b"");
+    expect_err(
+        &["OPTIONS sip:a@b SIP/2.0", "l: 00000000000"],
+        Error::BadContentLength,
+    );
+}
+
+/// RFC 3261 §7.1, §25.1: the start line of a request needs a token method and a URI with a
+/// scheme; a response a three-digit code.
+#[test]
+fn start_lines_are_checked_part_by_part() {
+    for bad in [
+        "INV@TE sip:a@b SIP/2.0",
+        "INVITE nocolon SIP/2.0",
+        "INVITE sip:a@b SIP/2.0 extra",
+    ] {
+        expect_err(&[bad, "l: 0"], Error::BadStartLine);
+    }
+    expect_err(&["INVITE sip:a@b SIP/3.0", "l: 0"], Error::BadVersion);
+    for bad in [
+        "SIP/2.0 20 OK",
+        "SIP/2.0 2x0 OK",
+        "SIP/2.0 700 Odd",
+        "SIP/2.0 099 Low",
+    ] {
+        expect_err(&[bad, "l: 0"], Error::BadStatusCode);
+    }
+    assert!(parse(&wire(&["sip/2.0 180", "l: 0"]), &limits())
+        .unwrap()
+        .is_response());
+    assert!(
+        !parse(&wire(&["invite sip:a@b sip/2.0", "l: 0"]), &limits())
+            .unwrap()
+            .is_response()
+    );
+}
+
+/// RFC 3261 §8.1.1.5: CSeq is a number of at most 32 bits (below 2^31) and a token method;
+/// each part is checked.
+#[test]
+fn cseq_is_checked_part_by_part() {
+    let cseq = |v: &str| {
+        let mut m = Message::request("BYE", "sip:a@b");
+        m.push_header("CSeq", v);
+        m.cseq()
+            .map(|c| c.map(|c| (c.number, c.method.to_string())))
+    };
+    assert_eq!(cseq("2147483647 BYE"), Ok(Some((2147483647, "BYE".into()))));
+    assert_eq!(cseq("0000000001 BYE"), Ok(Some((1, "BYE".into()))));
+    for bad in [
+        "00000000001 BYE",
+        "1x BYE",
+        "-1 BYE",
+        "1 B@E",
+        "1",
+        "1 BYE x",
+        "2147483648 BYE",
+    ] {
+        assert_eq!(cseq(bad), Err(Error::BadCSeq), "{bad:?}");
+    }
+}
+
+/// RFC 3261 §7.3.1: commas split a list only outside quoted strings and angle brackets; an
+/// unclosed quote or bracket is an error; a `<` inside brackets does not nest.
+#[test]
+fn lists_split_only_outside_quotes_and_brackets() {
+    assert_eq!(
+        split_list("<sip:a@b;x=1,2>, <sip:c@d>").unwrap(),
+        vec!["<sip:a@b;x=1,2>", "<sip:c@d>"]
+    );
+    assert_eq!(
+        split_list("\"a\\\", b\" <sip:a@b>, sip:c@d").unwrap(),
+        vec!["\"a\\\", b\" <sip:a@b>", "sip:c@d"]
+    );
+    assert_eq!(split_list("a, b,c").unwrap(), vec!["a", "b", "c"]);
+    assert_eq!(split_list("<sip:a<b>, c").unwrap(), vec!["<sip:a<b>", "c"]);
+    assert_eq!(split_list("x>, y").unwrap(), vec!["x>", "y"]);
+    for bad in ["<sip:a@b, c", "\"open, c"] {
+        assert_eq!(split_list(bad), Err(Error::BadNameAddr), "{bad:?}");
+    }
 }
 
 /// Deterministic mutation test: no input may make the parser or the decoder panic.
