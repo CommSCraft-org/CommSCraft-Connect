@@ -21,8 +21,9 @@ notification area (Windows may first put the icon under the arrow);
 the icon's menu opens the window, sets your status, turns notifications
 off and quits. Incoming calls, invitations and new messages show as
 Windows notifications (answer or decline a call there; a click opens
-the conversation); where notifications are off for the client, it shows
-its own window. Not there yet: global shortcuts, sharing one window and
+the conversation); while notifications are off for the client, it shows
+its own window, and a call still ringing when they are switched on again
+shows as a notification. Not there yet: global shortcuts, sharing one window and
 sharing with control. It draws through Direct3D 12 (without a graphics driver,
 as in a virtual machine, with Windows' own software rendering); if it
 cannot start, it says why in a message box.

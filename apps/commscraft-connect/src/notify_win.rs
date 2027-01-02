@@ -118,9 +118,7 @@ fn requests(
 ) {
     // Our toasts by tag, with whether they ring (a call: never pushed out by others).
     let mut kept: BTreeMap<u64, (ToastNotification, bool)> = BTreeMap::new();
-    // Ringing calls that came while the toasts were off: shown once they are on again, unless
-    // closed meanwhile (the interface showed them in its own window).
-    let mut held: BTreeMap<u64, Show> = BTreeMap::new();
+    let mut held = Held::default();
     let history = ToastNotificationManager::History().ok();
     // Toasts of an earlier run: nothing would answer their buttons any more (and their tags
     // would meet ours).
@@ -139,25 +137,15 @@ fn requests(
         let now_off = switched_off(notifier);
         off.store(now_off, Ordering::Relaxed);
         if was_off && !now_off {
-            for (_, s) in std::mem::take(&mut held) {
+            for s in held.take() {
                 show(notifier, &mut kept, s, replies, activated);
             }
         }
         match r {
-            // Messages and invitations held back would come late, after the interface's own
-            // window showed them; a ringing call is still open until its toast is closed.
-            Some(Request::Show(s)) if now_off => {
-                if !s.urgent {
-                    continue;
-                }
-                held.insert(s.tag, s);
-                while held.len() > MAX_KEPT {
-                    held.pop_first();
-                }
-            }
+            Some(Request::Show(s)) if now_off => held.offer(s),
             Some(Request::Show(s)) => show(notifier, &mut kept, s, replies, activated),
             Some(Request::Close(tag)) => {
-                held.remove(&tag);
+                held.close(tag);
                 if let Some((toast, _)) = kept.remove(&tag) {
                     let _ = notifier.Hide(&toast);
                 }
@@ -172,6 +160,36 @@ fn requests(
             }
             None => {}
         }
+    }
+}
+
+/// Ringing calls that came while the toasts were off: shown once they are on again, unless
+/// closed meanwhile (the interface showed them in its own window). Messages and invitations
+/// are not held: they would come late, after the interface's own window showed them; a
+/// ringing call is still open until its toast is closed.
+#[derive(Default)]
+struct Held(BTreeMap<u64, Show>);
+
+impl Held {
+    /// Keeps a ringing call (at most [`MAX_KEPT`], the oldest go first); anything else is let go.
+    fn offer(&mut self, s: Show) {
+        if !s.urgent {
+            return;
+        }
+        self.0.insert(s.tag, s);
+        while self.0.len() > MAX_KEPT {
+            self.0.pop_first();
+        }
+    }
+
+    /// The call was closed meanwhile: it is not shown later.
+    fn close(&mut self, tag: u64) {
+        self.0.remove(&tag);
+    }
+
+    /// The calls to show now, oldest first; none are kept.
+    fn take(&mut self) -> impl Iterator<Item = Show> {
+        std::mem::take(&mut self.0).into_values()
     }
 }
 
@@ -338,6 +356,27 @@ mod tests {
         ));
         assert_eq!(x.matches("<action ").count(), MAX_ACTIONS);
         assert!(x.contains("<audio silent=\"true\"/>"));
+    }
+
+    /// While the toasts are off only ringing calls are held, at most `MAX_KEPT`, the oldest
+    /// let go first; a closed one is not shown later, and taking them empties the store.
+    #[test]
+    fn only_ringing_calls_are_held_while_off() {
+        let mut held = Held::default();
+        held.offer(show("Bob", "message", &[], false));
+        assert_eq!(held.take().count(), 0);
+        for tag in 0..(MAX_KEPT as u64 + 3) {
+            held.offer(Show {
+                tag,
+                ..show("Bob", "Call", &[], true)
+            });
+        }
+        held.close(5);
+        let tags: Vec<u64> = held.take().map(|s| s.tag).collect();
+        assert_eq!(tags.len(), MAX_KEPT - 1);
+        assert_eq!(tags.first(), Some(&3));
+        assert!(!tags.contains(&5));
+        assert_eq!(held.take().count(), 0);
     }
 
     /// The text is cut to its bound.
