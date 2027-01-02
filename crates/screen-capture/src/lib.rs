@@ -128,30 +128,23 @@ impl Pick {
             Pick::Window => SourceType::WINDOW,
         }
     }
-
-    /// Whether the stream the portal chose fits this pick. A portal that names no source type
-    /// (an older portal) had only window sources to offer for [`Pick::Window`] (inference: the
-    /// dialog lists only the types asked for); one that names a screen for it is refused.
-    fn accepts(self, chosen: Option<ashpd::desktop::screencast::SourceType>) -> bool {
-        use ashpd::desktop::screencast::SourceType;
-        match (self, chosen) {
-            (Pick::Window, Some(t)) => t == SourceType::WINDOW,
-            _ => true,
-        }
-    }
 }
 
-/// The stream's source type checked against the pick (fail closed for [`Pick::Window`]).
+/// The stream's source type checked against the pick: for [`Pick::Window`] a stream the portal
+/// names as anything but a window is refused. A portal that names no source type (an older
+/// portal) had only window sources to offer (inference: the dialog lists only the types asked
+/// for).
 fn check_pick(
     pick: Pick,
     chosen: Option<ashpd::desktop::screencast::SourceType>,
 ) -> Result<(), Error> {
-    if pick.accepts(chosen) {
-        Ok(())
-    } else {
-        Err(Error::Portal(
-            "a screen was chosen, but only a single window may be shared here".into(),
-        ))
+    match (pick, chosen) {
+        (Pick::Window, Some(t)) if t != ashpd::desktop::screencast::SourceType::WINDOW => {
+            Err(Error::Portal(
+                "a screen was chosen, but only a single window may be shared here".into(),
+            ))
+        }
+        _ => Ok(()),
     }
 }
 

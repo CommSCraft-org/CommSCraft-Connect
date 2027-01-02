@@ -1410,6 +1410,17 @@ fn interactive(
                     }
                     // CS-11: what the meeting's application sharing MCU allows.
                     E::SharingLimits { conversation, caps } => {
+                        let flag = |f: Option<bool>| match f {
+                            Some(true) => "yes",
+                            Some(false) => "no",
+                            None => "-",
+                        };
+                        println!(
+                            "* [{conversation}] sharing: desktop {}, as video {}, over RDP {}",
+                            caps.desktop.as_deref().unwrap_or("-"),
+                            flag(caps.video),
+                            flag(caps.rdp)
+                        );
                         if caps.window_only() {
                             println!("* [{conversation}] this meeting takes a single window only (/share N and /sharerdp N offer windows)");
                         } else if !caps.allows_video() && !caps.allows_rdp() {
