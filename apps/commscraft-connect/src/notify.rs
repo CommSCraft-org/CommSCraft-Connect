@@ -102,8 +102,8 @@ impl Notifier {
         })
     }
 
-    /// The system's toast notifications; `None` when they are off for CommSCraft (the
-    /// interface then shows its own window).
+    /// The system's toast notifications; `None` without them. While they are off for
+    /// CommSCraft, [`Self::shows`] is false and the interface shows its own window.
     #[cfg(windows)]
     pub fn start() -> Option<Notifier> {
         let (tx, rx) = std::sync::mpsc::channel::<Request>();
