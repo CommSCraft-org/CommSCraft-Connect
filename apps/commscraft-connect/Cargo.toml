@@ -108,7 +108,7 @@ keyring-core = "=1.1.1"
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 # Starting at logon: a value under the user's Run key (Microsoft's windows-rs; MIT or
 # Apache-2.0).
-windows-registry = "=0.6.1"
+windows-registry = "=0.101.0"
 # Its error codes (the version windows-registry uses).
 windows-result = "=0.4.1"
 # The idle time for the status automation: GetLastInputInfo (MIT or Apache-2.0; its unsafe
