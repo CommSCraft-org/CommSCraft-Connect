@@ -2118,3 +2118,133 @@ fn video_sframe_needs_frame_marking_under_cryptex() {
         assert!(!sdp[sdp.find("m=video").unwrap()..].contains("sframe"));
     }
 }
+
+/// SR-01 for SDP: a body of exactly MAX_SDP bytes is parsed, one more byte is refused; the
+/// origin address is read from `o=`.
+#[test]
+fn sdp_bounds_hold_exactly_at_the_limit() {
+    let head = "v=0\r\no=- 0 0 IN IP4 192.0.2.9\r\na=x-pad:";
+    let mut body = head.as_bytes().to_vec();
+    body.resize(MAX_SDP, b'p');
+    let s = parse(&body).unwrap();
+    assert_eq!(s.origin_address, Some("192.0.2.9".parse().unwrap()));
+    body.push(b'p');
+    assert_eq!(parse(&body), Err(Error::TooLarge));
+}
+
+/// A candidate foundation takes up to 32 characters of `ALPHA / DIGIT / "+" / "/"`
+/// (RFC 8839 §5.1); one more, or any other character, refuses the line.
+#[test]
+fn candidate_foundations_are_checked_exactly() {
+    let line = |f: &str| format!("{f} 1 UDP 1 192.0.2.1 1 typ host");
+    let longest = "a".repeat(32);
+    assert_eq!(
+        Candidate::parse(&line(&longest)).unwrap().foundation,
+        longest
+    );
+    assert!(Candidate::parse(&line(&"a".repeat(33))).is_err());
+    assert_eq!(Candidate::parse(&line("a+/9")).unwrap().foundation, "a+/9");
+    for bad in ["a-b", "a.b", "a=b"] {
+        assert!(Candidate::parse(&line(bad)).is_err(), "{bad}");
+    }
+}
+
+/// ice-ufrag of 4 and ice-pwd of 22 to 256 characters of `ice-char` (RFC 8839 §5.4); shorter,
+/// longer or other characters give no ICE parameters.
+#[test]
+fn ice_credentials_are_checked_exactly() {
+    let offer = |u: &str, p: &str| {
+        format!(
+            "v=0\r\nc=IN IP4 198.51.100.7\r\nm=audio 5000 RTP/AVP 0\r\na=ice-ufrag:{u}\r\na=ice-pwd:{p}\r\n"
+        )
+    };
+    let pwd = "p".repeat(22);
+    let ice = offer_ice(offer("a+/=", &pwd).as_bytes()).unwrap();
+    assert_eq!(
+        (ice.ufrag.as_str(), ice.pwd.as_str()),
+        ("a+/=", pwd.as_str())
+    );
+    assert!(offer_ice(offer(&"u".repeat(256), &"p".repeat(256)).as_bytes()).is_some());
+    for (u, p) in [
+        ("abc", pwd.clone()),
+        ("abcd", "p".repeat(21)),
+        (&"u".repeat(257) as &str, pwd.clone()),
+        ("abcd", "p".repeat(257)),
+        ("ab-d", pwd.clone()),
+        ("abcd", format!("{}.", "p".repeat(22))),
+    ] {
+        assert!(offer_ice(offer(u, &p).as_bytes()).is_none(), "{u} {p}");
+    }
+}
+
+/// `a=setup` takes each of its three values (RFC 4145 §4); the direction is the first
+/// direction attribute, sendrecv when there is none (RFC 4566 §6).
+#[test]
+fn setup_and_direction_take_every_value() {
+    for (v, setup) in [
+        ("actpass", Setup::ActPass),
+        ("active", Setup::Active),
+        ("passive", Setup::Passive),
+    ] {
+        assert_eq!(Setup::parse(v), Some(setup));
+        assert_eq!(Setup::parse(setup.as_str()), Some(setup));
+    }
+    assert_eq!(Setup::parse("holdconn"), None);
+    let direction = |attrs: &str| {
+        let body = format!("v=0\r\nc=IN IP4 198.51.100.7\r\nm=audio 5000 RTP/AVP 0\r\n{attrs}");
+        let s = parse(body.as_bytes()).unwrap();
+        Direction::of(s.media.first().unwrap())
+    };
+    assert_eq!(direction(""), Direction::SendRecv);
+    assert_eq!(direction("a=recvonly\r\n"), Direction::RecvOnly);
+    assert_eq!(direction("a=sendonly\r\n"), Direction::SendOnly);
+    assert_eq!(direction("a=inactive\r\n"), Direction::Inactive);
+    assert_eq!(
+        direction("a=sendrecv\r\na=sendonly\r\n"),
+        Direction::SendRecv
+    );
+    assert_eq!(
+        direction("a=recvonly\r\na=sendrecv\r\n"),
+        Direction::RecvOnly
+    );
+}
+
+/// RFC 8122 §5: fingerprint and setup at session level count for a media description without
+/// its own; the media level wins over the session level.
+#[test]
+fn dtls_parameters_fall_back_to_the_session_level() {
+    let (a, b) = (Fingerprint([0x5a; 32]), Fingerprint([0x3c; 32]));
+    let dtls = |session: &str, media: &str| {
+        let body = format!(
+            "v=0\r\nc=IN IP4 198.51.100.7\r\n{session}m=audio 5000 UDP/TLS/RTP/SAVP 0\r\n{media}"
+        );
+        let s = parse(body.as_bytes()).unwrap();
+        dtls_of(&s, s.media.first().unwrap())
+    };
+    let fp = |f: Fingerprint| format!("a=fingerprint:{}\r\n", f.attribute());
+    let at_session = dtls(&format!("{}a=setup:passive\r\n", fp(a)), "").unwrap();
+    assert_eq!(
+        (at_session.fingerprint, at_session.setup),
+        (a, Setup::Passive)
+    );
+    let at_media = dtls(
+        &format!("{}a=setup:passive\r\n", fp(a)),
+        &format!("{}a=setup:actpass\r\n", fp(b)),
+    )
+    .unwrap();
+    assert_eq!((at_media.fingerprint, at_media.setup), (b, Setup::ActPass));
+    assert_eq!(dtls(&fp(a), "").unwrap().setup, Setup::Active);
+    assert_eq!(dtls("a=setup:passive\r\n", ""), None);
+}
+
+/// RFC 4568 §9.1: the crypto tag has at most nine digits.
+#[test]
+fn crypto_tags_have_at_most_nine_digits() {
+    let key = |tag: &str| {
+        Key::parse(&format!(
+            "{tag} AES_CM_128_HMAC_SHA1_80 inline:C62B/j2xrqnk18t4bxXthuGv/Lxc9DmYDG4mnAOK|2^31"
+        ))
+    };
+    assert!(key("999999999").is_ok());
+    assert!(key("1000000000").is_err());
+}
