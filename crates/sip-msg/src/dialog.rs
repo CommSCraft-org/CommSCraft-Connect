@@ -279,6 +279,32 @@ mod tests {
         notify.push_header("Call-ID", "f9971f8004b34e7497573f3dbefe3caf");
         notify.push_header("CSeq", "7 NOTIFY");
         assert!(d.is_peer_request(&notify));
+        // SR-07: each of Call-ID, our tag and the peer's tag must match, and only a request
+        // counts – a message with one of them wrong or missing is not the peer's.
+        let peer = |from: &str, to: &str, call_id: &str| {
+            let mut m = Message::request("NOTIFY", "sip:192.0.2.9;transport=tls");
+            m.push_header("From", from);
+            m.push_header("To", to);
+            m.push_header("Call-ID", call_id);
+            m.push_header("CSeq", "8 NOTIFY");
+            m
+        };
+        let (f, t, c) = (
+            "<sip:user5@contoso.com>;tag=C0B5AE6F",
+            "<sip:user5@contoso.com>;tag=435520b0a8",
+            "f9971f8004b34e7497573f3dbefe3caf",
+        );
+        assert!(d.is_peer_request(&peer(f, t, c)));
+        assert!(!d.is_peer_request(&peer("<sip:user5@contoso.com>;tag=other", t, c)));
+        assert!(!d.is_peer_request(&peer("<sip:user5@contoso.com>", t, c)));
+        assert!(!d.is_peer_request(&peer(f, "<sip:user5@contoso.com>;tag=other", c)));
+        assert!(!d.is_peer_request(&peer(f, "<sip:user5@contoso.com>", c)));
+        assert!(!d.is_peer_request(&peer(f, t, "another-call")));
+        let mut response = Message::response(200, "OK");
+        for (name, value) in [("From", f), ("To", t), ("Call-ID", c)] {
+            response.push_header(name, value);
+        }
+        assert!(!d.is_peer_request(&response));
         let answer = response_to(&notify, 200, "OK");
         assert_eq!(answer.cseq().unwrap().unwrap().method, "NOTIFY");
     }
@@ -316,6 +342,33 @@ mod tests {
         assert!(
             Dialog::from_request(&with_tag, "a1").is_err(),
             "re-INVITE is not a new dialog"
+        );
+        // SR-04: the peer's Contact, From and Record-Route must be plain SIP URIs without
+        // characters that would break a header we build from them.
+        for (name, value) in [
+            ("Contact", "<tel:+4930123>"),
+            ("Contact", "<sip:bob@contoso.com;x=\"a\">"),
+            ("Contact", "<sip:bob@contoso.com;x=a b>"),
+            ("From", "<http://contoso.com>;tag=b1"),
+            ("From", "<sip:bob@contoso.com;x=a\u{7}b>;tag=b1"),
+            ("Record-Route", "<sip:pool.contoso.com;x=a\u{7}b;lr>"),
+        ] {
+            let mut bad = invite.clone();
+            for h in bad.headers.iter_mut().filter(|h| h.name == name) {
+                h.value = value.into();
+            }
+            assert!(
+                Dialog::from_request(&bad, "a1").is_err(),
+                "{name}: {value:?}"
+            );
+        }
+        let mut many = invite.clone();
+        for _ in 0..MAX_ROUTES {
+            many.push_header("Record-Route", "<sip:pool.contoso.com;lr>");
+        }
+        assert!(
+            Dialog::from_request(&many, "a1").is_err(),
+            "too many routes"
         );
     }
 
