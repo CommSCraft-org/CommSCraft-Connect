@@ -594,6 +594,15 @@ pub struct Ice {
     ///
     /// [RFC 8839]: https://www.rfc-editor.org/rfc/rfc8839
     pub ice2: bool,
+    /// The peer is an ice-lite agent (`a=ice-lite` at session level, [RFC 8839] §5.3; RFC 8445
+    /// §2.5): it answers checks but sends none, so a full agent facing it takes the controlling
+    /// role (RFC 8445 §6.1.1). Only read; we are a full agent and never send it.
+    pub lite: bool,
+    /// IPv6 candidates go into `a=candidate` ([RFC 8839] §5.1) instead of `a=x-candidate-ipv6`:
+    /// only in an answer to an offer that carries `ice2` as ours does – that peer follows RFC
+    /// 8445, whose `a=candidate` takes IPv6 (set by the answer functions, never in an offer,
+    /// which may reach a Skype for Business peer that wants IPv4 there, SD-42).
+    pub ipv6_in_candidate: bool,
 }
 
 fn ice_of(s: &Session, m: &Media) -> Option<Ice> {
@@ -626,12 +635,38 @@ fn ice_of(s: &Session, m: &Media) -> Option<Ice> {
         )
         .take(4)
         .any(|v| v.split_ascii_whitespace().take(16).any(|t| t == "ice2"));
+    // RFC 8839 §5.3: `a=ice-lite` is a session-level flag.
+    let lite = s.attributes.iter().any(|(n, _)| n == "ice-lite");
     Some(Ice {
         ufrag,
         pwd,
         candidates,
         ice2,
+        lite,
+        ipv6_in_candidate: false,
     })
+}
+
+/// Our description for an answer to `m` of the offer `s`: with ICE after RFC 8445 on both
+/// sides (our `ice2` and the offer's), IPv6 candidates go into `a=candidate` ([RFC 8839] §5.1);
+/// otherwise `local` is used as it is (`a=x-candidate-ipv6`, SD-42).
+///
+/// [RFC 8839]: https://www.rfc-editor.org/rfc/rfc8839
+pub(crate) fn answer_local<'a>(
+    s: &Session,
+    m: &Media,
+    local: &'a Local,
+) -> std::borrow::Cow<'a, Local> {
+    match &local.ice {
+        Some(ours) if ours.ice2 && ice_of(s, m).is_some_and(|theirs| theirs.ice2) => {
+            let mut l = local.clone();
+            if let Some(ice) = l.ice.as_mut() {
+                ice.ipv6_in_candidate = true;
+            }
+            std::borrow::Cow::Owned(l)
+        }
+        _ => std::borrow::Cow::Borrowed(local),
+    }
 }
 
 // ----- DTLS-SRTP (a=fingerprint, a=setup; SR-85) -----------------------------------------------
@@ -929,9 +964,10 @@ fn transport_attributes(local: &Local, s: &mut String) {
         // An a=candidate address MUST be IPv4 for older peers; IPv6 candidates go into
         // `a=x-candidate-ipv6` when the peer's IPv6 support is unknown (SD-42, [MS-SDPEXT]
         // 20250520 §3.1.5.20.5, §3.1.5.21.1, pp. 34–35). Inference: we always use the extension, since a peer
-        // that handles IPv6 candidates implements the section that defines it.
+        // that handles IPv6 candidates implements the section that defines it. Exception: an
+        // answer to a peer that follows RFC 8445 (`answer_local`, RFC 8839 §5.1).
         for c in &ice.candidates {
-            let name = if c.address.is_ipv6() {
+            let name = if c.address.is_ipv6() && !ice.ipv6_in_candidate {
                 "x-candidate-ipv6"
             } else {
                 "candidate"
@@ -1334,6 +1370,8 @@ fn answer_audio(
 ) -> Result<(String, Negotiated), Error> {
     let s = parse(offer)?;
     let m = audio(&s)?;
+    let local = answer_local(&s, m, local);
+    let local = local.as_ref();
     let required = is_savp(&m.proto);
     // A re-INVITE over a TCP pair carries TCP/RTP/SAVP (§3.1.5.9); the answer keeps it.
     let tcp = m.proto.to_ascii_uppercase().starts_with("TCP/");

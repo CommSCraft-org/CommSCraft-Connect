@@ -365,6 +365,11 @@ impl Agent {
         })
     }
 
+    /// Whether the agent has the controlling role (after any role change).
+    pub fn controlling(&self) -> bool {
+        self.controlling
+    }
+
     /// Whether the agent follows RFC 8445.
     pub fn rfc8445(&self) -> bool {
         self.rfc8445

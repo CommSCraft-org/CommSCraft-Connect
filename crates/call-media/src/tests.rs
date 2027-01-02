@@ -333,6 +333,8 @@ fn tcp_relay_allocation_and_check() {
             related: None,
         }],
         ice2: false,
+        lite: false,
+        ipv6_in_candidate: false,
     });
     a.start(&n, true, "a@test", now_ms()).unwrap();
     for _ in 0..50 {
@@ -638,6 +640,8 @@ fn peer_offer() -> sdp::Ice {
             cand(sdp::CandidateType::Relay, 7100),
         ],
         ice2: false,
+        lite: false,
+        ipv6_in_candidate: false,
     }
 }
 
@@ -1839,6 +1843,67 @@ fn loopback_ice_rfc8445() {
         }
         assert!(failures.is_empty(), "{failures:?}");
         assert!(energy > 1e9, "audio arrived (both: {both}): {energy}");
+    }
+}
+
+/// RFC 8445 §6.1.1: the answerer facing an offer from an ice-lite agent (`a=ice-lite`, RFC 8839
+/// §5.3) takes the controlling role when both sides follow RFC 8445, and audio flows with the
+/// offerer controlled; without RFC 8445 on our side the flag is not looked at (MS-ICE2 knows
+/// no lite agents) and the answerer stays controlled.
+#[test]
+fn loopback_answerer_controls_an_ice_lite_offerer() {
+    let ip: IpAddr = "127.0.0.1".parse().unwrap();
+    for ours in [true, false] {
+        let t0 = now_ms();
+        let (mut a, _) = CallMedia::prepare(ip, None, t0).unwrap();
+        let (mut b, _) = CallMedia::prepare(ip, None, t0).unwrap();
+        a.enable_ice2();
+        if ours {
+            b.enable_ice2();
+        }
+        let offer = sdp::offer(&a.local_description(), sdp::Encryption::Required).replacen(
+            "t=0 0\r\n",
+            "t=0 0\r\na=ice-lite\r\n",
+            1,
+        );
+        let (answer, nb) = sdp::answer(
+            offer.as_bytes(),
+            &b.local_description(),
+            b.key().clone(),
+            sdp::Encryption::Required,
+        )
+        .unwrap();
+        assert!(!answer.contains("ice-lite"), "we are a full agent");
+        let na = sdp::answer_to_offer(answer.as_bytes(), Some(a.key()), sdp::Encryption::Required)
+            .unwrap();
+        // The lite offerer is controlled; the answerer's order would make it controlled too.
+        a.start(&na, false, "a@test", t0).unwrap();
+        b.start(&nb, false, "b@test", t0).unwrap();
+        assert_eq!(b.ice.as_ref().unwrap().controlling(), ours);
+        if !ours {
+            continue;
+        }
+        let frame: Vec<i16> = (0..320)
+            .map(|i| {
+                (8000.0 * (2.0 * std::f64::consts::PI * 1020.0 * f64::from(i) / 16000.0).sin())
+                    as i16
+            })
+            .collect();
+        let deadline = t0 + 15_000;
+        let mut energy = 0f64;
+        while energy < 1e9 && now_ms() < deadline {
+            let now = now_ms();
+            b.send_frame(&frame, now);
+            let _ = a.poll(now);
+            let _ = b.poll(now);
+            energy += a
+                .playout()
+                .iter()
+                .map(|&s| f64::from(s).powi(2))
+                .sum::<f64>();
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        assert!(energy > 1e9, "audio arrived: {energy}");
     }
 }
 

@@ -128,3 +128,23 @@ Source: [MS-CONFAS] "Centralized Conference Control Protocol: Application Sharin
   ran at about 178 frames per second on four threads, far above the 15 frames per second
   shared. libaom with `tune-content=screen` overshot its target by about 2× in real-time mode
   and is not used for screens.
+
+## RDP over DTLS-SRTP: not planned (2027-01-02)
+
+- **Documented:** application sharing over RDP runs on `m=applicationsharing` with
+  `TCP/RTP/SAVP` and ICE-TCP; its `a=setup` and `a=connection` give the TCP connection roles
+  ([RFC 4145] §4–5). [MS-SDPEXT] 20250520 §3.1.5.10.1 (p. 27): "the a=setup attribute MUST
+  have one of the following two values: 'active', 'passive'". DTLS-SRTP uses the same
+  attribute for the DTLS roles, and its offerer MUST offer `actpass` ([RFC 5763] §5) – a value
+  MS-SDPEXT forbids on these lines; the attribute would also carry two meanings on one line.
+- **Open (no source):** no Microsoft Open Specification, IETF RFC or ITU-T recommendation
+  defines DTLS-SRTP for `m=applicationsharing`, nor how the two roles of `a=setup` combine over
+  one ICE-TCP connection; the application sharing MCU of a CommSCraft Core takes no RDP (it
+  answers the line with port 0), so only 1:1 RDP between CommSCraft clients would use it.
+- **Decision (inference):** RDP keeps SDES (RFC 4568), its key sent only over SIP over TLS –
+  post-quantum TLS at a CommSCraft Core (SR-96) – and never in clear; video-based screen sharing,
+  which a CommSCraft Core prefers, uses DTLS-SRTP with the hybrid post-quantum key exchange
+  (SR-85, SR-97).
+
+[RFC 4145]: https://www.rfc-editor.org/rfc/rfc4145
+[RFC 5763]: https://www.rfc-editor.org/rfc/rfc5763

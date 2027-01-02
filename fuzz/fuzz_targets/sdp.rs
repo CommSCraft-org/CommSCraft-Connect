@@ -33,6 +33,8 @@ fn local() -> Local {
                 related: None,
             }],
             ice2: true,
+            lite: false,
+            ipv6_in_candidate: false,
         }),
         direction: Direction::SendRecv,
         remote_candidates: Vec::new(),

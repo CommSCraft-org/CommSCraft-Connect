@@ -749,6 +749,10 @@ pub(crate) fn answer_labelled_video_line(
     let (rtp, rtcp) = endpoints(s, m).ok()?;
     let remote_direction = Direction::of(m);
     let mut v = ours.clone();
+    // RFC 8839 §5.1: IPv6 in `a=candidate` towards a peer that follows RFC 8445.
+    if let std::borrow::Cow::Owned(l) = crate::answer_local(s, m, &ours.media) {
+        v.media = l;
+    }
     // The forwarding unit's terms only when offered, over SRTP, on the main video.
     v.media.sfu = ours
         .media
