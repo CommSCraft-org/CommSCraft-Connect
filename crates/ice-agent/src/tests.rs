@@ -778,3 +778,78 @@ fn validated_addresses_are_the_peers() {
     assert!(!a.validated("10.0.0.2:7000".parse().unwrap()));
     assert!(!a.validated("192.0.2.9:6000".parse().unwrap()));
 }
+
+/// A valid legacy request from the peer with USE-CANDIDATE (ice-19 §7.2.1.5).
+fn nominating_request(tid: [u8; 16], user: &[u8], key: &[u8]) -> Vec<u8> {
+    let mut m = Message::new(BINDING_REQUEST, tid);
+    m.push(stun::USERNAME, user.to_vec());
+    m.push(stun::PRIORITY, 1u32.to_be_bytes().to_vec());
+    m.push(stun::USE_CANDIDATE, Vec::new());
+    m.push(stun::IMPLEMENTATION_VERSION, 2u32.to_be_bytes().to_vec());
+    let raw = stun::with_integrity(m.encode().unwrap(), Integrity::LegacySha1(key)).unwrap();
+    stun::with_fingerprint(raw).unwrap()
+}
+
+/// SR-71: every valid request is answered, but a flood of senders adds peer-reflexive
+/// candidates only up to MAX_CANDIDATES (ice-19 §7.2.1.3), a known sender is no new
+/// candidate, and a learned candidate is peer-reflexive on the local candidate's transport.
+#[test]
+fn peer_reflexive_learning_is_bounded() {
+    let (_, mut b) = pair_of_agents();
+    let pw = b"bpassword-0123456789abcdef";
+    let known = b.remotes.len();
+    for i in 0..60u8 {
+        let from: SocketAddr = format!("192.0.2.{}:7000", i + 10).parse().unwrap();
+        let (o, _) = b.on_stun(
+            0,
+            from,
+            &request_from_peer([i; 16], b"BUFR:AUFR", Some(pw), 2),
+            0,
+        );
+        let r = Message::decode(&o[0].data).unwrap();
+        assert_eq!(r.kind, BINDING_RESPONSE, "request {i} answered");
+    }
+    assert_eq!(b.remotes.len(), MAX_CANDIDATES);
+    assert!(b.pairs.len() <= MAX_PAIRS);
+    let learned = b.remotes.get(known).unwrap();
+    assert_eq!(
+        (learned.kind, learned.transport, learned.component),
+        (Kind::PeerReflexive, Transport::Udp, 1)
+    );
+    // Once full, a known sender is still answered and adds nothing.
+    let again: SocketAddr = "192.0.2.15:7000".parse().unwrap();
+    let (o, _) = b.on_stun(
+        0,
+        again,
+        &request_from_peer([99; 16], b"BUFR:AUFR", Some(pw), 2),
+        0,
+    );
+    assert!(!o.is_empty());
+    assert_eq!(b.remotes.len(), MAX_CANDIDATES);
+}
+
+/// ice-19 §7.2.1.5: USE-CANDIDATE counts only at the controlled agent; a controlling agent
+/// ignores it (the nomination is its own).
+#[test]
+fn use_candidate_counts_only_when_controlled() {
+    let (mut a, mut b) = pair_of_agents();
+    let to_b: SocketAddr = "10.0.0.1:5000".parse().unwrap();
+    b.on_stun(
+        0,
+        to_b,
+        &nominating_request([5; 16], b"BUFR:AUFR", b"bpassword-0123456789abcdef"),
+        0,
+    );
+    assert!(b.pairs.iter().any(|p| p.use_candidate_received));
+    let to_a: SocketAddr = "10.0.0.2:6000".parse().unwrap();
+    a.on_stun(
+        0,
+        to_a,
+        &nominating_request([6; 16], b"AUFR:BUFR", b"apassword-0123456789abcdef"),
+        0,
+    );
+    assert!(a
+        .pairs
+        .iter()
+        .all(|p| !p.use_candidate_received && !p.nominated));
+}
