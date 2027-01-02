@@ -95,7 +95,9 @@ fn openh264_constrained_baseline() {
 
 /// The fallback on Windows before Cisco's OpenH264 is there: Windows' own encoder (Media
 /// Foundation) gives the same kind of stream – constrained baseline, SPS/PPS before every IDR, an
-/// IDR on request – only later (it holds back four pictures, so 8 access units for 12).
+/// IDR on request – only later: it holds back a few pictures, how many depends on the machine
+/// (four on the CI runners, six on a 6-core VM; measured), so 24 pictures are given and at least
+/// 12 access units are expected.
 #[cfg(windows)]
 #[test]
 fn media_foundation_constrained_baseline() {
@@ -104,13 +106,17 @@ fn media_foundation_constrained_baseline() {
     let mut dec = Decoder::new().unwrap();
     let mut aus = Vec::new();
     let mut decoded = 0;
-    for n in 0..12 {
+    for n in 0..24 {
         for au in enc.encode(&gradient(320, 240, n), n == 6).unwrap() {
             decoded += dec.decode(&au).unwrap().len();
             aus.push(au);
         }
     }
-    assert!(aus.len() >= 8, "{} access units", aus.len());
+    eprintln!(
+        "Media Foundation: {} access units for 24 pictures",
+        aus.len()
+    );
+    assert!(aus.len() >= 12, "{} access units", aus.len());
     assert_constrained_baseline(&aus);
     assert!(decoded >= 8, "decodable: {decoded}");
 }
@@ -1017,11 +1023,33 @@ fn screen_pictures_are_bounded() {
     assert!(!screen_size_ok(7681, 1080) && !screen_size_ok(1920, 4353));
 }
 
+/// Whether this process has a desktop to capture: GDI gives a session's screen only to a
+/// session a user signed in to, not to a service's or one signed in by key (as over SSH), where
+/// FFmpeg's GDI input cannot take a picture (it opens but fails to capture). On the CI runners (`CI` set) there must be one.
+#[cfg(windows)]
+fn has_desktop() -> bool {
+    init().unwrap();
+    if std::env::var_os("CI").is_some() {
+        return true;
+    }
+    let picture = ScreenGrab::open(5).and_then(|mut g| g.next_picture(|_, _| Some((320, 180))));
+    match picture {
+        Err(Error::Ffmpeg(e)) => {
+            eprintln!("left out: no desktop to capture in this session ({e})");
+            false
+        }
+        _ => true,
+    }
+}
+
 /// SR-112: one area of the desktop (a monitor) is captured at its own size; an area beyond the
 /// bound or outside the desktop is refused.
 #[cfg(windows)]
 #[test]
 fn an_area_of_the_desktop_is_captured() {
+    if !has_desktop() {
+        return;
+    }
     init().unwrap();
     assert!(matches!(
         ScreenGrab::open_with(5, Some((0, 0, 0, 100))),
@@ -1051,6 +1079,9 @@ fn an_area_of_the_desktop_is_captured() {
 #[cfg(windows)]
 #[test]
 fn the_desktop_is_captured() {
+    if !has_desktop() {
+        return;
+    }
     init().unwrap();
     assert!(matches!(ScreenGrab::open(0), Err(Error::BadParameter(_))));
     assert!(matches!(ScreenGrab::open(31), Err(Error::BadParameter(_))));

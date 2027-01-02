@@ -457,12 +457,34 @@ web   *@Contoso.test       kerberos   # comment
         assert!(ok, "icacls {args:?}");
     }
 
+    /// Whether this process runs elevated (the high mandatory level, S-1-16-12288, in its
+    /// token): giving a file to the administrators (`icacls /setowner`) needs it.
+    #[cfg(windows)]
+    fn elevated() -> bool {
+        std::process::Command::new("whoami")
+            .arg("/groups")
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("S-1-16-12288"))
+    }
+
     /// SR-90 on Windows: the policy is used when the administrators alone control it and its
     /// directory; no directory or no file is no policy; a directory others may change, a file
     /// others may change or one that is not theirs ends the sign-in.
+    ///
+    /// Environment: the test makes the administrators the owner, which only an elevated
+    /// process may do. The CI runners are elevated, and there (`CI` set) the test must run; a
+    /// developer's unelevated session says so and leaves it out.
     #[cfg(windows)]
     #[test]
     fn only_the_administrators_policy_counts() {
+        if !elevated() {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "the CI runner must run this test elevated"
+            );
+            eprintln!("left out: needs an elevated process (icacls /setowner)");
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("cs-policy-win-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("auth-policy.conf");

@@ -137,8 +137,23 @@ mod tests {
 
     /// The Credential Manager of the account running the tests: stored, read, kept apart from
     /// the identity provider sign-in, stored locally (not roaming), removed (twice is fine).
+    ///
+    /// Environment: the Credential Manager needs a logon session with the user's logon secret
+    /// (DPAPI). A session signed in by key, as over SSH, has none: Windows answers
+    /// `ERROR_NO_SUCH_LOGON_SESSION`. There the test says so and leaves the rest out; on the CI
+    /// runners (`CI` set) it must run.
     #[test]
     fn a_password_is_kept_locally_and_removed() {
+        let probe = format!("sip:vault-probe-{}@example.test", std::process::id());
+        if let Err(e) = store(&probe, "probe") {
+            assert!(
+                e.contains("ERROR_NO_SUCH_LOGON_SESSION") && std::env::var_os("CI").is_none(),
+                "{e}"
+            );
+            eprintln!("left out: no logon session with a logon secret ({e})");
+            return;
+        }
+        assert_eq!(forget(&probe), Ok(()));
         let account = format!("sip:vault-test-{}@example.test", std::process::id());
         // Test secrets made at run time (none is written into the source): a non-ASCII one
         // and its replacement.

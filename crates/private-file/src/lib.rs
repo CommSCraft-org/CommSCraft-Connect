@@ -498,7 +498,23 @@ mod windows_tests {
         assert_eq!(read(&f, 64).as_deref(), Some(&b"two"[..]));
         // A directory opened up from outside is narrowed again, and its new files inherit.
         let dir = base.join("d");
+        // Environment: an elevated administrator whose new files belong to the
+        // administrators (Windows' default for such a process; not so on the CI runners,
+        // whose account owns what it creates) may not take such a directory over later: it
+        // is refused (fail closed), and the rest of this test does not apply.
+        let ours = sys::open_dir(&dir, 0).is_ok_and(|h| win::is_mine(&h, false));
         grant_everyone(&dir, "(OI)(CI)F");
+        if !ours {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "the runner owns what it creates"
+            );
+            let refused = ensure_dir(&dir).unwrap_err();
+            assert!(refused.contains("belongs to another user"), "{refused}");
+            eprintln!("left out: new files belong to the administrators here (refused: {refused})");
+            let _ = std::fs::remove_dir_all(&base);
+            return;
+        }
         ensure_dir(&dir).unwrap();
         let g = dir.join("g");
         std::fs::write(&g, b"x").unwrap();
