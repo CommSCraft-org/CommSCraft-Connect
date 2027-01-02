@@ -214,20 +214,32 @@ pub(super) fn convert(
 
 /// The source the user picked on Windows.
 #[cfg(windows)]
-pub(super) enum PickedScreen {
+pub(super) struct PickedScreen {
+    /// `None` once the picture goes over RDP (the grabber is given up).
+    screen: Option<Picked>,
+    /// Beside a share over RDP: set once the picture goes over RDP (no more pictures here).
+    to_rdp: Option<Arc<AtomicBool>>,
+}
+
+#[cfg(windows)]
+enum Picked {
     Desktop(DesktopScreen),
     Window(WindowScreen),
 }
 
 #[cfg(windows)]
 impl PickedScreen {
-    pub(super) fn open(source: crate::screen::Source) -> Result<PickedScreen, String> {
+    pub(super) fn open(capture: crate::screen::Capture) -> Result<PickedScreen, String> {
         use crate::screen::Source;
-        Ok(match source {
-            Source::Window { id, pid } => PickedScreen::Window(WindowScreen::open(id, pid)?),
-            Source::Desktop | Source::Monitor { .. } => {
-                PickedScreen::Desktop(DesktopScreen::open(source.area())?)
+        let screen = match capture.source {
+            Source::Window { id, pid } => Picked::Window(WindowScreen::open(id, pid)?),
+            ref source @ (Source::Desktop | Source::Monitor { .. }) => {
+                Picked::Desktop(DesktopScreen::open(source.area())?)
             }
+        };
+        Ok(PickedScreen {
+            screen: Some(screen),
+            to_rdp: capture.to_rdp,
         })
     }
 }
@@ -240,9 +252,21 @@ impl ScreenSource for PickedScreen {
         repeat: bool,
         size: &dyn Fn(u32, u32) -> (u32, u32),
     ) -> Result<Option<vf::Picture>, String> {
-        match self {
-            PickedScreen::Desktop(s) => s.next(due_at, repeat, size),
-            PickedScreen::Window(s) => s.next(due_at, repeat, size),
+        // The picture goes over RDP now: the screen is not taken twice.
+        if self
+            .to_rdp
+            .as_ref()
+            .is_some_and(|f| f.load(Ordering::Relaxed))
+        {
+            self.screen = None;
+        }
+        match &mut self.screen {
+            Some(Picked::Desktop(s)) => s.next(due_at, repeat, size),
+            Some(Picked::Window(s)) => s.next(due_at, repeat, size),
+            None => {
+                std::thread::sleep(Duration::from_millis(200));
+                Ok(None)
+            }
         }
     }
 }

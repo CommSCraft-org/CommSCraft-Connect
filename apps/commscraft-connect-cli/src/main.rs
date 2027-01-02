@@ -3356,6 +3356,9 @@ fn interactive(
                     };
                     match capture {
                         Ok(c) => {
+                            // SR-112: on Windows the main monitor; the user is told first.
+                            #[cfg(windows)]
+                            println!("* {}", commscraft_client::screen::SCOPE_CONTROL);
                             let id = next_media;
                             next_media = next_media.wrapping_add(1).max(1);
                             share_handles.insert(

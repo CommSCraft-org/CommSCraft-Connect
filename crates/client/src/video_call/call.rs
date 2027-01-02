@@ -708,7 +708,7 @@ fn run(
         let source = move || linux::PortalScreen::new(capture);
         // What the user picked: the whole desktop or a monitor through GDI, or one window.
         #[cfg(windows)]
-        let source = move || screen::PickedScreen::open(capture.source);
+        let source = move || screen::PickedScreen::open(capture);
         screen::spawn_screen(
             source,
             au_tx.clone(),

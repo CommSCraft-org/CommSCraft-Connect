@@ -1,7 +1,9 @@
 //! Sharing the own screen over RDP (function 43), so the viewer may get control: the data
 //! stream of application sharing (`CallMedia::prepare_data`, MS-RTASPF over ICE-TCP), the RDP
-//! sharer (`commscraft-rdp-share`) and the capture of the RemoteDesktop portal, whose session
-//! also carries the viewer's keyboard and pointer.
+//! sharer (`commscraft-rdp-share`) and the platform's desktop: on Linux the capture of the
+//! RemoteDesktop portal, whose session also carries the viewer's keyboard and pointer; on
+//! Windows the main monitor through GDI (`xcap`) and the viewer's input through `SendInput`
+//! (`enigo`, MIT; its Win32 calls are inside it, none here).
 //!
 //! Beside a video-based share (as the Windows client shares a desktop, observed in the lab) the
 //! RDP session starts without a picture: it carries the viewer's request for control, and the
@@ -9,24 +11,32 @@
 //! ([`ToShare::Resume`]); the frames then come to this side of the split capture.
 //!
 //! Security by design: the viewer's input reaches the desktop only while the user has given it
-//! control (the sharer drops it otherwise), only through the portal the user allowed, and every
-//! key and button held is released when control ends or the share stops.
+//! control (the sharer drops it otherwise), only through the portal the user allowed (on
+//! Windows: the pointer only onto the main monitor the user confirmed, the keys to the window
+//! with the focus, which may be on another monitor; at the user's own rights – the system
+//! keeps it from windows that run elevated and from the secure desktop), and every key
+//! and button held is released when control ends or the share stops.
 //!
-//! Runs on Linux; on Windows and macOS the stand-in refuses the share (being ported).
+//! Runs on Linux and Windows; on macOS the stand-in refuses the share (being ported).
 
 use std::sync::mpsc::Sender;
 
 use commscraft_sdp as sdp;
 
-// The platform's part: Linux, or the stand-in that says what is not there yet.
+// The session, the platform's desktop (Linux, Windows), or the stand-in that says what is not
+// there yet.
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
-pub use linux::*;
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "linux", windows))]
+mod session;
+#[cfg(any(target_os = "linux", windows))]
+pub use session::spawn;
+#[cfg(not(any(target_os = "linux", windows)))]
 mod unsupported;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub use unsupported::*;
+#[cfg(windows)]
+mod windows;
 
 /// Commands to a screen sharing thread.
 pub enum ToShare {

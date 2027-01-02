@@ -24,8 +24,8 @@ Windows notifications (answer or decline a call there; a click opens
 the conversation); while notifications are off for the client, it shows
 its own window, and a call still ringing when they are switched on again
 shows as a notification. Turned on in the options, Ctrl+Shift+M (mute)
-and Ctrl+Shift+Space (push-to-talk) work also outside the window. Not
-there yet: sharing with control. It draws through Direct3D 12 (without a graphics driver,
+and Ctrl+Shift+Space (push-to-talk) work also outside the window.
+Sharing with control takes the main monitor. It draws through Direct3D 12 (without a graphics driver,
 as in a virtual machine, with Windows' own software rendering); if it
 cannot start, it says why in a message box.
 
@@ -38,8 +38,9 @@ without capabilities. Sending H.264 needs Cisco's codec:
   commscraft-connect-cli video-check
 The second command checks, locally, that the confined helper decodes a
 picture. /share shares the whole desktop - every monitor - as video;
-sharing one monitor or window, sharing with control and live captions
-are not yet on Windows.
+/sharerdp shares the main monitor, and a viewer may get control of it.
+Sharing one monitor or window (the desktop client's share picker) and
+live captions are not yet in the terminal client on Windows.
 
 Administrators can restrict the sign-in methods (for example Kerberos
 only) in C:\Program Files\CommSCraft-Connect\auth-policy.conf. The file

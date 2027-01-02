@@ -20,11 +20,12 @@ pub use unsupported::*;
 
 /// Windows without a picker (the terminal client): a single window (which a meeting that takes
 /// a single application requires) is picked in the desktop client's share picker
-/// ([`start_source`]); here it is refused with the reason, as is sharing with control.
+/// ([`start_source`]); here it is refused with the reason, as is a window with control (which
+/// takes the main monitor on Windows, [`start_control`]).
 #[cfg(windows)]
 pub fn start_window(remote: bool) -> Result<Capture, String> {
     if remote {
-        return Err("sharing with control (over RDP) is not available on Windows yet".into());
+        return Err(windows::ONLY_MAIN.into());
     }
     Err("a single window is picked in the desktop client's share picker on Windows".into())
 }

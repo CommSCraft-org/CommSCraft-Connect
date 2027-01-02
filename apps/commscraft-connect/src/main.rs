@@ -413,6 +413,8 @@ pub(crate) struct DesktopApp {
     notifier: Option<Option<std::sync::Arc<notify::Notifier>>>,
     /// The sources offered in the share picker, in its order (Windows, SR-112).
     share_sources: Vec<Picked>,
+    /// The share picked from `share_sources` goes over RDP with control (Windows).
+    share_control: bool,
     /// What the worker needs to know about the interface for them.
     notes_ui: notify::UiState,
     /// The dictionary being built for this language (spell checking).
@@ -924,31 +926,41 @@ impl DesktopApp {
                 control,
             } => {
                 // SR-112: on Windows the user picks the desktop, a monitor or a window in a
-                // window of its own, and nothing is shared before that.
+                // window of its own, and nothing is shared before that; with control only the
+                // main monitor is offered (a window with control is refused with the reason by
+                // `rdp_capture`).
                 #[cfg(windows)]
-                if !control {
+                {
                     // CS-11: a meeting that takes a single application gets a window only.
                     let window_only = self
                         .ui
                         .state
                         .conversation(key)
                         .is_some_and(|c| c.is_group() && c.share_window_only);
-                    let choices: Vec<_> = commscraft_client::screen::choices()
-                        .into_iter()
-                        .filter(|c| {
-                            !window_only
-                                || matches!(
-                                    c.source,
-                                    commscraft_client::screen::Source::Window { .. }
-                                )
-                        })
-                        .collect();
-                    let shown = choices.iter().map(share_choice).collect();
-                    // Kept only for a question that is asked: the answer's index is into it.
-                    if self.ui.confirm_desktop_share(key, shown, windows) {
-                        self.share_sources = choices.into_iter().map(|c| c.source).collect();
+                    if !control || !(windows || window_only) {
+                        use commscraft_client::screen::Source;
+                        let main = commscraft_client::screen::main_monitor();
+                        let choices: Vec<_> = commscraft_client::screen::choices()
+                            .into_iter()
+                            .filter(|c| match &c.source {
+                                _ if control => main.as_ref() == Some(&c.source),
+                                Source::Window { .. } => true,
+                                Source::Desktop | Source::Monitor { .. } => !window_only,
+                            })
+                            .collect();
+                        // Nothing to offer (no main monitor found): the share below says why.
+                        if !choices.is_empty() {
+                            let shown = choices.iter().map(share_choice).collect();
+                            // Kept only for a question that is asked: the answer's index is
+                            // into it.
+                            if self.ui.confirm_desktop_share(key, shown, windows) {
+                                self.share_sources =
+                                    choices.into_iter().map(|c| c.source).collect();
+                                self.share_control = control;
+                            }
+                            return;
+                        }
                     }
-                    return;
                 }
                 self.share_screen(key, windows, control, None);
                 return;
@@ -957,8 +969,9 @@ impl DesktopApp {
                 let picked = std::mem::take(&mut self.share_sources)
                     .into_iter()
                     .nth(choice);
+                let control = std::mem::take(&mut self.share_control);
                 if picked.is_some() {
-                    self.share_screen(key, false, false, picked);
+                    self.share_screen(key, false, control, picked);
                 }
                 return;
             }
@@ -1458,7 +1471,7 @@ impl DesktopApp {
             .name("share-portal".into())
             .spawn(move || {
                 if control {
-                    let result = rdp_capture(windows, window).and_then(|capture| {
+                    let result = rdp_capture(windows, window, picked).and_then(|capture| {
                         let capture = session::ScreenCapture(capture);
                         match conference {
                             Some(conversation) => tx.try_send(ToWorker::ShareConferenceRdp {
@@ -2114,6 +2127,7 @@ fn main() {
             idle_override: None,
             notifier: quiet_desktop.then_some(None),
             share_sources: Vec::new(),
+            share_control: false,
             spell_rx: None,
             spell_lang: None,
             tray: quiet_desktop.then_some(None),
@@ -3009,9 +3023,29 @@ fn screen_capture(
     }
 }
 
-/// Sharing with control (RDP) is not available on Windows yet.
-#[cfg(not(target_os = "linux"))]
-fn rdp_capture(_: bool, window_only: bool) -> Result<commscraft_client::screen::Capture, String> {
+/// The capture for a share the viewer may control on Windows: the main monitor the user
+/// confirmed in the share picker (SR-112); a window is refused with the reason.
+#[cfg(windows)]
+fn rdp_capture(
+    windows: bool,
+    window_only: bool,
+    picked: Option<Picked>,
+) -> Result<commscraft_client::screen::Capture, String> {
+    if windows || window_only {
+        return commscraft_client::screen::start_window(true);
+    }
+    commscraft_client::screen::start_control(
+        picked.ok_or("no main monitor was found to share with control")?,
+    )
+}
+
+/// Sharing with control (RDP) is not available on macOS yet.
+#[cfg(not(any(target_os = "linux", windows)))]
+fn rdp_capture(
+    _: bool,
+    window_only: bool,
+    _: Option<Picked>,
+) -> Result<commscraft_client::screen::Capture, String> {
     if window_only {
         return commscraft_client::screen::start_window(true);
     }
@@ -3026,6 +3060,7 @@ fn rdp_capture(_: bool, window_only: bool) -> Result<commscraft_client::screen::
 fn rdp_capture(
     windows: bool,
     window_only: bool,
+    _: Option<Picked>,
 ) -> Result<commscraft_client::screen::Capture, String> {
     match std::env::var("COMMSCRAFT_SCREEN_NODE")
         .ok()
