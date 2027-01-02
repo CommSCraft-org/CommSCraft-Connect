@@ -1283,7 +1283,7 @@ dependencies = [
  "tray-icon",
  "user-idle-time",
  "wgpu 30.0.2",
- "windows 0.62.2",
+ "windows 0.101.0",
  "windows-native-keyring-store",
  "windows-registry",
  "windows-result 0.4.1",
@@ -1841,7 +1841,7 @@ dependencies = [
  "commscraft-h264uc",
  "commscraft-video-payload",
  "ffmpeg-next",
- "windows 0.62.2",
+ "windows 0.101.0",
 ]
 
 [[package]]
@@ -3297,7 +3297,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.21",
- "windows 0.62.2",
+ "windows 0.61.3",
 ]
 
 [[package]]
