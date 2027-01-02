@@ -1024,8 +1024,9 @@ fn screen_pictures_are_bounded() {
 }
 
 /// Whether this process has a desktop to capture: GDI gives a session's screen only to a
-/// session a user signed in to, not to a service's or one signed in by key (as over SSH), where
-/// FFmpeg's GDI input cannot take a picture (it opens but fails to capture). On the CI runners (`CI` set) there must be one.
+/// session a user signed in to, not to a service's or one signed in by key (as over SSH),
+/// where FFmpeg's GDI input cannot take a picture (it opens but fails to capture). On the CI
+/// runners (`CI` set) there must be one.
 #[cfg(windows)]
 fn has_desktop() -> bool {
     init().unwrap();
@@ -1034,7 +1035,7 @@ fn has_desktop() -> bool {
     }
     let picture = ScreenGrab::open(5).and_then(|mut g| g.next_picture(|_, _| Some((320, 180))));
     match picture {
-        Err(Error::Ffmpeg(e)) => {
+        Err(Error::Ffmpeg(e) | Error::NoDisplay(e)) => {
             eprintln!("left out: no desktop to capture in this session ({e})");
             false
         }
@@ -1050,7 +1051,6 @@ fn an_area_of_the_desktop_is_captured() {
     if !has_desktop() {
         return;
     }
-    init().unwrap();
     assert!(matches!(
         ScreenGrab::open_with(5, Some((0, 0, 0, 100))),
         Err(Error::BadParameter(_))
@@ -1082,7 +1082,6 @@ fn the_desktop_is_captured() {
     if !has_desktop() {
         return;
     }
-    init().unwrap();
     assert!(matches!(ScreenGrab::open(0), Err(Error::BadParameter(_))));
     assert!(matches!(ScreenGrab::open(31), Err(Error::BadParameter(_))));
     let mut grab = ScreenGrab::open(5).unwrap();

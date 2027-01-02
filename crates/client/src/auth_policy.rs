@@ -447,24 +447,17 @@ web   *@Contoso.test       kerberos   # comment
     /// administrators, S-1-5-32-545 the users).
     #[cfg(windows)]
     fn icacls(path: &Path, args: &[&str]) {
-        let ok = std::process::Command::new("icacls")
+        assert!(try_icacls(path, args), "icacls {args:?}");
+    }
+
+    /// Whether `icacls` on `path` with `args` succeeded.
+    #[cfg(windows)]
+    fn try_icacls(path: &Path, args: &[&str]) -> bool {
+        std::process::Command::new("icacls")
             .arg(path)
             .args(args)
             .output()
-            .unwrap()
-            .status
-            .success();
-        assert!(ok, "icacls {args:?}");
-    }
-
-    /// Whether this process runs elevated (the high mandatory level, S-1-16-12288, in its
-    /// token): giving a file to the administrators (`icacls /setowner`) needs it.
-    #[cfg(windows)]
-    fn elevated() -> bool {
-        std::process::Command::new("whoami")
-            .arg("/groups")
-            .output()
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("S-1-16-12288"))
+            .is_ok_and(|o| o.status.success())
     }
 
     /// SR-90 on Windows: the policy is used when the administrators alone control it and its
@@ -477,14 +470,6 @@ web   *@Contoso.test       kerberos   # comment
     #[cfg(windows)]
     #[test]
     fn only_the_administrators_policy_counts() {
-        if !elevated() {
-            assert!(
-                std::env::var_os("CI").is_none(),
-                "the CI runner must run this test elevated"
-            );
-            eprintln!("left out: needs an elevated process (icacls /setowner)");
-            return;
-        }
         let dir = std::env::temp_dir().join(format!("cs-policy-win-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("auth-policy.conf");
@@ -500,7 +485,15 @@ web   *@Contoso.test       kerberos   # comment
         // is taken away, as a user with full access may change the directory.
         let me = std::env::var("USERNAME").unwrap();
         let admins = ["/setowner", "*S-1-5-32-544"];
-        icacls(&dir, &admins);
+        if !try_icacls(&dir, &admins) {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "the CI runner must run this test elevated"
+            );
+            eprintln!("left out: needs an elevated process (icacls /setowner)");
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
         icacls(&file, &admins);
         icacls(
             &dir,

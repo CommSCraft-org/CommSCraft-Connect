@@ -144,16 +144,6 @@ mod tests {
     /// runners (`CI` set) it must run.
     #[test]
     fn a_password_is_kept_locally_and_removed() {
-        let probe = format!("sip:vault-probe-{}@example.test", std::process::id());
-        if let Err(e) = store(&probe, "probe") {
-            assert!(
-                e.contains("ERROR_NO_SUCH_LOGON_SESSION") && std::env::var_os("CI").is_none(),
-                "{e}"
-            );
-            eprintln!("left out: no logon session with a logon secret ({e})");
-            return;
-        }
-        assert_eq!(forget(&probe), Ok(()));
         let account = format!("sip:vault-test-{}@example.test", std::process::id());
         // Test secrets made at run time (none is written into the source): a non-ASCII one
         // and its replacement.
@@ -167,7 +157,14 @@ mod tests {
             .collect();
         let second = nanos.wrapping_add(1).to_string();
         assert!(!has(&account));
-        store(&account, &first).unwrap();
+        if let Err(e) = store(&account, &first) {
+            assert!(
+                e.contains("ERROR_NO_SUCH_LOGON_SESSION") && std::env::var_os("CI").is_none(),
+                "{e}"
+            );
+            eprintln!("left out: no logon session with a logon secret ({e})");
+            return;
+        }
         assert!(has(&account));
         assert!(
             !has_oidc(&account),
