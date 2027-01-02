@@ -1286,7 +1286,7 @@ dependencies = [
  "windows 0.62.2",
  "windows-native-keyring-store",
  "windows-registry",
- "windows-result 0.4.1",
+ "windows-result 0.101.0",
  "winit",
  "zbus 5.19.3",
  "zbus 6.12.0",
