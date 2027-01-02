@@ -31,26 +31,37 @@ pub(super) trait ScreenSource {
     ) -> Result<Option<vf::Picture>, String>;
 }
 
-/// The desktop through GDI (Windows, SR-112), at most 15 pictures a second; it delivers one
-/// whether the screen changed or not, and one not wanted now is let go unscaled. A capture that
-/// fails (a locked screen, the secure desktop of an elevation prompt, monitors changing) does
-/// not end the share: the last picture stays, and the desktop is opened again a second later.
+/// The desktop or one monitor through GDI (Windows, SR-112), at most 15 pictures a second; it
+/// delivers one whether the screen changed or not, and one not wanted now is let go unscaled. A
+/// capture that fails (a locked screen, the secure desktop of an elevation prompt, monitors
+/// changing) does not end the share: the last picture stays, and the area is opened again a
+/// second later.
 #[cfg(windows)]
 pub(super) struct DesktopScreen {
+    /// The monitor's area, or `None` for the whole desktop.
+    area: Option<(i32, i32, u32, u32)>,
     grab: Option<vf::ScreenGrab>,
     last: Option<vf::Picture>,
     retry_at: u64,
+    /// When the monitor's place is checked again (a changed layout ends the share).
+    check_at: u64,
 }
 
 #[cfg(windows)]
 impl DesktopScreen {
-    pub(super) fn open() -> Result<DesktopScreen, String> {
-        let grab = vf::ScreenGrab::open(15).map_err(|e| format!("{e:?}"))?;
+    pub(super) fn open(area: Option<(i32, i32, u32, u32)>) -> Result<DesktopScreen, String> {
+        let grab = Self::grab(area).map_err(|e| format!("{e:?}"))?;
         Ok(DesktopScreen {
+            area,
             grab: Some(grab),
             last: None,
             retry_at: 0,
+            check_at: now_ms() + 1000,
         })
+    }
+
+    fn grab(area: Option<(i32, i32, u32, u32)>) -> Result<vf::ScreenGrab, vf::Error> {
+        vf::ScreenGrab::open_with(15, area)
     }
 }
 
@@ -62,8 +73,15 @@ impl ScreenSource for DesktopScreen {
         repeat: bool,
         size: &dyn Fn(u32, u32) -> (u32, u32),
     ) -> Result<Option<vf::Picture>, String> {
+        // A monitor unplugged or moved: what takes its place now was not picked.
+        if let Some(area) = self.area.filter(|_| now_ms() >= self.check_at) {
+            self.check_at = now_ms() + 1000;
+            if !crate::screen::monitor_there(area) {
+                return Err("the shared monitor is no longer there".into());
+            }
+        }
         if self.grab.is_none() && now_ms() >= self.retry_at {
-            self.grab = vf::ScreenGrab::open(15).ok();
+            self.grab = Self::grab(self.area).ok();
             self.retry_at = now_ms() + 1000;
         }
         let Some(grab) = self.grab.as_mut() else {
@@ -87,9 +105,151 @@ impl ScreenSource for DesktopScreen {
     }
 }
 
-/// A notice of the share: the reason cut to what may be shown.
+/// One window (Windows, SR-112): its own picture as the desktop window manager composes it
+/// (what covers it is not shown), at most 15 a second. A minimised window keeps its last
+/// picture; a window that is gone ends the share.
+#[cfg(windows)]
+pub(super) struct WindowScreen {
+    window: xcap::Window,
+    /// The window's process: a handle that belongs to another one is no longer this window.
+    pid: u32,
+    last: Option<vf::Picture>,
+    /// The converter and the size it converts to.
+    converter: Option<((u32, u32), vf::RgbConverter)>,
+}
+
+#[cfg(windows)]
+impl WindowScreen {
+    pub(super) fn open(id: u32, pid: u32) -> Result<WindowScreen, String> {
+        let window = crate::screen::window(id, pid).ok_or("the shared window is gone")?;
+        Ok(WindowScreen {
+            window,
+            pid,
+            last: None,
+            converter: None,
+        })
+    }
+}
+
+#[cfg(windows)]
+impl ScreenSource for WindowScreen {
+    fn next(
+        &mut self,
+        due_at: u64,
+        repeat: bool,
+        size: &dyn Fn(u32, u32) -> (u32, u32),
+    ) -> Result<Option<vf::Picture>, String> {
+        // Taken only when due: a window's picture costs more than the desktop's.
+        let wait = due_at.saturating_sub(now_ms()).min(200);
+        std::thread::sleep(Duration::from_millis(wait));
+        if now_ms() < due_at {
+            return Ok(None);
+        }
+        // A closed window's handle names no process any more, a reused one another process.
+        if self.window.pid().map_or(true, |p| p != self.pid) {
+            return Err("the shared window was closed".into());
+        }
+        let minimised = || self.window.is_minimized().unwrap_or(true);
+        // Beyond the screen bound the share ends before a picture is taken (refused, not cut).
+        let size_now = self
+            .window
+            .width()
+            .and_then(|w| Ok((w, self.window.height()?)));
+        if !minimised() && size_now.is_ok_and(|(w, h)| w > 0 && h > 0 && !vf::screen_size_ok(w, h))
+        {
+            return Err("the shared window is larger than a screen can be shared".into());
+        }
+        // A picture taken while the window was being minimised is only its title bar: it
+        // counts only if the window is still shown afterwards.
+        let image = (!minimised())
+            .then(|| self.window.capture_image().ok())
+            .flatten()
+            .filter(|_| !minimised());
+        let Some(image) = image else {
+            // Minimised or busy: the last picture again when it is asked for, no busy loop.
+            std::thread::sleep(Duration::from_millis(200));
+            return Ok(self.last.as_ref().filter(|_| repeat).cloned());
+        };
+        let (w, h) = image.dimensions();
+        // Checked again: the window may have grown between the check and the picture.
+        if !vf::screen_size_ok(w, h) {
+            return Err("the shared window is larger than a screen can be shared".into());
+        }
+        let stride = w.checked_mul(4).ok_or("window too large")?;
+        let to = size(w, h);
+        let picture = convert(
+            &mut self.converter,
+            to,
+            (w, h, stride),
+            vf::Rgb4::Rgba,
+            image.as_raw(),
+        )?;
+        if let Some(p) = &picture {
+            self.last = Some(p.clone());
+        }
+        Ok(picture)
+    }
+}
+
+/// `data` (`w` × `h`, `stride` bytes a row, in `layout`) as I420 of the size `to`, through the
+/// converter kept in `slot` (made anew when the size changes); a picture that does not convert
+/// is skipped.
+#[cfg(any(windows, target_os = "linux"))]
+pub(super) fn convert(
+    slot: &mut Option<((u32, u32), vf::RgbConverter)>,
+    to: (u32, u32),
+    (w, h, stride): (u32, u32, u32),
+    layout: vf::Rgb4,
+    data: &[u8],
+) -> Result<Option<vf::Picture>, String> {
+    let converter = match slot {
+        Some((size, c)) if *size == to => c,
+        _ => {
+            let c = vf::RgbConverter::new(to).map_err(|e| format!("{e:?}"))?;
+            &mut slot.insert((to, c)).1
+        }
+    };
+    Ok(converter.convert(w, h, stride, layout, data).ok())
+}
+
+/// The source the user picked on Windows.
+#[cfg(windows)]
+pub(super) enum PickedScreen {
+    Desktop(DesktopScreen),
+    Window(WindowScreen),
+}
+
+#[cfg(windows)]
+impl PickedScreen {
+    pub(super) fn open(source: crate::screen::Source) -> Result<PickedScreen, String> {
+        use crate::screen::Source;
+        Ok(match source {
+            Source::Window { id, pid } => PickedScreen::Window(WindowScreen::open(id, pid)?),
+            Source::Desktop | Source::Monitor { .. } => {
+                PickedScreen::Desktop(DesktopScreen::open(source.area())?)
+            }
+        })
+    }
+}
+
+#[cfg(windows)]
+impl ScreenSource for PickedScreen {
+    fn next(
+        &mut self,
+        due_at: u64,
+        repeat: bool,
+        size: &dyn Fn(u32, u32) -> (u32, u32),
+    ) -> Result<Option<vf::Picture>, String> {
+        match self {
+            PickedScreen::Desktop(s) => s.next(due_at, repeat, size),
+            PickedScreen::Window(s) => s.next(due_at, repeat, size),
+        }
+    }
+}
+
+/// The end of the share: the reason cut to what may be shown.
 fn stopped(id: u32, what: &str, reason: &str) -> FromVideo {
-    FromVideo::Notice(
+    FromVideo::ShareEnded(
         id,
         format!(
             "{what} stopped: {}",

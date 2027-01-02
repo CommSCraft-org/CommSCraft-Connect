@@ -23,7 +23,7 @@ pub mod theme;
 mod views;
 pub mod widgets;
 
-pub use app::{CommsUi, GlobalKey, UiIntent};
+pub use app::{CommsUi, GlobalKey, ShareChoice, ShareKind, UiIntent};
 /// Installs the Lucide icon font into font definitions (see `views::icons`).
 pub use views::icons::install as install_icons;
 pub use views::main_window::MAX_PINNED;

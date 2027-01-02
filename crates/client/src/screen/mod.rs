@@ -1,8 +1,8 @@
 //! The own screen for sharing it (function 43): the desktop portal's capture
 //! (`commscraft-screen-capture`).
 //!
-//! Runs on Linux and on Windows (the whole desktop through GDI); on macOS the stand-in refuses
-//! a share with the reason (being ported).
+//! Runs on Linux and on Windows (the desktop, a monitor or a window the user picks); on macOS
+//! the stand-in refuses a share with the reason (being ported).
 
 // The platform's part: Linux, Windows, or the stand-in that says what is not there yet.
 #[cfg(target_os = "linux")]
@@ -18,9 +18,13 @@ mod unsupported;
 #[cfg(not(any(target_os = "linux", windows)))]
 pub use unsupported::*;
 
-/// Windows shares the whole desktop only so far: a single window (which a meeting that takes a
-/// single application requires) is refused with the reason.
+/// Windows without a picker (the terminal client): a single window (which a meeting that takes
+/// a single application requires) is picked in the desktop client's share picker
+/// ([`start_source`]); here it is refused with the reason, as is sharing with control.
 #[cfg(windows)]
-pub fn start_window(_remote: bool) -> Result<Capture, String> {
-    Err("sharing a single window is not available on Windows yet".into())
+pub fn start_window(remote: bool) -> Result<Capture, String> {
+    if remote {
+        return Err("sharing with control (over RDP) is not available on Windows yet".into());
+    }
+    Err("a single window is picked in the desktop client's share picker on Windows".into())
 }

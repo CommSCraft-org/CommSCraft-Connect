@@ -97,13 +97,6 @@ impl screen::ScreenSource for PortalScreen {
             return Ok(None);
         };
         let to = size(f.width, f.height);
-        let converter = match &mut self.converter {
-            Some((size, c)) if *size == to => c,
-            _ => {
-                let c = vf::RgbConverter::new(to).map_err(|e| format!("{e:?}"))?;
-                &mut self.converter.insert((to, c)).1
-            }
-        };
         let layout = match f.pixels {
             commscraft_screen_capture::Pixels::Bgrx => vf::Rgb4::Bgrx,
             commscraft_screen_capture::Pixels::Rgbx => vf::Rgb4::Rgbx,
@@ -111,8 +104,12 @@ impl screen::ScreenSource for PortalScreen {
             commscraft_screen_capture::Pixels::Rgba => vf::Rgb4::Rgba,
             commscraft_screen_capture::Pixels::Yuy2 => vf::Rgb4::Yuyv,
         };
-        Ok(converter
-            .convert(f.width, f.height, f.stride, layout, &f.data)
-            .ok())
+        super::screen::convert(
+            &mut self.converter,
+            to,
+            (f.width, f.height, f.stride),
+            layout,
+            &f.data,
+        )
     }
 }

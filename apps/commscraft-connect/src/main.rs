@@ -410,6 +410,8 @@ pub(crate) struct DesktopApp {
     /// The desktop's notification service, asked for once (`None` inside: none there); not
     /// used for demos and screenshots. The session worker shows the notifications.
     notifier: Option<Option<std::sync::Arc<notify::Notifier>>>,
+    /// The sources offered in the share picker, in its order (Windows, SR-112).
+    share_sources: Vec<Picked>,
     /// What the worker needs to know about the interface for them.
     notes_ui: notify::UiState,
     /// The dictionary being built for this language (spell checking).
@@ -918,17 +920,43 @@ impl DesktopApp {
                 windows,
                 control,
             } => {
-                // SR-112: on Windows the whole desktop is shared only after the user confirmed
-                // it in a window of its own.
-                if cfg!(windows) && !windows && !control {
-                    self.ui.confirm_desktop_share(key);
-                } else {
-                    self.share_screen(key, windows, control);
+                // SR-112: on Windows the user picks the desktop, a monitor or a window in a
+                // window of its own, and nothing is shared before that.
+                #[cfg(windows)]
+                if !control {
+                    // CS-11: a meeting that takes a single application gets a window only.
+                    let window_only = self
+                        .ui
+                        .state
+                        .conversation(key)
+                        .is_some_and(|c| c.is_group() && c.share_window_only);
+                    let choices: Vec<_> = commscraft_client::screen::choices()
+                        .into_iter()
+                        .filter(|c| {
+                            !window_only
+                                || matches!(
+                                    c.source,
+                                    commscraft_client::screen::Source::Window { .. }
+                                )
+                        })
+                        .collect();
+                    let shown = choices.iter().map(share_choice).collect();
+                    // Kept only for a question that is asked: the answer's index is into it.
+                    if self.ui.confirm_desktop_share(key, shown, windows) {
+                        self.share_sources = choices.into_iter().map(|c| c.source).collect();
+                    }
+                    return;
                 }
+                self.share_screen(key, windows, control, None);
                 return;
             }
-            UiIntent::ShareDesktopConfirmed { key } => {
-                self.share_screen(key, false, false);
+            UiIntent::ShareDesktopConfirmed { key, choice } => {
+                let picked = std::mem::take(&mut self.share_sources)
+                    .into_iter()
+                    .nth(choice);
+                if picked.is_some() {
+                    self.share_screen(key, false, false, picked);
+                }
                 return;
             }
             UiIntent::AnswerControl { call, yes } => Some(ToWorker::AnswerControl { call, yes }),
@@ -1391,7 +1419,13 @@ impl DesktopApp {
     /// `control` the screen goes over RDP (in a meeting to its MCU): the RemoteDesktop portal's
     /// one dialog picks it and allows keyboard and pointer, which a viewer gets only once given
     /// control.
-    fn share_screen(&mut self, key: commscraft_ui::model::ConvKey, windows: bool, control: bool) {
+    fn share_screen(
+        &mut self,
+        key: commscraft_ui::model::ConvKey,
+        windows: bool,
+        control: bool,
+        picked: Option<Picked>,
+    ) {
         // A peer (1:1), or a meeting's conversation (its application sharing MCU).
         let Some(c) = self.ui.state.conversation(key) else {
             return;
@@ -1404,6 +1438,13 @@ impl DesktopApp {
         // CS-11: a meeting that takes a single application gets a window, never the desktop
         // ([MS-CONFAS] v20250520 §3.3.5.7.3): the desktop's dialog offers windows only.
         let window = conference.is_some() && c.share_window_only;
+        // On Windows the share is a window when the user picked one in the share picker.
+        #[cfg(windows)]
+        let window = window
+            || matches!(
+                picked,
+                Some(commscraft_client::screen::Source::Window { .. })
+            );
         let Some(tx) = self.worker.as_ref().map(|w| w.sender()) else {
             return;
         };
@@ -1438,7 +1479,7 @@ impl DesktopApp {
                     }
                     return;
                 }
-                let result = screen_capture(windows, window).and_then(|capture| {
+                let result = screen_capture(windows, window, picked).and_then(|capture| {
                     tx.try_send(ToWorker::ShareScreen {
                         to: peer,
                         conference,
@@ -2069,6 +2110,7 @@ fn main() {
             machine: commscraft_presence::MachineActivity::Active,
             idle_override: None,
             notifier: quiet_desktop.then_some(None),
+            share_sources: Vec::new(),
             spell_rx: None,
             spell_lang: None,
             tray: quiet_desktop.then_some(None),
@@ -2891,6 +2933,33 @@ fn remote_input(e: commscraft_ui::model::RemoteInput) -> commscraft_client::rdp_
     }
 }
 
+/// What the user picked in the share picker: a source on Windows (SR-112); elsewhere the
+/// desktop's own dialog picks it.
+#[cfg(windows)]
+type Picked = commscraft_client::screen::Source;
+#[cfg(not(windows))]
+type Picked = ();
+
+/// A source as the share picker shows it.
+#[cfg(windows)]
+fn share_choice(c: &commscraft_client::screen::Choice) -> commscraft_ui::ShareChoice {
+    use commscraft_client::screen::Source;
+    use commscraft_ui::ShareKind;
+    commscraft_ui::ShareChoice {
+        kind: match c.source {
+            Source::Desktop => ShareKind::Desktop,
+            Source::Monitor { width, height, .. } => ShareKind::Monitor {
+                width,
+                height,
+                primary: c.primary,
+            },
+            Source::Window { .. } => ShareKind::Window,
+        },
+        name: c.name.clone(),
+        program: c.program.clone(),
+    }
+}
+
 /// What the desktop's dialog offers: a screen, or with `windows` a screen or a window; with
 /// `window_only` (a meeting that takes a single application, CS-11) a window only.
 #[cfg(target_os = "linux")]
@@ -2904,19 +2973,32 @@ fn pick(windows: bool, window_only: bool) -> commscraft_screen_capture::Pick {
 }
 
 /// The capture for a share as video: the ScreenCast portal on Linux (what [`pick`] allows,
-/// the user picks it in the desktop's dialog); on Windows the whole desktop, every monitor,
-/// once the user confirmed it in its window (SR-112).
+/// the user picks it in the desktop's dialog); on Windows what the user picked in the share
+/// picker (SR-112), a window only with `window_only` (CS-11).
 fn screen_capture(
     windows: bool,
     window_only: bool,
+    picked: Option<Picked>,
 ) -> Result<commscraft_client::screen::Capture, String> {
     #[cfg(target_os = "linux")]
-    return commscraft_screen_capture::start_portal(pick(windows, window_only))
-        .map_err(|e| e.to_string());
-    // Windows: the whole desktop, after the user confirmed it (SR-112, `ShareDesktopConfirmed`);
-    // no single window yet.
-    #[cfg(not(target_os = "linux"))]
     {
+        let _ = picked;
+        commscraft_screen_capture::start_portal(pick(windows, window_only))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(windows)]
+    {
+        use commscraft_client::screen::Source;
+        let _ = windows;
+        let picked = picked.ok_or("nothing was picked to share")?;
+        if window_only && !matches!(picked, Source::Window { .. }) {
+            return Err("this meeting takes a single window only".into());
+        }
+        commscraft_client::screen::start_source(picked)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = picked;
         if windows || window_only {
             return commscraft_client::screen::start_window(false);
         }

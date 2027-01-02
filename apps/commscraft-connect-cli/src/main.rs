@@ -2439,6 +2439,13 @@ fn interactive(
                         outputs.extend(engine.command(C::RequestPictureUpdate { call }, now()));
                     }
                 }
+                // Our shared screen cannot go on: the share's call ends.
+                video_call::FromVideo::ShareEnded(vid, why) => {
+                    println!("* [video {vid}] {why} – the share ends");
+                    if let Some((&call, _)) = video_of_call.iter().find(|(_, &v)| v == vid) {
+                        outputs.extend(engine.command(C::Hangup { call }, now()));
+                    }
+                }
                 video_call::FromVideo::Failed(vid, why) => {
                     println!("* [video {vid}] video ended: {why}");
                     video_handles.remove(&vid);

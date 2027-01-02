@@ -27,6 +27,44 @@ pub enum BoardTool {
     Eraser,
 }
 
+/// What an entry of the share picker is (Windows, SR-112).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShareKind {
+    /// The whole desktop, every monitor as one picture.
+    Desktop,
+    /// One monitor of this size in pixels.
+    Monitor {
+        /// Width.
+        width: u32,
+        /// Height.
+        height: u32,
+        /// The main monitor.
+        primary: bool,
+    },
+    /// One window.
+    Window,
+}
+
+/// One entry of the share picker, as the adapter lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareChoice {
+    /// What it is.
+    pub kind: ShareKind,
+    /// The monitor's name or the window's title (shown as text, never as markup).
+    pub name: String,
+    /// The window's program (empty otherwise).
+    pub program: String,
+}
+
+/// The share picker waiting for the user: the conversation, the entries, the picked one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ShareAsk {
+    pub(crate) key: ConvKey,
+    pub(crate) choices: Vec<ShareChoice>,
+    /// `None` until the user picks one ("share a window" without a window to offer).
+    pub(crate) picked: Option<usize>,
+}
+
 /// What the user asks of the adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiIntent {
@@ -94,11 +132,14 @@ pub enum UiIntent {
         /// The viewer may ask for control.
         control: bool,
     },
-    /// The user confirmed sharing the whole desktop (Windows: every monitor as one picture,
-    /// SR-112) in the conversation `key`; only then is the desktop captured.
+    /// The user picked what to share (Windows, SR-112) in the conversation `key` and confirmed
+    /// it; only then is it captured.
     ShareDesktopConfirmed {
         /// The conversation.
         key: ConvKey,
+        /// The index of the picked entry in the list the adapter gave
+        /// ([`CommsUi::confirm_desktop_share`]).
+        choice: usize,
     },
     /// The user's answer to the viewer's request for control of our screen.
     AnswerControl {
@@ -1164,9 +1205,9 @@ pub struct CommsUi {
     pub(crate) expanded_groups: BTreeSet<String>,
     pub(crate) windows: Vec<Win>,
     pub(crate) focus_window: Option<Win>,
-    /// A share of the whole desktop waiting for the user's confirmation in a window of its own
-    /// (Windows, SR-112): the conversation.
-    pub(crate) share_confirm: Option<ConvKey>,
+    /// A share waiting for the user's pick and confirmation in a window of its own (Windows,
+    /// SR-112).
+    pub(crate) share_confirm: Option<ShareAsk>,
     /// Wayland: after the main window came to the front with a notification's activation token,
     /// the conversation windows are left out until this time (egui seconds) and then made anew –
     /// a new window of the active program gets the focus, an existing one cannot be raised.
@@ -1910,13 +1951,34 @@ impl CommsUi {
         }
     }
 
-    /// Asks the user in a window of its own before the whole desktop is shared in the
-    /// conversation `key` (Windows, SR-112). While one question waits, another is not asked
-    /// (it would replace the one the user is reading).
-    pub fn confirm_desktop_share(&mut self, key: ConvKey) {
-        if self.share_confirm.is_none() {
-            self.share_confirm = Some(key);
+    /// Asks the user in a window of its own what to share in the conversation `key` – the
+    /// whole desktop, a monitor or a window from `choices` – before anything is shared (Windows,
+    /// SR-112); `window` picks the first window at the start (the menu's "share a window"; none
+    /// is picked when there is none), otherwise the first entry. While one question waits, another is not asked (it would
+    /// replace the one the user is reading). Without choices nothing is asked. Returns whether
+    /// the question is asked (the answer's index is into these `choices`).
+    pub fn confirm_desktop_share(
+        &mut self,
+        key: ConvKey,
+        choices: Vec<ShareChoice>,
+        window: bool,
+    ) -> bool {
+        if self.share_confirm.is_some() || choices.is_empty() {
+            return false;
         }
+        let picked = if window {
+            choices
+                .iter()
+                .position(|c| matches!(c.kind, ShareKind::Window))
+        } else {
+            Some(0)
+        };
+        self.share_confirm = Some(ShareAsk {
+            key,
+            choices,
+            picked,
+        });
+        true
     }
 
     /// Whether the own screen can be shared in the conversation `key`: 1:1, or in a meeting
@@ -1928,13 +1990,20 @@ impl CommsUi {
             && self.state.capabilities.video_call.usable()
     }
 
-    /// The answer in the window that confirms sharing the whole desktop: yes starts the share,
-    /// no (or closing the window) shares nothing.
+    /// The answer in the window that asks what to share: yes shares the picked entry, no (or
+    /// closing the window) shares nothing.
     pub fn answer_share_confirm(&mut self, yes: bool) {
-        if let Some(key) = self.share_confirm.take() {
-            if yes {
-                self.emit(UiIntent::ShareDesktopConfirmed { key });
-            }
+        let Some(ask) = self.share_confirm.take() else {
+            return;
+        };
+        match (yes, ask.picked) {
+            (true, Some(choice)) => self.emit(UiIntent::ShareDesktopConfirmed {
+                key: ask.key,
+                choice,
+            }),
+            // Nothing picked yet: the question stays.
+            (true, None) => self.share_confirm = Some(ask),
+            (false, _) => {}
         }
     }
 
@@ -2353,29 +2422,82 @@ impl CommsUi {
 mod share_confirm_tests {
     use super::*;
 
-    /// SR-112: the whole desktop is shared only after a yes in its window; no, or closing the
-    /// window, asks for nothing, and an answer counts once.
+    fn choices() -> Vec<ShareChoice> {
+        let c = |kind, name: &str| ShareChoice {
+            kind,
+            name: name.into(),
+            program: String::new(),
+        };
+        vec![
+            c(ShareKind::Desktop, ""),
+            c(
+                ShareKind::Monitor {
+                    width: 1920,
+                    height: 1080,
+                    primary: true,
+                },
+                "DELL",
+            ),
+            c(ShareKind::Window, "Notes"),
+        ]
+    }
+
+    /// SR-112: nothing is shared before a yes in the picker; no, or closing the window, asks
+    /// for nothing, the picked entry is what is shared, and an answer counts once.
     #[test]
     fn the_desktop_is_shared_only_after_a_yes() {
         let mut app = CommsUi::new(Lang::En, 0);
-        app.confirm_desktop_share(ConvKey(7));
+        app.confirm_desktop_share(ConvKey(7), choices(), false);
         app.answer_share_confirm(false);
         assert!(app.share_confirm.is_none());
         assert!(app.take_intents().is_empty(), "no: nothing is shared");
 
-        app.confirm_desktop_share(ConvKey(7));
+        app.confirm_desktop_share(ConvKey(7), choices(), false);
         app.answer_share_confirm(true);
         let intents = app.take_intents();
         assert!(matches!(
             intents.as_slice(),
-            [UiIntent::ShareDesktopConfirmed { key: ConvKey(7) }]
+            [UiIntent::ShareDesktopConfirmed {
+                key: ConvKey(7),
+                choice: 0
+            }]
         ));
         app.answer_share_confirm(true);
         assert!(app.take_intents().is_empty(), "an answer counts once");
 
-        // A second request while one waits does not replace it.
-        app.confirm_desktop_share(ConvKey(7));
-        app.confirm_desktop_share(ConvKey(8));
-        assert_eq!(app.share_confirm, Some(ConvKey(7)));
+        // A second request while one waits does not replace it, and says so (the adapter keeps
+        // the sources of the question that is asked).
+        assert!(app.confirm_desktop_share(ConvKey(7), choices(), false));
+        assert!(!app.confirm_desktop_share(ConvKey(8), choices(), false));
+        assert_eq!(app.share_confirm.as_ref().map(|a| a.key), Some(ConvKey(7)));
+    }
+
+    /// "Share a window" starts on the first window; a window picked is what is shared; an
+    /// empty list asks nothing.
+    #[test]
+    fn the_picked_entry_is_shared() {
+        let mut app = CommsUi::new(Lang::En, 0);
+        assert!(!app.confirm_desktop_share(ConvKey(7), Vec::new(), false));
+        assert!(app.share_confirm.is_none());
+        app.confirm_desktop_share(ConvKey(7), choices(), true);
+        assert_eq!(app.share_confirm.as_ref().map(|a| a.picked), Some(Some(2)));
+        if let Some(a) = app.share_confirm.as_mut() {
+            a.picked = Some(1);
+        }
+        app.answer_share_confirm(true);
+        assert!(matches!(
+            app.take_intents().as_slice(),
+            [UiIntent::ShareDesktopConfirmed { choice: 1, .. }]
+        ));
+
+        // "Share a window" without a window picks nothing (not the whole desktop): a yes
+        // shares nothing and the question stays until the user picks.
+        let desktop_and_monitor: Vec<_> = choices().into_iter().take(2).collect();
+        assert!(app.confirm_desktop_share(ConvKey(7), desktop_and_monitor, true));
+        app.answer_share_confirm(true);
+        assert!(app.take_intents().is_empty());
+        assert_eq!(app.share_confirm.as_ref().map(|a| a.picked), Some(None));
+        app.answer_share_confirm(false);
+        assert!(app.share_confirm.is_none());
     }
 }

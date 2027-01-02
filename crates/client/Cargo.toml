@@ -69,6 +69,10 @@ commscraft-video-ffmpeg = { path = "../video-ffmpeg" }
 # The video helper confined on Windows (AppContainer, job, mitigation policies).
 [target.'cfg(windows)'.dependencies]
 commscraft-sandbox-win = { path = "../sandbox-win" }
+# The monitors and windows to pick from for a share, and a picked window's picture
+# (PrintWindow with the full content); Apache-2.0, its Win32 calls inside it. Without its
+# optional features (no PNG encoding, no Windows.Graphics.Capture).
+xcap = { version = "=0.11.0", default-features = false }
 
 # Video, screen sharing, live captions and the sandboxed helper processes: Linux
 # only for now (Windows and macOS are being ported).
