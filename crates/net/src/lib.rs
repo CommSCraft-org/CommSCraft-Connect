@@ -250,7 +250,29 @@ impl TlsClient {
     }
 
     /// [`Self::connect_addr_ws`] with sign-in headers.
+    ///
+    /// A token refused as `invalid_token` is offered once more on a new connection with fresh
+    /// headers (a new DPoP proof): a server that has not yet loaded the identity provider's new
+    /// signing key refuses the first token after a key rotation and fetches the key set then
+    /// (RFC 7517 §4.5 `kid`; RFC 6750 §3.1 `invalid_token`). Once only – a second refusal is
+    /// returned.
     pub fn connect_addr_ws_with(
+        &self,
+        addr: SocketAddr,
+        server_name: &str,
+        path: &str,
+        timeout: Duration,
+        headers: Option<HandshakeHeaders<'_>>,
+    ) -> Result<SipConnection, NetError> {
+        match self.connect_addr_ws_once(addr, server_name, path, timeout, headers) {
+            Err(NetError::Unauthorized(Some(e))) if headers.is_some() && e == "invalid_token" => {
+                self.connect_addr_ws_once(addr, server_name, path, timeout, headers)
+            }
+            r => r,
+        }
+    }
+
+    fn connect_addr_ws_once(
         &self,
         addr: SocketAddr,
         server_name: &str,
