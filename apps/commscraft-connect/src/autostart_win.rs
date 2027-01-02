@@ -52,8 +52,9 @@ fn run_value(name: &str) -> Option<String> {
         .ok()
 }
 
-/// What removing a value that is not there answers.
-const NOT_THERE: windows_result::HRESULT = windows_result::HRESULT::from_win32(2); // ERROR_FILE_NOT_FOUND
+/// What removing a value that is not there answers: `HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)`,
+/// a failure (1) of `FACILITY_WIN32` (7) with the code 2.
+const NOT_THERE: windows_result::HRESULT = windows_result::HRESULT::from_components(1, 7, 2);
 
 /// Turns starting at logon on or off: this program's path in double quotes under the Run key.
 pub fn set_autostart(on: bool) -> Result<(), String> {
@@ -97,6 +98,12 @@ fn remove(key: &windows_registry::Key, name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The "not there" answer is the one Windows gives for a missing value.
+    #[test]
+    fn not_there_is_file_not_found() {
+        assert_eq!(NOT_THERE.0 as u32, 0x8007_0002);
+    }
 
     /// The runner's own Run key, under a value of the test's own: written quoted, read, removed
     /// (twice is fine); a path with a quote is refused; a value for another program or one
