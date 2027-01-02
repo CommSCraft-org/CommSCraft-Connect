@@ -16,9 +16,10 @@ mod desktop;
 mod e2ee_content;
 mod emoticon_images;
 mod fonts;
-// The desktop's global shortcuts and keyring: the portal and the Secret Service on Linux, none
-// yet elsewhere.
-#[cfg_attr(not(target_os = "linux"), path = "global_keys_none.rs")]
+// The global shortcuts: the desktop portal on Linux, the system's hot keys on Windows, none yet
+// elsewhere.
+#[cfg_attr(windows, path = "global_keys_win.rs")]
+#[cfg_attr(not(any(target_os = "linux", windows)), path = "global_keys_none.rs")]
 mod global_keys;
 mod idle;
 mod notify;
@@ -609,8 +610,10 @@ impl DesktopApp {
                 t.key_talk,
                 self.repaint(),
             ));
-        } else if !want {
-            self.global_keys = None;
+        } else if !want && self.global_keys.take().is_some() {
+            // A push-to-talk key held while the shortcuts go counts as released (its release
+            // would never be reported), so the microphone does not stay open.
+            self.ui.global_key(commscraft_ui::GlobalKey::TalkUp);
         }
         let keys = self
             .global_keys

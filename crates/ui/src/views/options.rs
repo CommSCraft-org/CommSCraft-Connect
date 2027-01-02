@@ -659,8 +659,14 @@ fn voice_options(t: &Texts, ui: &mut Ui, pal: &Palette, p: &mut crate::app::Pref
     });
     group(ui, pal, t.opt_keys, |ui| {
         ui.checkbox(&mut p.push_to_talk, t.opt_push_to_talk);
-        ui.checkbox(&mut p.global_shortcuts, t.opt_global_shortcuts);
-        note(ui, pal, t.opt_keys_body);
+        // Windows has no desktop dialog for them: the fixed shortcuts are named.
+        let (label, body) = if cfg!(windows) {
+            (t.opt_global_shortcuts_win, t.opt_keys_body_win)
+        } else {
+            (t.opt_global_shortcuts, t.opt_keys_body)
+        };
+        ui.checkbox(&mut p.global_shortcuts, label);
+        note(ui, pal, body);
     });
 }
 

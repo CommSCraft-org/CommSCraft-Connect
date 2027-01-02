@@ -1,4 +1,4 @@
-//! No global shortcuts on this platform yet (Windows): the shortcuts inside the window stay;
+//! No global shortcuts on this platform yet (macOS): the shortcuts inside the window stay;
 //! the same type as `global_keys`.
 
 use commscraft_ui::GlobalKey;

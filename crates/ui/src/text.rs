@@ -366,7 +366,9 @@ texts! {
     opt_keys: "Tastenkürzel", "Shortcuts";
     opt_push_to_talk: "Push-to-Talk: im Anruf stumm, sprechen nur bei gedrückter Leertaste", "Push-to-talk: muted in a call, speak only while the space bar is held";
     opt_global_shortcuts: "Auch außerhalb des Fensters (Tastenkürzel des Desktops)", "Also outside the window (the desktop's shortcuts)";
+    opt_global_shortcuts_win: "Auch außerhalb des Fensters (Strg+Umschalt+M, Strg+Umschalt+Leertaste)", "Also outside the window (Ctrl+Shift+M, Ctrl+Shift+Space)";
     opt_keys_body: "Strg+M schaltet den Anruf stumm oder wieder laut. Die Tastenkürzel des Desktops (vorgeschlagen Strg+Umschalt+M und Strg+Umschalt+Leertaste) bestätigt und ändert man im Dialog des Desktops; nicht jeder Desktop bietet sie an.", "Ctrl+M mutes or unmutes the call. The desktop's shortcuts (proposed Ctrl+Shift+M and Ctrl+Shift+Space) are confirmed and changed in the desktop's own dialog; not every desktop offers them.";
+    opt_keys_body_win: "Strg+M schaltet den Anruf stumm oder wieder laut. Außerhalb des Fensters gelten Strg+Umschalt+M (stumm/laut) und Strg+Umschalt+Leertaste (Push-to-Talk, halten); hält ein anderes Programm eines davon schon, bleibt es bei diesem.", "Ctrl+M mutes or unmutes the call. Outside the window, Ctrl+Shift+M (mute or unmute) and Ctrl+Shift+Space (push-to-talk, hold) count; one that another program holds already stays with it.";
     key_mute: "CommSCraft Connect: Anruf stumm/laut", "CommSCraft Connect: mute or unmute the call";
     cmd_hint: "Befehl oder Person suchen …", "Find a command or a person …";
     cmd_none: "Nichts gefunden", "Nothing found";
