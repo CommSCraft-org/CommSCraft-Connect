@@ -793,6 +793,13 @@ impl Session {
                     subject: invitation.subject.unwrap_or_default(),
                 }))
             }
+            // CS-11: a meeting that takes a single application offers windows only.
+            E::SharingLimits { conversation, caps } => {
+                out.event(AppEvent::SharingLimits {
+                    session: conversation,
+                    window_only: caps.window_only(),
+                });
+            }
             E::MeetingSettings {
                 conversation,
                 settings,

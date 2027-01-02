@@ -105,6 +105,49 @@ impl std::fmt::Display for Error {
     }
 }
 
+/// What the desktop's dialog offers to share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    /// A screen (monitor) only.
+    Screen,
+    /// A screen or a single window.
+    ScreenOrWindow,
+    /// A single window only, never a screen: a meeting whose application sharing MCU reports
+    /// `singleApplication` ([MS-CONFAS] v20250520 §3.3.5.7.3, p. 26: clients "MUST NOT initiate
+    /// a sharing session to share the desktop").
+    Window,
+}
+
+impl Pick {
+    /// The portal's source types for this pick.
+    fn sources(self) -> ashpd::desktop::screencast::SourceType {
+        use ashpd::desktop::screencast::SourceType;
+        match self {
+            Pick::Screen => SourceType::MONITOR,
+            Pick::ScreenOrWindow => SourceType::MONITOR | SourceType::WINDOW,
+            Pick::Window => SourceType::WINDOW,
+        }
+    }
+}
+
+/// The stream's source type checked against the pick: for [`Pick::Window`] a stream the portal
+/// names as anything but a window is refused. A portal that names no source type (an older
+/// portal) had only window sources to offer (inference: the dialog lists only the types asked
+/// for).
+fn check_pick(
+    pick: Pick,
+    chosen: Option<ashpd::desktop::screencast::SourceType>,
+) -> Result<(), Error> {
+    match (pick, chosen) {
+        (Pick::Window, Some(t)) if t != ashpd::desktop::screencast::SourceType::WINDOW => {
+            Err(Error::Portal(
+                "a screen was chosen, but only a single window may be shared here".into(),
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// What to capture.
 pub enum Source {
     /// A stream the portal handed over: its PipeWire remote and node.
@@ -451,27 +494,22 @@ pub fn start_camera_portal(
     Ok(c)
 }
 
-/// Asks the desktop for a screen or window (its own dialog) and starts reading it.
-pub fn start_portal(windows: bool) -> Result<Capture, Error> {
+/// Asks the desktop for what `pick` allows – a screen, a window or either (its own dialog) –
+/// and starts reading it.
+pub fn start_portal(pick: Pick) -> Result<Capture, Error> {
     use ashpd::desktop::screencast::{
-        CursorMode, OpenPipeWireRemoteOptions, Screencast, SelectSourcesOptions, SourceType,
-        StartCastOptions,
+        CursorMode, OpenPipeWireRemoteOptions, Screencast, SelectSourcesOptions, StartCastOptions,
     };
     let (proxy, session, remote, node) = futures_lite::future::block_on(async {
         let p = |e: ashpd::Error| Error::Portal(e.to_string());
         let proxy = Screencast::new().await.map_err(p)?;
         let session = proxy.create_session(Default::default()).await.map_err(p)?;
-        let sources = if windows {
-            SourceType::MONITOR | SourceType::WINDOW
-        } else {
-            SourceType::MONITOR
-        };
         proxy
             .select_sources(
                 &session,
                 SelectSourcesOptions::default()
                     .set_cursor_mode(CursorMode::EMBEDDED)
-                    .set_sources(sources)
+                    .set_sources(pick.sources())
                     .set_multiple(false),
             )
             .await
@@ -484,11 +522,12 @@ pub fn start_portal(windows: bool) -> Result<Capture, Error> {
             .map_err(p)?
             .response()
             .map_err(p)?;
-        let node = streams
+        let stream = streams
             .streams()
             .first()
-            .map(|s| s.pipe_wire_node_id())
             .ok_or_else(|| Error::Portal("no stream chosen".into()))?;
+        check_pick(pick, stream.source_type())?;
+        let node = stream.pipe_wire_node_id();
         let remote = proxy
             .open_pipe_wire_remote(&session, OpenPipeWireRemoteOptions::default())
             .await
@@ -503,13 +542,13 @@ pub fn start_portal(windows: bool) -> Result<Capture, Error> {
     Ok(c)
 }
 
-/// Asks the desktop for a screen or window and for keyboard and pointer (the RemoteDesktop
+/// Asks the desktop for what `pick` allows and for keyboard and pointer (the RemoteDesktop
 /// portal with the ScreenCast source on its session: one dialog) and starts reading it; the
 /// capture carries the [`Remote`] for the viewer's input.
-pub fn start_remote_portal(windows: bool) -> Result<Capture, Error> {
+pub fn start_remote_portal(pick: Pick) -> Result<Capture, Error> {
     use ashpd::desktop::remote_desktop::{DeviceType, RemoteDesktop, SelectDevicesOptions};
     use ashpd::desktop::screencast::{
-        CursorMode, OpenPipeWireRemoteOptions, Screencast, SelectSourcesOptions, SourceType,
+        CursorMode, OpenPipeWireRemoteOptions, Screencast, SelectSourcesOptions,
     };
     let (proxy, session, remote, node, size, devices) = futures_lite::future::block_on(async {
         let p = |e: ashpd::Error| Error::Portal(e.to_string());
@@ -526,17 +565,12 @@ pub fn start_remote_portal(windows: bool) -> Result<Capture, Error> {
             .map_err(p)?
             .response()
             .map_err(p)?;
-        let sources = if windows {
-            SourceType::MONITOR | SourceType::WINDOW
-        } else {
-            SourceType::MONITOR
-        };
         screencast
             .select_sources(
                 &session,
                 SelectSourcesOptions::default()
                     .set_cursor_mode(CursorMode::EMBEDDED)
-                    .set_sources(sources)
+                    .set_sources(pick.sources())
                     .set_multiple(false),
             )
             .await
@@ -553,6 +587,7 @@ pub fn start_remote_portal(windows: bool) -> Result<Capture, Error> {
             .streams()
             .first()
             .ok_or_else(|| Error::Portal("no stream chosen".into()))?;
+        check_pick(pick, stream.source_type())?;
         let node = stream.pipe_wire_node_id();
         let size = stream
             .size()
@@ -921,6 +956,23 @@ fn buffers_pod() -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A single-window pick asks the portal for windows only and refuses a screen it returns
+    /// anyway ([MS-CONFAS] v20250520 §3.3.5.7.3: no desktop with `singleApplication`).
+    #[test]
+    fn a_window_pick_takes_no_screen() {
+        use ashpd::desktop::screencast::SourceType as T;
+        assert_eq!(Pick::Window.sources(), T::WINDOW);
+        assert_eq!(Pick::Screen.sources(), T::MONITOR);
+        assert_eq!(Pick::ScreenOrWindow.sources(), T::MONITOR | T::WINDOW);
+        assert!(check_pick(Pick::Window, Some(T::WINDOW)).is_ok());
+        assert!(check_pick(Pick::Window, None).is_ok());
+        assert!(check_pick(Pick::Window, Some(T::MONITOR)).is_err());
+        assert!(check_pick(Pick::Window, Some(T::VIRTUAL)).is_err());
+        assert!(check_pick(Pick::Window, Some(T::MONITOR | T::WINDOW)).is_err());
+        assert!(check_pick(Pick::ScreenOrWindow, Some(T::MONITOR)).is_ok());
+        assert!(check_pick(Pick::Screen, Some(T::MONITOR)).is_ok());
+    }
 
     #[test]
     fn format_pods_serialize() {

@@ -583,6 +583,9 @@ fn interactive(
     // Our screen over RDP in a meeting: the share thread's ID → the conversation.
     let mut pending_conf_rdp_share: BTreeMap<u32, u32> = BTreeMap::new();
     let mut rdp_share_call: BTreeMap<u32, u32> = BTreeMap::new();
+    // Function 43: the shares (video ids and RDP share ids) whose dialog offered single windows
+    // only – a meeting that takes a single application (CS-11): no desktop there.
+    let mut window_shares: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     // Sending and receiving files: the transfer threads (by their ID), the call of each, the
     // transfer of each call, the sends waiting for their data stream, the last progress shown.
     let (file_tx, file_rx) = mpsc::channel::<file_call::FromFile>();
@@ -1404,6 +1407,25 @@ fn interactive(
                                 text,
                             },
                         );
+                    }
+                    // CS-11: what the meeting's application sharing MCU allows.
+                    E::SharingLimits { conversation, caps } => {
+                        let flag = |f: Option<bool>| match f {
+                            Some(true) => "yes",
+                            Some(false) => "no",
+                            None => "-",
+                        };
+                        println!(
+                            "* [{conversation}] sharing: desktop {}, as video {}, over RDP {}",
+                            caps.desktop.as_deref().unwrap_or("-"),
+                            flag(caps.video),
+                            flag(caps.rdp)
+                        );
+                        if caps.window_only() {
+                            println!("* [{conversation}] this meeting takes a single window only (/share N and /sharerdp N offer windows)");
+                        } else if !caps.allows_video() && !caps.allows_rdp() {
+                            println!("* [{conversation}] this meeting takes no sharing");
+                        }
                     }
                     E::MeetingSettings {
                         conversation,
@@ -2244,6 +2266,7 @@ fn interactive(
                                 conversation,
                                 local,
                                 policy,
+                                window: window_shares.remove(&id),
                             },
                             now(),
                         );
@@ -2282,6 +2305,7 @@ fn interactive(
                 S::Ended(id, why) => {
                     pending_rdp_share.remove(&id);
                     pending_conf_rdp_share.remove(&id);
+                    window_shares.remove(&id);
                     share_handles.remove(&id);
                     if let Some(call) = rdp_share_call.remove(&id) {
                         outputs.extend(engine.command(C::Hangup { call }, now()));
@@ -2320,6 +2344,7 @@ fn interactive(
                                 conversation,
                                 video: local,
                                 policy,
+                                window: window_shares.remove(&vid),
                             },
                             now(),
                         );
@@ -2846,7 +2871,17 @@ fn interactive(
                         println!("* this meeting has no application sharing");
                         continue;
                     }
-                    let capture = commscraft_client::screen::start(false);
+                    // CS-11: a meeting that takes a single application gets a window, never
+                    // the desktop ([MS-CONFAS] §3.3.5.7.3).
+                    let window_only = meeting.is_some_and(|m| engine.conference_window_only(m));
+                    if window_only {
+                        println!("* this meeting takes a single window only: pick a window");
+                    }
+                    let capture = if window_only {
+                        commscraft_client::screen::start_window(false)
+                    } else {
+                        commscraft_client::screen::start(false)
+                    };
                     match capture {
                         Ok(c) => {
                             // SR-112: Windows shares every monitor; the user is told first.
@@ -2880,6 +2915,9 @@ fn interactive(
                                 e2ee_screens.insert(vid, m);
                             }
                             video_handles.insert(vid, h);
+                            if window_only {
+                                window_shares.insert(vid);
+                            }
                             match meeting {
                                 Some(m) => {
                                     pending_conf_share.insert(vid, m);
@@ -3298,8 +3336,17 @@ fn interactive(
                         continue;
                     }
                     // A PipeWire node in COMMSCRAFT_SCREEN_NODE skips the dialog (tests with a
-                    // video test source; no input then, the viewer only watches).
-                    let capture = commscraft_client::screen::start(true);
+                    // video test source; no input then, the viewer only watches). CS-11: a
+                    // meeting that takes a single application gets a window only.
+                    let window_only = meeting.is_some_and(|m| engine.conference_window_only(m));
+                    if window_only {
+                        println!("* this meeting takes a single window only: pick a window");
+                    }
+                    let capture = if window_only {
+                        commscraft_client::screen::start_window(true)
+                    } else {
+                        commscraft_client::screen::start(true)
+                    };
                     match capture {
                         Ok(c) => {
                             let id = next_media;
@@ -3322,6 +3369,9 @@ fn interactive(
                                     share_tx.clone(),
                                 ),
                             );
+                            if window_only {
+                                window_shares.insert(id);
+                            }
                             match meeting {
                                 Some(conversation) => {
                                     pending_conf_rdp_share.insert(id, conversation);

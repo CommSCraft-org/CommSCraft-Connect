@@ -89,8 +89,14 @@ Source: [MS-CONFAS] "Centralized Conference Control Protocol: Application Sharin
   `video-screen-sharing-enabled` and `rdp-support-enabled` (`conf::SharingCaps`). A meeting
   whose MCU takes no screen shared as video refuses our video share with a notice (RDP only); one
   without RDP refuses the RDP share; `none` refuses both. Not reported means no limit (a
-  CommSCraft Core reports none). Open: `singleApplication` (only a window, never the whole
-  desktop) is not yet enforced.
+  CommSCraft Core reports none). `singleApplication` (documented, §3.3.5.7.3, p. 26: "If the
+  value is 'singleApplication', clients MUST NOT initiate a sharing session to share the
+  desktop"): the share is a single window – the ScreenCast or RemoteDesktop portal is asked for
+  window sources only, and a stream it reports as a screen is refused (`screen-capture::Pick`);
+  the engine refuses a share not marked as a window before any INVITE, as video and over RDP
+  (`session::group::WINDOW_ONLY`); the desktop client turns its desktop entries off with the
+  reason, the terminal client asks for a window. A share that is already running when the limit
+  arrives goes on: the rule is about initiating a share (inference).
 - **Viewer:** until the first parameter sets arrive, it asks for a key frame also while nothing
   arrives yet (RTCP PLI and SIP INFO `picture_fast_update`): first after 1 s, then the wait
   doubles up to 32 s, so a stopped sharer or missing keys cost no request a second (design).

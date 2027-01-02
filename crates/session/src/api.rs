@@ -421,6 +421,9 @@ pub enum Command {
         video: Box<sdp::video::VideoLocal>,
         /// The encryption policy.
         policy: sdp::Encryption,
+        /// The share is a single window (the desktop's dialog offered windows only): what a
+        /// meeting that takes a single application requires (MS-CONFAS CS-11).
+        window: bool,
     },
     /// Function 43: share our screen in a conference over RDP, so attendees may ask for control –
     /// an INVITE to its application sharing MCU with our RDP sharer offer (MS-CONFAS CS-01, CS-02;
@@ -432,6 +435,8 @@ pub enum Command {
         local: Box<sdp::Local>,
         /// The encryption policy.
         policy: sdp::Encryption,
+        /// The share is a single window (see [`Command::ShareConferenceScreen`]).
+        window: bool,
     },
     /// Function 43: view a window shared in a conference over RDP (its application sharing MCU;
     /// our data stream's parameters).
@@ -770,6 +775,14 @@ pub enum Event {
         conversation: ConversationId,
         /// The settings.
         settings: conf::Settings,
+    },
+    /// What the conference's application sharing MCU allows changed (CS-11, [MS-CONFAS]
+    /// §3.3.5.4, §3.3.5.7.3): sharing as video, over RDP, and whether a window only.
+    SharingLimits {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The capabilities.
+        caps: conf::SharingCaps,
     },
     /// The roster of a group conversation changed (CB-24).
     Participants {

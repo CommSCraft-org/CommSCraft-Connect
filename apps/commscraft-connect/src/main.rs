@@ -1401,6 +1401,9 @@ impl DesktopApp {
             (None, Some(s)) if c.is_group() => (String::new(), Some(s)),
             _ => return,
         };
+        // CS-11: a meeting that takes a single application gets a window, never the desktop
+        // ([MS-CONFAS] v20250520 §3.3.5.7.3): the desktop's dialog offers windows only.
+        let window = conference.is_some() && c.share_window_only;
         let Some(tx) = self.worker.as_ref().map(|w| w.sender()) else {
             return;
         };
@@ -1411,12 +1414,13 @@ impl DesktopApp {
             .name("share-portal".into())
             .spawn(move || {
                 if control {
-                    let result = rdp_capture(windows).and_then(|capture| {
+                    let result = rdp_capture(windows, window).and_then(|capture| {
                         let capture = session::ScreenCapture(capture);
                         match conference {
                             Some(conversation) => tx.try_send(ToWorker::ShareConferenceRdp {
                                 conversation,
                                 capture,
+                                window,
                             }),
                             None => tx.try_send(ToWorker::ShareRdp { to: peer, capture }),
                         }
@@ -1434,11 +1438,12 @@ impl DesktopApp {
                     }
                     return;
                 }
-                let result = screen_capture(windows).and_then(|capture| {
+                let result = screen_capture(windows, window).and_then(|capture| {
                     tx.try_send(ToWorker::ShareScreen {
                         to: peer,
                         conference,
                         capture: session::ScreenCapture(capture),
+                        window,
                     })
                     .map_err(|e| e.to_string())
                 });
@@ -2886,18 +2891,34 @@ fn remote_input(e: commscraft_ui::model::RemoteInput) -> commscraft_client::rdp_
     }
 }
 
-/// The capture for a share as video: the ScreenCast portal on Linux (a screen or a `windows`
-/// window, the user picks it in the desktop's dialog); on Windows the whole desktop, every
-/// monitor, once the user confirmed it in its window (SR-112).
-fn screen_capture(windows: bool) -> Result<commscraft_client::screen::Capture, String> {
+/// What the desktop's dialog offers: a screen, or with `windows` a screen or a window; with
+/// `window_only` (a meeting that takes a single application, CS-11) a window only.
+#[cfg(target_os = "linux")]
+fn pick(windows: bool, window_only: bool) -> commscraft_screen_capture::Pick {
+    use commscraft_screen_capture::Pick;
+    match (window_only, windows) {
+        (true, _) => Pick::Window,
+        (false, true) => Pick::ScreenOrWindow,
+        (false, false) => Pick::Screen,
+    }
+}
+
+/// The capture for a share as video: the ScreenCast portal on Linux (what [`pick`] allows,
+/// the user picks it in the desktop's dialog); on Windows the whole desktop, every monitor,
+/// once the user confirmed it in its window (SR-112).
+fn screen_capture(
+    windows: bool,
+    window_only: bool,
+) -> Result<commscraft_client::screen::Capture, String> {
     #[cfg(target_os = "linux")]
-    return commscraft_screen_capture::start_portal(windows).map_err(|e| e.to_string());
+    return commscraft_screen_capture::start_portal(pick(windows, window_only))
+        .map_err(|e| e.to_string());
     // Windows: the whole desktop, after the user confirmed it (SR-112, `ShareDesktopConfirmed`);
     // no single window yet.
     #[cfg(not(target_os = "linux"))]
     {
-        if windows {
-            return Err("sharing a single window is not available on Windows yet".into());
+        if windows || window_only {
+            return commscraft_client::screen::start_window(false);
         }
         commscraft_client::screen::start(false)
     }
@@ -2905,7 +2926,10 @@ fn screen_capture(windows: bool) -> Result<commscraft_client::screen::Capture, S
 
 /// Sharing with control (RDP) is not available on Windows yet.
 #[cfg(not(target_os = "linux"))]
-fn rdp_capture(_: bool) -> Result<commscraft_client::screen::Capture, String> {
+fn rdp_capture(_: bool, window_only: bool) -> Result<commscraft_client::screen::Capture, String> {
+    if window_only {
+        return commscraft_client::screen::start_window(true);
+    }
     commscraft_client::screen::start(true)
 }
 
@@ -2914,7 +2938,10 @@ fn rdp_capture(_: bool) -> Result<commscraft_client::screen::Capture, String> {
 /// dialog (tests with a video test source; no input then, the viewer only watches), as in the
 /// command line client.
 #[cfg(target_os = "linux")]
-fn rdp_capture(windows: bool) -> Result<commscraft_client::screen::Capture, String> {
+fn rdp_capture(
+    windows: bool,
+    window_only: bool,
+) -> Result<commscraft_client::screen::Capture, String> {
     match std::env::var("COMMSCRAFT_SCREEN_NODE")
         .ok()
         .and_then(|n| n.trim().parse::<u32>().ok())
@@ -2922,7 +2949,7 @@ fn rdp_capture(windows: bool) -> Result<commscraft_client::screen::Capture, Stri
         Some(node) => {
             commscraft_screen_capture::start(commscraft_screen_capture::Source::Node(node))
         }
-        None => commscraft_screen_capture::start_remote_portal(windows),
+        None => commscraft_screen_capture::start_remote_portal(pick(windows, window_only)),
     }
     .map_err(|e| e.to_string())
 }

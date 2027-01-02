@@ -11,3 +11,8 @@ pub enum Switch {}
 pub fn start(_remote: bool) -> Result<Capture, String> {
     Err("sharing the screen is not available on this platform yet".into())
 }
+
+/// Refused: sharing a window is not there yet on this platform.
+pub fn start_window(_remote: bool) -> Result<Capture, String> {
+    Err("sharing a window is not available on this platform yet".into())
+}

@@ -653,6 +653,9 @@ pub struct Conversation {
     pub sharer: Option<String>,
     /// The meeting's options, once its focus reported them.
     pub meeting: Option<MeetingView>,
+    /// The meeting's application sharing takes a single window only, never the desktop
+    /// (`singleApplication`, [MS-CONFAS] v20250520 §3.3.5.7.3, p. 26).
+    pub share_window_only: bool,
     /// The conference URI of the meeting's focus, once known.
     pub focus: Option<String>,
     /// The messages, oldest first.
@@ -1643,6 +1646,13 @@ pub enum AppEvent {
         /// The options.
         view: MeetingView,
     },
+    /// Whether the meeting's application sharing takes a single window only (CS-11).
+    SharingLimits {
+        /// The session's number.
+        session: u32,
+        /// A window only, never the desktop.
+        window_only: bool,
+    },
     /// Control of the screen shared in a call (`None`: no RDP screen any more).
     RemoteControl {
         /// The call.
@@ -2323,6 +2333,7 @@ impl AppState {
             participants: Vec::new(),
             sharer: None,
             meeting: None,
+            share_window_only: false,
             focus: None,
             messages: VecDeque::new(),
             unread: 0,
@@ -3189,6 +3200,14 @@ impl AppState {
             AppEvent::MeetingSettings { session, view } => {
                 if let Some(c) = self.by_session(session) {
                     c.meeting = Some(view);
+                }
+            }
+            AppEvent::SharingLimits {
+                session,
+                window_only,
+            } => {
+                if let Some(c) = self.by_session(session) {
+                    c.share_window_only = window_only;
                 }
             }
             AppEvent::RemoteControl { call, state } => match state {

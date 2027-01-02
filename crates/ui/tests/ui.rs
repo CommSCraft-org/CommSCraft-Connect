@@ -872,6 +872,61 @@ fn sharing_our_own_screen_is_disabled_with_a_reason() {
         .is_disabled());
 }
 
+/// A meeting whose application sharing takes a single window only ([MS-CONFAS] §3.3.5.7.3):
+/// the desktop entries of the Present menu are off, the window entries stay and share a window.
+#[test]
+fn a_single_window_meeting_offers_windows_only() {
+    use commscraft_ui::model::ConvState;
+    let mut ui = demo_quiet();
+    ui.state.capabilities.video_call = Gate::Available;
+    let c = ui
+        .state
+        .conversations
+        .iter_mut()
+        .find(|c| c.title == "Projekt Nord")
+        .unwrap();
+    c.state = ConvState::Open;
+    c.session = Some(7);
+    let key = c.key;
+    ui.state.apply(AppEvent::SharingLimits {
+        session: 7,
+        window_only: true,
+    });
+    let mut h = harness(ui, BIG);
+    h.run();
+    open_conversation(&mut h, "Projekt Nord");
+    button(&h, "Präsentieren").click();
+    h.run();
+    for label in [
+        "Bildschirm freigeben",
+        "Bildschirm freigeben – Steuerung möglich",
+    ] {
+        assert!(
+            h.get_by_label(label).accesskit_node().is_disabled(),
+            "{label}"
+        );
+    }
+    assert!(!h
+        .get_by_label("Fenster freigeben – Steuerung möglich")
+        .accesskit_node()
+        .is_disabled());
+    h.get_by_label("Fenster freigeben").click();
+    h.run();
+    assert!(h.state().intents.iter().any(|i| matches!(i,
+        UiIntent::ShareScreen { key: k, windows: true, control: false } if *k == key)));
+    // The limit lifted: the desktop entries come back.
+    h.state_mut().ui.state.apply(AppEvent::SharingLimits {
+        session: 7,
+        window_only: false,
+    });
+    button(&h, "Präsentieren").click();
+    h.run();
+    assert!(!h
+        .get_by_label("Bildschirm freigeben")
+        .accesskit_node()
+        .is_disabled());
+}
+
 /// Our screen shared over RDP: the sharing bar gives control to the attendee, the viewer's
 /// request is answered in a window of its own, and control is taken back from the bar, as in
 /// the Windows client's sharing bar.

@@ -139,6 +139,7 @@ pub fn populate(state: &mut AppState, now: u64, lang: Lang) {
                 .collect(),
             sharer: None,
             meeting: None,
+            share_window_only: false,
             focus: None,
             messages: msgs.into(),
             unread,
