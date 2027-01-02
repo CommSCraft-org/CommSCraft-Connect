@@ -46,8 +46,9 @@ fn route_source_of_loopback() {
     );
 }
 
-/// Hybrid post-quantum groups first (TR-02102-2 2026-01 p. 13 announces the two NIST-curve
-/// hybrids), the classical groups after them so Skype for Business keeps working.
+/// SR-97: the hybrid SecP384r1MLKEM1024 first (TR-02102-2 2026-01 p. 13), classical P-384 after
+/// it for Skype for Business and Exchange; nothing on a curve below 384 bits (NIST transition
+/// timelines, 2026-12).
 #[test]
 fn post_quantum_groups_come_first() {
     let groups: Vec<String> = crate::crypto_provider()
@@ -55,15 +56,5 @@ fn post_quantum_groups_come_first() {
         .iter()
         .map(|g| format!("{:?}", g.name()))
         .collect();
-    assert_eq!(
-        groups,
-        [
-            "secp384r1MLKEM1024",
-            "secp256r1MLKEM768",
-            "X25519MLKEM768",
-            "X25519",
-            "secp256r1",
-            "secp384r1"
-        ]
-    );
+    assert_eq!(groups, ["secp384r1MLKEM1024", "secp384r1"]);
 }

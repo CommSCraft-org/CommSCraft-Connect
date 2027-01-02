@@ -2,8 +2,9 @@
 //! the RTP path of a call ([RFC 5764]) gives the SRTP keys, so they never pass through SIP.
 //!
 //! - DTLS 1.3 ([RFC 9147]) with the sans-I/O engine `dimpl` (aws-lc-rs); both sides present a
-//!   fresh self-signed P-256 certificate per call; the peer's is accepted only when its SHA-256
+//!   fresh self-signed P-384 certificate per call; the peer's is accepted only when its SHA-256
 //!   hash equals the `a=fingerprint` of its SDP ([RFC 8122] §5) – before that no key is used.
+//! - Key exchange SecP384r1MLKEM1024, or P-384 with a peer without it; no smaller curve.
 //! - The SRTP profile is chosen in the handshake (`use_srtp`); dimpl prefers
 //!   AEAD_AES_256_GCM, then AEAD_AES_128_GCM ([RFC 7714] §14.2), then
 //!   AES128_CM_HMAC_SHA1_80 ([RFC 5764] §4.1.2).
@@ -28,6 +29,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
+/// The key exchange groups we offer and accept, strongest first.
+const KX_GROUPS: &[dimpl::crypto::NamedGroup] = &[
+    dimpl::crypto::NamedGroup::SecP384r1MLKEM1024,
+    dimpl::crypto::NamedGroup::Secp384r1,
+];
 /// Records waiting for a media path at most (inference: a full flight is far fewer).
 const MAX_QUEUE: usize = 32;
 /// Largest record dimpl writes: its MTU (1150) plus slack.
@@ -99,7 +105,21 @@ impl Session {
         expected: sdp::Fingerprint,
         now: u64,
     ) -> Result<Self, String> {
+        // Key exchange on P-384 only: the hybrid first, classical P-384 for a peer without it.
+        // Curves below 384 bits are deprecated and disallowed for new key establishment after
+        // 2027-12-31 (NIST transition timelines, 2026-12).
+        Self::with_groups(id, active, expected, now, KX_GROUPS)
+    }
+
+    fn with_groups(
+        id: &Identity,
+        active: bool,
+        expected: sdp::Fingerprint,
+        now: u64,
+        groups: &[dimpl::crypto::NamedGroup],
+    ) -> Result<Self, String> {
         let config = Config::builder()
+            .kx_groups(groups)
             .build()
             .map_err(|e| format!("DTLS: {e:?}"))?;
         let base = (Instant::now(), now);
@@ -357,6 +377,46 @@ mod tests {
         let c = a_tx.protect_rtcp(&rtcp).unwrap();
         assert_eq!(b_rx.unprotect_rtcp(&c).unwrap(), rtcp);
         assert!(a.take_failure().is_none() && b.take_failure().is_none());
+    }
+
+    /// SR-97: two clients agree on SecP384r1MLKEM1024 with P-384 certificates; a peer that
+    /// offers only curves below 384 bits gets no handshake (fail closed).
+    #[test]
+    fn key_exchange_and_certificates_stay_on_p384() {
+        use dimpl::crypto::NamedGroup;
+        // id-ecPublicKey with the named curve secp384r1 (1.3.132.0.34, SEC 2 §A.2.1).
+        const SECP384R1: &[u8] = &[0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22];
+        let (ia, ib) = (Identity::new().unwrap(), Identity::new().unwrap());
+        assert!(ia
+            .cert
+            .certificate
+            .windows(SECP384R1.len())
+            .any(|w| w == SECP384R1));
+        let mut a = Session::new(&ia, true, ib.fingerprint, 0).unwrap();
+        let mut b = Session::new(&ib, false, ia.fingerprint, 0).unwrap();
+        run(&mut a, &mut b, 50, &|_| {});
+        assert_eq!(a.key_exchange(), Some("SecP384r1MLKEM1024"));
+        assert_eq!(b.key_exchange(), Some("SecP384r1MLKEM1024"));
+        // A peer with P-384 only (no hybrid) still gets a call on P-384.
+        let mut a = Session::new(&ia, true, ib.fingerprint, 0).unwrap();
+        let mut b =
+            Session::with_groups(&ib, false, ia.fingerprint, 0, &[NamedGroup::Secp384r1]).unwrap();
+        run(&mut a, &mut b, 50, &|_| {});
+        assert_eq!(a.key_exchange(), Some("P-384"));
+        for small in [
+            NamedGroup::Secp256r1,
+            NamedGroup::X25519,
+            NamedGroup::X25519MLKEM768,
+        ] {
+            for we_are_active in [true, false] {
+                let mut a = Session::new(&ia, we_are_active, ib.fingerprint, 0).unwrap();
+                let mut b =
+                    Session::with_groups(&ib, !we_are_active, ia.fingerprint, 0, &[small]).unwrap();
+                run(&mut a, &mut b, 50, &|_| {});
+                assert!(!a.keyed() && !b.keyed(), "{small:?}");
+                assert!(a.take_keys().is_none());
+            }
+        }
     }
 
     /// SR-85: a certificate other than the one the SDP names gives no keys and fails the call

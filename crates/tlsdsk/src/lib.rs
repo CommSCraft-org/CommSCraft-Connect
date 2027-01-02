@@ -406,15 +406,17 @@ impl Mic for TlsDskMic {
     }
 }
 
-/// The TLS crypto provider: rustls on aws-lc-rs with the classical groups only.
+/// The TLS crypto provider: rustls on aws-lc-rs with classical P-384 only.
 ///
 /// TLS-DSK runs the handshake inside MS-SIPAE headers to Skype for Business Server, which
 /// negotiates classical ECDHE only; a hybrid key share would add about 2 KB to every header
-/// without any use, so the groups stay those used before.
+/// without any use. P-384 only: curves below 384 bits are deprecated and disallowed for new key
+/// establishment after 2027-12-31 (NIST transition timelines, 2026-12); Skype for Business
+/// Server takes P-384.
 pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
     use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
     rustls::crypto::CryptoProvider {
-        kx_groups: vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
+        kx_groups: vec![kx_group::SECP384R1],
         ..default_provider()
     }
 }
