@@ -502,6 +502,16 @@ impl<R: Random> Engine<R> {
             .and_then(|g| g.roster.as_uri.clone())
     }
 
+    /// Whether the conference's application sharing MCU takes a single window only
+    /// (`singleApplication`, [MS-CONFAS] v20250520 §3.3.5.7.3, p. 26): the desktop is never
+    /// shared there, so the desktop's dialog is to offer windows only.
+    pub fn conference_window_only(&self, conversation: ConversationId) -> bool {
+        self.convs
+            .get(&conversation)
+            .and_then(|c| c.group.as_ref())
+            .is_some_and(|g| g.roster.sharing.window_only())
+    }
+
     /// Whether we are registered.
     pub fn is_registered(&self) -> bool {
         self.registered
@@ -822,12 +832,14 @@ impl<R: Random> Engine<R> {
                 conversation,
                 video,
                 policy,
-            } => self.share_conference_screen(conversation, *video, policy, now, &mut out),
+                window,
+            } => self.share_conference_screen(conversation, *video, policy, window, now, &mut out),
             Command::ShareConferenceRdp {
                 conversation,
                 local,
                 policy,
-            } => self.share_conference_rdp(conversation, *local, policy, now, &mut out),
+                window,
+            } => self.share_conference_rdp(conversation, *local, policy, window, now, &mut out),
             Command::ViewConferenceRdp {
                 conversation,
                 local,

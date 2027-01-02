@@ -69,6 +69,9 @@ pub enum ToWorker {
         /// In a meeting: its conversation (the application sharing MCU), not a peer.
         conference: Option<u32>,
         capture: ScreenCapture,
+        /// The desktop's dialog offered single windows only (a meeting that takes a single
+        /// application, CS-11).
+        window: bool,
     },
     StartConversation {
         key: ConvKey,
@@ -118,6 +121,8 @@ pub enum ToWorker {
     ShareConferenceRdp {
         conversation: u32,
         capture: ScreenCapture,
+        /// The desktop's dialog offered single windows only (CS-11).
+        window: bool,
     },
     /// The user's answer to the viewer's request for control of our screen.
     AnswerControl {
@@ -907,6 +912,9 @@ struct Videos {
     /// Share → meeting, until its call goes out; meeting → share, until the call is known.
     rdp_share_conf: BTreeMap<u32, u32>,
     conf_rdp_share: BTreeMap<u32, u32>,
+    /// Shares (video and RDP ids) whose dialog offered single windows only, until their call
+    /// goes out (CS-11).
+    window_shares: std::collections::BTreeSet<u32>,
     rdp_share_call: BTreeMap<u32, u32>,
     share_control: BTreeMap<u32, ShareControl>,
     /// Our screen shared as video with an RDP session beside it (the viewer may ask for
@@ -987,6 +995,7 @@ impl Videos {
             rdp_share_to: BTreeMap::new(),
             rdp_share_conf: BTreeMap::new(),
             conf_rdp_share: BTreeMap::new(),
+            window_shares: std::collections::BTreeSet::new(),
             rdp_share_call: BTreeMap::new(),
             share_control: BTreeMap::new(),
             hybrid_ready: BTreeMap::new(),

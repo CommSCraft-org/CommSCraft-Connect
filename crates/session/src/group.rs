@@ -77,6 +77,10 @@ pub(crate) struct Group {
     pub fallback: usize,
 }
 
+/// The notice when the desktop would be shared in a meeting that takes a single window only
+/// (CS-11, [MS-CONFAS] v20250520 §3.3.5.7.3, p. 26: clients MUST NOT share the desktop there).
+pub(crate) const WINDOW_ONLY: &str = "this meeting takes a single window only – share a window";
+
 /// The MCU types a new conference asks for, step by step after `mcuTypeNotAvailable` (PV-12):
 /// all; without data conferencing (a CommSCraft Core has none, but application sharing); without
 /// application sharing; the IM MCU only.
@@ -443,12 +447,19 @@ impl<R: Random> Engine<R> {
         let Some(g) = self.group_mut(id) else { return };
         let Some(focus) = g.focus.clone() else { return };
         let settings_before = g.roster.settings.clone();
+        let sharing_before = g.roster.sharing.clone();
         match g.roster.apply(body, &focus) {
             Ok(true) => {
                 if g.roster.settings != settings_before {
                     out.push(Output::Event(Event::MeetingSettings {
                         conversation: id,
                         settings: g.roster.settings.clone(),
+                    }));
+                }
+                if g.roster.sharing != sharing_before {
+                    out.push(Output::Event(Event::SharingLimits {
+                        conversation: id,
+                        caps: g.roster.sharing.clone(),
                     }));
                 }
                 // CB-23: our focus endpoint on-hold = lobby; connected = admitted.
@@ -888,6 +899,7 @@ impl<R: Random> Engine<R> {
         id: ConversationId,
         video: sdp::video::VideoLocal,
         policy: sdp::Encryption,
+        window: bool,
         now: u64,
         out: &mut Vec<Output>,
     ) {
@@ -899,6 +911,10 @@ impl<R: Random> Engine<R> {
             }
             Some(g) if g.share_call.is_some() => {
                 out.push(Output::Event(Event::Notice("already presenting".into())));
+                return;
+            }
+            Some(g) if !window && g.roster.sharing.window_only() => {
+                out.push(Output::Event(Event::Notice(WINDOW_ONLY.into())));
                 return;
             }
             // CS-11: a server that takes no screen shared as video (RDP only, the way older
@@ -1009,6 +1025,7 @@ impl<R: Random> Engine<R> {
         id: ConversationId,
         local: sdp::Local,
         policy: sdp::Encryption,
+        window: bool,
         now: u64,
         out: &mut Vec<Output>,
     ) {
@@ -1020,6 +1037,10 @@ impl<R: Random> Engine<R> {
             }
             Some(g) if g.share_call.is_some() => {
                 out.push(Output::Event(Event::Notice("already presenting".into())));
+                return;
+            }
+            Some(g) if !window && g.roster.sharing.window_only() => {
+                out.push(Output::Event(Event::Notice(WINDOW_ONLY.into())));
                 return;
             }
             // CS-11: a server that takes no sharing over RDP.

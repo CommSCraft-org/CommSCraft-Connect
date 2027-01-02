@@ -1025,7 +1025,12 @@ fn roster_sharing_capabilities() {
     );
     assert!(!c.allows_video() && c.allows_rdp());
     let c = caps(AS, "<msas:supports-application-desktop-sharing>none</msas:supports-application-desktop-sharing>");
-    assert!(!c.allows_video() && !c.allows_rdp());
+    assert!(!c.allows_video() && !c.allows_rdp() && !c.window_only());
+    // singleApplication: sharing stays allowed, but a window only (§3.3.5.7.3).
+    let c = caps(AS, "<msas:supports-application-desktop-sharing> singleApplication </msas:supports-application-desktop-sharing>");
+    assert!(c.window_only() && c.allows_video() && c.allows_rdp());
+    assert!(!caps(AS, all).window_only());
+    assert!(!SharingCaps::default().window_only());
     let c = caps(AS, "<msas:supports-application-desktop-sharing>everything</msas:supports-application-desktop-sharing>");
     assert_eq!(c.desktop, None);
     let c = caps(

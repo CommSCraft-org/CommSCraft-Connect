@@ -1013,6 +1013,13 @@ impl SharingCaps {
         self.rdp != Some(false) && !self.none()
     }
 
+    /// The MCU takes a single application only (`singleApplication`): a window may be shared,
+    /// never the desktop ([MS-CONFAS] v20250520 §3.3.5.7.3, p. 26: "clients MUST NOT initiate a
+    /// sharing session to share the desktop").
+    pub fn window_only(&self) -> bool {
+        self.desktop.as_deref() == Some("singleApplication")
+    }
+
     /// The MCU takes no sharing at all (`none`).
     fn none(&self) -> bool {
         self.desktop.as_deref() == Some("none")

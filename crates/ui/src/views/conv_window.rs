@@ -1592,11 +1592,23 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
         .is_some_and(|c| c.peer.is_some() && c.room.is_none())
         && app.state.capabilities.file_transfer.usable();
     let is_group = app.state.conversation(key).is_some_and(|c| c.is_group());
+    // A meeting that takes a single application: a window only, never the desktop ([MS-CONFAS]
+    // v20250520 §3.3.5.7.3); the desktop entries say why they are off.
+    let window_only = app
+        .state
+        .conversation(key)
+        .is_some_and(|c| c.is_group() && c.share_window_only);
+    let entry = |ui: &mut Ui, label: &str, windows: bool| {
+        let desktop_off = window_only && !windows;
+        let r = ui.add_enabled(can_share && !desktop_off, egui::Button::new(label));
+        if desktop_off {
+            r.on_disabled_hover_text(t.share_window_only).clicked()
+        } else {
+            r.clicked()
+        }
+    };
     for (label, windows) in [(t.share_desktop, false), (t.share_window, true)] {
-        if ui
-            .add_enabled(can_share, egui::Button::new(label))
-            .clicked()
-        {
+        if entry(ui, label, windows) {
             app.emit(UiIntent::ShareScreen {
                 key,
                 windows,
@@ -1613,10 +1625,7 @@ fn present_menu(app: &mut CommsUi, ui: &mut Ui, key: ConvKey) {
         (t.share_with_control, false),
         (t.share_window_with_control, true),
     ] {
-        if ui
-            .add_enabled(can_share, egui::Button::new(label))
-            .clicked()
-        {
+        if entry(ui, label, windows) {
             app.emit(UiIntent::ShareScreen {
                 key,
                 windows,

@@ -6394,6 +6394,7 @@ fn meeting_screen_sharing() {
             conversation,
             video: Box::new(video_local(42004, 4)),
             policy: commscraft_sdp::Encryption::Required,
+            window: false,
         },
         NOW,
     );
@@ -6446,16 +6447,16 @@ a=rtcp:51633\r\na=recvonly\r\na=rtpmap:122 X-H264UC/90000\r\na=fmtp:122 packetiz
             conversation,
             video: Box::new(video_local(42006, 5)),
             policy: commscraft_sdp::Encryption::Required,
+            window: false,
         },
         NOW,
     );
     assert!(sends(&out).is_empty(), "already presenting");
 }
 
-/// CS-11: a server whose application sharing MCU takes no screen shared as video (its
-/// `video-screen-sharing-enabled` false) gets no such share; one without RDP no RDP share.
-#[test]
-fn meeting_sharing_follows_the_server() {
+/// A meeting joined through its focus whose roster reports the application sharing MCU with
+/// the given capabilities (CS-11): the engine, the conversation and the roster's events.
+fn meeting_with_sharing_caps(caps: &str) -> (Engine<Counter>, ConversationId, Vec<Output>) {
     const ASMCU: &str = "sip:alice@contoso.com;gruu;opaque=app:conf:applicationsharing:id:FC275ECD12493E4E9C27C894FE91E104";
     let (mut e, mut server, _) = signed_in();
     let out = e.command(
@@ -6481,7 +6482,7 @@ fn meeting_sharing_follows_the_server() {
     );
     let roster_sub = find(&out, "SUBSCRIBE");
     let doc = format!(
-        r#"<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" xmlns:msci="http://schemas.microsoft.com/rtc/2005/08/confinfoextensions" xmlns:msas="http://schemas.microsoft.com/rtc/2005/08/asconfinfoextensions" xmlns:msmcu="http://schemas.microsoft.com/rtc/2005/08/mcuconfinfoextensions" entity="{FOCUS}" state="full" version="1"><conference-description><conf-uris><entry><uri>{ASMCU}</uri><purpose>applicationsharing</purpose></entry></conf-uris></conference-description><msci:conference-view><msci:entity-view entity="{ASMCU}"><msci:entity-capabilities><msas:capabilities><msas:supports-application-desktop-sharing>desktop</msas:supports-application-desktop-sharing><msmcu:video-screen-sharing-enabled>false</msmcu:video-screen-sharing-enabled><msmcu:rdp-support-enabled>false</msmcu:rdp-support-enabled></msas:capabilities></msci:entity-capabilities></msci:entity-view></msci:conference-view><users><user entity="sip:alice@contoso.com" state="full"><endpoint entity="{{F}}" msci:session-type="focus"><status>connected</status></endpoint></user></users></conference-info>"#
+        r#"<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" xmlns:msci="http://schemas.microsoft.com/rtc/2005/08/confinfoextensions" xmlns:msas="http://schemas.microsoft.com/rtc/2005/08/asconfinfoextensions" xmlns:msmcu="http://schemas.microsoft.com/rtc/2005/08/mcuconfinfoextensions" entity="{FOCUS}" state="full" version="1"><conference-description><conf-uris><entry><uri>{ASMCU}</uri><purpose>applicationsharing</purpose></entry></conf-uris></conference-description><msci:conference-view><msci:entity-view entity="{ASMCU}"><msci:entity-capabilities><msas:capabilities>{caps}</msas:capabilities></msci:entity-capabilities></msci:entity-view></msci:conference-view><users><user entity="sip:alice@contoso.com" state="full"><endpoint entity="{{F}}" msci:session-type="focus"><status>connected</status></endpoint></user></users></conference-info>"#
     );
     let out = e.on_message(
         &answer(
@@ -6502,23 +6503,35 @@ fn meeting_sharing_follows_the_server() {
             _ => None,
         })
         .unwrap_or(1);
-    let notice = |out: &[Output]| {
-        events(out).iter().find_map(|ev| match ev {
-            Event::Notice(n) => Some(n.clone()),
-            _ => None,
-        })
-    };
+    (e, conversation, out)
+}
+
+fn first_notice(out: &[Output]) -> Option<String> {
+    events(out).iter().find_map(|ev| match ev {
+        Event::Notice(n) => Some(n.clone()),
+        _ => None,
+    })
+}
+
+/// CS-11: a server whose application sharing MCU takes no screen shared as video (its
+/// `video-screen-sharing-enabled` false) gets no such share; one without RDP no RDP share.
+#[test]
+fn meeting_sharing_follows_the_server() {
+    let (mut e, conversation, _) = meeting_with_sharing_caps(
+        "<msas:supports-application-desktop-sharing>desktop</msas:supports-application-desktop-sharing><msmcu:video-screen-sharing-enabled>false</msmcu:video-screen-sharing-enabled><msmcu:rdp-support-enabled>false</msmcu:rdp-support-enabled>",
+    );
     let out = e.command(
         Command::ShareConferenceScreen {
             conversation,
             video: Box::new(video_local(42004, 4)),
             policy: commscraft_sdp::Encryption::Required,
+            window: true,
         },
         NOW,
     );
     assert!(sends(&out).is_empty());
     assert_eq!(
-        notice(&out).as_deref(),
+        first_notice(&out).as_deref(),
         Some("this meeting takes shared screens only over RDP")
     );
     let out = e.command(
@@ -6526,14 +6539,94 @@ fn meeting_sharing_follows_the_server() {
             conversation,
             local: Box::new(tcp_media_local(42008, 6)),
             policy: commscraft_sdp::Encryption::Required,
+            window: true,
         },
         NOW,
     );
     assert!(sends(&out).is_empty());
     assert_eq!(
-        notice(&out).as_deref(),
+        first_notice(&out).as_deref(),
         Some("this meeting takes no sharing over RDP")
     );
+}
+
+/// CS-11, `singleApplication` ([MS-CONFAS] v20250520 §3.3.5.7.3, p. 26: "clients MUST NOT
+/// initiate a sharing session to share the desktop"): the roster's limit is reported, a share
+/// of the desktop is refused before any INVITE – as video and over RDP –, a single window
+/// goes out.
+#[test]
+fn a_single_application_meeting_takes_no_desktop() {
+    let (mut e, conversation, out) = meeting_with_sharing_caps(
+        "<msas:supports-application-desktop-sharing>singleApplication</msas:supports-application-desktop-sharing><msmcu:video-screen-sharing-enabled>true</msmcu:video-screen-sharing-enabled><msmcu:rdp-support-enabled>true</msmcu:rdp-support-enabled>",
+    );
+    assert!(events(&out).iter().any(|ev| matches!(
+        ev,
+        Event::SharingLimits { conversation: c, caps } if *c == conversation && caps.window_only()
+    )));
+    assert!(e.conference_window_only(conversation));
+    let out = e.command(
+        Command::ShareConferenceScreen {
+            conversation,
+            video: Box::new(video_local(42004, 4)),
+            policy: commscraft_sdp::Encryption::Required,
+            window: false,
+        },
+        NOW,
+    );
+    assert!(sends(&out).is_empty());
+    assert_eq!(
+        first_notice(&out).as_deref(),
+        Some(crate::group::WINDOW_ONLY)
+    );
+    let out = e.command(
+        Command::ShareConferenceRdp {
+            conversation,
+            local: Box::new(tcp_media_local(42008, 6)),
+            policy: commscraft_sdp::Encryption::Required,
+            window: false,
+        },
+        NOW,
+    );
+    assert!(sends(&out).is_empty());
+    assert_eq!(
+        first_notice(&out).as_deref(),
+        Some(crate::group::WINDOW_ONLY)
+    );
+    // A single window: the INVITE to the application sharing MCU goes out.
+    let out = e.command(
+        Command::ShareConferenceScreen {
+            conversation,
+            video: Box::new(video_local(42006, 5)),
+            policy: commscraft_sdp::Encryption::Required,
+            window: true,
+        },
+        NOW,
+    );
+    assert!(sends(&out).iter().any(|m| m.method() == Some("INVITE")
+        && Engine::<Counter>::request_uri(m).is_some_and(|u| u.contains("applicationsharing"))));
+}
+
+/// A meeting whose sharing MCU reports the desktop allowed (or nothing) has no window limit.
+#[test]
+fn a_desktop_meeting_has_no_window_limit() {
+    let (mut e, conversation, out) = meeting_with_sharing_caps(
+        "<msas:supports-application-desktop-sharing>desktop</msas:supports-application-desktop-sharing>",
+    );
+    assert!(!e.conference_window_only(conversation));
+    assert!(events(&out).iter().any(|ev| matches!(
+        ev,
+        Event::SharingLimits { caps, .. } if !caps.window_only()
+    )));
+    let out = e.command(
+        Command::ShareConferenceScreen {
+            conversation,
+            video: Box::new(video_local(42004, 4)),
+            policy: commscraft_sdp::Encryption::Required,
+            window: false,
+        },
+        NOW,
+    );
+    assert!(sends(&out).iter().any(|m| m.method() == Some("INVITE")));
 }
 
 fn tcp_media_local(port: u16, key_byte: u8) -> commscraft_sdp::Local {

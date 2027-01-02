@@ -521,6 +521,7 @@ impl Session {
                 let Some((to, conference)) = self.v.pending_share.remove(&vid) else {
                     return Vec::new();
                 };
+                let window = self.v.window_shares.remove(&vid);
                 // In a meeting: to its application sharing MCU (function 43, CS-01 … CS-03).
                 if let Some(conversation) = conference {
                     let policy = self.policy();
@@ -529,6 +530,7 @@ impl Session {
                             conversation,
                             video: local,
                             policy,
+                            window,
                         },
                         t,
                     );
@@ -815,6 +817,7 @@ impl Session {
                         conversation,
                         local,
                         policy,
+                        window: self.v.window_shares.remove(&id),
                     },
                     t,
                 );
@@ -917,6 +920,7 @@ impl Session {
                     }
                 }
                 self.v.conf_rdp_share.retain(|_, s| *s != id);
+                self.v.window_shares.remove(&id);
                 let pending = self.v.rdp_share_to.remove(&id).is_some()
                     | self.v.rdp_share_conf.remove(&id).is_some();
                 match self.v.rdp_share_call.remove(&id) {
@@ -1137,6 +1141,7 @@ impl Session {
         self.v.rdp_share_to.clear();
         self.v.rdp_share_conf.clear();
         self.v.conf_rdp_share.clear();
+        self.v.window_shares.clear();
         self.v.rdp_share_call.clear();
         self.v.share_control.clear();
         for (_, (h, _)) in std::mem::take(&mut self.content) {

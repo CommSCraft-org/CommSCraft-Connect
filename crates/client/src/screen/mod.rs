@@ -17,3 +17,10 @@ pub use windows::*;
 mod unsupported;
 #[cfg(not(any(target_os = "linux", windows)))]
 pub use unsupported::*;
+
+/// Windows shares the whole desktop only so far: a single window (which a meeting that takes a
+/// single application requires) is refused with the reason.
+#[cfg(windows)]
+pub fn start_window(_remote: bool) -> Result<Capture, String> {
+    Err("sharing a single window is not available on Windows yet".into())
+}

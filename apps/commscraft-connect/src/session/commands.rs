@@ -412,6 +412,7 @@ impl Session {
             ToWorker::ShareConferenceRdp {
                 conversation,
                 capture,
+                window,
             } => {
                 // In a meeting the MCU stands for the attendees: RDP alone, as the Windows
                 // client shares to it (observed in the lab).
@@ -434,6 +435,9 @@ impl Session {
                 );
                 self.v.rdp_shares.insert(id, h);
                 self.v.rdp_share_conf.insert(id, conversation);
+                if window {
+                    self.v.window_shares.insert(id);
+                }
                 Vec::new()
             }
             // Sharing with control over RDP is refused before it gets here on Windows
@@ -654,6 +658,7 @@ impl Session {
                 to,
                 conference,
                 capture,
+                window,
             } => {
                 let vid = self.next_id();
                 // Sharing in a meeting goes to its conferencing server: IPv4 relay only.
@@ -674,6 +679,9 @@ impl Session {
                     self.screen_keys(vid, c);
                 }
                 self.v.pending_share.insert(vid, (to, conference));
+                if window {
+                    self.v.window_shares.insert(vid);
+                }
                 Vec::new()
             }
             ToWorker::SendFile { to, path } => {
