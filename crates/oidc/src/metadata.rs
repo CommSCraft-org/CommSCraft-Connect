@@ -10,7 +10,7 @@
 //! - `authorization_response_iss_parameter_supported` ([RFC 9207] §3) is kept: when `true`, an
 //!   authorization response without `iss` is refused ([RFC 9207] §2.4, [RFC 9700] §4.4.2.1).
 //! - When the provider lists them: `S256` among `code_challenge_methods_supported`
-//!   (RFC 8414 §2) and `ES256` among `dpop_signing_alg_values_supported` ([RFC 9449] §5.1).
+//!   (RFC 8414 §2) and `ES384` among `dpop_signing_alg_values_supported` ([RFC 9449] §5.1).
 //! - At most 64 KiB.
 //!
 //! [OIDC Discovery 1.0]: https://openid.net/specs/openid-connect-discovery-1_0.html
@@ -97,8 +97,8 @@ pub fn parse(body: &[u8], issuer: &str) -> Result<Metadata, Error> {
     if !listed("code_challenge_methods_supported", "S256") {
         return Err(Error::Unsupported("S256"));
     }
-    if !listed("dpop_signing_alg_values_supported", "ES256") {
-        return Err(Error::Unsupported("ES256"));
+    if !listed("dpop_signing_alg_values_supported", "ES384") {
+        return Err(Error::Unsupported("ES384"));
     }
     let device = match s("device_authorization_endpoint") {
         Some(_) => Some(endpoint("device_authorization_endpoint")?),
@@ -225,13 +225,13 @@ mod tests {
         );
         assert_eq!(
             parse(
-                doc(r#","dpop_signing_alg_values_supported":["RS256"]"#).as_bytes(),
+                doc(r#","dpop_signing_alg_values_supported":["RS256","ES256"]"#).as_bytes(),
                 ISS
             ),
-            Err(Error::Unsupported("ES256"))
+            Err(Error::Unsupported("ES384"))
         );
         assert!(parse(
-            doc(r#","dpop_signing_alg_values_supported":["RS256","ES256"]"#).as_bytes(),
+            doc(r#","dpop_signing_alg_values_supported":["RS256","ES384"]"#).as_bytes(),
             ISS
         )
         .is_ok());

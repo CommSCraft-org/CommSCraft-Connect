@@ -42,7 +42,7 @@ pub enum Error {
     Issuer,
     /// An endpoint that is not `https`.
     NotHttps,
-    /// The provider lacks what we need (`S256`, `ES256`).
+    /// The provider lacks what we need (`S256`, `ES384`).
     Unsupported(&'static str),
     /// The answer's `state` is not ours.
     State,
