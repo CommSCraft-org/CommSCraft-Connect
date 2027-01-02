@@ -267,6 +267,14 @@ impl TlsDskProvider for TlsDsk {
             self.roots.clone(),
         )?)))
     }
+
+    /// SR-113: the server refused the certificate: its files go (a file that cannot be removed
+    /// stays, the next start then offers it again and the registrar ends the sign-in).
+    fn discard(&mut self) {
+        for name in std::iter::once(IDENTITY_FILE).chain(LEGACY_FILES) {
+            let _ = std::fs::remove_file(self.dir.join(name));
+        }
+    }
 }
 
 /// The TLS client of one TLS-DSK handshake.

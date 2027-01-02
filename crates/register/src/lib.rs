@@ -83,6 +83,14 @@ pub trait KerberosProvider: Send {
     }
 }
 
+/// The certificate provisioning service a TLS-DSK challenge names (`sts-uri`), HTTPS only.
+fn provisioning_service(c: &Challenge) -> Option<String> {
+    c.sts_uri.clone().filter(|u| {
+        u.get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    })
+}
+
 /// How a TLS-DSK sign-in starts ([MS-SIPAE] §3.2.5.1 step 5, AE-26).
 pub enum TlsDskStart {
     /// A TLS handshake with the user certificate is ready.
@@ -117,6 +125,9 @@ pub trait TlsDskHandshake: Send {
 pub trait TlsDskProvider: Send {
     /// Starts a handshake with the server named `target`, or says why there is none.
     fn start(&mut self, target: &str) -> Result<TlsDskStart, String>;
+    /// The server refused the stored certificate after a complete handshake (403 at the third
+    /// round trip, e.g. revoked): forget it, so that the next start needs a new one.
+    fn discard(&mut self) {}
 }
 
 /// Source of cryptographically secure random bytes (the OS CSPRNG in the adapter layer).
@@ -542,6 +553,11 @@ pub struct Registrar<R: Random> {
     transport_bound: bool,
     /// TLS-DSK failed in this sign-in: the next challenge is answered with Kerberos or NTLM.
     tls_dsk_failed: Option<String>,
+    /// SR-113: the signed TLS-DSK REGISTER (third round trip) is out; the certificate
+    /// provisioning service of its challenge, if it named one.
+    tls_dsk_final: Option<Option<String>>,
+    /// SR-113: a refused certificate was already replaced once (no loop).
+    tls_dsk_renewed: bool,
 }
 
 impl<R: Random> std::fmt::Debug for Registrar<R> {
@@ -626,6 +642,8 @@ impl<R: Random> Registrar<R> {
             tls_dsk: None,
             tls_handshake: None,
             tls_dsk_failed: None,
+            tls_dsk_final: None,
+            tls_dsk_renewed: false,
             transport_bound: false,
         })
     }
@@ -834,6 +852,7 @@ impl<R: Random> Registrar<R> {
     /// Starts (or restarts) the sign-in with an unauthenticated REGISTER (AE-20).
     pub fn start(&mut self, now: u64) -> Message {
         self.sa = None;
+        self.tls_dsk_final = None;
         self.phase = Phase::AwaitChallenge;
         self.register_request(now, false)
     }
@@ -1098,13 +1117,7 @@ impl<R: Random> Registrar<R> {
         let mut handshake = match provider.start(&c.targetname)? {
             TlsDskStart::Handshake(h) => h,
             TlsDskStart::NeedCertificate => {
-                let sts_uri = c
-                    .sts_uri
-                    .clone()
-                    .filter(|u| {
-                        u.get(..8)
-                            .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
-                    })
+                let sts_uri = provisioning_service(c)
                     .ok_or("no certificate and no certificate provisioning service")?;
                 self.phase = Phase::Idle;
                 self.deadline = None;
@@ -1212,6 +1225,7 @@ impl<R: Random> Registrar<R> {
                     "Authorization"
                 };
                 m.push_header(header, &format!("TLS-DSK {}", params.join(", ")));
+                self.tls_dsk_final = Some(provisioning_service(first));
                 self.phase = Phase::AwaitFinal;
                 vec![Event::Send(m)]
             }
@@ -1596,6 +1610,7 @@ impl<R: Random> Registrar<R> {
     }
 
     fn on_final(&mut self, msg: &Message, code: u16, now: u64) -> Vec<Event> {
+        let tls_dsk = self.tls_dsk_final.take();
         match code {
             301 | 302 => self.on_redirect(msg),
             200..=299 => {
@@ -1604,9 +1619,29 @@ impl<R: Random> Registrar<R> {
                 }
                 self.registered(msg, now)
             }
-            401 | 407 | 403 => self.fail(Failure::AuthenticationRejected),
+            403 => match tls_dsk.flatten() {
+                Some(sts_uri) => self.renew_refused_certificate(sts_uri),
+                None => self.fail(Failure::AuthenticationRejected),
+            },
+            401 | 407 => self.fail(Failure::AuthenticationRejected),
             _ => self.fail(Failure::Status(code)),
         }
+    }
+
+    /// SR-113: the server refused the certificate after a complete TLS-DSK handshake ([MS-SIPAE]
+    /// 20250520 §3.3.5.2 step 9: the principal may not use the address, e.g. the certificate was
+    /// revoked). Once per registrar the certificate is forgotten and a new one asked for from the
+    /// service of the challenge; a second refusal ends the sign-in.
+    fn renew_refused_certificate(&mut self, sts_uri: String) -> Vec<Event> {
+        let Some(provider) = self.tls_dsk.as_mut().filter(|_| !self.tls_dsk_renewed) else {
+            return self.fail(Failure::AuthenticationRejected);
+        };
+        provider.discard();
+        self.tls_dsk_renewed = true;
+        self.sa = None;
+        self.phase = Phase::Idle;
+        self.deadline = None;
+        vec![Event::CertificateNeeded { sts_uri }]
     }
 
     fn on_refresh(&mut self, msg: &Message, code: u16, now: u64) -> Vec<Event> {
