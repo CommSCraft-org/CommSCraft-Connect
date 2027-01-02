@@ -61,6 +61,11 @@ pub enum NetError {
     Unauthorized(Option<String>),
 }
 
+/// The pause before a refused token is offered once more: time for the server to fetch the
+/// identity provider's key set (a CommSCraft Core does so at the first unknown key; measured
+/// in the lab: within a second).
+pub const TOKEN_RETRY_PAUSE: Duration = Duration::from_secs(2);
+
 /// Headers for one WebSocket handshake (`Authorization`, `DPoP`), made fresh for every attempt
 /// since a DPoP proof is good for one request only (RFC 9449 §11.1).
 pub type HandshakeHeaders<'a> =
@@ -251,11 +256,11 @@ impl TlsClient {
 
     /// [`Self::connect_addr_ws`] with sign-in headers.
     ///
-    /// A token refused as `invalid_token` is offered once more on a new connection with fresh
-    /// headers (a new DPoP proof): a server that has not yet loaded the identity provider's new
-    /// signing key refuses the first token after a key rotation and fetches the key set then
-    /// (RFC 7517 §4.5 `kid`; RFC 6750 §3.1 `invalid_token`). Once only – a second refusal is
-    /// returned.
+    /// A token refused as `invalid_token` is offered once more, after [`TOKEN_RETRY_PAUSE`], on
+    /// a new connection with fresh headers (a new DPoP proof): a server that has not yet loaded
+    /// the identity provider's new signing key refuses the first token after a key rotation and
+    /// fetches the key set then (RFC 7517 §4.5 `kid`; RFC 6750 §3.1 `invalid_token`). Once
+    /// only – a second refusal is returned.
     pub fn connect_addr_ws_with(
         &self,
         addr: SocketAddr,
@@ -266,6 +271,7 @@ impl TlsClient {
     ) -> Result<SipConnection, NetError> {
         match self.connect_addr_ws_once(addr, server_name, path, timeout, headers) {
             Err(NetError::Unauthorized(Some(e))) if headers.is_some() && e == "invalid_token" => {
+                std::thread::sleep(TOKEN_RETRY_PAUSE);
                 self.connect_addr_ws_once(addr, server_name, path, timeout, headers)
             }
             r => r,
