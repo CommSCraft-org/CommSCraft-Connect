@@ -616,7 +616,9 @@ fn ws_token_server(
     let addr = listener.local_addr().unwrap();
     let handle = std::thread::spawn(move || {
         let mut seen = None;
-        for _ in 0..2 {
+        // A refused token, its one retry, the new key: a second refused token and its
+        // retry, then a good one.
+        for _ in 0..5 {
             let (tcp, _) = listener.accept().ok()?;
             tcp.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
             let conn = rustls::ServerConnection::new(config.clone()).ok()?;
@@ -629,8 +631,12 @@ fn ws_token_server(
                     .unwrap_or_default()
                     .to_string();
                 let proofs = req.headers().get_all("dpop").iter().count();
+                let known_now = seen.as_ref().is_some_and(|(a, _)| a == &auth);
                 seen = Some((auth.clone(), proofs));
-                if auth != "DPoP good" || proofs != 1 {
+                // "rotated": refused the first time it is seen (the server loads the new key
+                // set then), taken when it comes again.
+                let good = auth == "DPoP good" || (auth == "DPoP rotated" && known_now);
+                if !good || proofs != 1 {
                     let mut e = ErrorResponse::new(None);
                     *e.status_mut() = tungstenite::http::StatusCode::UNAUTHORIZED;
                     e.headers_mut().insert(
@@ -652,8 +658,9 @@ fn ws_token_server(
     (addr, handle)
 }
 
-/// SR-84: the sign-in headers go with the handshake, made fresh per attempt; a refusal comes
-/// back as `Unauthorized` with the server's error code.
+/// SR-84: the sign-in headers go with the handshake, made fresh per attempt; a token refused
+/// as `invalid_token` is offered exactly once more (a key rotation at the identity provider);
+/// a refusal of both comes back as `Unauthorized` with the server's error code.
 #[test]
 fn websocket_handshake_with_a_token() {
     let Some(dir) = make_certs("ws-token") else {
@@ -683,7 +690,13 @@ fn websocket_handshake_with_a_token() {
         Err(NetError::Unauthorized(e)) => assert_eq!(e.as_deref(), Some("invalid_token")),
         other => panic!("{:?}", other.err()),
     }
-    assert_eq!(made.get(), 1);
+    assert_eq!(made.get(), 2, "one retry, no loop");
+    let rotated = headers("rotated");
+    let conn = client
+        .connect_addr_ws_with(addr, NAME, "/sip", Duration::from_secs(5), Some(&rotated))
+        .unwrap();
+    assert!(conn.is_websocket());
+    drop(conn);
     let good = headers("good");
     let conn = client
         .connect_addr_ws_with(addr, NAME, "/sip", Duration::from_secs(5), Some(&good))
