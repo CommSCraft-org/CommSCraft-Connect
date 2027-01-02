@@ -126,7 +126,7 @@ windows = { workspace = true, features = ["std", "Data_Xml_Dom", "Foundation", "
 # desktop), while Direct3D 12 has WARP, the system's software adapter, everywhere. Without
 # glow, wgpu is eframe's renderer; the wgpu entry only selects its Direct3D 12 backend.
 eframe = { version = "=0.38.0", default-features = false, features = ["wgpu_no_default_features"] }
-wgpu = { version = "=30.0.2", default-features = false, features = ["dx12"] }
+wgpu = { version = "=31.0.1", default-features = false, features = ["dx12"] }
 # The local UTC offset from the system's time zone (GetDynamicTimeZoneInformation, with the
 # time zone data bundled on Windows; MIT or Unlicense): Windows has no `date +%z`.
 jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
